@@ -1,5 +1,5 @@
 /**
- * TelemetrySettings functional test (Spec #3488 ST-4, QA Q-23).
+ * TelemetrySettings functional test (Spec #3488 ST-4, QA Q-23; Spec #3497 ST-1).
  *
  * Covers the reworked Agent & data → Telemetry section end-to-end through the
  * shipped Settings contract:
@@ -16,7 +16,16 @@
  *    drive, clear; the marker is swept in shared teardown);
  *  - section status / live-region consistency (`settings-telemetry-status`).
  *
- * The lever marker is restored in the shared `afterEach` teardown (never in a
+ * #3497 ST-1 composition onto the shared section design language:
+ *  - the description-only header + the group hooks + ONE `telemetry-advanced`
+ *    disclosure (Min Log Level + Aggregation live behind it — the rows that read
+ *    those two controls EXPAND the disclosure first, `:213-612`);
+ *  - the failed-read arm (`settings-telemetry-load-error`) driven by the read
+ *    lever (`__fredoForceFailSettingRead`), the zero-data empty state
+ *    (`settings-telemetry-empty`), the stats error (`telemetry-stats-error`) and
+ *    the retained stats readout (`settings-telemetry-stats`).
+ *
+ * The lever markers are restored in the shared `afterEach` teardown (never in a
  * per-test `finally`) so a leftover global can never redden a later pin.
  */
 
@@ -26,15 +35,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { SETTINGS_WRITE_FAIL_GLOBAL } from '@/applications/settings/useSettingsWrite';
+import { SETTINGS_READ_FAIL_GLOBAL } from '@/applications/settings';
 import { TelemetrySettings } from '../TelemetrySettings';
 
 const PROBE = 'forced settings write failure probe-3488';
 const PROBE_ERROR_TEXT = `Couldn't save this setting: ${PROBE}`;
+const READ_PROBE = 'forced settings read failure probe-3497';
 
 const db = new Map<string, string>();
 const saved: Array<{ key: string; value: string }> = [];
 const invoked: Array<{ command: string; args?: Record<string, unknown> }> = [];
 let purgeShouldFail = false;
+let statsShouldFail = false;
 let readGate: Promise<void> | null = null;
 let saveGate: Promise<void> | null = null;
 let statsResponse = {
@@ -60,6 +72,7 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     return 'ok';
   }
   if (command === 'telemetry_get_stats') {
+    if (statsShouldFail) throw new Error('stats transport down');
     return statsResponse;
   }
   if (command === 'telemetry_purge') {
@@ -88,6 +101,20 @@ function clearLever(): void {
   delete leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL];
 }
 
+/** The #3496 ST3-2 read-failure lever — set, a SEPARATE probe assertion, drive, clear. */
+function setReadLeverAndProbe(): void {
+  leverWindow()[SETTINGS_READ_FAIL_GLOBAL] = READ_PROBE;
+  expect(
+    `${typeof leverWindow()[SETTINGS_READ_FAIL_GLOBAL]}:${String(
+      leverWindow()[SETTINGS_READ_FAIL_GLOBAL],
+    )}`,
+  ).toBe(`string:${READ_PROBE}`);
+}
+
+function clearReadLever(): void {
+  delete leverWindow()[SETTINGS_READ_FAIL_GLOBAL];
+}
+
 /** Flush the async read/write promise chains without timers (microtasks only). */
 async function flushAsync(): Promise<void> {
   await act(async () => {
@@ -107,6 +134,17 @@ async function renderLoaded() {
     expect(screen.getByTestId('settings-telemetry-tracing')).toBeInTheDocument(),
   );
   return result;
+}
+
+/**
+ * #3497 ST-1 — Min Log Level + Aggregation live behind the ONE `telemetry-advanced`
+ * disclosure, so every row that reads those controls expands it first (the
+ * disclosure is collapsed by default and its content is `hidden` while closed).
+ */
+async function expandAdvanced(): Promise<void> {
+  const trigger = screen.getByTestId('telemetry-advanced-trigger');
+  fireEvent.click(trigger);
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'));
 }
 
 function switchInput(testId: string): HTMLInputElement {
@@ -157,6 +195,7 @@ beforeEach(() => {
   saved.length = 0;
   invoked.length = 0;
   purgeShouldFail = false;
+  statsShouldFail = false;
   readGate = null;
   saveGate = null;
   statsResponse = { spanCount: 0, metricPointCount: 0, logCount: 0, storageBytes: 0 };
@@ -166,9 +205,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Shared teardown: the G-275 lever marker and every mutable fixture reset so
+  // Shared teardown: the G-275 lever markers and every mutable fixture reset so
   // a leftover marker can never redden a later pin.
   clearLever();
+  clearReadLever();
   cleanup();
   adapterBridge.setInvoke(undefined as never);
   localStorage.clear();
@@ -210,6 +250,8 @@ describe('TelemetrySettings — loading skeleton while initialising (R-3.3, Q-19
     expect(screen.getByTestId('settings-telemetry-metrics')).toBeInTheDocument();
     expect(screen.getByTestId('settings-telemetry-logging')).toBeInTheDocument();
     expect(screen.getByTestId('settings-telemetry-retention')).toBeInTheDocument();
+    // #3497 ST-1 — Min Log Level + Aggregation are behind the Advanced disclosure.
+    await expandAdvanced();
     expect(screen.getByTestId('settings-telemetry-log-level')).toBeInTheDocument();
     expect(screen.getByTestId('settings-telemetry-aggregation')).toBeInTheDocument();
     expect(screen.getByTestId('settings-telemetry-purge')).toBeInTheDocument();
@@ -222,6 +264,7 @@ describe('TelemetrySettings — loading skeleton while initialising (R-3.3, Q-19
 describe('TelemetrySettings — loaded defaults, compact stats and live region (R-3.1, R-3.4)', () => {
   it('renders the six defaults, zero stats as text, and a persistently mounted status region', async () => {
     await renderLoaded();
+    await expandAdvanced();
 
     expect(screen.getByTestId('settings-telemetry-tracing')).toHaveAttribute(
       'data-state',
@@ -275,6 +318,7 @@ describe('TelemetrySettings — stored-at-default values keep every reset disabl
     db.set('tracing.metrics_aggregation_s', '60');
 
     await renderLoaded();
+    await expandAdvanced();
 
     // Selects read the stored strings (the raw-string deserializer keeps '7'/'60' strings).
     expect(selectEl('settings-telemetry-retention')).toHaveValue('7');
@@ -300,6 +344,7 @@ describe('TelemetrySettings — per-control resets (R-1.1, Q-2)', () => {
   it('restores each control to its default through the persistence path, with Saved at that control and no purge', async () => {
     seedNonDefaults();
     await renderLoaded();
+    await expandAdvanced();
 
     // Parent toggle OFF: every child control and its reset is disabled, even
     // where the child itself differs from its default.
@@ -448,6 +493,7 @@ describe('TelemetrySettings — section default reset (R-1.2, Q-4)', () => {
   it('confirms with the reversible alertdialog (no ack), writes all six defaults in ONE composed pass and never purges', async () => {
     seedNonDefaults();
     await renderLoaded();
+    await expandAdvanced();
 
     fireEvent.click(screen.getByTestId('settings-telemetry-reset-section'));
 
@@ -584,6 +630,7 @@ describe('TelemetrySettings — failed writes surface at the failing control (R-
   it('a failed section reset leaves non-defaults visible, renders the error at the section control AND the first failing control, and never purges', async () => {
     seedNonDefaults();
     await renderLoaded();
+    await expandAdvanced();
     setLeverAndProbe();
 
     fireEvent.click(screen.getByTestId('settings-telemetry-reset-section'));
@@ -832,5 +879,173 @@ describe('TelemetrySettings — purge confirmation via SettingsDestructiveConfir
     expect(screen.getByText('4 metrics')).toBeInTheDocument();
     expect(screen.getByText('5 logs')).toBeInTheDocument();
     expect(screen.getByText('2.0 KB')).toBeInTheDocument();
+  });
+});
+
+// ── #3497 ST-1: shared section language composition (AC1, AC4) ────────────────
+
+describe('TelemetrySettings — shared section language composition (AC1, AC4)', () => {
+  it('renders the content-only section root, the description-only header (no second heading) and the group hooks', async () => {
+    await renderLoaded();
+
+    // The content-only root carries the section hook (`settings-telemetry-section`).
+    expect(screen.getByTestId('settings-telemetry-section')).toBeInTheDocument();
+
+    // The description-only line is a `Text`, NEVER a heading (the shell owns the
+    // single `<h2>Telemetry</h2>`), and the primitive's title hook is absent.
+    const description = screen.getByTestId('settings-telemetry-section-description');
+    expect(description).toHaveTextContent(
+      'See and change what Fredo records, how long it is kept, and clear it when you want.',
+    );
+    expect(description.tagName).not.toMatch(/^H[1-6]$/);
+    expect(screen.queryByTestId('settings-section-title')).toBeNull();
+
+    // The pinned group hooks from UI/UX §2/§11.
+    for (const groupId of [
+      'telemetry-group-capture',
+      'telemetry-group-storage',
+      'telemetry-group-log-detail',
+      'telemetry-group-danger',
+      'telemetry-group-defaults',
+    ]) {
+      expect(screen.getByTestId(groupId)).toBeInTheDocument();
+    }
+
+    // The ONE Advanced disclosure and the retained stats readout hook.
+    expect(screen.getByTestId('telemetry-advanced')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-telemetry-stats')).toBeInTheDocument();
+  });
+});
+
+// ── #3497 ST-1: ONE Advanced disclosure for Min Log Level + Aggregation (AC2) ─
+
+describe('TelemetrySettings — ONE Advanced disclosure holds Min Log Level + Aggregation (AC2)', () => {
+  it('is collapsed by default (content PRESENT carrying hidden, advanced controls contained) and reveals them on activation, with no nested disclosure', async () => {
+    await renderLoaded();
+
+    const trigger = screen.getByTestId('telemetry-advanced-trigger');
+    const content = screen.getByTestId('telemetry-advanced-content');
+
+    // MEASURED collapsed form (G-476): content PRESENT with `hidden`, never absent.
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveAttribute('aria-controls');
+    expect(document.getElementById(trigger.getAttribute('aria-controls')!)).toBe(content);
+    expect(content).toHaveAttribute('hidden');
+    expect(content).toContainElement(screen.getByTestId('settings-telemetry-log-level'));
+    expect(content).toContainElement(screen.getByTestId('settings-telemetry-aggregation'));
+
+    // The two advanced controls are inside the group hook.
+    expect(screen.getByTestId('telemetry-group-log-detail')).toContainElement(
+      screen.getByTestId('settings-telemetry-log-level'),
+    );
+
+    // Exactly ONE disclosure level — no nested trigger inside the content.
+    expect(screen.getAllByTestId('telemetry-advanced-trigger')).toHaveLength(1);
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'));
+    expect(screen.getByTestId('telemetry-advanced-content')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('settings-telemetry-log-level')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-telemetry-aggregation')).toBeInTheDocument();
+  });
+});
+
+// ── #3497 ST-1: failed initial read surfaces settings-telemetry-load-error (AC3) ─
+
+describe('TelemetrySettings — failed initial read renders settings-telemetry-load-error (AC3, R-3.3)', () => {
+  it('with the read lever set, renders the error state with a next step and Retry, and the controls are NOT shown as if they held defaults', async () => {
+    setReadLeverAndProbe();
+    renderTelemetry();
+
+    const errorState = await screen.findByTestId('settings-telemetry-load-error');
+    expect(errorState).toHaveAttribute('role', 'alert');
+    expect(errorState).toHaveTextContent('Telemetry settings could not be loaded.');
+    expect(errorState).toHaveTextContent('Retry the read to try again.');
+    expect(screen.getByTestId('settings-telemetry-load-error-retry')).toBeInTheDocument();
+
+    // The controls are NOT rendered as if they held the stored values.
+    expect(screen.queryByTestId('settings-telemetry-tracing')).toBeNull();
+    expect(screen.queryByTestId('settings-telemetry-retention')).toBeNull();
+    expect(screen.queryByTestId('telemetry-settings-loading')).toBeNull();
+
+    // The section live region stays mounted in the error arm.
+    expect(screen.getByTestId('settings-telemetry-status')).toBeInTheDocument();
+  });
+
+  it('the unforced read does NOT render the error state (green-green control) and shows the persisted controls', async () => {
+    await renderLoaded();
+    expect(screen.queryByTestId('settings-telemetry-load-error')).toBeNull();
+    expect(screen.getByTestId('settings-telemetry-tracing')).toBeInTheDocument();
+  });
+
+  it('Retry re-runs the read and settles ready once the failure is cleared', async () => {
+    setReadLeverAndProbe();
+    renderTelemetry();
+    await screen.findByTestId('settings-telemetry-load-error');
+
+    clearReadLever();
+    fireEvent.click(screen.getByTestId('settings-telemetry-load-error-retry'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-telemetry-tracing')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('settings-telemetry-load-error')).toBeNull();
+    expect(screen.getByTestId('settings-telemetry-stats')).toBeInTheDocument();
+  });
+});
+
+// ── #3497 ST-1: zero-data neutral empty state (AC3) ───────────────────────────
+
+describe('TelemetrySettings — zero-data neutral empty state (AC3, R-3.4)', () => {
+  it('all four counters zero after a SUCCESSFUL read renders settings-telemetry-empty, keeps the stats line and Purge available', async () => {
+    statsResponse = { spanCount: 0, metricPointCount: 0, logCount: 0, storageBytes: 0 };
+    await renderLoaded();
+
+    const empty = screen.getByTestId('settings-telemetry-empty');
+    expect(empty).toHaveTextContent('No telemetry stored yet.');
+    expect(empty).toHaveTextContent('Spans, metrics and logs appear here as agents run.');
+
+    // The stats line is retained in BOTH the zero and non-zero states.
+    const stats = screen.getByTestId('settings-telemetry-stats');
+    expect(stats).toHaveTextContent('0 spans');
+    expect(stats).toHaveTextContent('0 metrics');
+    expect(stats).toHaveTextContent('0 logs');
+    expect(stats).toHaveTextContent('0 B');
+
+    // The pane stays usable: Purge All Telemetry remains available.
+    expect(screen.getByTestId('settings-telemetry-purge')).not.toBeDisabled();
+  });
+
+  it('non-zero counters render the stats figures and NO empty state', async () => {
+    statsResponse = { spanCount: 3, metricPointCount: 4, logCount: 5, storageBytes: 2048 };
+    await renderLoaded();
+
+    expect(screen.queryByTestId('settings-telemetry-empty')).toBeNull();
+    const stats = screen.getByTestId('settings-telemetry-stats');
+    expect(stats).toHaveTextContent('3 spans');
+    expect(stats).toHaveTextContent('4 metrics');
+    expect(stats).toHaveTextContent('5 logs');
+    expect(stats).toHaveTextContent('2.0 KB');
+  });
+});
+
+// ── #3497 ST-1: failed stats read surfaces telemetry-stats-error (AC3) ────────
+
+describe('TelemetrySettings — failed stats read renders telemetry-stats-error (AC3, R-3.4)', () => {
+  it('a FAILED telemetry_get_stats renders the inline error instead of zero figures', async () => {
+    statsShouldFail = true;
+    await renderLoaded();
+
+    const statsError = screen.getByTestId('telemetry-stats-error');
+    expect(statsError).toHaveAttribute('role', 'alert');
+    expect(statsError).toHaveTextContent('Storage statistics could not be read.');
+
+    // Never rendered as zeros, and the empty state is NOT shown on a failed read.
+    expect(screen.queryByTestId('settings-telemetry-stats')).toBeNull();
+    expect(screen.queryByText('0 spans')).toBeNull();
+    expect(screen.queryByTestId('settings-telemetry-empty')).toBeNull();
+
+    // The controls remain usable.
+    expect(screen.getByTestId('settings-telemetry-retention')).toBeInTheDocument();
   });
 });

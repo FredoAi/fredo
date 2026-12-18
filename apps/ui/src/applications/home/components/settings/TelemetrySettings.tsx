@@ -1,14 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Button,
-  Card,
-  chakra,
-  HStack,
-  Icon,
-  Separator,
-  Switch,
-  Text,
-} from '@chakra-ui/react';
+import { Button, chakra, HStack, Icon, Switch, Text, VStack } from '@chakra-ui/react';
 import { LuTrash2 } from 'react-icons/lu';
 import { adapterBridge } from '../../../../shared/utils/adapterBridge';
 import { settingsService, type SettingsWriteResult } from '../../../../applications/settings';
@@ -21,39 +12,55 @@ import {
 } from '../../../../applications/settings/useSettingsWrite';
 import {
   SETTINGS_SECTION_RESET_LABEL,
+  SettingsAdvancedDisclosure,
   SettingsDestructiveConfirm,
   SettingsResetButton,
+  SettingsSectionGroup,
+  SettingsSectionHeader,
   SettingsSettingRow,
 } from '../../../../applications/settings-app/components/SettingsSectionPrimitives';
 import {
+  SettingsEmptyState,
+  SettingsErrorState,
   SettingsLoadingSkeleton,
   SettingsStatusRegion,
 } from '../../../../applications/settings-app/components/SettingsSectionStates';
 import { selectRecipeWith } from '../../../../shared/utils/selectStyles';
 
 /**
- * TelemetrySettings — Agent & data → Telemetry (Spec #3488 ST-4).
+ * TelemetrySettings — Agent & data → Telemetry (Spec #3488 ST-4; Spec #3497 ST-1).
  *
- * Reworked around the shipped Settings contract:
- *  - a loading skeleton (`telemetry-settings-loading`) instead of rendering
- *    nothing while the six persisted keys load;
- *  - ONE `useSettingsWrite` controller whose `source` is a
- *    `TelemetrySettingSource`, so every write (toggle, select, reset, purge)
- *    renders `Saving…` / `Saved` / the verbatim error at the failing control
- *    and announces the outcome in one persistently mounted live region
- *    (`settings-telemetry-status`);
- *  - per-control default resets (`telemetry-<source>-reset`) and one section
- *    default reset (`settings-telemetry-reset-section`, confirmed, reversible,
- *    never purges);
- *  - the purge confirmation through the shared `SettingsDestructiveConfirm`
- *    primitive (irreversible → acknowledgement required, initial focus Cancel,
- *    focus returns to the purge trigger).
+ * Composed onto the shared Settings section design language (#3471 primitives,
+ * consumed VERBATIM — never edited). The shell owns the single
+ * `<h2>Telemetry</h2>` (`heading: 'shell'`), so this section is content-only:
+ * a plain `VStack` root carrying `settings-telemetry-section`, a
+ * `SettingsSectionHeader variant="description-only"` with
+ * `settings-telemetry-section-description`, then the pinned group reading order
+ * (What Fredo records → Storage → ONE Advanced ▸ Log detail disclosure → Delete
+ * stored telemetry → Defaults), one `SettingsStatusRegion`, and the ONE shared
+ * `SettingsDestructiveConfirm` for the purge. The outer `Card.Root` / `Card.Body`
+ * chrome is dropped — the shell already owns the padded surfaced pane.
+ *
+ * #3497 ST-1 closes AC3's two unbuilt halves:
+ *  - the initial read now passes `settingsService.get`'s `onHostReadFailure`
+ *    channel for all six keys and renders `settings-telemetry-load-error`
+ *    (`SettingsErrorState`, message + next step + Retry) on failure — the
+ *    controls are NOT shown as if they held defaults (the pre-#3497 mount effect
+ *    swallowed the failure at the old `catch { /* defaults already set *​/ }`);
+ *  - a SUCCESSFUL read with all four stats figures zero renders the neutral
+ *    `settings-telemetry-empty`; a FAILED stats read renders the inline
+ *    `telemetry-stats-error` instead of zero figures; the retained stats readout
+ *    carries the `settings-telemetry-stats` hook.
+ *
+ * Min Log Level and Aggregation move into the ONE `telemetry-advanced`
+ * disclosure, keeping their reset hooks, their disabled-child logic and their
+ * per-control feedback.
  *
  * Non-goals preserved: the six keys/defaults/serialization, the backend
  * commands and payloads, the `!enabled` / `!metricsEnabled` /
- * `!loggingEnabled` disabled-child logic, the compact stats line, and the
- * `Card.Root` section body. A section default-reset never calls
- * `telemetry_purge`; the purge action never counts as a default-reset.
+ * `!loggingEnabled` disabled-child cascade, the `switchEpoch` remount guard,
+ * and the purge path (a section default-reset never calls `telemetry_purge`;
+ * the purge action never counts as a default-reset).
  */
 
 interface TelemetryStats {
@@ -90,6 +97,18 @@ const selectStyles = selectRecipeWith({
   width: 'auto',
   p: 2,
 });
+
+// ── New copy (UI/UX §2 — the only new strings in this slice) ────────────────────
+
+const SECTION_DESCRIPTION =
+  'See and change what Fredo records, how long it is kept, and clear it when you want.';
+const CAPTURE_GROUP_COPY = 'Turn capture on or off for each signal type.';
+const STORAGE_GROUP_COPY = 'How long data is kept, and what is stored right now.';
+const ADVANCED_DESCRIPTION = 'Log detail and metric sampling.';
+const LOG_DETAIL_GROUP_COPY = 'Only change these when you are diagnosing a problem.';
+const DANGER_GROUP_COPY = 'Deleting data cannot be undone and there is no backup.';
+const DEFAULTS_GROUP_COPY =
+  'Restores every setting in this section to its default. Stored telemetry data is not deleted.';
 
 /** Controller `source` ids (Names Block — `TelemetrySettingSource`). */
 export type TelemetrySettingSource =
@@ -259,6 +278,9 @@ async function writeSettingValue(
 
 // ── Component ───────────────────────────────────────────────────────────────────
 
+/** The section's read state — the six keys (and the stats read) resolving. */
+type TelemetryReadState = 'loading' | 'ready' | 'error';
+
 export const TelemetrySettings: React.FC = () => {
   const [values, setValues] = useState<TelemetryValues>({ ...TELEMETRY_DEFAULTS });
   const persistedRef = useRef<TelemetryValues>({ ...TELEMETRY_DEFAULTS });
@@ -275,7 +297,9 @@ export const TelemetrySettings: React.FC = () => {
     logCount: 0,
     storageBytes: 0,
   });
-  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [readState, setReadState] = useState<TelemetryReadState>('loading');
+  const [readError, setReadError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [showPurgeDialog, setShowPurgeDialog] = useState(false);
   const [purging, setPurging] = useState(false);
   const [purgeError, setPurgeError] = useState<string | null>(null);
@@ -287,82 +311,112 @@ export const TelemetrySettings: React.FC = () => {
 
   const { status, error, source, run } = useSettingsWrite();
 
-  /** Fetch span count + storage statistics. */
+  /**
+   * Fetch span count + storage statistics. A FAILED read is surfaced through the
+   * inline `telemetry-stats-error` state (never silently rendered as zeros).
+   */
   const refreshStats = useCallback(async () => {
     try {
       const result = await adapterBridge.invoke<TelemetryStats>('telemetry_get_stats');
-      if (result) setStats(result);
-    } catch {
-      // IPC not available (dev mode or backend not ready)
+      if (result) {
+        setStats(result);
+        setStatsError(null);
+      }
+    } catch (statsFailure) {
+      setStatsError(writeErrorMessage(statsFailure));
     }
   }, []);
 
-  // On mount: read persisted settings + fetch stats
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [
-          tracingVal,
-          metricsVal,
-          loggingVal,
-          levelVal,
-          retentionVal,
-          aggregationVal,
-        ] = await Promise.all([
+  /**
+   * Read the six persisted settings. `onHostReadFailure` fires on a genuine host
+   * read failure (or the G-275 read lever) — a failure that MUST surface as the
+   * error state, never as the controls holding defaults as if they were stored.
+   */
+  const loadSettings = useCallback(
+    async (isActive: () => boolean): Promise<void> => {
+      const failure: { detail: string | null } = { detail: null };
+      const onHostReadFailure = (detail: string): void => {
+        failure.detail = detail;
+      };
+      const [tracingVal, metricsVal, loggingVal, levelVal, retentionVal, aggregationVal] =
+        await Promise.all([
           settingsService.get<boolean>(
             SETTING_KEYS.tracingEnabled,
             TELEMETRY_DEFAULTS.tracingEnabled,
             (raw) => raw === 'true',
+            onHostReadFailure,
           ),
           settingsService.get<boolean>(
             SETTING_KEYS.metricsEnabled,
             TELEMETRY_DEFAULTS.metricsEnabled,
             (raw) => raw === 'true',
+            onHostReadFailure,
           ),
           settingsService.get<boolean>(
             SETTING_KEYS.loggingEnabled,
             TELEMETRY_DEFAULTS.loggingEnabled,
             (raw) => raw === 'true',
+            onHostReadFailure,
           ),
           settingsService.get<string>(
             SETTING_KEYS.loggingLevel,
             TELEMETRY_DEFAULTS.loggingLevel,
             rawString,
+            onHostReadFailure,
           ),
           settingsService.get<string>(
             SETTING_KEYS.retentionDays,
             TELEMETRY_DEFAULTS.retentionDays,
             rawString,
+            onHostReadFailure,
           ),
           settingsService.get<string>(
             SETTING_KEYS.aggregationWindow,
             TELEMETRY_DEFAULTS.aggregationWindow,
             rawString,
+            onHostReadFailure,
           ),
         ]);
-        if (cancelled) return;
-        const loaded: TelemetryValues = {
-          tracingEnabled: tracingVal,
-          metricsEnabled: metricsVal,
-          loggingEnabled: loggingVal,
-          loggingLevel: levelVal,
-          retentionDays: retentionVal,
-          aggregationWindow: aggregationVal,
-        };
-        persistedRef.current = loaded;
-        setValues(loaded);
-      } catch {
-        // defaults already set
+      if (!isActive()) return;
+      if (failure.detail !== null) {
+        setReadError(failure.detail);
+        setReadState('error');
+        return;
       }
-      if (cancelled) return;
+      const loaded: TelemetryValues = {
+        tracingEnabled: tracingVal,
+        metricsEnabled: metricsVal,
+        loggingEnabled: loggingVal,
+        loggingLevel: levelVal,
+        retentionDays: retentionVal,
+        aggregationWindow: aggregationVal,
+      };
+      persistedRef.current = loaded;
+      setValues(loaded);
+      setReadError(null);
       await refreshStats();
-      if (!cancelled) setLoadingInitial(false);
-    })();
+      if (!isActive()) return;
+      setReadState('ready');
+    },
+    [refreshStats],
+  );
+
+  // On mount: read persisted settings + fetch stats (the skeleton covers both).
+  useEffect(() => {
+    let active = true;
+    setReadState('loading');
+    void loadSettings(() => active);
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [refreshStats]);
+  }, [loadSettings]);
+
+  /** Retry the six-key read after the error state (the read lever may be cleared). */
+  const retryRead = useCallback(() => {
+    setReadError(null);
+    setReadState('loading');
+    void loadSettings(() => true);
+  }, [loadSettings]);
 
   /**
    * Commit ONE control: optimistic visible state, write through the shared
@@ -496,23 +550,60 @@ export const TelemetrySettings: React.FC = () => {
 
   const sectionMessages = controlMessages(status, source, error, 'resetSection');
 
+  /** The neutral empty state: a SUCCESSFUL stats read with no stored data at all. */
+  const statsEmpty =
+    stats.spanCount === 0 &&
+    stats.metricPointCount === 0 &&
+    stats.logCount === 0 &&
+    stats.storageBytes === 0;
+
   return (
-    <Card.Root
-      bg="bg.surface"
-      border="1px solid"
-      borderColor="border.default"
-      borderRadius="lg"
-    >
-      <Card.Body display="flex" flexDirection="column" gap={4}>
-        {loadingInitial ? (
-          <SettingsLoadingSkeleton
-            rows={6}
-            label="Loading telemetry settings"
-            testId="telemetry-settings-loading"
-          />
-        ) : (
-          <>
-            {/* ── Toggle Rows ── */}
+    <VStack data-testid="settings-telemetry-section" align="stretch" gap={6} minW={0} w="100%">
+      {/* The shell owns the `<h2>Telemetry</h2>`; `title` satisfies the prop
+          contract but the `description-only` branch renders the line only. */}
+      <SettingsSectionHeader
+        variant="description-only"
+        title="Telemetry"
+        description={SECTION_DESCRIPTION}
+        descriptionTestId="settings-telemetry-section-description"
+      />
+
+      {readState === 'loading' ? (
+        <SettingsLoadingSkeleton
+          rows={6}
+          label="Loading telemetry settings"
+          testId="telemetry-settings-loading"
+        />
+      ) : readState === 'error' ? (
+        // A failed read: the controls are NOT rendered as if they held the stored
+        // values (AC3) — the message, a next step and a Retry action are shown.
+        <SettingsErrorState
+          message="Telemetry settings could not be loaded."
+          nextStep="Your settings are unchanged. Retry the read to try again."
+          detail={readError ?? undefined}
+          testId="settings-telemetry-load-error"
+          action={
+            <Button
+              data-testid="settings-telemetry-load-error-retry"
+              type="button"
+              variant="outline"
+              size="sm"
+              minH="32px"
+              borderRadius="md"
+              onClick={retryRead}
+            >
+              Retry
+            </Button>
+          }
+        />
+      ) : (
+        <VStack align="stretch" gap={6} minW={0} w="100%">
+          {/* ── What Fredo records ── */}
+          <SettingsSectionGroup
+            title="What Fredo records"
+            description={CAPTURE_GROUP_COPY}
+            testId="telemetry-group-capture"
+          >
             <SettingsSettingRow
               label="Tracing"
               {...messagesFor('tracingEnabled')}
@@ -614,10 +705,14 @@ export const TelemetrySettings: React.FC = () => {
                 <Switch.Control minH="24px" minW="24px" />
               </Switch.Root>
             </SettingsSettingRow>
+          </SettingsSectionGroup>
 
-            <Separator borderColor="border.default" />
-
-            {/* ── Config Rows ── */}
+          {/* ── Storage ── */}
+          <SettingsSectionGroup
+            title="Storage"
+            description={STORAGE_GROUP_COPY}
+            testId="telemetry-group-storage"
+          >
             <SettingsSettingRow
               label="Retention"
               {...messagesFor('retentionDays')}
@@ -652,78 +747,130 @@ export const TelemetrySettings: React.FC = () => {
               </chakra.select>
             </SettingsSettingRow>
 
-            <SettingsSettingRow
-              label="Min Log Level"
-              {...messagesFor('loggingLevel')}
-              errorTestId="telemetry-loggingLevel-error"
-              feedbackTestId="telemetry-loggingLevel-feedback"
-              reset={
-                <SettingsResetButton
-                  label="Reset Min Log Level to default"
-                  testId="telemetry-loggingLevel-reset"
-                  disabled={
-                    values.loggingLevel === TELEMETRY_DEFAULTS.loggingLevel || levelDisabled
-                  }
-                  onReset={() =>
-                    commitControl('loggingLevel', TELEMETRY_DEFAULTS.loggingLevel)
-                  }
-                />
-              }
-            >
-              <chakra.select
-                {...selectStyles}
-                data-testid="settings-telemetry-log-level"
-                aria-label="Min Log Level"
-                value={values.loggingLevel}
-                onChange={(e) => commitControl('loggingLevel', e.currentTarget.value)}
-                disabled={levelDisabled}
+            {statsError !== null ? (
+              // A FAILED stats read renders the inline error, never zero figures.
+              <SettingsErrorState
+                tone="inline"
+                message="Storage statistics could not be read."
+                nextStep="Stored data is unchanged; reopen the section to try again."
+                detail={statsError}
+                testId="telemetry-stats-error"
+              />
+            ) : (
+              <HStack
+                data-testid="settings-telemetry-stats"
+                gap={4}
+                fontSize="xs"
+                color="fg.muted"
+                fontFamily="mono"
+                flexWrap="wrap"
               >
-                {LEVEL_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </chakra.select>
-            </SettingsSettingRow>
+                <Text>{stats.spanCount.toLocaleString()} spans</Text>
+                <Text>{stats.metricPointCount.toLocaleString()} metrics</Text>
+                <Text>{stats.logCount.toLocaleString()} logs</Text>
+                <Text>{formatBytes(stats.storageBytes)}</Text>
+              </HStack>
+            )}
 
-            <SettingsSettingRow
-              label="Aggregation"
-              {...messagesFor('aggregationWindow')}
-              errorTestId="telemetry-aggregationWindow-error"
-              feedbackTestId="telemetry-aggregationWindow-feedback"
-              reset={
-                <SettingsResetButton
-                  label="Reset Aggregation to default"
-                  testId="telemetry-aggregationWindow-reset"
-                  disabled={
-                    values.aggregationWindow === TELEMETRY_DEFAULTS.aggregationWindow ||
-                    aggregationDisabled
-                  }
-                  onReset={() =>
-                    commitControl('aggregationWindow', TELEMETRY_DEFAULTS.aggregationWindow)
-                  }
-                />
-              }
+            {statsError === null && statsEmpty ? (
+              <SettingsEmptyState
+                title="No telemetry stored yet."
+                description="Spans, metrics and logs appear here as agents run."
+                testId="settings-telemetry-empty"
+              />
+            ) : null}
+          </SettingsSectionGroup>
+
+          {/* ── Advanced ▸ Log detail (ONE disclosure level) ── */}
+          <SettingsAdvancedDisclosure
+            label="Advanced"
+            description={ADVANCED_DESCRIPTION}
+            testId="telemetry-advanced"
+            triggerTestId="telemetry-advanced-trigger"
+            contentTestId="telemetry-advanced-content"
+          >
+            <SettingsSectionGroup
+              title="Log detail"
+              description={LOG_DETAIL_GROUP_COPY}
+              testId="telemetry-group-log-detail"
             >
-              <chakra.select
-                {...selectStyles}
-                data-testid="settings-telemetry-aggregation"
-                aria-label="Aggregation"
-                value={values.aggregationWindow}
-                onChange={(e) => commitControl('aggregationWindow', e.currentTarget.value)}
-                disabled={aggregationDisabled}
+              <SettingsSettingRow
+                label="Min Log Level"
+                {...messagesFor('loggingLevel')}
+                errorTestId="telemetry-loggingLevel-error"
+                feedbackTestId="telemetry-loggingLevel-feedback"
+                reset={
+                  <SettingsResetButton
+                    label="Reset Min Log Level to default"
+                    testId="telemetry-loggingLevel-reset"
+                    disabled={
+                      values.loggingLevel === TELEMETRY_DEFAULTS.loggingLevel || levelDisabled
+                    }
+                    onReset={() =>
+                      commitControl('loggingLevel', TELEMETRY_DEFAULTS.loggingLevel)
+                    }
+                  />
+                }
               >
-                {AGGREGATION_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </chakra.select>
-            </SettingsSettingRow>
+                <chakra.select
+                  {...selectStyles}
+                  data-testid="settings-telemetry-log-level"
+                  aria-label="Min Log Level"
+                  value={values.loggingLevel}
+                  onChange={(e) => commitControl('loggingLevel', e.currentTarget.value)}
+                  disabled={levelDisabled}
+                >
+                  {LEVEL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </chakra.select>
+              </SettingsSettingRow>
 
-            <Separator borderColor="border.default" />
+              <SettingsSettingRow
+                label="Aggregation"
+                {...messagesFor('aggregationWindow')}
+                errorTestId="telemetry-aggregationWindow-error"
+                feedbackTestId="telemetry-aggregationWindow-feedback"
+                reset={
+                  <SettingsResetButton
+                    label="Reset Aggregation to default"
+                    testId="telemetry-aggregationWindow-reset"
+                    disabled={
+                      values.aggregationWindow === TELEMETRY_DEFAULTS.aggregationWindow ||
+                      aggregationDisabled
+                    }
+                    onReset={() =>
+                      commitControl('aggregationWindow', TELEMETRY_DEFAULTS.aggregationWindow)
+                    }
+                  />
+                }
+              >
+                <chakra.select
+                  {...selectStyles}
+                  data-testid="settings-telemetry-aggregation"
+                  aria-label="Aggregation"
+                  value={values.aggregationWindow}
+                  onChange={(e) => commitControl('aggregationWindow', e.currentTarget.value)}
+                  disabled={aggregationDisabled}
+                >
+                  {AGGREGATION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </chakra.select>
+              </SettingsSettingRow>
+            </SettingsSectionGroup>
+          </SettingsAdvancedDisclosure>
 
-            {/* ── Purge Button ── */}
+          {/* ── Delete stored telemetry (destructive zone) ── */}
+          <SettingsSectionGroup
+            title="Delete stored telemetry"
+            description={DANGER_GROUP_COPY}
+            testId="telemetry-group-danger"
+          >
             <HStack justify="flex-start">
               <Button
                 ref={purgeButtonRef}
@@ -735,6 +882,7 @@ export const TelemetrySettings: React.FC = () => {
                 border="1px solid"
                 borderColor="status.errorStrong"
                 size="sm"
+                borderRadius="md"
                 disabled={purging}
                 loading={purging}
                 loadingText="Purging…"
@@ -745,16 +893,14 @@ export const TelemetrySettings: React.FC = () => {
                 Purge All Telemetry
               </Button>
             </HStack>
+          </SettingsSectionGroup>
 
-            {/* ── Stats (inline compact) ── */}
-            <HStack gap={4} fontSize="xs" color="fg.muted" fontFamily="mono">
-              <Text>{stats.spanCount.toLocaleString()} spans</Text>
-              <Text>{stats.metricPointCount.toLocaleString()} metrics</Text>
-              <Text>{stats.logCount.toLocaleString()} logs</Text>
-              <Text>{formatBytes(stats.storageBytes)}</Text>
-            </HStack>
-
-            {/* ── Section default reset ── */}
+          {/* ── Defaults (reversible — never a data delete) ── */}
+          <SettingsSectionGroup
+            title="Defaults"
+            description={DEFAULTS_GROUP_COPY}
+            testId="telemetry-group-defaults"
+          >
             <SettingsSettingRow
               label="Section defaults"
               {...sectionMessages}
@@ -770,33 +916,33 @@ export const TelemetrySettings: React.FC = () => {
                 onReset={handleSectionReset}
               />
             </SettingsSettingRow>
-          </>
-        )}
+          </SettingsSectionGroup>
+        </VStack>
+      )}
 
-        <SettingsStatusRegion
-          testId="settings-telemetry-status"
-          tone={liveTone}
-          message={liveMessage}
-        />
+      <SettingsStatusRegion
+        testId="settings-telemetry-status"
+        tone={liveTone}
+        message={liveMessage}
+      />
 
-        <SettingsDestructiveConfirm
-          open={showPurgeDialog}
-          title="Purge telemetry data?"
-          consequence="This permanently deletes all stored telemetry data — spans, metrics, and logs. This action cannot be undone."
-          acknowledgeLabel="I understand this permanently deletes all telemetry data"
-          confirmLabel="Purge all telemetry"
-          onConfirm={handlePurgeConfirm}
-          onCancel={closePurgeDialog}
-          triggerRef={purgeButtonRef}
-          busy={purging}
-          error={purgeError ?? undefined}
-          testId="settings-telemetry-purge-confirm"
-          ackTestId="settings-telemetry-purge-confirm-ack"
-          cancelTestId="settings-telemetry-purge-confirm-cancel"
-          confirmTestId="settings-telemetry-purge-confirm-run"
-          errorTestId="settings-telemetry-purge-confirm-error"
-        />
-      </Card.Body>
-    </Card.Root>
+      <SettingsDestructiveConfirm
+        open={showPurgeDialog}
+        title="Purge telemetry data?"
+        consequence="This permanently deletes all stored telemetry data — spans, metrics, and logs. This action cannot be undone."
+        acknowledgeLabel="I understand this permanently deletes all telemetry data"
+        confirmLabel="Purge all telemetry"
+        onConfirm={handlePurgeConfirm}
+        onCancel={closePurgeDialog}
+        triggerRef={purgeButtonRef}
+        busy={purging}
+        error={purgeError ?? undefined}
+        testId="settings-telemetry-purge-confirm"
+        ackTestId="settings-telemetry-purge-confirm-ack"
+        cancelTestId="settings-telemetry-purge-confirm-cancel"
+        confirmTestId="settings-telemetry-purge-confirm-run"
+        errorTestId="settings-telemetry-purge-confirm-error"
+      />
+    </VStack>
   );
 };
