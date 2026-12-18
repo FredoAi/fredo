@@ -81,17 +81,39 @@
 - [ ] **SV3497-3 (AC3 / ST-3) — the Database batch reports its own outcome; no per-keystroke write.**
       **Lever: the port-COLLISION path** (stated explicitly). `applyPostgresConfig` does NOT write
       through `useSettingsWrite`/`settingsService.set`, so `__fredoForceFailSettingWrite` cannot reach
-      it — the batch failure is driven by a real `pg_config_apply` refusal, not a test-only global. Set
-      Port mode = Fixed and pin `settings-postgres-port-input` to a port already held by the app
-      (`9223` MCP or `4318` OTLP); change a second field (Log verbosity under Advanced) and activate
-      `settings-postgres-apply` once.
-  **Expected:** `pg_config_apply` returns `ok:false` with `failureKind === 'portInUse'`; the batch
-      failure renders VERBATIM at `settings-postgres-apply-result` / the status strip **and**
-      `settings-postgres-port-error` names the port; the persisted config is unchanged
-      (DB-authoritative read); typing in the port field issues NO write until Apply.
+      it — the batch failure is driven by a real `pg_config_apply` refusal, not a test-only global.
+      **Discover the colliding port AT DRIVE TIME from THIS running env; never hardcode another
+      profile's port.** Read `ports.mcp` from the env's OWN manifest (`.opencode/tmp/envs/<envId>/manifest.json`):
+      for `spec3497` that is `16491`, the MCP-bridge port the app already binds
+      (`dev-env.ps1` port-block slot 50 → base `16000 + 10*(50-1) = 16490`, MCP `= base + 1`, Vite
+      `= base`). The legacy `9223` MCP / `4318` OTLP literals are SHARED-profile defaults that this
+      isolated slot does NOT hold, so a probe pinned there collides with nothing. Set Port mode = Fixed,
+      pin `settings-postgres-port-input` to the discovered env-bound port, change a second field (Log
+      verbosity under Advanced) and activate `settings-postgres-apply` once.
+      **Premise derivation (G-652 / G-476) — read every field, literal, code or path at its SOURCE
+      before it binds, never from a command's NAME and never from a sibling struct's field of the same
+      spelling.** The batch outcome's kind literal is the `failureKind` field of
+      **`PgConfigApplyResult`** — the APPLY RESULT struct (`state.rs:707-718`; ST-3 adds
+      `failure_kind: Option<PgFailureKind>`, wire key `failureKind`; client
+      `postgresConfigStore.ts:68-73`, projected in `normalizeApplyResult` via `isFailureKind`) — read
+      on the `invoke('pg_config_apply', …)` return value. It is NOT the same-spelled `failureKind` on
+      **`PgSupervisorStatusView`** (the `pg_supervisor_status` view, `postgresConfigStore.ts:91-99`):
+      two different structs, one spelling. After a collision the supervisor is re-read `ready` with
+      `failureKind: null`, so a probe that reads the STATUS view returns `null` and can never satisfy
+      this row's clause 1 — the two must not be conflated.
+  **Expected:** the `invoke('pg_config_apply', { port: <the discovered env-bound port>,
+      logVerbosity: 'info' })` result — the `PgConfigApplyResult` — returns `ok: false` with
+      `result.failureKind === 'portInUse'` (its OWN field, NOT `pg_supervisor_status`'s view field);
+      the batch failure renders VERBATIM at `settings-postgres-apply-result` / the status strip
+      **and** `settings-postgres-port-error` names the port while the draft stays Fixed (the port
+      field does NOT unmount); the persisted config is unchanged (DB-authoritative read); typing in
+      the port field issues NO write until Apply.
   **fails if:** a write fires per keystroke, a second apply is queued, the batch reports success on the
       port collision, or the collision surfaces only at `settings-postgres-apply-result` with no
-      `settings-postgres-port-error`.
+      `settings-postgres-port-error`. The `settings-postgres-port-error` clause and the
+      verbatim-at-`settings-postgres-apply-result` clause are NEVER narrowed — the ST-3 fix makes both
+      reachable; a re-cut that cannot pass on the fixed tree is a product finding, not a licence to
+      relax them (G-583).
   - **Edge:** double-click Apply (one restart, F-13 of `postgres-config`); Apply while clean (disabled).
 
 ## Regression
