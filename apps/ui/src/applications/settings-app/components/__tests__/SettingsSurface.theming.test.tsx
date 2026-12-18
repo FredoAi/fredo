@@ -39,6 +39,12 @@
  * `AUDITED_FILES` in the same landing that rewrites them onto the shared section
  * language (G-403), so the token-literal guard covers every file the #3496 slice
  * touches.
+ *
+ * #3497 ST-4: the three "Agent & data" carriers — Telemetry, Background capture
+ * and Database — join `AUDITED_FILES` in the same landing that rewrites them onto
+ * the shared section language (G-403), so the token-literal guard covers every
+ * file the #3497 slice touches. This is the ST-4 half of REQ-5.2; the carriers'
+ * own suites pin their structure, this guard pins their token discipline.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -79,6 +85,13 @@ const AUDITED_FILES = [
   'src/applications/settings-app/components/LayoutSettings.tsx',
   'src/applications/home/components/background/BackgroundSettings.tsx',
   'src/applications/theming/components/ThemingSettings.tsx',
+  // #3497 ST-4 — the three "Agent & data" carriers join the audit in the same
+  // landing that rewrites them onto the shared section language (REQ-5.2 /
+  // G-403). One line per carrier; no other file the slice touches is a
+  // component surface.
+  'src/applications/home/components/settings/TelemetrySettings.tsx',
+  'src/applications/ingest/IngestAutostartSettings.tsx',
+  'src/applications/settings-app/components/PostgresSettings.tsx',
 ] as const;
 
 /**
