@@ -35,7 +35,8 @@ sanity checks before the deeper rows in `functional.md`.
   **`settings-ingest-capture-detail`**; the capture `status` word is one of `Capture: Running` /
   `Capture: Not running` / `Capture: Status unavailable` (never `Background capture: On|Off`);
   `retiredStatusPresent:false` and `daemonStatusPresent:false`; exactly one `role="status"` INSIDE
-  the section, `aria-live="polite"`.
+  the section ONCE THE READS HAVE SETTLED (`aria-live="polite"`; during the loading window the
+  shared `settings-ingest-loading` skeleton's own `role="status"` node is also present).
   **INVERTED by #3195:** this case previously expected `settings-ingest-autostart-status` and the
   `Background capture: On/Off/Unavailable on this platform` text. That id and those strings are
   RETIRED — expecting them is now a FAIL of the smoke.

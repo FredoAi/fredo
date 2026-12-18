@@ -65,11 +65,16 @@
       switch settles. (b) Read the capture line at each backend force value, in the order
       `ingest-down` → `degraded` → `down` (one env restart each). (c) With the forced-failure lever
       set and probed, drive a toggle write and read the timing/error line.
-  **Expected — loading:** a `SettingsLoadingSkeleton` bound by `settings-ingest-loading` renders while
-  the switch reads and is gone once it settles; the pane is never blank; the RETIRED
-  `settings-ingest-autostart-toggle-skeleton` appears NOWHERE (settled — the shared skeleton replaces
-  it, capability retained) and exactly ONE live region (`settings-ingest-status`, polite/atomic,
-  `aria-busy` while the first read is unresolved) is mounted.
+  **Expected — loading:** the shared `SettingsLoadingSkeleton` bound by `settings-ingest-loading`
+  (`role="status"` + `aria-busy="true"`) renders while the reads are unresolved and is gone once they
+  settle; the pane is never blank; the RETIRED `settings-ingest-autostart-toggle-skeleton` appears
+  NOWHERE (settled — the shared skeleton replaces it, capability retained). The section's status
+  region `settings-ingest-status` announces politely/atomically (`aria-live="polite"` +
+  `aria-atomic="true"`) and carries NO `aria-busy`: the shared `SettingsStatusRegion` is consumed
+  VERBATIM and exposes only `message`/`tone`/`testId`, so the busy state is carried by the loading
+  skeleton, NOT the region (same posture as the shell and the select recipe). During the loading
+  window the skeleton AND the region may BOTH expose a `status` role; the "exactly ONE live region"
+  contract holds in the SETTLED state, once the reads have resolved.
   **Expected — capture states:** `settings-ingest-capture-status` reads its stated state at each force
   value (Running / Not running / Status unavailable shaped) and `settings-ingest-capture-detail`
   carries the reason sentence where applicable; the unavailable-platform state renders the NEUTRAL
@@ -94,10 +99,14 @@
   **Expected:** the catalogue lists `Start background capture when I sign in`
   (`anchorTestId: settings-ingest-autostart-toggle`) and `Capture status`; both anchors resolve; the
   login-entry truth is stated by the switch's `checked` state + the `settings-ingest-autostart-timing`
-  line (the retired `settings-ingest-autostart-status` line is absent); the pane text contains
-  `Background capture` and `Capture agent activity even when no Fredo window is open.`.
-  **fails if:** an anchor no longer resolves, the toggle / capture-status control is dropped, or a
-  retired string/id returns.
+  line (the retired `settings-ingest-autostart-status` line is absent); the section root's text does
+  NOT contain the literal `Background capture` — the SHELL owns the
+  `<h2 data-testid="settings-section-heading">Background capture</h2>`, which sits OUTSIDE
+  `settings-ingest-autostart-section` (REQ-1.2) — and instead carries the description-only header
+  `settings-ingest-section-description` reading `Capture agent activity even when no Fredo window is
+  open.`.
+  **fails if:** an anchor no longer resolves, the toggle / capture-status control is dropped, the
+  literal `Background capture` reappears inside the section root, or a retired string/id returns.
   **Differs from (G-476):** base named (G-550); a reinstated status line reads a hit where the correct
   world reads absence.
   - **Edge:** disabled/incomplete platform state; long copy wrap.

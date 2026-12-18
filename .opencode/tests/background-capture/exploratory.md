@@ -52,7 +52,9 @@ instrument output that produced them.
 
 - [ ] **E-10 (#3195) — a capture STATUS read that never answers.** What does the pane do if the
   first `stream_health` invoke neither resolves nor rejects (a hung bridge)? Expected by contract:
-  the region stays `aria-busy="true"` with a skeleton and NEVER renders `Capture: Not running`
+  the section stays in its loading window — the shared `settings-ingest-loading` skeleton
+  (`role="status"` + `aria-busy="true"`) renders and the region stays with an EMPTY message (the
+  shared `SettingsStatusRegion` carries no `aria-busy`) — and NEVER renders `Capture: Not running`
   (unresolved ≠ stopped). There is no product seam to hang the bridge; if you cannot induce it,
   record the blocker and cite the component pin (`ingestFailure`/`unknown` legs) instead — never
   report a guessed outcome as observed.
