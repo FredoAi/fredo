@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-broken-entry",
+  "displayName": "Broken: entry file missing",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "The manifest is VALID and names entry.document/entry.module; NEITHER file is shipped in this folder, so the refusal must be entry_missing (never no_manifest, and never a crash)."
+}
