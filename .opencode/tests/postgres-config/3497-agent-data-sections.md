@@ -100,19 +100,34 @@
       Open the section while supervisor state loads (MutationObserver or bounded poll); then pin a
       port already held by the app (`9223` MCP or `4318` OTLP) as the fixed port and Apply; then set
       an out-of-range port (`0`).
-  **Expected:** the shipped status-strip skeleton renders while config/supervisor state load, drafts
-  mounted and disabled. A NOT-READY supervisor after a SUCCESSFUL read renders the NEUTRAL empty state
-  `settings-postgres-empty` carrying the shipped `Database is not ready.`, controls mounted and
-  disabled — never an error block. A FAILED config read renders `settings-postgres-load-error`
-  (`SettingsErrorState`, `role="alert"`, message + next step + Retry) and the drafts are NOT hydrated
-  from `DEFAULT_PG_CONFIG` as if it were the stored config. An apply failure renders at
-  `settings-postgres-apply-result` with `settings-postgres-port-error` naming the port; an out-of-range
-  draft renders `aria-invalid` + associated error at `settings-postgres-port-input` with
-  `settings-postgres-apply` DISABLED.
-  **fails if:** the pane is blank while loading, the not-ready arm renders as an ERROR or the
-  failed-read arm renders as a NEUTRAL empty (the two arms are distinct), the drafts are hydrated as if
-  stored on a failed read, an invalid/in-use draft reports success, the error is a toast rather than
-  inline, or Apply is enabled on an invalid draft.
+  **Expected — loading:** the shipped status-strip skeleton renders while config/supervisor state load,
+  drafts mounted and disabled; the pane is never blank.
+  **Expected — not-ready (LEVER NAMED):** a NOT-READY supervisor after a SUCCESSFUL read renders the
+  NEUTRAL empty state `settings-postgres-empty` carrying the shipped `Database is not ready.`, controls
+  mounted and disabled — never an error block. **Lever (G-648, restart form):**
+  `FREDO_PG_FORCE_START_FAIL=1` (`applications/pg_supervisor/mod.rs:178`) makes the supervisor's
+  `start()` fail closed, so `pg_supervisor_status` reports a `failed` state that is not
+  `authMismatch` → `classifySupervisor` → `unavailable` → the not-ready world, while `pg_config_get`
+  still succeeds (it reads the persisted view). Drive it with the same
+  `-EnvVar "FREDO_PG_FORCE_START_FAIL=1"` restart form as the other backend levers.
+  (`FREDO_PG_FORCE_AUTH_MISMATCH` is a DIFFERENT seam — `mod.rs:209` — and drives the drifted world,
+  not this arm.)
+  **Expected — failed read (DEFENSIVE RECEIVER, G-626):** the failed-config-READ arm
+  `settings-postgres-load-error` has an UNREACHABLE precondition today — `pg_config_get` is declared
+  `-> PgConfigView`, **not** a `Result` (`applications/pg_supervisor/state.rs:1285-1287`), so the
+  shipped command cannot report a read failure and `getPostgresConfig()` can only throw on a malformed
+  payload. Assert it AS a defensive receiver: the `catch` guard EXISTS (`SettingsErrorState`,
+  `role="alert"`, message + next step + Retry) and does NOT hydrate drafts from `DEFAULT_PG_CONFIG` as
+  if it were the stored config; driven at unit level. **Gap + follow-up owner:** a `Result`-returning
+  read or a read-failure seam is needed to drive it live (candidate follow-up). This unreachable arm
+  must NOT gate the reachable not-ready / port-collision arms.
+  **Expected — apply failure + validation:** an apply failure renders at `settings-postgres-apply-result`
+  with `settings-postgres-port-error` naming the port (the port-collision lever, SV3497-3); an
+  out-of-range draft sets `aria-invalid="true"` and renders the inline range-error sentence at
+  `settings-postgres-port-input` with `settings-postgres-apply` DISABLED.
+  **fails if:** the pane is blank while loading, the not-ready arm renders as an ERROR, the drafts are
+  hydrated as if stored on a failed read, an invalid/in-use draft reports success, the error is a toast
+  rather than inline, or Apply is enabled on an invalid draft.
   **Differs from (G-476):** the defect world (a false success or a blank pane) differs from the
   correct world (inline failure, Apply disabled).
   - **Edge:** clear the field; stale `FREDO_PG_PASSWORD_FILE`; double-click Apply (one restart).

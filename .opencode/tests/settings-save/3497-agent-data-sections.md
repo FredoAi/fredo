@@ -14,31 +14,57 @@
 > **Tree condition (G-443):** live rows on the built served tree at the `Tested commit:`; structural
 > rows on the pristine committed tree at the same commit.
 >
-> **The forced-failure lever (G-275).** `window.__fredoForceFailSettingWrite`
-> (`SETTINGS_WRITE_FAIL_GLOBAL`, `apps/ui/src/applications/settings/useSettingsWrite.ts`): a non-empty
-> string short-circuits the writer and settles `{ ok: false, error: <the string verbatim> }`; absent
-> or `''` → the normal write. Set it with `tauri_webview_execute_js`, **assert it landed with a
-> SEPARATE probe call** returning `string:<the value>` BEFORE driving, then clear it. A probe that
-> does not return the string is a **FAILED DRIVE** → `UNVERIFIED`, never a PASS.
+> **The forced-failure lever (G-275) — SCOPED to the carriers that actually write through it.**
+> `window.__fredoForceFailSettingWrite` (`SETTINGS_WRITE_FAIL_GLOBAL`,
+> `apps/ui/src/applications/settings/useSettingsWrite.ts`) is read by `useSettingsWrite` /
+> `settingsService.set`: a non-empty string short-circuits the writer and settles
+> `{ ok: false, error: <the string verbatim> }`; absent or `''` → the normal write. Set it with
+> `tauri_webview_execute_js`, **assert it landed with a SEPARATE probe call** returning
+> `string:<the value>` BEFORE driving, then clear it. A probe that does not return the string is a
+> **FAILED DRIVE** → `UNVERIFIED`, never a PASS.
+>
+> **It reaches ONLY the carriers that write via `settingsService.set`: the Telemetry controls and the
+> Postgres PER-CONTROL resets.** It does **NOT** reach `setIngestAutostart`
+> (`ingestAutostartStore.ts:103-114` → the Rust `ingest_autostart_set` command,
+> `applications/settings/autostart.rs:442`) or `applyPostgresConfig` (`postgresConfigStore.ts:221-231`
+> → `pg_config_apply`), so it MUST NEVER be named as their failure lever. Those arms use the levers
+> named on their own rows: the ingest receiver's unit assertion (SV3497-1) and the Database batch's
+> port-collision path (SV3497-3).
 >
 > **Read-back is DB-authoritative.** Read each setting through `settingsService.get` / the Tauri
 > `get_setting` invoke, never the `localStorage` shadow alone.
 
-- [ ] **SV3497-1 (AC2 / ST-1 + ST-3) — a failed write surfaces inline at the FAILING control in every
-      one of the three sections.** With the lever set and probed, drive one write in EACH section: a
-      Telemetry switch toggle (`settings-telemetry-tracing`), a Background capture toggle
-      (`settings-ingest-autostart-toggle`), and a Postgres field commit (`settings-postgres-port-input`
-      on a valid port) / Apply.
-  **Expected:** each failing control renders the verbatim
+- [ ] **SV3497-1 (AC2 / ST-1 + ST-2) — a failed write surfaces inline at the FAILING control: the
+      Telemetry leg is LIVE, the Background-capture leg is a DEFENSIVE RECEIVER with a NAMED gap.**
+      (a) **Telemetry (live, lever):** with `__fredoForceFailSettingWrite` set and probed, toggle
+      `settings-telemetry-tracing`. (b) **Background capture (defensive receiver, unit level):** the
+      login-entry switch `settings-ingest-autostart-toggle` does NOT write through `useSettingsWrite`
+      (`handleToggle` → `setIngestAutostart` → the Rust `ingest_autostart_set` command), and a grep of
+      `applications/settings/autostart.rs` for `ENV`/`FORCE`/`FAIL` returns only a comment-only hit —
+      there is **NO failure seam for `ingest_autostart_set` in the shipped set**, so the write-failure
+      lever cannot reach it. Assert the receiver that DOES exist at unit level: the `catch → setError(…)`
+      path renders `settings-ingest-autostart-error` (`IngestAutostartSettings.tsx:418-419`).
+  **Expected (Telemetry, live):** the failing toggle renders the verbatim
       `Couldn't save this setting: forced save failure probe-3497` at its OWN error slot
-      (`role="alert"`), NOT `Saved`; the persisted value is unchanged (DB-authoritative read); the
-      section stays usable (its other controls + the section status region remain present). Clear the
-      lever and re-drive each → the write succeeds and reports `Saved` at the issuing control.
-  **fails if:** any of the three sections shows no error (a swallowed failure), the error is at a
-      section level rather than the failing control, the persisted value changed despite the forced
-      failure, or the error survives the later successful write.
+      (`role="alert"`, `telemetry-tracingEnabled-error`), NOT `Saved`; the persisted value is unchanged
+      (DB-authoritative read); the section stays usable (its other controls + the section status region
+      remain present). Clear the lever and re-drive → the write succeeds and reports `Saved` at the
+      issuing control.
+  **Expected (Background capture, defensive receiver):** the component's error surface EXISTS and is
+      asserted — the `catch` sets the error state and `settings-ingest-autostart-error` renders with a
+      next step; the switch does not falsely report success. Driven at unit level, never a live
+      write-failure drive.
+  **fails if:** the Telemetry failure is swallowed, the error is at a section level rather than the
+      Telemetry control, the persisted value changed despite the forced failure, the Telemetry error
+      survives the later successful write, or the ingest receiver's `settings-ingest-autostart-error`
+      surface is absent.
   **Differs from (G-476):** the pre-redesign Telemetry world swallowed write failures and rendered
       nothing; the correct world renders the inline error — the readings differ.
+  **Reachability gap (NAMED, follow-up owner: QA Expert → Product Owner).** The Background-capture arm
+      has NO drivable precondition in the shipped set; an `FREDO_INGEST_AUTOSTART_FAIL`-style seam for
+      `ingest_autostart_set` is the follow-up (a separate spec). This is a corrected CLAIM — the row
+      previously named a lever that never reached the control — **not** a narrowed AC: the error surface
+      still exists and is still asserted, and the Database batch's failure surface is re-cut on SV3497-3.
   - **Edge:** the lever is read per `run()` (F-20); set a second distinct string to prove it is
     verbatim; `Saving…` may not paint (F-3).
 
@@ -53,13 +79,19 @@
   - **Edge:** rapid option churn; a theme switch mid-edit.
 
 - [ ] **SV3497-3 (AC3 / ST-3) — the Database batch reports its own outcome; no per-keystroke write.**
-      With the lever set, change TWO Database fields (port + Log verbosity under Advanced) and
-      activate `settings-postgres-apply` once.
-  **Expected:** exactly ONE write batch is issued (one apply), the failure renders at
-      `settings-postgres-apply-result` / the status strip verbatim, the persisted config is unchanged,
-      and typing in the port field issues NO write until Apply.
-  **fails if:** a write fires per keystroke, a second apply is queued, or the batch reports success
-      on a forced failure.
+      **Lever: the port-COLLISION path** (stated explicitly). `applyPostgresConfig` does NOT write
+      through `useSettingsWrite`/`settingsService.set`, so `__fredoForceFailSettingWrite` cannot reach
+      it — the batch failure is driven by a real `pg_config_apply` refusal, not a test-only global. Set
+      Port mode = Fixed and pin `settings-postgres-port-input` to a port already held by the app
+      (`9223` MCP or `4318` OTLP); change a second field (Log verbosity under Advanced) and activate
+      `settings-postgres-apply` once.
+  **Expected:** `pg_config_apply` returns `ok:false` with `failureKind === 'portInUse'`; the batch
+      failure renders VERBATIM at `settings-postgres-apply-result` / the status strip **and**
+      `settings-postgres-port-error` names the port; the persisted config is unchanged
+      (DB-authoritative read); typing in the port field issues NO write until Apply.
+  **fails if:** a write fires per keystroke, a second apply is queued, the batch reports success on the
+      port collision, or the collision surfaces only at `settings-postgres-apply-result` with no
+      `settings-postgres-port-error`.
   - **Edge:** double-click Apply (one restart, F-13 of `postgres-config`); Apply while clean (disabled).
 
 ## Regression
