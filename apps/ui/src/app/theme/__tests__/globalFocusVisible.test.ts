@@ -418,6 +418,42 @@ function focusRingViolations(
   return violations;
 }
 
+/**
+ * #3495 ST-1-F3 — the `segmentGroup` card-ring predicate. Chakra's built-in
+ * `segmentGroup` recipe nests `focusRing: 'outside'` under the item's
+ * `&:has(input:focus-visible)` block (`theme/recipes/segment-group.js:40-42`), so
+ * the resolved ring geometry lands in a NESTED `&:is(:focus, [data-focus])` block
+ * and its colour is read from the `--focus-ring-color` var declared on the card
+ * block. The shipped mapping (`focusRingColor: 'accent.focusRing'`) must resolve
+ * that var to the bridged `accent.focusRing` token, with no stock
+ * `colorPalette.focusRing` var anywhere in the resolved item.
+ */
+function segmentGroupCardRingViolations(resolved: Dict): string[] {
+  const violations: string[] = [];
+  if (JSON.stringify(resolved).includes(STOCK_FOCUS_RING_VAR)) {
+    violations.push(`stock colorPalette.focusRing token present (${STOCK_FOCUS_RING_VAR})`);
+  }
+  const card = resolved[CARD_FOCUS_SELECTOR] as Dict | undefined;
+  if (!card) {
+    violations.push(`no ${CARD_FOCUS_SELECTOR} card ring emitted`);
+    return violations;
+  }
+  if (card['--focus-ring-color'] !== ACCENT_FOCUS_RING_VAR) {
+    violations.push(
+      `card --focus-ring-color is not the accent ring: ${String(card['--focus-ring-color'])}`,
+    );
+  }
+  const geometry = card['&:is(:focus, [data-focus])'] as Dict | undefined;
+  if (!geometry) {
+    violations.push('no nested &:is(:focus, [data-focus]) ring geometry block emitted');
+  } else if (geometry.outlineColor !== 'var(--focus-ring-color)') {
+    violations.push(
+      `nested ring outlineColor is not var(--focus-ring-color): ${String(geometry.outlineColor)}`,
+    );
+  }
+  return violations;
+}
+
 describe('#3471 round 2 — Chakra recipes map their focus ring onto accent.focusRing', () => {
   it('pins the accent.focusRing token var the recipes resolve through', () => {
     const base = tokenBase();
@@ -476,6 +512,53 @@ describe('#3471 round 2 — Chakra recipes map their focus ring onto accent.focu
     expect(
       focusRingViolations(resolvedBase(system.getSlotRecipe('accordion').base.itemTrigger)),
     ).toEqual([]);
+  });
+
+  it('maps the merged segmentGroup slot recipe item ring onto accent.focusRing (the card block)', () => {
+    const recipe = system.getSlotRecipe('segmentGroup') as { base?: Record<string, Dict> };
+    const item = recipe.base?.item;
+    expect(item, 'merged segmentGroup item base').toBeTruthy();
+
+    // 1. The recipe-level mapping: the built-in `focusRing: 'outside'` geometry
+    //    block (untouched) beside our ring-COLOUR token mapping (the switch arm's
+    //    shape) — the mapping sits INSIDE the card block, where the built-in
+    //    geometry reads it.
+    expect(item![CARD_FOCUS_SELECTOR]).toMatchObject({
+      focusRing: 'outside',
+      focusRingColor: 'accent.focusRing',
+    });
+
+    const resolved = resolvedBase(item!);
+    const card = resolved[CARD_FOCUS_SELECTOR] as Dict;
+
+    // 2. The resolved card block maps the ring colour var onto the accent token,
+    //    and no stock palette var survives anywhere in the resolved item.
+    expect(card['--focus-ring-color']).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(JSON.stringify(resolved)).not.toContain(STOCK_FOCUS_RING_VAR);
+    expect(segmentGroupCardRingViolations(resolved)).toEqual([]);
+
+    // 3. The mechanism that makes the mapping reach the paint: the built-in
+    //    geometry block reads its outline colour from `--focus-ring-color`
+    //    (the 2px / 2px geometry is unchanged).
+    const geometry = card['&:is(:focus, [data-focus])'] as Dict;
+    expect(geometry.outlineColor).toBe('var(--focus-ring-color)');
+    expect(geometry.outlineWidth).toBe('var(--focus-ring-width, 2px)');
+    expect(geometry.outlineOffset).toBe('var(--focus-ring-offset, 2px)');
+    expect(geometry.outlineStyle).toBe('var(--focus-ring-style, solid)');
+  });
+
+  it('reddens the segmentGroup card predicate on the pre-fix stock shape (planted-violation control)', () => {
+    // The pre-fix `segmentGroup` item: the built-in `focusRing: 'outside'` with
+    // NO colour mapping resolves `--focus-ring-color` to Chakra's gray palette
+    // token, so the same two clauses redden.
+    const stockItem = resolvedBase({ [CARD_FOCUS_SELECTOR]: { focusRing: 'outside' } });
+    const stockCard = stockItem[CARD_FOCUS_SELECTOR] as Dict;
+    expect(stockCard['--focus-ring-color']).toBe(STOCK_FOCUS_RING_VAR);
+    expect(segmentGroupCardRingViolations(stockItem).length).toBeGreaterThan(0);
+
+    // Non-vacuity: the LIVE merged item passes the SAME predicate.
+    const live = system.getSlotRecipe('segmentGroup') as { base: Record<string, Dict> };
+    expect(segmentGroupCardRingViolations(resolvedBase(live.base.item))).toEqual([]);
   });
 });
 

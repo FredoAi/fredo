@@ -1,16 +1,66 @@
+/**
+ * CompanionSettingsPanel — the Companion Settings section content (Spec #3495
+ * ST-1, rebuilt onto the shared Settings section design language).
+ *
+ * The ready branch and the not-ready/checking gate are composed from the shipped
+ * #3471 shared primitives (`SettingsSectionHeader`, `SettingsSectionGroup`,
+ * `SettingsSettingRow`, `SettingsAdvancedDisclosure`, `SettingsResetButton`) and
+ * states (`SettingsErrorState`, `SettingsStatusRegion`), consumed verbatim — no
+ * shared file is edited and no parallel primitive is invented. The engine
+ * backend control is progressively disclosed under the collapsed-by-default
+ * `Advanced` disclosure; the not-ready gate renders the setup wizard with the
+ * readiness-probe error block above it and (when the model files are installed)
+ * the SAME single `CompanionEngineGroup` under a collapsed `Advanced` disclosure.
+ *
+ * Token-first: every colour is a semantic token / CSS var, every alpha flows
+ * through the shared `tint()` helper inside the primitives (never a
+ * `var(--x)NN` alpha-append), and every control resolves its focus ring from the
+ * themed recipe layer — the panel carries ZERO component-level `_focus` /
+ * `_focusVisible` overrides.
+ *
+ * The module is in `AUDITED_FILES` (`SettingsSurface.theming.test.tsx`).
+ */
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Box, HStack, Heading, Icon, SegmentGroup, Skeleton, Text, VStack, Switch, NumberInput, chakra,
+  Button,
+  chakra,
+  HStack,
+  NumberInput,
+  SegmentGroup,
+  Skeleton,
+  Switch,
+  Text,
+  VStack,
 } from '@chakra-ui/react';
-import { LuBot, LuTriangleAlert } from 'react-icons/lu';
 import {
-  useCompanion, MIN_IDLE_TIMEOUT_S, MAX_IDLE_TIMEOUT_S, clampIdleTimeout,
-  clampReplyLeaveGraceMs, MIN_REPLY_LEAVE_GRACE_MS, MAX_REPLY_LEAVE_GRACE_MS,
+  useCompanion,
+  MIN_IDLE_TIMEOUT_S,
+  MAX_IDLE_TIMEOUT_S,
+  clampIdleTimeout,
+  clampReplyLeaveGraceMs,
+  MIN_REPLY_LEAVE_GRACE_MS,
+  MAX_REPLY_LEAVE_GRACE_MS,
   REPLY_LEAVE_GRACE_STEP_MS,
+  DEFAULT_COMPANION_VISIBLE,
+  DEFAULT_IDLE_TIMEOUT_S,
+  DEFAULT_COMPANION_SEND_DURING_REPLY,
+  DEFAULT_REPLY_LEAVE_GRACE_MS,
 } from '../../contexts/CompanionContext';
 import type { CompanionSendDisposition } from '../../contexts/CompanionContext';
 import { adapterBridge } from '../../utils/adapterBridge';
-import { tint } from '../../utils/colorTint';
+import { selectRecipeWith } from '../../utils/selectStyles';
+import {
+  SettingsAdvancedDisclosure,
+  SettingsResetButton,
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+  SettingsSettingRow,
+} from '../../../applications/settings-app/components/SettingsSectionPrimitives';
+import {
+  SettingsErrorState,
+  SettingsStatusRegion,
+} from '../../../applications/settings-app/components/SettingsSectionStates';
 import { CompanionSetupWizard } from './CompanionSetupWizard';
 import type { CompanionSetupWizardPrerequisite } from './CompanionSetupWizard';
 import { COMPANION_SETUP_STEPS } from './companionSetupSteps';
@@ -25,23 +75,16 @@ import {
 } from './companionReadiness';
 import { VoiceInputSettings } from './VoiceInputSettings';
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-const COMPANION_SETTINGS_HEADING_ID = 'companion-settings-heading';
-
-/** Uppercase mini-label for a settings group — a label, never a heading (#2864 H4). */
-const sectionLabel = (text: string) => (
-  <Text
-    fontSize="xs"
-    fontWeight="700"
-    color="var(--text-subtle)"
-    letterSpacing="wider"
-    textTransform="uppercase"
-    mb={2}
-  >
-    {text}
-  </Text>
-);
+// ── Shared focus helper ──────────────────────────────────────────────────────
+// A reset trigger unmounts the instant the value returns to its default, so
+// focus would fall to the document body. Move it to the row's own control
+// instead (the R-2.6 focus contract) — scheduled for after the commit unmounts
+// the trigger, so focus is never lost.
+const focusRowControl = (selector: string): void => {
+  window.requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>(selector)?.focus();
+  });
+};
 
 // ── AC-24 — the companion engine group (Spec #3141 ST-6) ─────────────────────
 //
@@ -141,8 +184,9 @@ export interface CompanionEngineGroupProps {
 }
 
 /**
- * The AC-24 engine group: a segmented backend radiogroup + the reported-backend
- * readout. Rendered in BOTH panel branches by this ONE component (G-403).
+ * The AC-24 engine group row: a segmented backend radiogroup + the reported
+ * backend readout, with a discoverable reset-to-default. Rendered in BOTH panel
+ * branches (inside the collapsed Advanced disclosure) by this ONE component.
  */
 const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
   mode,
@@ -157,27 +201,33 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
   const hydrating = mode === null;
   const savedFailure = saveState === 'unsaved';
 
-  return (
-    <Box>
-      {sectionLabel('Companion engine')}
-      <VStack align="stretch" gap={2} p={3} borderRadius="md" background="var(--hover-bg)" border="1px solid" borderColor="var(--border-color)">
-        <VStack align="stretch" gap={1} maxW="420px">
-          <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-            {COMPANION_BACKEND_LABEL}
-          </Text>
-          <Text
-            id={BACKEND_MODE_HELP_ID}
-            fontSize="xs"
-            color="var(--text-subtle)"
-          >
-            {COMPANION_BACKEND_HELP}
-          </Text>
-        </VStack>
+  const handleResetMode = useCallback(() => {
+    onSelectMode('auto');
+    focusRowControl(`[data-testid="${BACKEND_MODE_TESTID}"]`);
+  }, [onSelectMode]);
 
-        {/* A segmented radiogroup (Ark `SegmentGroup`), never a `<select>`: AC-25's
-            recovery needs the other modes visible WITHOUT opening a menu. */}
+  return (
+    <SettingsSettingRow
+      label={COMPANION_BACKEND_LABEL}
+      description={<span id={BACKEND_MODE_HELP_ID}>{COMPANION_BACKEND_HELP}</span>}
+      reset={
+        mode === 'gpu' || mode === 'cpu' ? (
+          <SettingsResetButton
+            label="Reset Companion backend to default"
+            onReset={handleResetMode}
+            disabled={hydrating}
+          />
+        ) : undefined
+      }
+    >
+      <VStack align="stretch" gap={2} maxW="420px" minW={0} w="100%">
+        {/* A segmented radiogroup (Ark `SegmentGroup`), never a `<select>`: the
+            recovery path needs the other modes visible WITHOUT opening a menu.
+            `tabIndex={-1}` lets the shell's search anchor focus the root while
+            it is expanded; it is never a Tab stop. */}
         <SegmentGroup.Root
           data-testid={BACKEND_MODE_TESTID}
+          tabIndex={-1}
           aria-label={COMPANION_BACKEND_LABEL}
           aria-describedby={
             savedFailure
@@ -210,35 +260,19 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
         </SegmentGroup.Root>
 
         {saveState === 'pending' && engineRunning && (
-          <Text fontSize="xs" color="var(--text-subtle)">
+          <Text fontSize="xs" color="fg.muted">
             {COMPANION_BACKEND_APPLIES_NEXT_START_COPY}
           </Text>
         )}
 
         {savedFailure && (
-          <HStack
-            gap={2}
-            align="flex-start"
-            p={2}
-            borderRadius="md"
-            bg={tint('var(--status-error)', 12)}
-            border="1px solid"
-            borderColor={tint('var(--status-error)', 30)}
-          >
-            {/* The save-error line is a description, not a widget. Its id is the
-                control's SECOND aria-describedby target. */}
-            <Icon
-              as={LuTriangleAlert}
-              boxSize="14px"
-              color="status.error"
-              aria-hidden
-              mt="1px"
-              flexShrink={0}
-            />
-            <Text id={BACKEND_MODE_ERROR_ID} fontSize="xs" color="var(--text-primary)">
-              {COMPANION_BACKEND_SAVE_ERROR_COPY}
-            </Text>
-          </HStack>
+          <SettingsErrorState
+            testId={BACKEND_MODE_ERROR_ID}
+            dataAttributes={{ id: BACKEND_MODE_ERROR_ID }}
+            tone="inline"
+            role="alert"
+            message={COMPANION_BACKEND_SAVE_ERROR_COPY}
+          />
         )}
 
         {/* The reported-backend readout — NEVER repeats the selected mode (the
@@ -253,10 +287,10 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
           />
         ) : !statusAvailable ? (
           <HStack gap={2} align="baseline" flexWrap="wrap">
-            <Text fontSize="xs" fontWeight="600" color="var(--text-primary)">
+            <Text fontSize="xs" fontWeight="600" color="fg.default">
               {COMPANION_BACKEND_UNAVAILABLE_LABEL}
             </Text>
-            <Text fontSize="xs" color="var(--text-subtle)">
+            <Text fontSize="xs" color="fg.muted">
               {COMPANION_BACKEND_UNAVAILABLE_COPY}
             </Text>
           </HStack>
@@ -269,11 +303,11 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
             align="baseline"
             flexWrap="wrap"
           >
-            <Text fontSize="xs" fontWeight="600" color="var(--text-primary)">
+            <Text fontSize="xs" fontWeight="600" color="fg.default">
               {backend ? COMPANION_BACKEND_READOUT_LABEL : COMPANION_BACKEND_STOPPED_LABEL}
             </Text>
             {backend && (
-              <Text fontSize="xs" color="var(--text-subtle)">
+              <Text fontSize="xs" color="fg.muted">
                 {companionBackendReadoutValue(backend, devices)}
               </Text>
             )}
@@ -282,25 +316,9 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
 
         {/* The group's OWN polite region: in the not-ready branch the panel's
             commit announcer is not mounted, and exactly one of the two is live. */}
-        <Box
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          data-testid={BACKEND_ANNOUNCER_TESTID}
-          position="absolute"
-          width="1px"
-          height="1px"
-          padding="0"
-          margin="-1px"
-          overflow="hidden"
-          clipPath="inset(50%)"
-          whiteSpace="nowrap"
-          borderWidth="0"
-        >
-          {announcement}
-        </Box>
+        <SettingsStatusRegion message={announcement} testId={BACKEND_ANNOUNCER_TESTID} />
       </VStack>
-    </Box>
+    </SettingsSettingRow>
   );
 };
 
@@ -310,8 +328,6 @@ const CompanionEngineGroup: React.FC<CompanionEngineGroupProps> = ({
 const IDLE_TIMEOUT_STEP_S = 5;
 const IDLE_TIMEOUT_INPUT_ID = 'companion-idle-timeout-seconds';
 const IDLE_TIMEOUT_HELP_ID = 'companion-idle-timeout-help';
-/** How long the transient commit confirmation stays in the live region. */
-const IDLE_COMMIT_CONFIRMATION_MS = 2500;
 
 // ── Send-during-reply + reply hold-open grace (#2892 ST-6) ───────────────────
 // The two AC8/AC9 controls inside the SAME "Behavior" group, after the idle
@@ -324,7 +340,7 @@ const SEND_DURING_REPLY_HELP_ID = 'companion-send-during-reply-help';
 const REPLY_GRACE_INPUT_ID = 'companion-reply-leave-grace';
 const REPLY_GRACE_HELP_ID = 'companion-reply-leave-grace-help';
 
-/** Shared commit confirmation lifetime (matches the idle control's region). */
+/** Shared commit confirmation lifetime (one polite region for every Behavior outcome). */
 const SETTINGS_COMMIT_CONFIRMATION_MS = 2500;
 
 /** Exact copy (UI/UX §1d/§5) — sentence case, no exclamation marks. */
@@ -346,6 +362,15 @@ const REPLY_GRACE_MIN_S = MIN_REPLY_LEAVE_GRACE_MS / 1000;
 const REPLY_GRACE_MAX_S = MAX_REPLY_LEAVE_GRACE_MS / 1000;
 const REPLY_GRACE_STEP_S = REPLY_LEAVE_GRACE_STEP_MS / 1000;
 
+/**
+ * The hook's curated fail-closed readiness sentence (mirrors
+ * `useCompanionReadiness`'s `FAIL_CLOSED_DETAIL`). When the probe error IS this
+ * sentence it is the primary message; any other (raw caught) text is demoted to
+ * the muted `detail` line so a wire string is never the primary sentence.
+ */
+const CURATED_HOOK_ERROR = 'Could not determine readiness — the Fredo backend is unavailable.';
+const READINESS_FALLBACK_MESSAGE = "Couldn't check Companion readiness.";
+
 const sendDuringReplyOptionLabel = (disposition: CompanionSendDisposition): string =>
   (disposition === 'interrupt' ? SEND_DURING_REPLY_OPTION_INTERRUPT : SEND_DURING_REPLY_OPTION_QUEUE);
 
@@ -359,8 +384,8 @@ export const CompanionSettingsPanel: React.FC = () => {
   // Readiness gate (#2855): the backend is authoritative. While not ready — and
   // while the first probe is still in flight — the wizard is the primary content.
   const {
-    readiness, checking, refresh, runAction, runningActionId, actionError, modelFiles,
-    serverLaunch, sttDevices, refreshSttDevices,
+    readiness, checking, error: probeError, refresh, runAction, runningActionId, actionError,
+    modelFiles, serverLaunch, sttDevices, refreshSttDevices,
   } = useCompanionReadiness();
 
   // ── AC-24 — the backend-mode control state (Spec #3141 ST-6) ───────────────
@@ -454,8 +479,10 @@ export const CompanionSettingsPanel: React.FC = () => {
   // non-numeric / out-of-range entry heals instead of wedging the timer.
   const [idleDraft, setIdleDraft] = useState<string>(String(idleTimeoutSeconds));
   const idleDraftRef = useRef<string>(String(idleTimeoutSeconds));
-  // Transient commit confirmation announced via the polite live region (#2864 ST-3).
-  const [idleCommitMessage, setIdleCommitMessage] = useState('');
+
+  // ONE polite commit region serves every Behavior outcome (idle, send, grace,
+  // and the visibility reset); the message clears shortly after it is announced.
+  const [commitMessage, setCommitMessage] = useState('');
 
   // Re-sync the draft whenever the persisted value changes (async load on mount,
   // or a clamp applied on commit). The ref keeps stepper commits from going stale.
@@ -465,12 +492,11 @@ export const CompanionSettingsPanel: React.FC = () => {
     setIdleDraft(next);
   }, [idleTimeoutSeconds]);
 
-  // Clear the transient confirmation shortly after a commit announces it.
   useEffect(() => {
-    if (!idleCommitMessage) return undefined;
-    const timer = setTimeout(() => setIdleCommitMessage(''), IDLE_COMMIT_CONFIRMATION_MS);
+    if (!commitMessage) return undefined;
+    const timer = setTimeout(() => setCommitMessage(''), SETTINGS_COMMIT_CONFIRMATION_MS);
     return () => clearTimeout(timer);
-  }, [idleCommitMessage]);
+  }, [commitMessage]);
 
   const handleIdleChange = useCallback((value: string) => {
     idleDraftRef.current = value;
@@ -483,16 +509,15 @@ export const CompanionSettingsPanel: React.FC = () => {
     // announced value is the value that was persisted.
     const resolved = clampIdleTimeout(Number(raw));
     setIdleTimeoutSeconds(resolved);
-    setIdleCommitMessage(`Auto-return set to ${resolved} s`);
+    setCommitMessage(`Auto-return set to ${resolved} s`);
   }, [setIdleTimeoutSeconds]);
 
   // ── Send-during-reply disposition + reply hold-open grace (#2892 ST-6) ─────
   // The disposition commits on change. The grace mirrors the idle draft/commit
   // pattern (persist ONLY on blur / Enter / stepper, never per keystroke). Both
-  // announce through ONE shared polite live region, cleared after 2500 ms.
+  // announce through the ONE shared polite region, cleared after 2500 ms.
   const [graceDraft, setGraceDraft] = useState<string>(String(replyLeaveGraceMs / 1000));
   const graceDraftRef = useRef<string>(String(replyLeaveGraceMs / 1000));
-  const [commitMessage, setCommitMessage] = useState('');
 
   // Re-sync the draft whenever the persisted grace changes (async load on mount,
   // or a clamp applied on commit). The ref keeps stepper commits from going stale.
@@ -501,13 +526,6 @@ export const CompanionSettingsPanel: React.FC = () => {
     graceDraftRef.current = next;
     setGraceDraft(next);
   }, [replyLeaveGraceMs]);
-
-  // Clear the shared transient confirmation shortly after a commit announces it.
-  useEffect(() => {
-    if (!commitMessage) return undefined;
-    const timer = setTimeout(() => setCommitMessage(''), SETTINGS_COMMIT_CONFIRMATION_MS);
-    return () => clearTimeout(timer);
-  }, [commitMessage]);
 
   const commitSendDuringReply = useCallback((disposition: CompanionSendDisposition) => {
     setSendDuringReply(disposition);
@@ -538,16 +556,42 @@ export const CompanionSettingsPanel: React.FC = () => {
     setCommitMessage(`Reply hold-open grace set to ${resolvedMs / 1000} s`);
   }, [setReplyLeaveGraceMs]);
 
+  // ── Reset-to-default (#3495 AC2) ───────────────────────────────────────────
+  // Each reset writes the declared default through the existing setter, announces
+  // through the owning polite region, and (because the trigger unmounts) moves
+  // focus to the row's own control. No confirmation — these resets are reversible.
+  const handleResetVisibility = useCallback(() => {
+    setVisible(DEFAULT_COMPANION_VISIBLE);
+    setCommitMessage('Show Fredo Companion set to on');
+    focusRowControl('[aria-label="Show Fredo Companion"]');
+  }, [setVisible]);
+
+  const handleResetIdle = useCallback(() => {
+    setIdleTimeoutSeconds(DEFAULT_IDLE_TIMEOUT_S);
+    setCommitMessage(`Auto-return set to ${DEFAULT_IDLE_TIMEOUT_S} s`);
+    focusRowControl(`#${IDLE_TIMEOUT_INPUT_ID}`);
+  }, [setIdleTimeoutSeconds]);
+
+  const handleResetSend = useCallback(() => {
+    setSendDuringReply(DEFAULT_COMPANION_SEND_DURING_REPLY);
+    setCommitMessage(
+      `${SEND_DURING_REPLY_LABEL} set to ${sendDuringReplyOptionLabel(DEFAULT_COMPANION_SEND_DURING_REPLY)}`,
+    );
+    focusRowControl(`#${SEND_DURING_REPLY_INPUT_ID}`);
+  }, [setSendDuringReply]);
+
+  const handleResetGrace = useCallback(() => {
+    setReplyLeaveGraceMs(DEFAULT_REPLY_LEAVE_GRACE_MS);
+    setCommitMessage(`Reply hold-open grace set to ${DEFAULT_REPLY_LEAVE_GRACE_MS / 1000} s`);
+    focusRowControl(`#${REPLY_GRACE_INPUT_ID}`);
+  }, [setReplyLeaveGraceMs]);
+
   // Invalid draft: non-numeric / outside [0, 60] seconds. The clamp still heals
   // the persisted value on commit; this only drives the editing treatment.
   const parsedGraceDraft = Number(graceDraft);
   const isGraceDraftInvalid = !Number.isFinite(parsedGraceDraft)
     || parsedGraceDraft < REPLY_GRACE_MIN_S
     || parsedGraceDraft > REPLY_GRACE_MAX_S;
-  const graceBorderColor = isGraceDraftInvalid ? 'var(--status-error)' : 'var(--border-color)';
-  const graceHighlightColor = isGraceDraftInvalid
-    ? 'var(--status-error)'
-    : 'var(--accent-primary)';
 
   const isReady = !checking && readiness?.ready === true;
 
@@ -558,8 +602,6 @@ export const CompanionSettingsPanel: React.FC = () => {
   const isIdleDraftInvalid = !Number.isFinite(parsedIdleDraft)
     || parsedIdleDraft < MIN_IDLE_TIMEOUT_S
     || parsedIdleDraft > MAX_IDLE_TIMEOUT_S;
-  const idleBorderColor = isIdleDraftInvalid ? 'var(--status-error)' : 'var(--border-color)';
-  const idleHighlightColor = isIdleDraftInvalid ? 'var(--status-error)' : 'var(--accent-primary)';
 
   // The persisted prerequisite set (a `checking` probe derives the registry rows).
   const prerequisiteRows: CompanionSetupWizardPrerequisite[] = checking
@@ -580,30 +622,57 @@ export const CompanionSettingsPanel: React.FC = () => {
   const modelFilesInstalled =
     !checking && prerequisiteRows.some((p) => p.id === 'modelFiles' && p.uiState === 'installed');
 
+  // The ONE engine render site — the collapsed-by-default Advanced disclosure
+  // holding the Companion engine group. Serves the ready branch AND the
+  // not-ready-with-model-files recovery branch.
   const engineGroup = (
-    <CompanionEngineGroup
-      mode={mode}
-      onSelectMode={selectBackendMode}
-      saveState={saveState}
-      backend={serverLaunch?.backend ?? null}
-      statusAvailable={serverLaunch !== null}
-      devices={serverLaunch?.devices ?? []}
-      engineRunning={serverLaunch?.state === 'healthy' || serverLaunch?.state === 'starting'}
-      announcement={backendAnnouncement}
-    />
+    <SettingsAdvancedDisclosure label="Advanced" description="Engine backend and diagnostics">
+      <SettingsSectionGroup title="Companion engine" testId="companion-group-engine">
+        <CompanionEngineGroup
+          mode={mode}
+          onSelectMode={selectBackendMode}
+          saveState={saveState}
+          backend={serverLaunch?.backend ?? null}
+          statusAvailable={serverLaunch !== null}
+          devices={serverLaunch?.devices ?? []}
+          engineRunning={serverLaunch?.state === 'healthy' || serverLaunch?.state === 'starting'}
+          announcement={backendAnnouncement}
+        />
+      </SettingsSectionGroup>
+    </SettingsAdvancedDisclosure>
   );
+
+  // Readiness-probe error copy (panel-only mapping, G-505): the curated hook
+  // sentence is the primary message; any raw caught text is demoted to `detail`.
+  const readinessMessage =
+    probeError === CURATED_HOOK_ERROR ? CURATED_HOOK_ERROR : READINESS_FALLBACK_MESSAGE;
+  const readinessDetail =
+    probeError === CURATED_HOOK_ERROR ? undefined : probeError ?? undefined;
 
   // ── Voice input (#2876 ST-5 → #2877 ST-4 → #2914 ST-3) ─────────────────────
   // The voice group is informational: it NEVER gates this panel (the readiness
-  // gate above is fed by the backend + serverLaunch only). Spec #2914 ST-3
-  // removed the STT model row, so the panel no longer passes model/download
-  // props — only the input-device probe remains.
+  // gate above is fed by the backend + serverLaunch only).
   if (!isReady) {
-    // While checking (or not ready), render the wizard — never the toggle or the
-    // Teleport tip (AC-1 / REQ-6). AC-25's ONLY recovery path is the engine
-    // group, so it renders BELOW the wizard once the model files are installed.
+    // While checking (or not ready), render the wizard — never the toggles or the
+    // Teleport tip. AC-25's ONLY recovery path is the engine group, so it renders
+    // BELOW the wizard (collapsed) once the model files are installed.
     return (
-      <VStack align="stretch" gap={6}>
+      <VStack align="stretch" gap={6} minW={0} w="100%">
+        {probeError !== null && (
+          <SettingsErrorState
+            testId="companion-readiness-error"
+            role="alert"
+            tone="block"
+            message={readinessMessage}
+            detail={readinessDetail}
+            nextStep="Choose Re-check to try again."
+            action={
+              <Button size="sm" variant="outline" onClick={() => { void refresh(); }}>
+                Re-check
+              </Button>
+            }
+          />
+        )}
         <CompanionSetupWizard
           prerequisites={prerequisiteRows}
           runningActionId={runningActionId}
@@ -619,303 +688,208 @@ export const CompanionSettingsPanel: React.FC = () => {
   }
 
   return (
-    <VStack
-      as="section"
-      aria-labelledby={COMPANION_SETTINGS_HEADING_ID}
-      data-testid="companion-controls"
-      align="stretch"
-      gap={6}
-      p={6}
-    >
-      {/* Section header (#2864 H4/F7 — unified `Heading as="h2"` + accent icon). */}
-      <VStack align="stretch" gap={1}>
-        <HStack gap={3}>
-          <Icon as={LuBot} boxSize="22px" color="var(--accent-primary)" aria-hidden />
-          <Heading
-            id={COMPANION_SETTINGS_HEADING_ID}
-            as="h2"
-            size="md"
-            color="var(--text-primary)"
-            fontFamily="heading"
-          >
-            Companion
-          </Heading>
-        </HStack>
-        <Text fontSize="sm" color="var(--text-subtle)">
-          Show or hide the desktop buddy and set how it behaves.
-        </Text>
-      </VStack>
+    <VStack data-testid="companion-controls" align="stretch" gap={6} minW={0} w="100%">
+      {/* Section header (#3495 AC1 — the shared Settings section header: the
+          content-mode h2 this panel owns; the shell names the region). */}
+      <SettingsSectionHeader
+        title="Companion"
+        description="Show or hide the desktop buddy and set how it behaves."
+      />
 
-      {/* AC-24 engine group — FIRST in the ready branch: the engine is the
-          foundation the behaviour settings sit on (reading order = causality). */}
-      {engineGroup}
-
-      {/* Behavior group — toggle + auto-return. */}
-      <Box>
-        {sectionLabel('Behavior')}
-        <VStack align="stretch" gap={2}>
-          {/* Enable / Disable */}
-          <HStack
-            justify="space-between"
-            p={3}
-            borderRadius="md"
-            background="var(--hover-bg)"
-            border="1px solid var(--border-color)"
+      {/* Behavior group — visibility toggle + auto-return + send/grace. */}
+      <SettingsSectionGroup title="Behavior" testId="companion-group-behavior">
+        {/* Enable / Disable */}
+        <SettingsSettingRow
+          label="Show Fredo Companion"
+          description="Display the desktop buddy overlay"
+          reset={
+            !isVisible ? (
+              <SettingsResetButton
+                label="Reset Show Fredo Companion to default"
+                onReset={handleResetVisibility}
+              />
+            ) : undefined
+          }
+        >
+          <Switch.Root
+            checked={isVisible}
+            onCheckedChange={(e) => setVisible(e.checked)}
+            colorPalette="accent"
+            size="lg"
+            minH="32px"
+            minW="32px"
           >
-            <VStack align="start" gap={0}>
-              <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                Show Fredo Companion
-              </Text>
-              <Text fontSize="xs" color="var(--text-subtle)">
-                Display the desktop buddy overlay
-              </Text>
-            </VStack>
-            <Switch.Root
-              checked={isVisible}
-              onCheckedChange={(e) => setVisible(e.checked)}
-              colorPalette="accent"
-              size="md"
+            <Switch.HiddenInput aria-label="Show Fredo Companion" />
+            {/* #2864 R1 — non-text contrast (REQ-5). Checked thumb = the computed
+                on-accent foreground (T5); the unchecked track uses --text-primary
+                so the OFF thumb also clears 3:1 in EVERY preset. The switch slot
+                recipe paints the focus ring (no component-level override). */}
+            <Switch.Control
+              bg="var(--text-primary)"
+              _checked={{ bg: 'var(--accent-primary)' }}
+              minH="24px"
+              minW="24px"
             >
-              <Switch.HiddenInput aria-label="Show Fredo Companion" />
-              {/* #2864 R1 — non-text contrast (REQ-5). Checked thumb = the computed
-                  on-accent foreground (T5): white on classic purple, near-black on
-                  pale accents (cyan/amber) → 5.4–12.7:1 vs the accent track. The
-                  unchecked thumb keeps `--card-bg`; its track uses `--text-primary`
-                  so the OFF thumb also clears 3:1 in EVERY preset (card-bg vs
-                  border-color is only ~1.3–1.7:1 — a below-AA pair). The live-accent
-                  (checked) track is unchanged. */}
-              <Switch.Control
-                bg="var(--text-primary)"
-                _checked={{ bg: 'var(--accent-primary)' }}
-                _focusVisible={{ outline: '2px solid var(--accent-primary)', outlineOffset: '2px' }}
-              >
-                <Switch.Thumb bg="var(--card-bg)" _checked={{ bg: 'var(--accent-contrast)' }} />
-              </Switch.Control>
-            </Switch.Root>
-          </HStack>
+              <Switch.Thumb bg="var(--card-bg)" _checked={{ bg: 'var(--accent-contrast)' }} />
+            </Switch.Control>
+          </Switch.Root>
+        </SettingsSettingRow>
 
-          {/* Idle auto-return duration — #2853 ST-5. */}
-          <HStack
-            justify="space-between"
-            p={3}
-            borderRadius="md"
-            background="var(--hover-bg)"
-            border="1px solid var(--border-color)"
-          >
-            <VStack align="start" gap={0}>
-              <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                Auto-return after inactivity
-              </Text>
-              <Text
-                id={IDLE_TIMEOUT_HELP_ID}
-                fontSize="xs"
-                color={isIdleDraftInvalid ? 'var(--status-error)' : 'var(--text-subtle)'}
-              >
-                {isIdleDraftInvalid
-                  ? `Enter ${MIN_IDLE_TIMEOUT_S}–${MAX_IDLE_TIMEOUT_S} s`
-                  : 'Fredo returns to the desktop after this many seconds without interaction.'}
-              </Text>
-            </VStack>
-            <HStack gap={1} align="center" flexShrink={0}>
-              <NumberInput.Root
-                ids={{ input: IDLE_TIMEOUT_INPUT_ID }}
-                value={idleDraft}
-                onValueChange={(e) => handleIdleChange(e.value)}
-                onValueCommit={(e) => commitIdleTimeout(e.value)}
-                min={MIN_IDLE_TIMEOUT_S}
-                max={MAX_IDLE_TIMEOUT_S}
-                step={IDLE_TIMEOUT_STEP_S}
-                size="sm"
-                width="110px"
-              >
-                {/* Zag only invokes onValueCommit on blur/Enter, so persist the
-                    latest value explicitly when the stepper control is clicked. */}
-                <NumberInput.Control onClick={() => commitIdleTimeout(idleDraftRef.current)} />
-                <NumberInput.Input
-                  id={IDLE_TIMEOUT_INPUT_ID}
-                  aria-label="Auto-return after inactivity (seconds)"
-                  aria-describedby={IDLE_TIMEOUT_HELP_ID}
-                  aria-invalid={isIdleDraftInvalid}
-                  bg="var(--card-bg)"
-                  color="var(--text-primary)"
-                  borderColor={idleBorderColor}
-                  _hover={{ borderColor: idleHighlightColor }}
-                  _focus={{
-                    borderColor: idleHighlightColor,
-                    boxShadow: `0 0 0 1px ${idleHighlightColor}`,
-                  }}
-                />
-              </NumberInput.Root>
-              <Text as="span" fontSize="sm" color="var(--text-subtle)">
-                s
-              </Text>
-            </HStack>
-          </HStack>
-
-          {/* Transient commit confirmation (#2864 ST-3, REQ-8) — polite live region. */}
-          <Text
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            fontSize="xs"
-            color="var(--text-subtle)"
-          >
-            {idleCommitMessage}
-          </Text>
-
-          {/* Send-during-reply disposition (#2892 ST-6, REQ-9/REQ-12) — a themed
-              native select: it inherits no Chakra tokens, so every color is an
-              explicit CSS var. Commits immediately on change. */}
-          <HStack
-            justify="space-between"
-            p={3}
-            borderRadius="md"
-            background="var(--hover-bg)"
-            border="1px solid var(--border-color)"
-          >
-            <VStack align="start" gap={0}>
-              <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                {SEND_DURING_REPLY_LABEL}
-              </Text>
-              <Text id={SEND_DURING_REPLY_HELP_ID} fontSize="xs" color="var(--text-subtle)">
-                {SEND_DURING_REPLY_HELP}
-              </Text>
-            </VStack>
-            <chakra.select
-              data-testid="companion-send-during-reply"
-              id={SEND_DURING_REPLY_INPUT_ID}
-              aria-label={SEND_DURING_REPLY_LABEL}
-              aria-describedby={SEND_DURING_REPLY_HELP_ID}
-              value={sendDuringReply}
-              onChange={(e) => commitSendDuringReply(e.target.value as CompanionSendDisposition)}
-              bg="var(--card-bg)"
-              color="var(--text-primary)"
-              border="1px solid"
-              borderColor="var(--border-color)"
-              _hover={{ borderColor: 'var(--accent-primary)' }}
-              _focus={{
-                borderColor: 'var(--accent-primary)',
-                boxShadow: 'none',
-                outline: '2px solid var(--accent-primary)',
-                outlineOffset: '2px',
-              }}
-              borderRadius="md"
-              px="3"
-              height="32px"
+        {/* Idle auto-return duration — #2853 ST-5. */}
+        <SettingsSettingRow
+          label="Auto-return after inactivity"
+          description={
+            <span id={IDLE_TIMEOUT_HELP_ID}>
+              Fredo returns to the desktop after this many seconds without interaction.
+            </span>
+          }
+          error={isIdleDraftInvalid ? `Enter ${MIN_IDLE_TIMEOUT_S}–${MAX_IDLE_TIMEOUT_S} s` : undefined}
+          reset={
+            idleTimeoutSeconds !== DEFAULT_IDLE_TIMEOUT_S ? (
+              <SettingsResetButton
+                label="Reset Auto-return after inactivity to default"
+                onReset={handleResetIdle}
+              />
+            ) : undefined
+          }
+        >
+          <HStack gap={1} align="center">
+            <NumberInput.Root
+              ids={{ input: IDLE_TIMEOUT_INPUT_ID }}
+              value={idleDraft}
+              onValueChange={(e) => handleIdleChange(e.value)}
+              onValueCommit={(e) => commitIdleTimeout(e.value)}
+              min={MIN_IDLE_TIMEOUT_S}
+              max={MAX_IDLE_TIMEOUT_S}
+              step={IDLE_TIMEOUT_STEP_S}
+              size="sm"
+              width="110px"
             >
-              <option value="queue">{SEND_DURING_REPLY_OPTION_QUEUE}</option>
-              <option value="interrupt">{SEND_DURING_REPLY_OPTION_INTERRUPT}</option>
-            </chakra.select>
+              {/* Zag only invokes onValueCommit on blur/Enter, so persist the
+                  latest value explicitly when the stepper control is clicked. */}
+              <NumberInput.Control onClick={() => commitIdleTimeout(idleDraftRef.current)} />
+              <NumberInput.Input
+                id={IDLE_TIMEOUT_INPUT_ID}
+                aria-label="Auto-return after inactivity (seconds)"
+                aria-describedby={IDLE_TIMEOUT_HELP_ID}
+                aria-invalid={isIdleDraftInvalid}
+                _invalid={{ borderColor: 'status.errorStrong' }}
+              />
+            </NumberInput.Root>
+            <Text as="span" fontSize="sm" color="fg.muted">
+              s
+            </Text>
           </HStack>
+        </SettingsSettingRow>
 
-          {/* Reply hold-open grace (#2892 ST-6, REQ-10/REQ-12) — the FIELD edits
-              seconds; the persisted setting is integer milliseconds. Commits on
-              blur / Enter / stepper, never per keystroke. */}
-          <HStack
-            justify="space-between"
-            p={3}
-            borderRadius="md"
-            background="var(--hover-bg)"
-            border="1px solid var(--border-color)"
+        {/* Send-during-reply disposition (#2892 ST-6, REQ-9/REQ-12) — the shared
+            select recipe carries the token chrome; commits immediately. */}
+        <SettingsSettingRow
+          label={SEND_DURING_REPLY_LABEL}
+          description={<span id={SEND_DURING_REPLY_HELP_ID}>{SEND_DURING_REPLY_HELP}</span>}
+          reset={
+            sendDuringReply !== DEFAULT_COMPANION_SEND_DURING_REPLY ? (
+              <SettingsResetButton
+                label="Reset Sending while Fredo is replying to default"
+                onReset={handleResetSend}
+              />
+            ) : undefined
+          }
+        >
+          <chakra.select
+            data-testid={SEND_DURING_REPLY_INPUT_ID}
+            id={SEND_DURING_REPLY_INPUT_ID}
+            aria-label={SEND_DURING_REPLY_LABEL}
+            aria-describedby={SEND_DURING_REPLY_HELP_ID}
+            value={sendDuringReply}
+            onChange={(e) => commitSendDuringReply(e.target.value as CompanionSendDisposition)}
+            {...selectRecipeWith({ height: '32px' })}
           >
-            <VStack align="start" gap={0}>
-              <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                {REPLY_GRACE_LABEL}
-              </Text>
-              <Text
-                id={REPLY_GRACE_HELP_ID}
-                fontSize="xs"
-                color={isGraceDraftInvalid ? 'var(--status-error)' : 'var(--text-subtle)'}
-              >
-                {isGraceDraftInvalid
-                  ? `Enter ${REPLY_GRACE_MIN_S}–${REPLY_GRACE_MAX_S} s`
-                  : REPLY_GRACE_HELP}
-              </Text>
-            </VStack>
-            <HStack gap={1} align="center" flexShrink={0}>
-              <NumberInput.Root
-                ids={{ input: REPLY_GRACE_INPUT_ID }}
-                data-testid="companion-reply-leave-grace"
-                value={graceDraft}
-                onValueChange={(e) => handleGraceChange(e.value)}
-                onValueCommit={(e) => commitGrace(e.value)}
-                min={REPLY_GRACE_MIN_S}
-                max={REPLY_GRACE_MAX_S}
-                step={REPLY_GRACE_STEP_S}
-                size="sm"
-                width="110px"
-              >
-                {/* Zag only invokes onValueCommit on blur/Enter, so persist the
-                    latest value explicitly when the stepper control is clicked. */}
-                <NumberInput.Control onClick={() => commitGrace(graceDraftRef.current)} />
-                <NumberInput.Input
-                  id={REPLY_GRACE_INPUT_ID}
-                  aria-label={REPLY_GRACE_ARIA_LABEL}
-                  aria-describedby={REPLY_GRACE_HELP_ID}
-                  aria-invalid={isGraceDraftInvalid}
-                  bg="var(--card-bg)"
-                  color="var(--text-primary)"
-                  borderColor={graceBorderColor}
-                  _hover={{ borderColor: graceHighlightColor }}
-                  _focus={{
-                    borderColor: graceHighlightColor,
-                    boxShadow: `0 0 0 1px ${graceHighlightColor}`,
-                  }}
-                />
-              </NumberInput.Root>
-              <Text as="span" fontSize="sm" color="var(--text-subtle)">
-                {REPLY_GRACE_UNIT}
-              </Text>
-            </HStack>
+            <option value="queue">{SEND_DURING_REPLY_OPTION_QUEUE}</option>
+            <option value="interrupt">{SEND_DURING_REPLY_OPTION_INTERRUPT}</option>
+          </chakra.select>
+        </SettingsSettingRow>
+
+        {/* Reply hold-open grace (#2892 ST-6, REQ-10/REQ-12) — the FIELD edits
+            seconds; the persisted setting is integer milliseconds. The row root
+            carries the catalogue anchor; the input keeps the frozen id. */}
+        <SettingsSettingRow
+          anchorTestId={REPLY_GRACE_INPUT_ID}
+          label={REPLY_GRACE_LABEL}
+          description={<span id={REPLY_GRACE_HELP_ID}>{REPLY_GRACE_HELP}</span>}
+          error={isGraceDraftInvalid ? `Enter ${REPLY_GRACE_MIN_S}–${REPLY_GRACE_MAX_S} s` : undefined}
+          reset={
+            replyLeaveGraceMs !== DEFAULT_REPLY_LEAVE_GRACE_MS ? (
+              <SettingsResetButton
+                label="Reset Keep replies open after the pointer leaves to default"
+                onReset={handleResetGrace}
+              />
+            ) : undefined
+          }
+        >
+          <HStack gap={1} align="center">
+            <NumberInput.Root
+              ids={{ input: REPLY_GRACE_INPUT_ID }}
+              value={graceDraft}
+              onValueChange={(e) => handleGraceChange(e.value)}
+              onValueCommit={(e) => commitGrace(e.value)}
+              min={REPLY_GRACE_MIN_S}
+              max={REPLY_GRACE_MAX_S}
+              step={REPLY_GRACE_STEP_S}
+              size="sm"
+              width="110px"
+            >
+              {/* Zag only invokes onValueCommit on blur/Enter, so persist the
+                  latest value explicitly when the stepper control is clicked. */}
+              <NumberInput.Control onClick={() => commitGrace(graceDraftRef.current)} />
+              <NumberInput.Input
+                id={REPLY_GRACE_INPUT_ID}
+                aria-label={REPLY_GRACE_ARIA_LABEL}
+                aria-describedby={REPLY_GRACE_HELP_ID}
+                aria-invalid={isGraceDraftInvalid}
+                _invalid={{ borderColor: 'status.errorStrong' }}
+              />
+            </NumberInput.Root>
+            <Text as="span" fontSize="sm" color="fg.muted">
+              {REPLY_GRACE_UNIT}
+            </Text>
           </HStack>
+        </SettingsSettingRow>
 
-          {/* Shared commit confirmation (#2892 ST-6) — ONE politely-announced,
-              visually-hidden live region serving both new controls. */}
-          <Box
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="companion-settings-commit-announcer"
-            position="absolute"
-            width="1px"
-            height="1px"
-            padding="0"
-            margin="-1px"
-            overflow="hidden"
-            clipPath="inset(50%)"
-            whiteSpace="nowrap"
-            borderWidth="0"
-          >
-            {commitMessage}
-          </Box>
-        </VStack>
-      </Box>
+        {/* ONE polite region for every Behavior outcome (#3495 AC2/AC3). */}
+        <SettingsStatusRegion message={commitMessage} testId="companion-settings-commit-announcer" />
+      </SettingsSectionGroup>
 
       {/* Voice input group (#2877 ST-4 → #2914 ST-3) — enable switch, model-audio
-          capability row and input device. Extracted into `VoiceInputSettings`;
-          still a THIRD group inside this existing Companion section (no new nav
-          item/section). */}
+          capability row and input device. Extracted into `VoiceInputSettings`. */}
       <VoiceInputSettings
         sttDevices={sttDevices}
         onRescanDevices={() => { void refreshSttDevices(); }}
       />
 
       {/* Teleport tip — always full contrast (#2864 H6: no dimming, ever). */}
-      <Box
-        p={3}
-        borderRadius="md"
-        background="var(--hover-bg)"
-        border="1px solid var(--border-color)"
-      >
-        {sectionLabel('Teleport')}
-        <Text fontSize="xs" color="var(--text-subtle)">
+      <SettingsSectionGroup title="Teleport" testId="companion-group-teleport">
+        <Text fontSize="sm" color="fg.muted">
           Hold{' '}
-          <Text as="kbd" fontFamily="monospace" px={1} py={0.5} borderRadius="sm" background="var(--card-bg)" border="1px solid var(--border-color)">
+          <Text
+            as="kbd"
+            fontFamily="monospace"
+            px={1}
+            py={0.5}
+            borderRadius="sm"
+            bg="bg.canvas"
+            border="1px solid"
+            borderColor="border.subtle"
+          >
             Ctrl
           </Text>{' '}
           and right-click anywhere to teleport Fredo there.
         </Text>
-      </Box>
+      </SettingsSectionGroup>
+
+      {/* Advanced disclosure — the Companion engine group (progressively
+          disclosed; collapsed by default). */}
+      {engineGroup}
     </VStack>
   );
 };

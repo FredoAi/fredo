@@ -232,23 +232,35 @@
 
 - [ ] S-30: **Companion ready body renders on the shared header.** Open Settings → Companion on the
       ready branch. **Expected:** `[data-testid="companion-controls"]` with `[data-testid="settings-section-title"]`
-      `Companion` + description; h3 groups `Behavior`, `Voice input`, `Teleport`; Advanced collapsed
-      (`aria-expanded="false"`, no `companion-backend-mode` in the DOM); zero `companion-settings-heading`
+      `Companion` + description; h3 groups `Behavior`, `Voice input`, `Teleport` visible; Advanced
+      collapsed-by-default (`aria-expanded="false"`; `settings-advanced-content` present carrying the
+      HTML `hidden` attribute, so `companion-backend-mode` is in the DOM but not visible and not
+      focusable — RE-CUT by #3495 amendment 1, see F-138); zero `companion-settings-heading`
       id; screenshot succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
 - [ ] S-31: **Advanced disclosure quick path.** Activate `settings-advanced-trigger`.
       **Expected:** `aria-expanded="true"`, `settings-advanced-content` mounts inline with
       `companion-group-engine` h3 `Companion engine` and `companion-backend-mode` radiogroup
       (`companion-backend-mode-auto/-gpu/-cpu`, readout `companion-backend-readout` with
       `data-backend`/`data-mode`); collapse unmounts the content; screenshot succeeds; console clean.
-- [ ] S-32: **Not-ready gate quick path (forced).** Restart the isolated env Up with
-      `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"` (`dev-env.ps1 -Action Down` then
-      `-Action Up -Spec 3495 -EnvId <id> -EnvSlot <n> -RequireIsolation -EnvVar ...`), open
+- [ ] S-32: **Not-ready gate quick path (model files missing).** On the running isolated env write
+      `save_setting('models_dir', '<an empty absolute dir>')` (the model-files lever — both
+      `check_companion_readiness` and `check_model_files` resolve `models_dir`; restore with
+      `save_setting { key:'models_dir', value:'' }` afterwards), re-check, then open
       Settings → Companion. **Expected:** `companion-setup-wizard` ONLY (`companion-controls` count 0,
       `settings-section-title` `Set up Fredo Companion`, summary `Model files needed before the
-      companion can run`, `companion-step-model-files-install` present, engine group absent);
-      screenshot succeeds; console clean.
-- [ ] S-33: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `typecheck`, `test:run`,
-      `contrast:gate` and `composition:gate` via `run-exitcode.ps1`. **Expected:** all exit 0; the
-      re-cut Companion unit suites (`CompanionSettingsPanel*.test.tsx`, `VoiceInputSettings.test.tsx`,
+      companion can run`, `companion-step-model-files` `data-state="incomplete"` with
+      `companion-step-model-files-download`, engine group absent); screenshot succeeds; console clean.
+      (RE-CUT by #3495 amendment 2 — the FS-2 `FREDO_COMPANION_FORCE_NOT_INSTALLED` env lever reaches
+      the readiness probe only, not the card's `check_model_files` data source, and
+      `companion-step-model-files-install` is not a hook this step renders; G-466.)
+- [ ] S-33: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `typecheck`, `contrast:gate`,
+      `composition:gate` and the full `test:run` via `run-exitcode.ps1`. **Expected:**
+      `build`/`typecheck`/`contrast:gate`/`composition:gate` all exit 0; the full `test:run` is
+      recorded with its executed counts (files / tests) and its red count, which is **ZERO** (no
+      `failed` file, no `failed` test); the re-cut Companion unit suites
+      (`CompanionSettingsPanel*.test.tsx`, `VoiceInputSettings.test.tsx`,
       `CompanionSetupWizard.test.tsx`) and `SettingsSurface.theming.test.tsx` green with counts;
       `AUDITED_FILES` includes `VoiceInputSettings.tsx`; zero colour literals in the three carriers.
+      (RE-CUT by #3495 amendment 4 — the round's ST-4 re-pin removes the inherited
+      `terminalOrderSurface` AC6 red, so the full run is GREEN with a ZERO red count and the former
+      inherited-red attribution clause is dropped. No bar narrowed: the red count must still be ZERO.)

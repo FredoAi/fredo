@@ -19,8 +19,18 @@
  *     `Fredo_companion_voice_device_id`, and NO silent switch for a vanished
  *     selection (R-3.2 / R-5.1 / AC4);
  *   • DR-10 — one persistent polite live region for settings state changes;
- *   • DR-12 — token-first source pins (no `var(--x)NN` alpha-append, `tint()`
- *     for every alpha, unit-string geometry) + AC1 source absence pins.
+ *   • DR-12 — token-first / shared-primitive source pins (no `var(--x)NN`
+ *     alpha-append, `tint()` for every alpha, unit-string geometry, the shipped
+ *     #3471 `SettingsSectionGroup`/`SettingsSettingRow`/`SettingsStatusRegion`
+ *     composition, `selectRecipeWith` on the device select) + AC1 source absence
+ *     pins.
+ *
+ * #3495 ST-2 rebuild: the group is rebuilt onto the shared Settings section
+ * design language (`SettingsSectionGroup` `companion-group-voice-input` +
+ * `SettingsSettingRow` rows + `SettingsResetButton` per-control resets +
+ * `SettingsStatusRegion`), preserving every capability/state assertion. Only the
+ * source-vocabulary pins (DR-12) and the group/reset structure assertions change;
+ * the capability, state-sentence and persistence assertions are unchanged.
  */
 
 import React from 'react';
@@ -42,6 +52,7 @@ import {
 } from '@/shared/components/companion/VoiceInputSettings';
 import type { VoiceInputSettingsProps } from '@/shared/components/companion/VoiceInputSettings';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
+import { deriveSttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 import type { SttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 
 // ── #2882 ST-7 pinned copy (R-7); re-pointed by #2914 ST-8 (one model-audio path) ──
@@ -171,6 +182,16 @@ describe('VoiceInputSettings — pure derivations (#2914 ST-3)', () => {
         deviceCount: 2,
       }).state,
     ).toBe('permission-denied');
+  });
+
+  it('derives `unavailable` for a null/malformed probe (fail-closed, never `no-device`)', () => {
+    // #3495 ST-2-GAP: the device-probe fail-closed rule had no seam receipt.
+    // Mutation that reddens this: return `no-device` for a null/malformed result
+    // — the fail-closed rule is lost and the arm reads `no-device`.
+    expect(deriveSttDeviceProbe({ checking: false, result: null }).state).toBe('unavailable');
+    expect(
+      deriveSttDeviceProbe({ checking: false, result: { devices: undefined } as never }).state,
+    ).toBe('unavailable');
   });
 });
 
@@ -477,6 +498,25 @@ describe('VoiceInputSettings — C3 device selection (#2914 ST-3)', () => {
     expect(screen.getByTestId('companion-voice-device-rescan')).toBeInTheDocument();
   });
 
+  it('unavailable: curated backend-unavailable copy + disabled select + Re-scan', () => {
+    // #3495 ST-2-GAP: the device `unavailable` state had no seam receipt.
+    // Mutation that reddens this: drop the `unavailable` branch of
+    // `deriveDeviceRowView` (falls through to `devices`) — the state/help/copy
+    // clauses redden.
+    renderSettings({
+      sttDevices: { state: 'unavailable', devices: [], selectedId: null, code: null },
+    });
+    expect(screen.getByTestId('companion-voice-device-row')).toHaveAttribute(
+      'data-state',
+      'unavailable',
+    );
+    expect(screen.getByTestId('companion-voice-device-row')).toHaveTextContent(
+      /Couldn't check your microphones — the Fredo backend is unavailable/,
+    );
+    expect(screen.getByTestId('companion-voice-device-select')).toBeDisabled();
+    expect(screen.getByTestId('companion-voice-device-rescan')).toBeInTheDocument();
+  });
+
   it('checking: disables the selector while the enumeration is in flight', () => {
     renderSettings({
       sttDevices: deviceProbe({ state: 'checking', devices: [], selectedId: null }),
@@ -517,9 +557,98 @@ describe('VoiceInputSettings — DR-10 live region (#2914 ST-3)', () => {
   });
 });
 
-// ── DR-12 — token / geometry source pins ─────────────────────────────────────
+// ── #3495 ST-2 — shared group language + per-control resets ──────────────────
 
-describe('VoiceInputSettings — DR-12 token + geometry pins (#2914 ST-3)', () => {
+describe('VoiceInputSettings — shared section language + resets (#3495 ST-2)', () => {
+  it('renders the group through the shared primitives (h3 heading + rows + status region)', () => {
+    renderSettings();
+
+    const group = screen.getByTestId('companion-group-voice-input');
+    expect(
+      within(group).getByRole('heading', { level: 3, name: 'Voice input' }),
+    ).toBeInTheDocument();
+    // The group carries no bespoke h2 (the section heading is the panel's).
+    expect(within(group).queryByRole('heading', { level: 2 })).toBeNull();
+    // Row labels come from SettingsSettingRow's Field.Label.
+    expect(within(group).getByText('Hold Space to dictate')).toBeInTheDocument();
+    expect(within(group).getByText('Input device')).toBeInTheDocument();
+    // outcome announcements are carried by the shared polite status region.
+    expect(
+      within(group).getByTestId('companion-voice-settings-announcer'),
+    ).toHaveAttribute('role', 'status');
+  });
+
+  it('shows no reset while every voice value is at its declared default', () => {
+    renderSettings();
+    expect(
+      screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset Input device to default' })).toBeNull();
+  });
+
+  it('resets the enable switch to its default (off) and announces in the voice region', async () => {
+    localStorage.setItem(VOICE_ENABLED_SETTING_KEY, 'true');
+    renderSettings();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Hold Space to dictate to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_ENABLED_SETTING_KEY)).toBe('false');
+    });
+    expect(screen.getByTestId('companion-voice-settings-announcer')).toHaveTextContent(
+      'Voice input is off.',
+    );
+    // The reset unmounts once the value returns to its default.
+    expect(
+      screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
+    ).toBeNull();
+    // F-1 (R-2.6): the trigger unmounts, so focus must move to the row's own
+    // control — never `document.body`. G-528: assert on the settled value.
+    // Reddening mutation: delete the `focusRowControl(...)` line from
+    // `handleResetVoiceEnable` -> `document.activeElement === document.body`.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText('Enable voice input'));
+    });
+  });
+
+  it('resets a non-default input device to system default and announces', async () => {
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+
+    const reset = await screen.findByRole('button', { name: 'Reset Input device to default' });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('');
+    });
+    expect(screen.getByTestId('companion-voice-settings-announcer')).toHaveTextContent(
+      'Input device set to system default.',
+    );
+    expect(screen.queryByRole('button', { name: 'Reset Input device to default' })).toBeNull();
+    // F-1 (R-2.6): focus lands on the row's own control — the enabled select
+    // (the `devices` probe keeps it enabled). Never `document.body`.
+    // Reddening mutation: delete the `focusRowControl(...)` line from
+    // `handleResetDevice` -> `document.activeElement === document.body`.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('companion-voice-device-select'));
+    });
+  });
+
+  it('harness: the post-unmount focus move has a working requestAnimationFrame (G-531)', () => {
+    // The two focus arms above depend on `window.requestAnimationFrame` being
+    // defined under this suite's jsdom. If this ever fails, those arms are a
+    // NAMED BLOCKER — never swap in a synchronous focus (that would stop proving
+    // the post-unmount behaviour).
+    expect(typeof window.requestAnimationFrame).toBe('function');
+  });
+});
+
+// ── DR-12 — token / shared-primitive source pins ─────────────────────────────
+
+describe('VoiceInputSettings — DR-12 token + shared-primitive pins (#3495 ST-2)', () => {
   const source = readFileSync(
     resolve(
       process.cwd(),
@@ -533,18 +662,34 @@ describe('VoiceInputSettings — DR-12 token + geometry pins (#2914 ST-3)', () =
     expect(source).toContain('tint(');
   });
 
-  it('uses chakra.select (never NativeSelect) with theme CSS-var props', () => {
+  it('composes the shipped #3471 section language (group + row + status region + reset)', () => {
+    // Mutation that reddens this: drop `<SettingsSectionGroup …>` (or hand-roll a
+    // `<Box>` group) — the group spelling disappears.
+    expect(source).toContain('SettingsSectionGroup');
+    expect(source).toContain('testId="companion-group-voice-input"');
+    expect(source).toContain('SettingsSettingRow');
+    expect(source).toContain('SettingsResetButton');
+    expect(source).toContain('SettingsStatusRegion');
+    expect(source).toContain('companion-voice-settings-announcer');
+    // Mutation that reddens this: reintroduce the retired bespoke mini-label.
+    expect(source).not.toContain('sectionLabel');
+  });
+
+  it('uses chakra.select (never NativeSelect) spreading the shared select recipe', () => {
+    // Mutation that reddens this: swap `<chakra.select>` for `<NativeSelect>` /
+    // inline the chrome instead of spreading `selectRecipeWith`.
     expect(source).not.toMatch(/<NativeSelect|NativeSelect\./);
     expect(source).toContain('chakra.select');
-    expect(source).toContain('bg="var(--card-bg)"');
-    expect(source).toContain('borderColor="var(--border-color)"');
-    expect(source).toContain('height="32px"');
-    expect(source).toContain('maxWidth="260px"');
+    expect(source).toContain('selectRecipeWith');
+    expect(source).toContain("maxW: '260px'");
+    expect(source).toContain("height: '32px'");
   });
 
   it('states geometry as CSS unit strings (never a bare numeric size prop)', () => {
-    expect(source).toContain('width="1px"');
-    expect(source).toContain('height="1px"');
+    // Mutation that reddens this: `minH={32}` / `minW={24}` (bare numerics) or a
+    // `boxSize={14}` icon size.
+    expect(source).toContain('minH="32px"');
+    expect(source).toContain('minW="24px"');
     expect(source).not.toMatch(/boxSize=\{?\d/);
   });
 
@@ -557,5 +702,31 @@ describe('VoiceInputSettings — DR-12 token + geometry pins (#2914 ST-3)', () =
     expect(source).not.toContain('Streaming Zipformer');
     expect(source).not.toContain('MODEL_AUDIO_USE_LOCAL_LABEL');
     expect(source).not.toContain('VOICE_ENGINE_NAME');
+  });
+
+  it('moves focus only in the two reset handlers — never in handleEnableChange (F-1 invariant)', () => {
+    // Bounded source pin: the enable switch's `onCheckedChange` path must NOT
+    // move focus; only the two reset handlers do. Reddening mutation: move the
+    // `focusRowControl(...)` line into `handleEnableChange` — the two focus arms
+    // above would still pass, but this invariant pin reddens.
+    const start = source.indexOf('const handleEnableChange = useCallback(');
+    const end = source.indexOf('[setVoiceEnabled, listening, stop],');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(source.slice(start, end)).not.toContain('focusRowControl');
+  });
+
+  it('binds the model-audio state sentence to the theme text token (F-2 mechanism pin)', () => {
+    // Mechanism pin (NOT a ratio proof — the live ratio re-measurement is the
+    // tester's). Reddening mutation: revert the sentence to
+    // `color={modelAudioRowColor(modelAudioRow.state)}` — the bounded window no
+    // longer contains `fg.default`.
+    const at = source.indexOf('data-testid="companion-voice-model-audio-status"');
+    expect(at).toBeGreaterThan(-1);
+    const statusWindow = source.slice(at, at + 300);
+    expect(statusWindow).toContain('color="fg.default"');
+    expect(statusWindow).not.toContain('modelAudioRowColor');
+    // The exported `modelAudioRowColor` keeps a live call site (the state icon).
+    expect(source).toContain('color={modelAudioRowColor(modelAudioRow.state)}');
   });
 });

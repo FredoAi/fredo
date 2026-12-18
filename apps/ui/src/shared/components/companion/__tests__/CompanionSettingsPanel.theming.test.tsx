@@ -68,17 +68,24 @@ describe('#2864 ST-5 — Companion surface consumes registered tokens (ST-3/ST-4
   const modelCard = readSource(MODEL_CARD_PATH);
   const serverCard = readSource(SERVER_CARD_PATH);
 
-  it('uses the live accent colorPalette (never the stock purple) and the unified h2 header', () => {
+  it('uses the live accent colorPalette (never the stock purple) and the shared section header', () => {
     expect(panel).toContain('colorPalette="accent"');
     expect(panel).not.toContain('colorPalette="purple"');
-    expect(panel).toContain('as="h2"');
-    expect(panel).toContain('aria-labelledby={COMPANION_SETTINGS_HEADING_ID}');
+    // #3495 — the bespoke h2 + heading id are retired; the content-mode heading
+    // now comes from the shared SettingsSectionHeader primitive.
+    expect(panel).toContain('SettingsSectionHeader');
+    expect(panel).not.toContain('COMPANION_SETTINGS_HEADING_ID');
+    expect(panel).not.toContain('companion-settings-heading');
   });
 
-  it('routes the ready view through accent / hover / subtle tokens', () => {
+  it('routes the ready view through the accent + shared token vocabulary', () => {
+    // #3495 — the retired bespoke card chrome (`var(--hover-bg)`) and the old
+    // subtle-text var are replaced by the shared primitives' semantic tokens; the
+    // switch keeps its live-accent / on-accent token pair.
     expect(panel).toContain('var(--accent-primary)');
-    expect(panel).toContain('var(--text-subtle)');
-    expect(panel).toContain('var(--hover-bg)');
+    expect(panel).toContain('var(--accent-contrast)');
+    expect(panel).toContain('var(--card-bg)');
+    expect(panel).toContain('var(--text-primary)');
   });
 
   it('gives the Switch thumb ≥3:1 non-text contrast in BOTH states (R1 / REQ-5)', () => {
@@ -190,13 +197,15 @@ describe('#2864 ST-5 — Companion ready view DOM regression', () => {
     });
     expect(screen.queryByTestId('companion-setup-wizard')).toBeNull();
 
-    // The section is labelled by the h2 (REQ-7: one header, semantically bound).
+    // #3495 — the shell owns the region name; the panel root is the design-language
+    // column (no aria-labelledby, no bespoke heading id) and the content-mode h2
+    // comes from the shared SettingsSectionHeader.
     const section = screen.getByTestId('companion-controls');
-    expect(section.tagName).toBe('SECTION');
-    expect(section).toHaveAttribute('aria-labelledby', 'companion-settings-heading');
+    expect(section).not.toHaveAttribute('aria-labelledby');
+    expect(document.getElementById('companion-settings-heading')).toBeNull();
 
     const heading = screen.getByRole('heading', { level: 2, name: 'Companion' });
-    expect(heading).toHaveAttribute('id', 'companion-settings-heading');
+    expect(heading).toHaveAttribute('data-testid', 'settings-section-title');
 
     // The toggle still carries an accessible name (not color/position alone).
     expect(container.querySelector('[aria-label="Show Fredo Companion"]')).not.toBeNull();

@@ -111,3 +111,97 @@ describe('#3141 ST-6 — the wizard renders the banner under the frozen hook', (
     );
   });
 });
+
+describe('#3495 ST-3 — the wizard renders through the shared section header language', () => {
+  function renderWizard(
+    prerequisites: CompanionSetupWizardPrerequisite[],
+    actionError: Partial<Record<'modelFiles' | 'serverLaunch', string>> = {},
+  ) {
+    return renderWithChakra(
+      <CompanionSetupWizard
+        prerequisites={prerequisites}
+        runningActionId={null}
+        actionError={actionError}
+        modelFiles={null}
+        serverLaunch={null}
+        onRunAction={() => {}}
+        onRecheck={() => {}}
+      />,
+    );
+  }
+
+  it('roots the gate in a named <section> with aria-label, no aria-labelledby and no retired heading id', () => {
+    renderWizard([{ id: 'modelFiles', uiState: 'missing' }]);
+    const wizard = screen.getByTestId('companion-setup-wizard');
+    expect(wizard.tagName).toBe('SECTION');
+    expect(wizard).toHaveAttribute('aria-label', 'Set up Fredo Companion');
+    expect(wizard).not.toHaveAttribute('aria-labelledby');
+    // The retired bespoke heading id is gone from the whole document.
+    expect(document.querySelector('#companion-setup-heading')).toBeNull();
+  });
+
+  it('renders the h2 + description through SettingsSectionHeader (settings-section-title / -description)', () => {
+    renderWizard([{ id: 'modelFiles', uiState: 'missing' }]);
+    const heading = screen.getByTestId('settings-section-title');
+    expect(heading.tagName).toBe('H2');
+    expect(heading).toHaveTextContent('Set up Fredo Companion');
+    // The heading is the accessible name of the region, at level 2.
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' }),
+    ).toBe(heading);
+    expect(screen.getByTestId('settings-section-description')).toHaveTextContent(
+      'Fredo downloads the companion model files once, then starts the built-in engine. Nothing else to install.',
+    );
+  });
+
+  it('keeps a single h2 and no stray h3 when there are no optional steps (no empty Optional group)', () => {
+    renderWizard([{ id: 'modelFiles', uiState: 'missing' }]);
+    const wizard = screen.getByTestId('companion-setup-wizard');
+    expect(wizard.querySelectorAll('h2')).toHaveLength(1);
+    expect(wizard.querySelectorAll('h3')).toHaveLength(0);
+    expect(screen.queryByText('Optional')).toBeNull();
+  });
+
+  it('renders the required step cards in registry order (model files before the engine)', () => {
+    renderWizard([
+      { id: 'modelFiles', uiState: 'missing' },
+      { id: 'serverLaunch', uiState: 'missing' },
+    ]);
+    const modelFiles = screen.getByTestId('companion-step-model-files');
+    const serverLaunch = screen.getByTestId('companion-step-server-launch');
+    expect(
+      modelFiles.compareDocumentPosition(serverLaunch) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('renders the checking gate: summary Checking prerequisites… with step cards in checking state', () => {
+    renderWizard([
+      { id: 'modelFiles', uiState: 'checking' },
+      { id: 'serverLaunch', uiState: 'checking' },
+    ]);
+    const summary = screen.getByTestId('companion-setup-summary');
+    expect(summary).toHaveTextContent('Checking prerequisites…');
+    expect(summary).toHaveAttribute('role', 'status');
+    expect(summary).toHaveAttribute('aria-live', 'polite');
+    expect(summary).toHaveAttribute('aria-atomic', 'true');
+    expect(screen.getByTestId('companion-step-model-files')).toHaveAttribute(
+      'data-state',
+      'checking',
+    );
+    expect(screen.getByTestId('companion-step-server-launch')).toHaveAttribute(
+      'data-state',
+      'checking',
+    );
+  });
+
+  it('keeps step action-error feedback: a failed action renders the error state + sentence', () => {
+    renderWizard([{ id: 'modelFiles', uiState: 'missing' }], { modelFiles: 'Download failed.' });
+    expect(screen.getByTestId('companion-step-model-files')).toHaveAttribute(
+      'data-state',
+      'error',
+    );
+    expect(screen.getByTestId('companion-step-model-files-status')).toHaveTextContent(
+      'Download failed',
+    );
+  });
+});

@@ -1036,8 +1036,28 @@ const REPO_ROOT = resolve(__dirname, '../../../../../..');
  */
 const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: string }> = [
   {
+    // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
+    // advisory package security check's grant): `c822a0a3...7020b` ->
+    // `cb072cbd...80d90`. #3532 added ONE permission ADDITION to this
+    // app-manifest default set — `"allow-installed-app-security-check"` at
+    // `permissions/app/default.toml:214-219`, the grant for the registered
+    // command `installed_app_security_check`
+    // (`src/runtime/command_manifest.rs:244`) — and did not re-cut this file's
+    // baseline. The grant is REQUIRED: the shipped guard
+    // `every_registered_command_is_granted_to_the_built_in_windows`
+    // (`command_manifest.rs:342-361`) fails a registered command with no
+    // built-in grant, so the artifact and the product behaviour are intended and
+    // correct — reverting #3491's grant is NOT the fix. This pin is a WHOLE-FILE
+    // freeze, so it reddened on the ADDITION alone: no command, capability or
+    // command-list change accompanied it. Two sibling baselines moved in the
+    // SAME landing (`runtime/command_manifest.rs` and `lib.rs`) and are re-cut
+    // below with the same named cause; the remaining four compare green in the
+    // same run. Digest re-measured in
+    // this tree with this file's OWN normalisation (CRLF->LF, SHA-256 over
+    // UTF-8, BOM preserved), cross-checked with an independent `node -e`
+    // pipeline.
     path: 'apps/tauri/src-tauri/permissions/app/default.toml',
-    sha256: 'c822a0a3af5f15f42372d07eab44306e7f921528e2561e6a548670ca0f87020b',
+    sha256: 'cb072cbd451e851eae2e9cf0e666ccb9ed8968cc137327cfd19aad7c20380d90',
   },
   {
     path: 'apps/tauri/src-tauri/capabilities/app-commands.json',
@@ -1052,10 +1072,37 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'dabe8c034ad227aeb9fa33d82daab91b262f50cff9a72939e8c8770db112d0cb',
   },
   {
+    // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
+    // advisory package security check): `aef1976f...cccb6` -> `1effe1db...88793`.
+    // #3532 registered the command `installed_app_security_check` in this
+    // manifest array (`:239-244`) and did not re-cut this file's baseline. The
+    // registration is REQUIRED by the spec's contract (the command is wired
+    // through `generate_handler!` and granted to the built-in window class by
+    // `permissions/app/default.toml`), so the artifact is intended and correct.
+    // This pin is a WHOLE-FILE freeze, so it reddened on the registered-command
+    // ADDITION alone — no capability change accompanied it, and the remaining
+    // baselines compare green in the same run. Digest re-measured in this tree
+    // with this file's OWN normalisation (CRLF->LF, SHA-256 over UTF-8, BOM
+    // preserved), cross-checked with an independent `node -e` pipeline.
     path: 'apps/tauri/src-tauri/src/runtime/command_manifest.rs',
-    sha256: 'aef1976fd0eaf88652a6b6850209da29f3f2fb6ff0e2ac9208c02cb9fb8cccb6',
+    sha256: '1effe1db375daaf8491700cb5d4b2b650e7bd7f388a820515331eb886b088793',
   },
   {
+    // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
+    // advisory package security check): `0db2f476...50fc` -> `20d6cb53...4f22f`.
+    // Unlike the whole-file freezes below, the SURFACE really moved this time:
+    // #3491 ST-3 added ONE `generate_handler![]` entry
+    // (`applications::installed_apps::commands_security::installed_app_security_check`,
+    // `:1419`), the `CompanionOneShotState` manage call in the setup closure, and
+    // dropped the ST-1 doc-hidden re-export seam once the composition root wires
+    // the adapter for real. So this pin reddened on a LEARNED command-surface
+    // ADDITION — the exact thing it exists to catch — not merely on whole-file
+    // churn; the same landing also moved `permissions/app/default.toml` and
+    // `runtime/command_manifest.rs`, and no other baseline moved. Digest
+    // re-measured in this tree with this file's OWN normalisation (CRLF->LF,
+    // SHA-256 over UTF-8, BOM preserved), cross-checked with an independent
+    // `node -e` pipeline.
+    //
     // Re-cut 2026-12-16 (Spec #3465 ST-3 — ST-1's legitimate lib.rs edit, the
     // apps-only teleport contract): `db0ba25a...4875` -> `0db2f476...50fc`. ST-1
     // edited lib.rs with ONE `#[doc(hidden)] pub use
@@ -1103,7 +1150,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: '0db2f476400f0fccf8cef9ff908729039d9f8fdf1b990ce0b2fe5628a70050fc',
+    sha256: '20d6cb53fab943112bc73a08fb0e58b9834f8d7340255a84c0be73ff9b94f22f',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what

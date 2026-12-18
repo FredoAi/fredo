@@ -29,6 +29,7 @@ import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider } from '@/shared/contexts/CompanionContext';
 import {
   CompanionSettingsPanel,
+  COMPANION_BACKEND_APPLIES_NEXT_START_COPY,
   COMPANION_BACKEND_HELP,
   COMPANION_BACKEND_LABEL,
   COMPANION_BACKEND_SAVE_ERROR_COPY,
@@ -75,6 +76,11 @@ interface RenderOptions {
   engineStatus?: LlamaServerStatus;
   storedMode?: string | null;
   saveSetting?: (args: unknown) => Promise<unknown>;
+  /**
+   * #3495 R-2.2 hydrating clause — hold every `get_setting` on a never-resolving
+   * promise so the backend read never settles (the panel's `mode` stays `null`).
+   */
+  holdGetSetting?: boolean;
 }
 
 function renderPanel(options: RenderOptions = {}) {
@@ -84,7 +90,10 @@ function renderPanel(options: RenderOptions = {}) {
   const invoke = vi.fn(async (command: string, args?: unknown) => {
     if (command === 'check_companion_readiness') return readiness;
     if (command === 'get_llama_server_status') return engineStatus;
-    if (command === 'get_setting') return options.storedMode ?? null;
+    if (command === 'get_setting') {
+      if (options.holdGetSetting) return new Promise<never>(() => {});
+      return options.storedMode ?? null;
+    }
     if (command === 'save_setting') return saveSetting(args);
     return undefined;
   });
@@ -96,6 +105,19 @@ function renderPanel(options: RenderOptions = {}) {
     </CompanionProvider>,
   );
   return { ...utils, invoke };
+}
+
+/**
+ * #3495 — the engine group now lives inside the collapsed-by-default Advanced
+ * disclosure, so every test that reads a backend hook must expand it first (the
+ * primitive keeps collapsed content `hidden`, and role queries skip hidden
+ * subtrees).
+ */
+async function expandAdvanced(): Promise<void> {
+  fireEvent.click(await screen.findByTestId('settings-advanced-trigger'));
+  await waitFor(() => {
+    expect(screen.getByTestId('settings-advanced-trigger')).toHaveAttribute('aria-expanded', 'true');
+  });
 }
 
 beforeEach(() => {
@@ -115,6 +137,7 @@ afterEach(() => {
 describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
   it('renders a segmented radiogroup with the frozen hooks, copy and item values', async () => {
     renderPanel();
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     // A radiogroup — NOT a `<select>`, NOT a NativeSelect.
@@ -165,6 +188,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
       }),
       storedMode: 'auto',
     });
+    await expandAdvanced();
 
     const readout = await screen.findByTestId('companion-backend-readout');
     await waitFor(() => {
@@ -181,6 +205,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     renderPanel({
       engineStatus: status({ running: false, healthy: false, backend: undefined, devices: [] }),
     });
+    await expandAdvanced();
 
     const readout = await screen.findByTestId('companion-backend-readout');
     await waitFor(() => {
@@ -192,6 +217,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
 
   it('persists a selection under `llama_server_backend` and announces it politely', async () => {
     const { invoke } = renderPanel({ storedMode: 'auto' });
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     await waitFor(() => {
@@ -218,6 +244,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
         throw new Error('disk full');
       },
     });
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     await waitFor(() => {
@@ -267,7 +294,9 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('companion-setup-wizard')).toBeInTheDocument();
     });
-    // …AND the engine group is right there for AC-25's recovery.
+    // …AND the engine group is reachable there for AC-25's recovery, inside the
+    // collapsed-by-default Advanced disclosure.
+    await expandAdvanced();
     const group = await screen.findByTestId('companion-backend-mode');
     expect(group).not.toBeDisabled();
     expect(group).not.toHaveAttribute('aria-busy');
@@ -285,13 +314,128 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     });
     expect(screen.queryByTestId('companion-backend-mode')).toBeNull();
     expect(screen.queryByTestId('companion-backend-readout')).toBeNull();
+    // The recovery disclosure itself is not rendered while the model files are missing.
+    expect(screen.queryByTestId('settings-advanced-disclosure')).toBeNull();
   });
 
   it('renders in the READY branch too (one render site, both branches)', async () => {
     renderPanel();
     await screen.findByTestId('companion-controls');
+    await expandAdvanced();
     expect(screen.getByTestId('companion-backend-mode')).toBeInTheDocument();
     expect(screen.getByTestId('companion-backend-readout')).toBeInTheDocument();
+  });
+});
+
+// ── #3495 ST-1-RESET-FOCUS — the engine reset's focus frame-contract ──────────
+// R-2.6: the reset trigger unmounts the instant the value returns to `auto`, so
+// focus must move to the radiogroup root (tabIndex=-1) — never `document.body`.
+// The four Behavior resets are pinned in `CompanionSettingsPanel.test.tsx`.
+// Mutation: delete the `focusRowControl(...)` call in `handleResetMode` →
+// `document.activeElement === document.body`.
+
+describe('#3495 ST-1-RESET-FOCUS — the engine reset moves focus to the radiogroup root', () => {
+  it('Companion backend reset writes `auto`, announces, unmounts the trigger and focuses the radiogroup', async () => {
+    const { invoke } = renderPanel({ storedMode: 'gpu' });
+    await expandAdvanced();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Companion backend to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('companion-backend-mode'));
+    });
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('save_setting', {
+        key: 'llama_server_backend',
+        value: 'auto',
+      });
+    });
+    expect(screen.getByTestId('companion-backend-announcer')).toHaveTextContent(
+      'Companion backend set to Automatic. Applies the next time the companion engine starts.',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Reset Companion backend to default' }),
+    ).toBeNull();
+  });
+});
+
+// ── #3495 R-2.2 — the three narrower clauses the seam round could not read ────
+// The R-2.2 QA row's narrower clauses (invoke count exactly one; the engine-running
+// pending note; the hydrating `aria-busy="true"` + readout Skeleton) were named as
+// suite-coverage gaps. Each arm carries its own reddening mutation in-line.
+
+describe('#3495 R-2.2 — invoke-count / pending-note / hydrating clauses', () => {
+  it('writes exactly one save_setting for the backend key on a resolved selection', async () => {
+    const { invoke } = renderPanel({ storedMode: 'auto' });
+    await expandAdvanced();
+
+    const group = await screen.findByTestId('companion-backend-mode');
+    await waitFor(() => {
+      expect(within(group).getByRole('radio', { name: 'Automatic' })).toBeChecked();
+    });
+
+    fireEvent.click(screen.getByTestId('companion-backend-mode-cpu'));
+    await waitFor(() => {
+      expect(within(group).getByRole('radio', { name: 'CPU' })).toBeChecked();
+    });
+
+    // Scoped to the backend key (the provider's own `welcome_seen` write is a
+    // different `save_setting` call, out of this clause's population).
+    const backendWrites = invoke.mock.calls.filter(
+      ([command, args]) =>
+        command === 'save_setting' &&
+        (args as { key?: string } | undefined)?.key === 'llama_server_backend',
+    );
+    // Mutation: a second write (e.g. one write per render, or an unguarded
+    // duplicate) makes this length 2 → reddens.
+    expect(backendWrites).toHaveLength(1);
+    expect(backendWrites[0]).toEqual([
+      'save_setting',
+      { key: 'llama_server_backend', value: 'cpu' },
+    ]);
+  });
+
+  it('renders the applies-next-start note + polite announcement while the write is pending and the engine runs', async () => {
+    renderPanel({
+      storedMode: 'auto',
+      engineStatus: status({ running: true, healthy: true, backend: 'cpu' }),
+      saveSetting: () => new Promise(() => {}),
+    });
+    await expandAdvanced();
+
+    const group = await screen.findByTestId('companion-backend-mode');
+    await waitFor(() => {
+      expect(within(group).getByRole('radio', { name: 'Automatic' })).toBeChecked();
+    });
+
+    fireEvent.click(screen.getByTestId('companion-backend-mode-cpu'));
+
+    // Mutation: drop the `saveState === 'pending' && engineRunning` guard on the
+    // pending note → the copy is absent.
+    await waitFor(() => {
+      expect(screen.getByText(COMPANION_BACKEND_APPLIES_NEXT_START_COPY)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('companion-backend-announcer')).toHaveTextContent(
+      'Companion backend set to CPU. Applies the next time the companion engine starts.',
+    );
+  });
+
+  it('renders the hydrating aria-busy + readout Skeleton before the stored mode resolves', async () => {
+    renderPanel({ holdGetSetting: true });
+    await expandAdvanced();
+
+    const group = await screen.findByTestId('companion-backend-mode');
+    // Mutation: drop `aria-busy={hydrating || undefined}` → the attribute is absent.
+    expect(group).toHaveAttribute('aria-busy', 'true');
+
+    // Mutation: render the readout instead of the hydrating Skeleton → the
+    // `data-backend` / `data-mode` attributes appear on the readout slot.
+    const readout = screen.getByTestId('companion-backend-readout');
+    expect(readout).not.toHaveAttribute('data-backend');
+    expect(readout).not.toHaveAttribute('data-mode');
   });
 });
 
@@ -349,6 +493,9 @@ describe('#3141 ST-6 — backend readout composition + token discipline', () => 
     expect(source).not.toMatch(/var\(--[a-z0-9-]+\)[0-9a-fA-F]{2}/);
     expect(source).not.toMatch(/(?:bg|color|borderColor|fill|stroke|outline)=["']#/);
     expect(source).not.toMatch(/bg=["']rgba?\(/);
-    expect(source).toContain('tint(');
+    // #3495 — the engine row's selected-indicator fill is a semantic token; the
+    // panel no longer carries a local `tint()` call (its alpha flows through the
+    // shared primitives), so the token assertion replaces the old `tint(` pin.
+    expect(source).toContain('accent.tint');
   });
 });

@@ -547,7 +547,14 @@
   **Expected:** only `docs/SETUP.md` and `docs/ARCHITECTURE.md` change under `docs/`; `AGENTS.md`,
       `opencode.json`, `docs/FAQ.md`, `docs/agentic-pipeline/**` and `research/**` are untouched; the
       three carriers, the named Companion unit suites, `SettingsSurface.theming.test.tsx` and (only
-      if its mock is refreshed) `SettingsSurface.navigation.test.tsx` are the product edits; no new
-      document/window key listener or chord; sibling Settings suites green with counts quoted.
-  **Fails if:** a human-owned/out-of-scope doc is edited, a new chord/listener appears, or a suite
-      is red.
+      if its mock is refreshed) `SettingsSurface.navigation.test.tsx` are the product edits — plus,
+      this round, the ST-4 re-pin's `PINNED_ARTIFACTS` baseline entry for
+      `apps/tauri/src-tauri/permissions/app/default.toml` in
+      `apps/ui/src/shared/order/__tests__/terminalOrderSurface.test.ts` (and nothing else in that
+      file); no new document/window key listener or chord; sibling Settings suites green with counts
+      quoted.
+  **Fails if:** a human-owned/out-of-scope doc is edited, a new chord/listener appears, a
+      Settings/Companion suite is red, or the full run's red count is NON-ZERO — the whole run must be
+      green. (RE-CUT by #3495 amendment 4: this round's ST-4 re-pin removes the inherited
+      `terminalOrderSurface` AC6 red, so a red count above zero is this slice's own failure; the bar is
+      not narrowed — the count must still be ZERO.)

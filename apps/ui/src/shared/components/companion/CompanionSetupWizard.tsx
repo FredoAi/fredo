@@ -14,10 +14,19 @@
  *
  * The gate lives in `CompanionSettingsPanel`: while not ready this component is
  * the ONLY content rendered.
+ *
+ * #3495 ST-3: the wizard is rebuilt onto the shared Settings section design
+ * language — `SettingsSectionHeader` renders the `Set up Fredo Companion` h2
+ * (the bespoke icon + `<Heading as="h2" id="companion-setup-heading">` row and
+ * the root's `aria-labelledby` are retired), the root is a bare
+ * `Box as="section" aria-label="Set up Fredo Companion"` (no outer padding —
+ * the shell owns the pane padding), and the uppercase `Optional` mini-label
+ * becomes a `SettingsSectionGroup` h3. The summary banner, the step cards, the
+ * handoff callout and every export are preserved.
  */
 
 import React, { useMemo } from 'react';
-import { Box, HStack, Heading, Icon, Text, VStack } from '@chakra-ui/react';
+import { Box, HStack, Icon, Text, VStack } from '@chakra-ui/react';
 import {
   LuCircleCheck,
   LuFileArchive,
@@ -27,6 +36,10 @@ import {
 } from 'react-icons/lu';
 
 import { tint } from '../../utils/colorTint';
+import {
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+} from '../../../applications/settings-app/components/SettingsSectionPrimitives';
 
 import { SetupStepCard, type SetupStepUiState } from './SetupStepCard';
 import { ModelFilesStepCard } from './ModelFilesStepCard';
@@ -228,112 +241,89 @@ export const CompanionSetupWizard: React.FC<CompanionSetupWizardProps> = ({
   };
 
   return (
-    <VStack
+    <Box
       as="section"
-      aria-labelledby="companion-setup-heading"
-      align="stretch"
-      gap={5}
-      p={6}
+      aria-label="Set up Fredo Companion"
       data-testid="companion-setup-wizard"
+      minW={0}
+      w="100%"
     >
-      <HStack gap={3}>
-        <Icon as={LuSettings2} boxSize="22px" color="var(--accent-primary)" aria-hidden />
-        <Heading
-          id="companion-setup-heading"
-          as="h2"
-          size="md"
-          color="var(--text-primary)"
-          fontFamily="heading"
+      <VStack align="stretch" gap={5} minW={0}>
+        <SettingsSectionHeader
+          title="Set up Fredo Companion"
+          description="Fredo downloads the companion model files once, then starts the built-in engine. Nothing else to install."
+        />
+
+        {/* Status banner (H4/H9): tinted from the LIVE status var so it re-tints
+            with the user's accent/theme, with a real AA-legible contrast pair.
+            #3141 ST-6: the `installed/total` fraction is gone — with ONE
+            provisioning prerequisite it carried no information. */}
+        <HStack
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="companion-setup-summary"
+          gap={3}
+          align="center"
+          p={4}
+          borderRadius="lg"
+          border="1px solid"
+          borderColor={tint(summary.statusVar, 30)}
+          bg={tint(summary.statusVar, 10)}
         >
-          Set up Fredo Companion
-        </Heading>
-      </HStack>
-
-      <Text fontSize="sm" color="var(--text-subtle)">
-        Fredo downloads the companion model files once, then starts the built-in
-        engine. Nothing else to install.
-      </Text>
-
-      {/* Status banner (H4/H9): tinted from the LIVE status var so it re-tints
-          with the user's accent/theme, with a real AA-legible contrast pair.
-          #3141 ST-6: the `installed/total` fraction is gone — with ONE
-          provisioning prerequisite it carried no information. */}
-      <HStack
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-testid="companion-setup-summary"
-        gap={3}
-        align="center"
-        p={4}
-        borderRadius="lg"
-        border="1px solid"
-        borderColor={tint(summary.statusVar, 30)}
-        bg={tint(summary.statusVar, 10)}
-      >
-        <Icon as={summary.icon} boxSize="18px" color={summary.statusVar} aria-hidden />
-        <Text fontSize="sm" fontWeight="600" color="var(--text-primary)" flex={1}>
-          {summary.text}
-        </Text>
-      </HStack>
-
-      <Box as="ol" m={0} p={0} display="flex" flexDirection="column" gap={3}>
-        {orderedRequiredPrerequisites.map((prerequisite) => (
-          <React.Fragment key={prerequisite.id}>
-            {renderStep(prerequisite)}
-          </React.Fragment>
-        ))}
-      </Box>
-
-      {/* #2876 ST-5 — the OPTIONAL group. Visually separated, excluded from the
-          prerequisite summary, and never a companion-chat gate. */}
-      {optionalPrerequisites.length > 0 && (
-        <Box
-          data-testid="companion-setup-optional"
-          borderTop="1px solid"
-          borderColor="var(--border-color)"
-          pt={4}
-        >
-          <Text
-            fontSize="xs"
-            fontWeight="700"
-            color="var(--text-subtle)"
-            letterSpacing="wider"
-            textTransform="uppercase"
-            mb={3}
-          >
-            Optional
+          <Icon as={summary.icon} boxSize="18px" color={summary.statusVar} aria-hidden />
+          <Text fontSize="sm" fontWeight="600" color="fg.default" flex={1}>
+            {summary.text}
           </Text>
-          <Text fontSize="xs" color="var(--text-subtle)" mb={3}>
-            Not required for companion chat.
-          </Text>
-          <Box as="ol" m={0} p={0} display="flex" flexDirection="column" gap={3}>
-            {optionalPrerequisites.map((prerequisite) => (
-              <React.Fragment key={prerequisite.id}>
-                {renderStep(prerequisite)}
-              </React.Fragment>
-            ))}
-          </Box>
+        </HStack>
+
+        <Box as="ol" m={0} p={0} display="flex" flexDirection="column" gap={3}>
+          {orderedRequiredPrerequisites.map((prerequisite) => (
+            <React.Fragment key={prerequisite.id}>
+              {renderStep(prerequisite)}
+            </React.Fragment>
+          ))}
         </Box>
-      )}
 
-      {/* Handoff callout (H7/§2.10) — informational, visually separated, full
-          contrast; it is not a control. #3141 ST-6: the lifecycle row's chip is
-          "Running", not "Installed", so the copy names both conditions. */}
-      <HStack
-        gap={2}
-        align="center"
-        borderTop="1px solid"
-        borderColor="var(--border-color)"
-        pt={3}
-        data-testid="companion-setup-handoff"
-      >
-        <Icon as={LuRefreshCw} boxSize="15px" color="var(--accent-primary)" aria-hidden />
-        <Text fontSize="sm" color="var(--text-subtle)">
-          When the model files are ready and the engine is running, this view hands
-          off to your Companion controls automatically — nothing else to do here.
-        </Text>
-      </HStack>
-    </VStack>
+        {/* #2876 ST-5 — the OPTIONAL group. Visually separated, excluded from the
+            prerequisite summary, and never a companion-chat gate. #3495 ST-3: the
+            upper-cased `Optional` mini-label is now a shared `SettingsSectionGroup`
+            h3 (absent when there are no optional steps — no empty heading). */}
+        {optionalPrerequisites.length > 0 && (
+          <SettingsSectionGroup
+            title="Optional"
+            description="Not required for companion chat."
+          >
+            <Box data-testid="companion-setup-optional">
+              <Box as="ol" m={0} p={0} display="flex" flexDirection="column" gap={3}>
+                {optionalPrerequisites.map((prerequisite) => (
+                  <React.Fragment key={prerequisite.id}>
+                    {renderStep(prerequisite)}
+                  </React.Fragment>
+                ))}
+              </Box>
+            </Box>
+          </SettingsSectionGroup>
+        )}
+
+        {/* Handoff callout (H7/§2.10) — informational, visually separated, full
+            contrast; it is not a control. #3141 ST-6: the lifecycle row's chip is
+            "Running", not "Installed", so the copy names both conditions. */}
+        <HStack
+          gap={2}
+          align="center"
+          borderTop="1px solid"
+          borderColor="border.subtle"
+          pt={3}
+          data-testid="companion-setup-handoff"
+        >
+          <Icon as={LuRefreshCw} boxSize="15px" color="var(--accent-primary)" aria-hidden />
+          <Text fontSize="sm" color="var(--text-subtle)">
+            When the model files are ready and the engine is running, this view hands
+            off to your Companion controls automatically — nothing else to do here.
+          </Text>
+        </HStack>
+      </VStack>
+    </Box>
   );
 };

@@ -60,6 +60,9 @@ const AUDITED_FILES = [
   'src/applications/settings-app/credits/CreditsSettings.tsx',
   'src/shared/components/companion/CompanionSettingsPanel.tsx',
   'src/shared/components/companion/CompanionSetupWizard.tsx',
+  // #3495 ST-2 — the Voice input group joins the audit in the same landing that
+  // rebuilds it onto the shared section language (G-403).
+  'src/shared/components/companion/VoiceInputSettings.tsx',
   'src/shared/components/companion/SetupStepCard.tsx',
   'src/shared/components/companion/ModelFilesStepCard.tsx',
   'src/shared/components/companion/ServerLaunchStepCard.tsx',
