@@ -176,6 +176,15 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > resolved rendered value individually, rejecting the framework's stock default (#3487 round 1:
 > `borderRadius="md"` controls rendered the framework's stock 4 px radius because the prop was omitted).
 
+> **A design record's statement about what a control RENDERS is an expectation, not a fact (G-659).**
+> A measured hit-target or box size — "the clickable label row exceeds 24×24" — is the framework
+> recipe's rendered geometry; no source read or jsdom run produces it, so write the expectation per
+> control as an expected-to-measure with a `fails if` on either dimension, never as a settled fact that
+> lets the plan leave the control alone (the live bounding-box read in the QA row is the receipt).
+> Where the control belongs to a shared primitive the plan declared out of its edit set, name the route
+> in a capsule: a Product Owner `edit-issue` scope amendment before implementation, naming the one
+> primitive file, the minimal token-only change and the invariants left untouched.
+
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
      a block that opens with the reason reads as a PINNED section with no valid direction. Every

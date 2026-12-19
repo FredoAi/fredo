@@ -705,6 +705,15 @@ floors on root and track; the framework's stock recipe size is not a floor (#348
 Telemetry switches rendered 40 × 20 against a 24 px floor under the stock size; round 2 passed at
 48 × 24 with explicit floors).
 
+**Expected values are requirements, not inferences (G-659).** Write each control's expected floor as
+an expected-to-measure the row will read live; never carry a design record's unmeasured claim that a
+target "exceeds" the floor as the reason to leave a control out of the row or untouched — a clickable
+label row's height is its line box, whatever its width. Score the target the row names and record the
+inner non-scored box as context only (#3526 round 1: a full-width acknowledgement row measured
+1886 × 20 against a design-record claim of "exceeds 24×24"). Where the control belongs to a shared
+primitive outside the plan's edit set, the failing leg is fixed only after a Product Owner scope
+amendment.
+
 ## Absence and guards
 
 **Literal predicates (G-430, G-431).** A bound absence guard implements the criterion's exact token,
