@@ -46,8 +46,10 @@
 - [ ] **F-1 (R-1 / AC1) — the Apps section lists every eligible app and persists a per-app choice across a full restart.**
   Open Settings and select the nav item `settings-nav-apps`. Confirm the section root
   `app-presentation-settings` and a `app-presentation-row-<appId>` for each named eligible app
-  (Terminal `terminal`, Doom `doom`, Mission Monitor, Settings); confirm the factory app Query Viewer
-  renders `app-presentation-multi-window-note-query-viewer` with its `-new-window` radio `disabled`.
+  (Terminal `terminal`, Doom `doom`, Mission Monitor, Settings). The multi-window row has no live
+  subject — no registered application sets `isMultiWindow = true` (the default is `false`,
+  `FredoApplicationClass.ts:234`) — so its disabled `-new-window` radio, note and disabled reset are
+  pinned by the seam row F-12 over the `factory-app` stub in `AppPresentationSettings.test.tsx`.
   Select `app-presentation-mode-terminal-new-window`; read the row's feedback slot
   `app-presentation-feedback-terminal`; read the store
   via `get_control_setting{key:"app_window_presentation"}`; perform a FULL app restart; reopen Settings → Apps.
@@ -59,7 +61,7 @@
   `aria-checked="true"` and the store still holds the value. A pre-hydration `app-presentation-loading`
   skeleton renders before the stored value resolves (no flash of a wrong pre-selection).
   **Data:** `dev-env.ps1 -Action Down` then `-Action Up` with a fresh `FREDO_DATA_DIR` for a fresh profile; `tauri_webview_execute_js` `get_control_setting` read-back.
-  **Edge:** keyboard-only radio operation; factory `-new-window` disabled; no re-render loop.
+  **Edge:** keyboard-only radio operation; the multi-window `-new-window` disabled state is seam-pinned (F-12); no re-render loop.
 
 - [ ] **F-2 (R-2 / AC2) — default opens in the main window; a stored `new-window` app opens in its own OS window.**
   Fresh store (no map / `{}`): open Terminal from the launcher grid; inspect the main webview DOM and
@@ -153,7 +155,9 @@
     enabled, icon-only, accessible name `Reset <name> to default`, and activation restores
     `same-window` (`aria-checked="true"` on the `-same-window` input; store read-back via
     `get_control_setting`); Terminal's reset opens `app-presentation-change-dialog` first when a
-    live host exists; the multi-window row (Query Viewer) keeps its reset disabled.
+    live host exists; the multi-window row's reset stays disabled — seam-pinned by F-12 over the
+    `factory-app` stub in `AppPresentationSettings.test.tsx` (no registered application sets
+    `isMultiWindow = true`).
   - **REDDENS IF:** the reset is absent or bare-named `Reset`, enabled at default/multi-window, or
     bypasses the Terminal confirm.
 
@@ -194,12 +198,24 @@
     showable apps — the seam pin is the receipt. **REDDENS IF:** a blank pane renders or the empty
     world renders an empty group.
 
-- [ ] **F-12 (AC1 / AC2 / ST-1) — the multi-window row keeps its disabled state, note and reset.**
-  Read the Query Viewer row on the served tree.
-  - **EXPECT:** `app-presentation-multi-window-note-query-viewer` renders `MULTI_WINDOW_NOTE`
-    verbatim inside the row description; the `-new-window` radio is disabled with a dashed border;
-    the row's reset is disabled; the `-same-window` radio is `aria-checked="true"`.
-  - **REDDENS IF:** the Own window option is selectable, the note is absent, or the reset is enabled.
+- [ ] **F-12 (AC1 / AC2 / ST-1) — the multi-window row keeps its disabled state, note and reset (seam pin).**
+  Run the ST-1 harness `AppPresentationSettings.test.tsx` via `pnpm --filter @fredo/ui test:run`.
+  The `factory-app` stub (`new StubFeature('factory-app', 'Factory App', { isMultiWindow: true })`,
+  `AppPresentationSettings.test.tsx:76-88, 101`) is the only `isMultiWindow: true` app — every
+  registered application declares the `false` default (`FredoApplicationClass.ts:234`), so there is
+  no producible live multi-window subject. Read the seam test `lists the factory app with a disabled
+  "Own window" + note, selected on Main window, and a disabled reset (R-2.4)`
+  (`AppPresentationSettings.test.tsx:403-417`).
+  - **EXPECT:** `app-presentation-row-factory-app` renders; the note hook
+    `app-presentation-multi-window-note-factory-app` reads `MULTI_WINDOW_NOTE` verbatim
+    (`AppPresentationSettings.tsx:80-81`); the `-new-window` radio is `disabled`; the `-same-window`
+    radio is `aria-checked="true"`; the reset `app-presentation-reset-factory-app` carries
+    `aria-label="Reset Factory App to default"` and is disabled.
+  - **NAMED LIMITATION (G-300):** no live induction lever exists — no registered application sets
+    `isMultiWindow = true`, and registering a new app is out of scope; the seam pin is the receipt.
+  - **REDDENS IF:** the Own window option is selectable (`disabled` removed from `-new-window`), the
+    note is absent or its text differs, the `-same-window` radio is not checked, or the reset is
+    enabled. **Mutation:** remove `disabled` on `-new-window` or remove the note → the seam test reds.
 
 - [ ] **F-13 (AC4 / AC5 / ST-1, ST-2) — catalogue, `AUDITED_FILES` and gates.** Read
   `settingsCatalog.ts:268-278`, `SettingsSurface.theming.test.tsx` `AUDITED_FILES`; run
@@ -212,3 +228,62 @@
     carries zero hex/rgba/hsl literals and no `var(--x)NN` alpha-append.
   - **REDDENS IF:** the label/keywords are missing, the carrier is absent from `AUDITED_FILES`, or
     any gate exits non-zero.
+
+### Round 1 evidence — #3498 ST-1 Apps pane (b60a94b, env `spec3498`, live)
+
+- **F-7 — PASS (live).** Apps pane: `app-presentation-settings` root gap 24px; `settings-section-title` h2
+  "Apps" + `settings-section-description`; `apps-group-presentation` h3 "Window presentation" + group
+  description; 5 `app-presentation-row-<id>` rows (database-client, mission-monitor, settings, terminal,
+  wireframe) with retained radio hooks / label span id / description hook; no carrier-local Heading; no
+  `app-presentation-status`.
+- **F-8 — PASS (live; multi-window row routed to the seam pin).** At default all 5 resets disabled; Mission
+  Monitor → Own window → its reset enabled, icon-only, aria-label "Reset Mission Monitor to default";
+  activation restored `same-window` (`aria-checked="true"`, store read-back `{"mission-monitor":"same-window"}`);
+  Terminal's reset with a live host (`list_terminal_sessions` `running` / native terminal window) opened
+  `app-presentation-change-dialog` first. The multi-window row (Query Viewer) is NOT in the live registry —
+  no registered app sets `isMultiWindow = true` (plan defect in observations.md); seam pin "lists the factory
+  app with a disabled 'Own window' + note, selected on Main window, and a disabled reset (R-2.4)" green.
+- **F-9 — PASS (live; error arm seam-pinned).** Mission Monitor → Own window: only
+  `app-presentation-feedback-mission-monitor` (`role=status`) "Mission Monitor now opens in its own window.";
+  then Wireframe → Own window: only `app-presentation-feedback-wireframe` "Wireframe now opens in its own
+  window." (prior row's status cleared); no `app-presentation-status`. Seam: rejected `save_control_setting`
+  → `app-presentation-error-<id>` (`role=alert`) `APP_PRESENTATION_SAVE_ERROR` (AppPresentationSettings.test.tsx
+  "keeps the controls live and reports a rejected save in the row error slot (R-2.6)" green).
+- **F-10 — PASS (live).** Terminal live-host confirm: `app-presentation-change-dialog` `role=alertdialog`
+  `aria-modal="true"`, title hook "Change where Terminal opens?", consequence hook verbatim, initial focus
+  `app-presentation-change-cancel` ("Cancel"), confirm "Change and end sessions", 0 checkboxes; Cancel/Escape
+  mutated nothing and settled focus on `app-presentation-mode-terminal-new-window` (focus log INPUT → Cancel →
+  INPUT transient → INPUT final; one first-ever read `<body>` disclosed as residual); Confirm applied
+  `{"terminal":"new-window"}` (store read-back), closed the in-window host, feedback "Terminal now opens in
+  its own window.".
+- **F-11 — PASS (seam).** AppPresentationSettings.test.tsx 18/18 passed (loading skeleton → rows; empty state).
+- **F-12 — ROUTED (plan defect).** No live Query Viewer / multi-window row exists; seam pin "lists the factory
+  app with a disabled 'Own window' + note, selected on Main window, and a disabled reset (R-2.4)" green.
+- **F-13 — PASS (structural + gates).** `settingsCatalog.ts` apps entry: keywords + `reset`, `reset to
+  default`; settingLabels `Main window`, `Own window`, `Reset to default` (no anchors); `installed-apps` entry
+  byte-identical. `AUDITED_FILES` adds all three carriers; build EXITCODE=0; `test:run` 1796/5607 green;
+  `contrast:gate` 50/50; `composition:gate` 54/54; carriers zero colour literals.
+
+### Round 2 evidence — #3498 (b7a628abb326f4a58517942dcc91d0189ac8891e, env `spec3498`, live)
+
+- **F-10 — PASS (live re-drive).** Terminal opened from the launcher (in-window `window-frame-terminal`;
+  `hasLiveTerminalHost` true via `getWindowSnapshot()`); Settings → Apps → `app-presentation-mode-terminal-new-window`
+  card → `app-presentation-change-dialog` `role="alertdialog"` `aria-modal="true"`, title hook "Change where
+  Terminal opens?", consequence hook verbatim, initial focus `app-presentation-change-cancel` ("Cancel"),
+  confirm "Change and end sessions", 0 checkboxes. Cancel: dialog closed, store unchanged
+  (`get_control_setting` → `{}`), settled `document.activeElement` = the `app-presentation-mode-terminal-new-window`
+  INPUT (focus log INPUT → Cancel → INPUT → INPUT final). Escape: same settled INPUT, store `{}`. Confirm:
+  store read-back `{"terminal":"new-window"}`, input `aria-checked="true"`, in-window terminal frame removed,
+  feedback `app-presentation-feedback-terminal` `role="status"` "Terminal now opens in its own window.";
+  store restored to `{}` afterwards.
+- **F-11 — PASS (seam).** `AppPresentationSettings.test.tsx` 18/18 passed in the 5609-test run (loading
+  skeleton → rows; empty state).
+- **F-12 — PASS (seam pin, re-cut by #3498 ST-4).** The `factory-app` stub (`isMultiWindow: true`) is the
+  only multi-window subject — every registered application declares the `false` default, so the live
+  multi-window row is not producible (named limitation). Seam pin "lists the factory app with a disabled
+  \"Own window\" + note, selected on Main window, and a disabled reset (R-2.4)" passed in the 5609-test
+  run (18/18 in `AppPresentationSettings.test.tsx`).
+- **F-13 — PASS (structural + gates at the new tip).** build EXITCODE=0 (2862 modules); `test:run`
+  EXITCODE=0 — 1796/1796 files, 5609/5609 tests; `contrast:gate` 4 files / 50 tests; `composition:gate`
+  4 files / 54 tests (6 unwaived advisory findings); carriers zero colour literals; `AUDITED_FILES` lists
+  the three carriers (theming suite 29/29).
