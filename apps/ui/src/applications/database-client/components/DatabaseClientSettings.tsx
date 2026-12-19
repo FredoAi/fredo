@@ -350,7 +350,10 @@ export const DatabaseClientSettings: React.FC = () => {
           <Switch.Root
             data-testid="db-settings-confirm-destructive"
             checked={prefs.confirmDestructive}
-            size="md"
+            // Spec #3526 retry round 2 — the `lg` size variant is the token-stepped
+            // mechanism that meets the 24×24 target floor: `--switch-height: sizes.6`
+            // = 1.5rem = 24px (the `md` default is `sizes.5` = 1.25rem = 20px).
+            size="lg"
             colorPalette="accent"
             alignItems="center"
             minH="32px"
@@ -361,7 +364,11 @@ export const DatabaseClientSettings: React.FC = () => {
               aria-label="Confirm destructive statements"
               aria-invalid={confirmError ? true : undefined}
             />
-            <Switch.Control data-testid="db-settings-confirm-destructive-control" />
+            <Switch.Control
+              data-testid="db-settings-confirm-destructive-control"
+              minH="24px"
+              minW="24px"
+            />
           </Switch.Root>
         </SettingsSettingRow>
 

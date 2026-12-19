@@ -16,6 +16,8 @@
  * timer advance, and no transition/animation wait.
  */
 import type { ReactElement } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ChakraProvider, createSystem, defaultBaseConfig } from '@chakra-ui/react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -198,6 +200,72 @@ describe('DatabaseClientSettings — defaults, wrappers and no Save button', () 
     const root = screen.getByTestId('db-settings-confirm-destructive');
     expect(root).toHaveStyle({ minHeight: '32px', minWidth: '32px' });
     expect(screen.getByTestId('db-settings-confirm-destructive-control')).toBeInTheDocument();
+  });
+});
+
+/**
+ * A11Y-TARGET-SIZE (Spec #3526 retry round 2, ST-4 rework) — the
+ * `Confirm destructive statements` switch CONTROL TRACK floor.
+ *
+ * The live round-1 census measured the control track at 40 × 20 (`size="md"` →
+ * `--switch-height: sizes.5` = 1.25rem = 20px). The fix is the same token-only
+ * mechanism the passing Layout / Ingest switches use: `size="lg"` (derives
+ * `--switch-height: sizes.6` = 1.5rem = 24px) plus an explicit `minH`/`minW`
+ * 24 px floor on the `Switch.Control`. jsdom cannot parse Chakra's `@layer
+ * recipes` stylesheets, so the floor is pinned on the inline style props and
+ * the size variant is pinned against the source + the merged switch recipe
+ * through the app system's token CSS (same derivation as
+ * `LayoutSettings.test.tsx` X2.3). Negative control: `md` derives 20px < 24.
+ */
+describe('DatabaseClientSettings — confirm-destructive switch target size (A11Y-TARGET-SIZE, R-4.2)', () => {
+  const SOURCE = readFileSync(
+    resolve(
+      process.cwd(),
+      'src/applications/database-client/components/DatabaseClientSettings.tsx',
+    ),
+    'utf8',
+  );
+
+  /** The size variant the carrier declares on its ONE `Switch.Root`. */
+  function declaredSwitchSize(): string | undefined {
+    return /<Switch\.Root[\s\S]*?size="([a-z]+)"/.exec(SOURCE)?.[1];
+  }
+
+  /** Derive the switch CONTROL height (px) for a size variant, via the app system. */
+  function derivedSwitchHeightPx(size: string): number {
+    const recipe = system.getSlotRecipe('switch') as unknown as {
+      variants: { size: Record<string, { root: Record<string, string> }> };
+    };
+    const token = recipe.variants.size[size].root['--switch-height'];
+    const value = system.token(token) as string;
+    const rem = /^([\d.]+)rem$/.exec(value);
+    expect(rem, `--switch-height ${token} → ${value}`).not.toBeNull();
+    return Number(rem![1]) * 16;
+  }
+
+  it('declares the token-stepped `lg` size variant on the Switch.Root', () => {
+    expect(declaredSwitchSize()).toBe('lg');
+  });
+
+  it('derives a >= 24px control height from the declared variant and reddens for md', () => {
+    const declared = declaredSwitchSize();
+    expect(declared).toBe('lg');
+    expect(derivedSwitchHeightPx(declared as string)).toBeGreaterThanOrEqual(24);
+    // Negative control: the md default derives 20px < 24 (the round-1 failure).
+    expect(derivedSwitchHeightPx('md')).toBe(20);
+    expect(derivedSwitchHeightPx('md')).toBeLessThan(24);
+  });
+
+  it('pins the 24 px min-height/min-width floor on the rendered control track', async () => {
+    await renderSettings();
+
+    const control = screen.getByTestId('db-settings-confirm-destructive-control');
+    expect(control).toHaveStyle({ minHeight: '24px', minWidth: '24px' });
+    // The Root label keeps its 32 px minimum target beside the control floor.
+    expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveStyle({
+      minHeight: '32px',
+      minWidth: '32px',
+    });
   });
 });
 

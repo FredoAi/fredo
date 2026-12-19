@@ -632,6 +632,9 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
                     {hasAck ? (
                       <Checkbox.Root
                         checked={acked}
+                        // Spec #3526 retry round 2 — 24 px target floor on the
+                        // acknowledgement label row (context-only 20×20 Control).
+                        minH="24px"
                         onCheckedChange={(details) => setAcked(Boolean(details.checked))}
                       >
                         <Checkbox.HiddenInput data-testid={confirmAckTestId} />
@@ -836,6 +839,9 @@ export const SettingsDestructiveConfirm: React.FC<SettingsDestructiveConfirmProp
                 {hasAck ? (
                   <Checkbox.Root
                     checked={acked}
+                    // Spec #3526 retry round 2 — 24 px target floor on the
+                    // acknowledgement label row (context-only 20×20 Control).
+                    minH="24px"
                     onCheckedChange={(details) => setAcked(Boolean(details.checked))}
                   >
                     <Checkbox.HiddenInput data-testid={ackTestId} />
