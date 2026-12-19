@@ -584,3 +584,121 @@ export const ADDON_FOLDER_PATH_KEY_PIN: [
 ] extends ['optional', 'not-null']
   ? 'optional'
   : never = 'optional';
+
+// ── Spec #3531 — the companion security-check contract (ST-4) ────────────────
+
+/**
+ * The three security-check results (Spec #3531, consuming #3491's published
+ * contract). Mirrors `security_check.rs` — `InstalledAppSecurityResult`, serde
+ * `snake_case`.
+ *
+ * The array is the ONE runtime source; the union is derived from it, so the
+ * dialog narrows a wire value without a second hand-kept list. These strings are
+ * the wire form of the Rust enum and are part of the shipped contract — never
+ * rename one.
+ */
+export const INSTALLED_APP_SECURITY_RESULTS = [
+  'pass',
+  'not_pass',
+  'could_not_complete',
+] as const;
+
+/** A security-check result. */
+export type InstalledAppSecurityResult = (typeof INSTALLED_APP_SECURITY_RESULTS)[number];
+
+/** Runtime guard: is this value one of the three security-check results? */
+export function isInstalledAppSecurityResult(
+  value: unknown,
+): value is InstalledAppSecurityResult {
+  return (
+    typeof value === 'string' &&
+    (INSTALLED_APP_SECURITY_RESULTS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * The four closed reasons a security check could not complete (Spec #3531).
+ * Mirrors `security_check.rs` — `InstalledAppSecurityUnavailableReason`, serde
+ * `snake_case`. The array is the ONE runtime source; never add a member without
+ * adding it to the Rust enum too.
+ */
+export const INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS = [
+  'companion_unavailable',
+  'companion_not_ready',
+  'timed_out',
+  'unusable_output',
+] as const;
+
+/** Why a security check could not complete. */
+export type InstalledAppSecurityUnavailableReason =
+  (typeof INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS)[number];
+
+/** Runtime guard: is this value one of the four unavailable reasons? */
+export function isInstalledAppSecurityUnavailableReason(
+  value: unknown,
+): value is InstalledAppSecurityUnavailableReason {
+  return (
+    typeof value === 'string' &&
+    (INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * One finding of the security check (Spec #3531). Mirrors
+ * `security_check.rs` — `InstalledAppSecurityFinding` (`camelCase`): what was
+ * seen and why it matters, both rendered verbatim.
+ */
+export interface InstalledAppSecurityFinding {
+  finding: string;
+  whyItMatters: string;
+}
+
+/**
+ * The security-check report (Spec #3531). Mirrors `security_check.rs` —
+ * `InstalledAppSecurityReport` (`camelCase`).
+ *
+ * `findings` is ALWAYS an array (0..3). `reason` is an **ABSENT KEY** unless
+ * `result === 'could_not_complete'` — never `null` (G-413), so it stays optional
+ * and non-nullable here and is read only in the could-not-complete branch.
+ */
+export interface InstalledAppSecurityReport {
+  archivePath: string;
+  appId: string;
+  displayName: string;
+  version: string;
+  result: InstalledAppSecurityResult;
+  findings: InstalledAppSecurityFinding[];
+  reason?: InstalledAppSecurityUnavailableReason;
+}
+
+/**
+ * What `installed_app_security_check` resolves (Spec #3531). Mirrors
+ * `security_check.rs` — `InstalledAppSecurityCheckOutcome`, internally tagged on
+ * `kind` (`camelCase`): a dismissed picker is `cancelled`; a completed check is
+ * a `report`.
+ */
+export type InstalledAppSecurityCheckOutcome =
+  | { kind: 'cancelled' }
+  | { kind: 'report'; report: InstalledAppSecurityReport };
+
+/**
+ * Compile-time pin of the absent-`reason` contract (Spec #3531, G-413).
+ *
+ * `reason` must stay OPTIONAL and NOT nullable: the wire omits the key unless
+ * `result === 'could_not_complete'`, and the dialog discriminates on the KEY.
+ * Making it required (or `| null`) stops this compiling, which
+ * `pnpm --filter @fredo/ui build` (a `tsc` run) turns into a build failure — so
+ * a non-could-not-complete report can never be modelled with an explicit null.
+ */
+type SecurityReportReasonIsOptional = undefined extends InstalledAppSecurityReport['reason']
+  ? 'optional'
+  : never;
+type SecurityReportReasonIsNotNullable = null extends InstalledAppSecurityReport['reason']
+  ? never
+  : 'not-null';
+export const SECURITY_REPORT_REASON_KEY_PIN: [
+  SecurityReportReasonIsOptional,
+  SecurityReportReasonIsNotNullable,
+] extends ['optional', 'not-null']
+  ? 'reason'
+  : never = 'reason';

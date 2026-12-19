@@ -18,6 +18,7 @@
  * | `getAddonFolder` | `installed_apps_addon_folder_get` | — | `AddonFolderStatus` |
  * | `setAddonFolder` | `installed_apps_addon_folder_set` | optional `folderPath` (absent/blank ⇒ native picker) | `AddonFolderStatus` |
  * | `clearAddonFolder` | `installed_apps_addon_folder_clear` | — | `AddonFolderStatus` |
+ * | `checkInstalledAppSecurity` | `installed_app_security_check` | optional `archivePath` (absent/blank ⇒ native picker) | `InstalledAppSecurityCheckOutcome` |
  *
  * # Transport
  *
@@ -49,6 +50,7 @@ import {
   type InstalledAppOpenOutcome,
   type InstalledAppRefusalCode,
   type InstalledAppRemovalOutcome,
+  type InstalledAppSecurityCheckOutcome,
 } from './types';
 
 /** The `code` a malformed/unknown failure is reported under (the frozen set has no "unknown"). */
@@ -413,7 +415,35 @@ export async function clearAddonFolder(): Promise<AddonFolderStatus> {
   }
 }
 
-/** The fourteen wrappers, also available as one object for injection in tests. */
+// ── Spec #3531 — the companion security check wrapper ───────────────────────
+
+/**
+ * Run the companion security check on a package archive (Spec #3531,
+ * consuming #3491's published `installed_app_security_check`).
+ *
+ * `archivePath` omitted (or blank) means "open the native picker" — the Rust
+ * command treats an absent/blank path that way. The outcome is either
+ * `{ kind: 'cancelled' }` (the picker was dismissed) or `{ kind: 'report', report }`;
+ * a refusal rejects with the existing typed [`InstalledAppsCommandError`] carrying
+ * one of the frozen 22 codes (no new error type, no new code).
+ */
+export async function checkInstalledAppSecurity(
+  archivePath?: string,
+): Promise<InstalledAppSecurityCheckOutcome> {
+  try {
+    const args: Record<string, unknown> =
+      archivePath === undefined || archivePath.trim() === '' ? {} : { archivePath };
+    const outcome = await adapterBridge.invoke<InstalledAppSecurityCheckOutcome>(
+      'installed_app_security_check',
+      args,
+    );
+    return requireResult(outcome, 'run the security check');
+  } catch (rejection) {
+    throw asCommandError(rejection);
+  }
+}
+
+/** The fifteen wrappers, also available as one object for injection in tests. */
 export const installedAppsClient = {  installPackage,
   installDevelopmentPackage,
   listInstalledApps,
@@ -428,4 +458,5 @@ export const installedAppsClient = {  installPackage,
   getAddonFolder,
   setAddonFolder,
   clearAddonFolder,
+  checkInstalledAppSecurity,
 };
