@@ -300,3 +300,38 @@
       window to its floating size and to the minimum (320×200) with Advanced expanded and with an
       invalid numeric draft showing. **Promote if:** a row clips, the disclosure content overflows
       horizontally, the error line is unreadable, or the pane collapses (promotes to F-134 / F-151).
+
+### #3526 extension — Slice A reset / confirmation edge probes
+
+> Rows E-41 .. E-44. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the pinned tip
+> `c83d638ca6c270ec24ef5c839d4a1c2f24d51289` (E-40 was the last row read then; re-read before
+> promoting). Probes, not gates; a confirmed finding PROMOTES to `3526-slice-a-resets.md` (keep the
+> origin note). Live policy; rendered-webview receipts; an undrivable probe is a named blocker,
+> never a fabricated reading.
+
+- [ ] **E-41: Reset while a write is in flight / rapid double activation.** Activate a per-control
+      reset twice quickly and activate a reset while another control's write is still saving (and
+      while the Layout debounce timer is pending). Does the latest attempt win with no stale status
+      settling over a newer outcome, does the reset fire once per activation, and does the persisted
+      document settle to the last action? **Promote if:** a stale result overwrites a newer status,
+      a reset double-fires, or the persisted document disagrees with the rendered control
+      (promotes to S3526-4 / S3526-10 / S3526-12).
+- [ ] **E-42: Forced-failure lever left set across surfaces.** Set `__fredoForceFailSettingWrite`
+      to a string, reset a control on each of Layout, SQL Studio and Terminal, then clear it and
+      make a successful write on each. Does each surface show `Couldn't save this setting:
+      <string>` at the right slot, and does the later success clear it everywhere? **Promote if:** a
+      surface swallows the error, shows `Saved` on failure, or keeps the error after a successful
+      write (promotes to S3526-5 / S3526-14).
+- [ ] **E-43: Section reset with a live Terminal host — cancel path.** With Terminal on Own window
+      and a live host, plus another app on Own window, activate
+      `app-presentation-section-reset` and Cancel the Terminal confirm. Do the other apps reset and
+      surface their row outcomes while Terminal stays Own window and resumable sessions stay live?
+      **Promote if:** Cancel mutates Terminal, tears down the live host, or the other rows lose
+      their outcomes (promotes to S3526-6 / S3526-7).
+- [ ] **E-44: Reset at defaults across reload / narrow window.** Reset each surface to defaults,
+      reload the webview, restore the Settings window to 480×320 and the minimum 320×200, and
+      re-read the resets and persisted documents. Do the disabled-at-default readings survive, does
+      the persisted document stay at the defaults, and do the reset controls stay operable and
+      unclipped in the narrow window? **Promote if:** a disabled reading flips after reload, a
+      write fires at defaults, or a reset control clips (promotes to S3526-1 / S3526-2 / S3526-15 /
+      S3526-21).
