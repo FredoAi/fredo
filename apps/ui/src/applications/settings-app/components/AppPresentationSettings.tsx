@@ -20,6 +20,7 @@ import { adapterBridge } from '../../../shared/utils/adapterBridge';
 import { getWindowSnapshot } from '../../../shared/window-system/windowStore';
 import { tint } from '../../../shared/utils/colorTint';
 import {
+  SETTINGS_SECTION_RESET_LABEL,
   SettingsDestructiveConfirm,
   SettingsResetButton,
   SettingsSectionGroup,
@@ -39,12 +40,23 @@ import { SettingsEmptyState, SettingsLoadingSkeleton } from './SettingsSectionSt
  * Structure (Spec #3498 ST-1): `SettingsSectionHeader variant="heading"` renders
  * the content-mode `<h2>` + description; one `SettingsSectionGroup`
  * (`apps-group-presentation`) holds one `SettingsSettingRow`
- * (`app-presentation-row-<id>`) per showable app; loading and empty states use
+ * (`app-presentation-row-<id>`) per showable app plus, after the app rows, the
+ * `Section defaults` row (Spec #3526 ST-2, `app-presentation-section-reset`);
+ * loading and empty states use
  * the shared `SettingsLoadingSkeleton` / `SettingsEmptyState`; the per-row reset
  * uses `SettingsResetButton`; the Terminal live-host confirm uses
  * `SettingsDestructiveConfirm`. Success/failure feedback renders in the row's
  * shared `feedback` (`role="status"`) / `error` (`role="alert"`) slots — the
  * retired pane-level `app-presentation-status` region is gone.
+ *
+ * Section reset (Spec #3526 ST-2): resets every showable non-multi-window app
+ * whose persisted mode differs from `DEFAULT_APP_PRESENTATION` through the same
+ * selection path (`setAppPresentation` / `saveControlSetting`), routing Terminal
+ * through the existing live-host confirm when a live host exists (no
+ * acknowledgement — sessions stay resumable). It is the one path that may show
+ * outcomes on several rows; a normal per-row selection still clears prior status
+ * and shows only the last selected app's outcome. Multi-window apps are
+ * unaffected.
  *
  * Write-through, no Save footer: selecting a mode moves the module-scoped
  * presentation store synchronously (`setAppPresentation`, optimistic) and then
@@ -318,13 +330,20 @@ export const AppPresentationSettings: React.FC = () => {
   );
   const { closeWindow } = useWindowActions();
 
-  // Row feedback/error is keyed by the app of the last commit (R-2.6): the row's
-  // shared `feedback` (`role="status"`) or `error` (`role="alert"`) slot.
-  const [status, setStatus] = useState<{
-    kind: 'ok' | 'error';
-    appId: string;
-    message: string;
-  } | null>(null);
+  // Row feedback/error keyed by app id (R-2.6): each row's shared `feedback`
+  // (`role="status"`) or `error` (`role="alert"`) slot. A normal selection
+  // clears all prior entries and shows only the last selected app's outcome;
+  // the section-level reset (ST-2) is the one path that may show outcomes on
+  // several affected rows. An epoch guard drops stale settlements superseded by
+  // a newer selection/reset.
+  const [rowStatus, setRowStatus] = useState<
+    Record<string, { kind: 'ok' | 'error'; message: string }>
+  >({});
+  const statusEpochRef = useRef(0);
+  const clearRowStatus = useCallback(() => {
+    statusEpochRef.current += 1;
+    setRowStatus((current) => (Object.keys(current).length === 0 ? current : {}));
+  }, []);
   // Non-null = the Terminal confirm dialog is open for that pending mode.
   const [pending, setPending] = useState<{ appId: string; mode: AppPresentation } | null>(null);
   // Focus-return target of the Terminal confirm: the pending mode's hidden radio
@@ -338,7 +357,7 @@ export const AppPresentationSettings: React.FC = () => {
 
   const commit = useCallback(
     (appId: string, mode: AppPresentation) => {
-      setStatus(null);
+      const epoch = statusEpochRef.current;
       // Optimistic + store-first: the radio repaints synchronously, then the
       // superseded in-window host is dropped in the same tick (before React can
       // remount it), then the native host is closed (best-effort — a failed
@@ -350,15 +369,19 @@ export const AppPresentationSettings: React.FC = () => {
       });
       persisted
         .then(() => {
+          if (statusEpochRef.current !== epoch) return;
           const name = apps.find((f) => f.id === appId)?.name ?? appId;
-          setStatus({
-            kind: 'ok',
-            appId,
-            message: appPresentationSuccessSentence(name, mode),
-          });
+          setRowStatus((current) => ({
+            ...current,
+            [appId]: { kind: 'ok', message: appPresentationSuccessSentence(name, mode) },
+          }));
         })
         .catch(() => {
-          setStatus({ kind: 'error', appId, message: APP_PRESENTATION_SAVE_ERROR });
+          if (statusEpochRef.current !== epoch) return;
+          setRowStatus((current) => ({
+            ...current,
+            [appId]: { kind: 'error', message: APP_PRESENTATION_SAVE_ERROR },
+          }));
         });
     },
     [apps, closeWindow],
@@ -366,7 +389,7 @@ export const AppPresentationSettings: React.FC = () => {
 
   const handleSelect = useCallback(
     (appId: string, mode: AppPresentation) => {
-      setStatus(null);
+      clearRowStatus();
       if (mode === getAppPresentation(appId)) {
         // Selecting the persisted mode is a no-op — and clears any stale
         // confirm for this app (defensive; the modal normally blocks this).
@@ -374,7 +397,9 @@ export const AppPresentationSettings: React.FC = () => {
         return;
       }
       if (appId === TERMINAL_APP_ID) {
+        const epoch = statusEpochRef.current;
         void hasLiveTerminalHost().then((live) => {
+          if (statusEpochRef.current !== epoch) return;
           if (live) {
             // R-2.3 — confirm before ending live sessions; nothing mutated yet.
             pendingTriggerRef.current = document.querySelector<HTMLElement>(
@@ -389,8 +414,47 @@ export const AppPresentationSettings: React.FC = () => {
       }
       commit(appId, mode);
     },
-    [commit],
+    [commit, clearRowStatus],
   );
+
+  // Every showable non-multi-window app whose persisted mode differs from the
+  // default — the section reset's affected set (multi-window apps always
+  // resolve to the default and are never reset).
+  const differingApps = useMemo(
+    () =>
+      apps.filter(
+        (f) =>
+          f.isMultiWindow !== true &&
+          (map[f.id] ?? DEFAULT_APP_PRESENTATION) !== DEFAULT_APP_PRESENTATION,
+      ),
+    [apps, map],
+  );
+
+  const handleSectionReset = useCallback(() => {
+    clearRowStatus();
+    const epoch = statusEpochRef.current;
+    const terminalAffected = differingApps.some((f) => f.id === TERMINAL_APP_ID);
+    // Non-Terminal rows reset immediately through the same selection path.
+    for (const feature of differingApps) {
+      if (feature.id === TERMINAL_APP_ID) continue;
+      commit(feature.id, DEFAULT_APP_PRESENTATION);
+    }
+    if (!terminalAffected) return;
+    // Terminal routes through the existing live-host confirm when a live host
+    // exists (no acknowledgement — sessions stay resumable); with no live host
+    // the default commits immediately with no dialog.
+    void hasLiveTerminalHost().then((live) => {
+      if (statusEpochRef.current !== epoch) return;
+      if (live) {
+        pendingTriggerRef.current = document.querySelector<HTMLElement>(
+          `[data-testid="app-presentation-mode-${TERMINAL_APP_ID}-${DEFAULT_APP_PRESENTATION}"]`,
+        );
+        setPending({ appId: TERMINAL_APP_ID, mode: DEFAULT_APP_PRESENTATION });
+        return;
+      }
+      commit(TERMINAL_APP_ID, DEFAULT_APP_PRESENTATION);
+    });
+  }, [differingApps, clearRowStatus, commit]);
 
   const handleCancel = useCallback(() => setPending(null), []);
   const handleConfirm = useCallback(() => {
@@ -433,14 +497,9 @@ export const AppPresentationSettings: React.FC = () => {
               ? DEFAULT_APP_PRESENTATION
               : (map[feature.id] ?? DEFAULT_APP_PRESENTATION);
             const mode = pending && pending.appId === feature.id ? pending.mode : persisted;
-            const feedback =
-              status !== null && status.kind === 'ok' && status.appId === feature.id
-                ? status.message
-                : undefined;
-            const error =
-              status !== null && status.kind === 'error' && status.appId === feature.id
-                ? status.message
-                : undefined;
+            const outcome = rowStatus[feature.id];
+            const feedback = outcome?.kind === 'ok' ? outcome.message : undefined;
+            const error = outcome?.kind === 'error' ? outcome.message : undefined;
             return (
               <AppRow
                 key={feature.id}
@@ -457,6 +516,18 @@ export const AppPresentationSettings: React.FC = () => {
               />
             );
           })}
+          <SettingsSettingRow
+            label="Section defaults"
+            description="Set every app back to the main window."
+          >
+            <SettingsResetButton
+              variant="text"
+              testId="app-presentation-section-reset"
+              label={SETTINGS_SECTION_RESET_LABEL}
+              disabled={differingApps.length === 0}
+              onReset={handleSectionReset}
+            />
+          </SettingsSettingRow>
         </SettingsSectionGroup>
       )}
 
