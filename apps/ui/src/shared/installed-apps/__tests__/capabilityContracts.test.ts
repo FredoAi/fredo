@@ -206,7 +206,7 @@ describe('#3146 — CAPABILITY_REFUSAL_COPY (six codes, separate vocabulary)', (
       code: 'action_not_grantable',
       appId: 'qa3146-app-a',
       action: 'installed_apps_list',
-      detail: 'that action can never be granted to an installed application',
+      detail: 'that action can never be granted to a third-party app',
     } satisfies CapabilityRefusal;
     const wire = JSON.parse(JSON.stringify(absent)) as Record<string, unknown>;
     expect(Object.keys(wire)).toHaveLength(4);

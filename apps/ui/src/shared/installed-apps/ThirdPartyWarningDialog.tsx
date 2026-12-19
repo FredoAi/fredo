@@ -3,8 +3,8 @@
  *
  * One `role="alertdialog"` component stands between the user and every
  * third-party install or unacknowledged open. It renders from two hosts —
- * Settings → Installed applications (install context) and the Launcher's
- * Installed apps shelf (open context) — and is the ONLY place the six copy
+ * Settings → Third-party apps (install context) and the Launcher's
+ * Third-party apps shelf (open context) — and is the ONLY place the six copy
  * constants live; the launcher imports the component and
  * `THIRD_PARTY_OPEN_DECLINED_SENTENCE` from this module.
  *
