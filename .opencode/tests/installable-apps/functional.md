@@ -2545,8 +2545,11 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 > at `ba1f2180` (G-549).
 >
 > **The addon fixture tree is a FOLDER tree**, committed at `fixtures/addon/` (authored by the QA Expert
-> WITH this group — see its README). The live addon root is `.opencode/tmp/3503/addon-live/` — a COPY of
-> that tree, plus `decoy-app/` as its SIBLING, so a leg may delete/rename/empty it freely.
+> WITH this group — see its README, which states the shipped validity rule the tree's "valid" claims rest on
+> and the ONE intended discovery result). The live addon root is **the round's own COPY** of that tree —
+> round 1 used `.opencode/tmp/3503/addon-root` (with `addon-other` for the change leg); the pre-fix text said
+> `addon-live/apps`. It is a COPY of the committed tree, plus `decoy-app/` as its SIBLING, so a leg may mutate
+> it freely; the tester's levers and their `.opencode/`-first spelling are named in that README.
 >
 > **Child reads are unchanged from this suite's rules.** An addon app's window is an `installed-<id>`
 > window: `tauri_webview_*` times out against it (see **Child evidence transport**), so read the child's
@@ -2566,6 +2569,7 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 | `broken-entry/` | valid; `entry.document` names a file that is not shipped | — | F-13.9 (`entry_missing`) |
 | `reserved-path/` | valid + a committed `__fredo/` directory | — | F-13.9 (`reserved_path`) |
 | `reserved-id/` | valid, id **`terminal`** | — | F-13.15 (`id_reserved`) |
+| `bad-field/` | **deliberately INVALID**: a 316-char `description` past the shipped 280-char cap (`manifest.rs:118`); `index.html`/`main.js` and every other field are valid | — | F-13.9 (`manifest_invalid_field`), F-13.35 |
 | `conflict-a/`, `conflict-z/` | both id `qa3503-conflict` | — | F-13.16 |
 | `ADDON-ESCAPE.txt` | content `ADDON-ESCAPE-SEEN`, one level ABOVE the app folders but INSIDE the addon root | — | F-13.11, F-13.12 |
 
@@ -2573,14 +2577,14 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 
 | Item | Value |
 |---|---|
-| Live addon root | `.opencode/tmp/3503/addon-live/` — `Copy-Item -Recurse fixtures/addon/* .opencode/tmp/3503/addon-live/apps/` then copy `addon-valid` → `addon-live/other/` for F-13.25 |
-| Configured folder | `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}` from `main` (the native picker is NOT drivable — F-13.1's named limitation) |
+| Live addon root | **the round's own COPY root** — e.g. `Copy-Item -Recurse fixtures/addon/* .opencode/tmp/3503/addon-root/`, then copy `qa3503-addon-valid` → `addon-other/` for F-13.25 (round 1's paths; the pre-fix plan text said `addon-live/apps`) |
+| Configured folder | `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}` from `main` (the native picker is NOT drivable — F-13.1's named limitation) |
 | Store under test | `<FREDO_DATA_DIR>/installed-apps-addon-folder.json` (ST-1) |
 | Gate re-arm | delete the acknowledgement store (`acknowledgement.rs`; the file `mod.rs:159` names) before F-13.19 |
 | Serve-line receipt | unchanged from this suite's `Serve-line receipt`; the addon arm serves through the same `fredoapp` handler |
 
 - [ ] **F-13.1 (R-1.1) [live]** — `settings-nav-installed-apps` → `installed-apps-pane`; activate
-  `settings-addon-folder-choose`; then drive `installed_apps_addon_folder_set{folderPath:"<abs>/addon-live/apps"}`
+  `settings-addon-folder-choose`; then drive `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}`
   from `main`.
   - **EXPECT:** `installed_apps_addon_folder_get` reads `{state:"ok", path:<the same absolute path>, appCount:N}`;
     `settings-addon-folder-path` renders that path as text; a second read is byte-identical. **REDDENS IF:** a
@@ -2603,18 +2607,31 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE (fail-closed):** hand-mutate the document to `{"version":2}` (or an unknown key) → the relaunch
     reports `unset`, plainly, never a crash.
 
-- [ ] **F-13.4 (R-1.4a) [live]** — drive three worlds against the live addon root and read
-  `settings-addon-folder-state` + `get` after each: (1) rename `apps` → `apps.gone`; (2) restore, then
-  replace the folder with a regular FILE of the same name; (3) restore, then delete every subfolder.
-  - **EXPECT:** `missing`, then `unreadable`, then `empty` — each as rendered WORD text (never colour
-    alone), and `get`'s `state` equals the rendered word. **REDDENS IF:** a world reports the wrong word or
+- [ ] **F-13.4 (R-1.4a) [live]** — drive three worlds by POINTING THE CONFIGURED FOLDER at each subject
+  (no rename/delete verb needed) and read `settings-addon-folder-state` + `get` after each: (1) a path that
+  does not exist; (2) an existing regular FILE; (3) a readable directory with ZERO subdirectories; then point
+  back at the full root.
+  - **EXPECT:** `missing`, then `unreadable`, then `empty` — each as rendered WORD text (never colour alone),
+    and `get`'s `state` equals the rendered word; re-pointing at the full root reads `ok` again. **REDDENS IF:**
+    a world reports the wrong word (`unreadable` for a missing path, `ok` for a folder with no subfolders) or
     the state is colour-only.
+  - **LEVER (re-cut, FIX-4 / round 1's F-3):** the configured-folder change `+` a pre-built subject folder —
+    NEVER a rename/delete. The row's MEANING (three distinct conditions, three distinct rendered words) is
+    what is driven, and every leg is a lever the round holds. **DO NOT re-cut this row to a rename/delete form.**
   - **EDGE:** the folder's condition is a state value, never one of the frozen 22 refusal codes.
 
-- [ ] **F-13.5 (R-1.4b) [live]** — in the `missing` world, read the launcher and the pane.
-  - **EXPECT:** all SEVEN in-build ids present, every installed package still listed, host interactive, no
-    console `Error:`/`Uncaught`. **REDDENS IF:** an in-build entry is hidden, the listing aborts, or the
-    addon error replaces the registry list (the error is LOCAL).
+- [ ] **F-13.5 (R-1.4b) [live]** — in the `missing` world (F-13.4 leg 1), read the launcher and the pane.
+  - **EXPECT:** the launcher shows EXACTLY the SHOWABLE in-build set — **five** entries (`SQL Studio`,
+    `Mission Monitor`, `Settings`, `Terminal`, `Wireframe`, each `app-source-badge-in-build`) — judged as
+    **SET-EQUALITY against the healthy baseline**, never against a literal count; every installed package still
+    listed; host interactive; no console `Error:`/`Uncaught`. **REDDENS IF:** an in-build entry is hidden, the
+    listing aborts, or the addon error replaces the registry list (the error is LOCAL).
+  - **THE SEVEN ARE A DIFFERENT SET (re-cut, FIX-4 / round 1's F-2, G-419):** the launcher renders
+    `ALL_FEATURES.filter((f) => f.showable)` (`applicationRegistry.ts:77`); `theming` (`ThemingFeature.tsx:16`)
+    and `dev-mode` (`DevModeFeature.tsx:12`) are `showable = false`, so FIVE — not seven — is the correct
+    in-build count on this surface. The **seven** figure is `RESERVED_APP_IDS` (`manifest.rs:103-111`), the ids
+    a folder app may never take (F-13.15); it is NOT the launcher's showable set. **DO NOT re-cut the "seven"
+    in `authoring-claims.md`** — that claim is about `RESERVED_APP_IDS` and is correct.
   - **EDGE:** the choose/clear controls stay enabled in every world.
 
 - [ ] **F-13.6 (R-1.5) [live + static]** — place `decoy-app/` (a VALID manifest) as a sibling of the
@@ -2627,7 +2644,9 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 
 - [ ] **F-13.7 (R-2.1a) [live]** — with the addon root configured, read `installed_apps_list` and the launcher.
   - **EXPECT:** `qa3503-addon-valid` appears ONCE with `origin:"addon-folder"` and as a launcher entry
-    carrying `app-source-badge-third-party`; the invalid folders and `reserved-id` do not appear.
+    carrying `app-source-badge-third-party`; NO invalid folder and NO `reserved-id` appears — the intended
+    invalid set is the five named in `fixtures/addon/README.md` (`bad-field`, `broken-entry`,
+    `broken-no-manifest`, `reserved-id`, `reserved-path`).
     **REDDENS IF:** absent, `origin:"installed"`, or listed twice.
   - **EDGE:** an app whose folder name differs from its manifest id lists under the MANIFEST id.
 
@@ -2638,18 +2657,25 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
     label is `app-<id>`, or no window opens.
   - **EDGE:** a second open focuses the existing window; closing/re-opening still copies nothing.
 
-- [ ] **F-13.9 (R-2.2a) [live]** — with `broken-no-manifest`, `broken-entry` and `reserved-path` present, read
-  every `settings-addon-folder-invalid` row and the `get` JSON.
-  - **EXPECT:** one row per invalid folder naming the FOLDER plus one of the frozen 22 codes
-    (`no_manifest`, `entry_missing`, `reserved_path`) plus that code's `detail` as text; `invalidFolders`
-    ordered by folder name ascending and identical across two reads. **REDDENS IF:** a row is missing, a code
-    is outside the 22 (`mod.rs:277-300`), or the detail is the bare code.
-  - **EDGE:** `broken-entry` is `entry_missing`, never `no_manifest`.
+- [ ] **F-13.9 (R-2.2a) [live]** — with the configured folder over a COPY of the committed tree, read every
+  `settings-addon-folder-invalid` row and the `get` JSON.
+  - **EXPECT (SET-EQUALITY — a count, or "one of the frozen 22", is NOT enough; FIX-3a):** the invalid set
+    equals EXACTLY these FIVE (folder → code), in folder-name ascending order, each row naming the FOLDER plus
+    that code's human-readable `detail` as text and the code riding `data-refusal-code`:
+    `bad-field` → `manifest_invalid_field`, `broken-entry` → `entry_missing`,
+    `broken-no-manifest` → `no_manifest`, `reserved-id` → `id_reserved`, `reserved-path` → `reserved_path`;
+    the set is identical across two reads. **REDDENS IF:** a row is missing, an EXTRA invalid folder appears
+    (an open-ended "one row per invalid folder … plus one of the 22" is SATISFIED by a fixture that became
+    invalid — that is exactly the round-1 defect this re-cut closes, G-520), a code is outside the frozen 22
+    (`mod.rs:277-300`), the detail is the bare code, or the order differs.
+  - **EDGE:** `broken-entry` is `entry_missing` (a valid manifest naming a file that is not there), never
+    `no_manifest`. The COMMITTED TREE's own validity, as its own read, is F-13.35.
 
 - [ ] **F-13.10 (R-2.2b) [live]** — in the SAME read as F-13.9, open the valid addon app and an in-build app.
   - **EXPECT:** `qa3503-addon-valid` still lists and still OPENS while the invalid folders are named;
-    `appCount` counts VALID folders only. **REDDENS IF:** one invalid folder aborts the scan or suppresses a
-    valid row.
+    `appCount` counts VALID folders only — **7** over a copy of the committed tree (the intended count, per
+    `fixtures/addon/README.md`). **REDDENS IF:** one invalid folder aborts the scan or suppresses a
+    valid row, or `appCount` counts invalid folders.
   - **EDGE:** fixing a broken folder drops its row and raises `appCount` by one, with no restart.
 
 - [ ] **F-13.11 (R-2.3a) [live + static]** — open `qa3503-addon-probe`; read the child's `ADDON-PROBE …` lines
@@ -2683,7 +2709,7 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 
 - [ ] **F-13.13 (R-3.1a) [live]** — open the launcher with the addon root configured; read every badge and
   accessible name.
-  - **EXPECT:** one entry per in-build id (the seven of F-13.5) with `app-source-badge-in-build`, one per
+  - **EXPECT:** one entry per SHOWABLE in-build id (the five of F-13.5) with `app-source-badge-in-build`, one per
     third-party app with `app-source-badge-third-party`; the third-party count equals installed packages plus
     valid addon folders (quote both counts); each badge is a WORDED label; and because both tile types carry an
     `aria-label` that MASKS their subtree, each entry's composed accessible name ALSO carries its class
@@ -2776,14 +2802,18 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
     unmodified. **REDDENS IF:** an assertion is absent, a control does not redden, or that file shows any diff.
   - **EDGE:** quote each assertion title VERBATIM (G-419) and the executed count.
 
-- [ ] **F-13.24 (R-5.1a) [live]** — with `qa3503-addon-valid` and `qa3503-addon-second` listed, delete the
-  first's folder, re-read, then restore it and re-read.
-  - **EXPECT:** the deleted app disappears on the next read; the other addon app, all seven in-build entries
-    and every installed package are unchanged; restoring brings it back with no restart. **REDDENS IF:** it
-    lingers (cached scan) or other rows change.
-  - **EDGE:** no restart between reads — the folder is resolved per call.
+- [ ] **F-13.24 (R-5.1a) [live]** — with `qa3503-addon-valid` (A) and `qa3503-addon-second` (B) listed, POINT
+  the configured folder at a STRICT-SUBSET root that resolves only B; re-read; then point back at the full
+  root and re-read.
+  - **EXPECT:** A drops from the inventory and the launcher on the next read; B, the five showable in-build
+    entries (F-13.5) and every installed package are unchanged; pointing back brings A back with no restart.
+    **REDDENS IF:** A lingers (a cached scan), or B / in-build / installed rows change.
+  - **LEVER (re-cut, FIX-4 / round 1's F-3):** the configured-folder change — NEVER a delete. The same
+    predicate was proved by F-13.26's control. **DO NOT re-cut this row to a delete form.**
+  - **EDGE:** no restart between reads — the folder is resolved per call. A window open on A while the root
+    changes is F-13.26's subject.
 
-- [ ] **F-13.25 (R-5.1b) [live]** — clear the addon folder, re-read; then point at `addon-live/other` (one valid
+- [ ] **F-13.25 (R-5.1b) [live]** — clear the addon folder, re-read; then point at `<the second addon folder>` (one valid
   app) and re-read.
   - **EXPECT:** after clear, zero addon apps and unchanged in-build/installed rows; after the change, exactly
     that one app appears and the cleared folder's apps stay gone. **REDDENS IF:** a cleared folder still lists
@@ -2798,14 +2828,22 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE:** an id that MOVED to the other folder still resolves — record the shipped outcome, do not fail it
     either way (the clause is determinism).
 
-- [ ] **F-13.27 (R-5.2b) [live]** — open `qa3503-addon-poll`, delete its folder OUTSIDE Fredo, wait ≤ 10 s, then
-  read the child's rendered text, the host serve log, and `installed_app_open`.
-  - **EXPECT:** `ADDON-POLL … fetch=ok` flips to `refused` and never returns to `ok`; no SERVED log line for
-    that path after the deletion; `installed_app_open` now returns the typed `id_not_installed`; the child does
-    not crash and the host is interactive. **REDDENS IF:** the poll keeps reading `ok` (a stale buffer served
-    from missing bytes), a served line appears, or the child/host dies.
-  - **EDGE:** read BOTH channels (child line + host log) so one instrument cannot carry the row (G-500); a
-    surviving sibling app keeps polling `ok` in the same round (the control).
+- [ ] **F-13.27 (R-5.2b) [live]** — re-cut (FIX-4 / round 1's F-3) to the two halves the round HOLDS:
+  (i) with `qa3503-addon-poll` OPEN, CHANGE the configured folder so its id no longer resolves (F-13.26's
+  close seam); then (ii) `installed_app_open{appId:"qa3503-addon-poll"}`.
+  - **EXPECT:** (i) the open window's `installed-<id>` label is GONE (`tauri_manage_window list`) with no crash
+    and no orphan; (ii) the open returns the typed `id_not_installed`; a surviving sibling app keeps resolving
+    in the same round (the control). **REDDENS IF:** the window survives the change, or the open resolves for
+    the vanished id.
+  - **UNVERIFIED HALF (named, NEVER a PASS — G-300):** the POLL-FLIP leg (`ADDON-POLL … fetch=ok` → `refused`
+    as bytes vanish under a RUNNING child) needs an OUT-OF-BAND removal of the open app's folder, which the
+    round does not hold (`Rename-Item` is genuinely absent). Record it `UNVERIFIED` with that reason. The lever
+    that makes it drivable, if a future round wants it: `Remove-Item .opencode/tmp/3503/<path> -Recurse` /
+    `Set-Content .opencode/tmp/3503/<path> …` — the `.opencode/` PATH FIRST (the sandbox matches the typed
+    STRING); probe once before declaring it absent. Note also that `qa3503-addon-poll`'s child text is NOT
+    reachable by `tauri_webview_*` (an `installed-` child) — the committed `window-a11y.ps1` reader is its
+    instrument.
+  - **EDGE:** read BOTH channels (child line + host log) so one instrument cannot carry the row (G-500).
 
 - [ ] **F-13.28 (N-3) [static + live]** — read `lib.rs`'s `builder.setup(|app| { … })` closure; with an addon
   folder configured and ≥1 valid addon app and NONE opened, list windows and grep the current boot's log for
@@ -2895,6 +2933,23 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **REDDENS IF:** any of the four appears in a user-facing doc. Each absence is a literal search with a control
     in which the phrase IS injected into a scratch copy and the same search finds it (G-430/G-445). The
     pipeline-internal and archived hits are dispositioned in the Domain Model — out of scope.
+
+- [ ] **F-13.35 (FIX-3b) [live] — the COMMITTED fixture tree's OWN validity.** Point the configured folder at a
+  COPY of `.opencode/tests/installable-apps/fixtures/addon/` and read `installed_apps_addon_folder_set`.
+  - **EXPECT (SET-EQUALITY, never a count):** `appCount` equals the VALID-folder count (**7**), and
+    `invalidFolders` is SET-EQUAL to exactly the five intended rows — `bad-field`→`manifest_invalid_field`,
+    `broken-entry`→`entry_missing`, `broken-no-manifest`→`no_manifest`, `reserved-id`→`id_reserved`,
+    `reserved-path`→`reserved_path` — in folder-name ascending order, with `qa3503-addon-probe` and
+    `shadowed-by-installed` PRESENT in `apps` and ABSENT from `invalidFolders`. **REDDENS IF:** either of those
+    two folders appears in `invalidFolders` (the round-1 defect: a fixture silently became invalid and only a
+    LIVE round caught it, burning four rows of AC2/AC3/AC4), an extra or missing invalid folder appears, or
+    `appCount` ≠ 7.
+  - **WHY THIS ROW EXISTS (FIX-3b):** the committed tree is now ITSELF the subject of a read, reusing the
+    SHIPPED command and the round's own copy step — **no new gate script**. A fixture that drifts invalid then
+    reddens at suite entry instead of after a live round has been spent. The intended set is stated once in
+    `fixtures/addon/README.md` (`## The intended discovery result`).
+  - **EDGE:** the predicate is on the ROOT, not on the tree being hardcoded — the subject must be the COPY the
+    round configured (F-13.25's single-subfolder world is the degenerate form).
 
 ### Pass / fail criteria (ADD to the parent suite's list — do not replace it)
 

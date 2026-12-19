@@ -10,7 +10,7 @@
     "document": "index.html",
     "module": "main.js"
   },
-  "description": "Spec 3503 addon-folder fixture: a SELF-DRIVING probe. It fetches its own declaration, a control file, a run-time symlink and a sibling app's id path, then invokes its declared table, an undeclared action and a declared high-risk action through the host-injected shim -- and renders every outcome as visible text for a native accessibility read.",
+  "description": "Spec 3503 addon-folder fixture: a valid self-driving probe (declaration, control, symlink and cross-id fetches; declared/undeclared/high-risk tiers rendered as text). See fixtures/addon/README.md.",
   "capabilities": {
     "version": 1,
     "data": {

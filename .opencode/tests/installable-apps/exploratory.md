@@ -473,8 +473,8 @@ _Confirmed probes promote to `functional.md`; a probe blocked by a sandbox/tooli
 ## #3503 probes (the addon folder source)
 
 > Ids are **PROVISIONAL** (`E-24.1` … `E-24.6`), reserved after reading this file's tail (`E-23.6`) at
-> `ba1f2180` (G-549). Every probe drives the committed `fixtures/addon/` tree through the live addon root
-> `.opencode/tmp/3503/addon-live/apps/`.
+> `ba1f2180` (G-549). Every probe drives the committed `fixtures/addon/` tree through **the round's own COPY
+> root** (round 1 used `.opencode/tmp/3503/addon-root`; the pre-fix plan text said `addon-live/apps`).
 
 - [ ] **E-24.1 — the addon folder is (or becomes) a link.** Point the addon folder at a directory JUNCTION
   (or symlink) to the fixture tree, then delete the link and re-read.
@@ -508,12 +508,25 @@ _Confirmed probes promote to `functional.md`; a probe blocked by a sandbox/tooli
     finding:** a double-listed id (once as installed, once as addon) is the ruling-vs-scan disagreement — quote
     both entries and their `origin`.
 
-- [ ] **E-24.5 — a very large addon folder.** Generate 500 subfolders (half valid, half invalid) with
-  `New-Item` and re-read the pane and the launcher.
-  - **EXPECT:** the read resolves, the host stays interactive, `appCount` equals the valid count, and the
-    invalid list is ordered by folder name ascending; quote the wall-clock for the read as a READING, never a
-    threshold. **Confirmed finding:** an unbounded or recursive scan shows up as a read that never resolves or
-    a nested app appearing — record the depth at which a nested `fredo-app.json` starts being listed.
+- [ ] **E-24.5 — a very large addon folder (re-cut, FIX-4 / round 1's F-3).** Build a many-folder copy and
+  re-read the pane and the launcher.
+  - **LEVER (the tester's — put the `.opencode/` PATH FIRST, since the sandbox matches the typed STRING):**
+    `New-Item .opencode/tmp/3503/<path> -ItemType Directory` for hand-built folders, `Copy-Item` to widen, and —
+    for the several-hundred form — a COMMITTED generator invoked as `powershell -File .opencode/tests/…ps1`,
+    because a script BODY may loop even though a `|`-piped command is refused in the sandbox. Bare `New-Item`
+    (path last, or with no `.opencode/` prefix) IS refused; do not conclude the lever is absent from that one
+    spelling.
+  - **EXPECT:** the read resolves, the host stays interactive, `appCount` equals the VALID count of that copy,
+    and the invalid list is ordered by folder name ascending; quote the wall-clock for the read as a READING,
+    never a threshold. **Confirmed finding:** an unbounded or recursive scan shows up as a read that never
+    resolves or a NESTED app appearing — record the depth at which a nested `fredo-app.json` starts being listed.
+  - **NESTED-APP CONTROL (the SAME predicate, fully drivable without a generator):** copy a valid app folder
+    INTO another valid app folder's own subdirectory (`Copy-Item .opencode/tests/installable-apps/fixtures/addon/qa3503-addon-valid
+    .opencode/tmp/3503/addon-root/qa3503-addon-second/nested/`) and re-read — the nested folder must NOT be
+    listed (only DIRECT subfolders are read).
+  - **UNVERIFIED form (G-300):** if neither the path-first `New-Item` spelling NOR a committed generator is
+    held, record the SCALE arm `UNVERIFIED` with that reason and still drive the nested-app control — never a
+    PASS, and never a claim that a lever the round HOLDS is absent.
 
 - [ ] **E-24.6 — an addon app declares a `high-risk.*` capability.** Install/point at an addon app declaring
   `high-risk.database-reset`, open it unacknowledged, then acknowledged, then invoke.

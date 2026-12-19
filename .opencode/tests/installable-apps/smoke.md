@@ -140,8 +140,8 @@ driving them against a broken load.
 ## #3503 smoke (the addon folder source + the one app inventory)
 
 > Ids are **PROVISIONAL** (`S-13.1` … `S-13.4`), reserved after reading this file's tail (`S-12.4`) at
-> `ba1f2180` (G-549). The live addon root is `.opencode/tmp/3503/addon-live/apps/` (a copy of the committed
-> `fixtures/addon/` tree).
+> `ba1f2180` (G-549). The live addon root is **the round's own COPY** of the committed `fixtures/addon/`
+> tree (round 1 used `.opencode/tmp/3503/addon-root`; the pre-fix plan text said `addon-live/apps`).
 
 - [ ] **S-13.1 — the pane renders the addon region and the registry, console clean.** On `main`, open Settings →
   Third-party apps and read the pane.
@@ -152,11 +152,14 @@ driving them against a broken load.
     for F-13.1, not an env wedge.
 
 - [ ] **S-13.2 — configure the addon root and see both classes in one list.** From `main`,
-  `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}`; then open the
-  launcher.
-  - EXPECT: `installed_apps_addon_folder_get` reads `state:"ok"` with the absolute path and `appCount ≥ 2`; the
-    launcher shows the addon apps with `app-source-badge-third-party` AND the seven in-build ids with
-    `app-source-badge-in-build`. Quote both counts.
+  `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}`; then open the launcher.
+  - EXPECT: `installed_apps_addon_folder_get` reads `state:"ok"` with the absolute path and `appCount` equal to
+    the valid-folder count of that copy — **7** when the committed tree is copied WHOLE (the same read F-13.35
+    asserts by set-equality); the launcher shows the addon apps with `app-source-badge-third-party` AND exactly
+    the **five SHOWABLE** in-build entries (`SQL Studio`, `Mission Monitor`, `Settings`, `Terminal`, `Wireframe`)
+    with `app-source-badge-in-build` — the launcher renders `ALL_FEATURES.filter((f) => f.showable)`, so
+    `theming`/`dev-mode` (`showable = false`) are NOT entries (re-cut, FIX-4 / round 1's F-2, G-419). Quote both
+    counts.
   - EDGE: an addon app absent while its sibling apps are present means the addon arm is not reading the
     configured root — record it, do not read it as an empty folder.
 
