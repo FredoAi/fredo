@@ -33,7 +33,13 @@ import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { system } from '@/app/theme/system';
 import { scanComposition } from '@/app/theme/composition/scanComposition';
 import { evaluateSurface } from '@/app/theme/composition/rules';
-import { SETTINGS_READ_FAIL_GLOBAL } from '@/applications/settings';
+import { SETTINGS_READ_FAIL_GLOBAL, settingsService } from '@/applications/settings';
+import {
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_WRITE_FAIL_GLOBAL,
+  settingsWriteErrorText,
+} from '@/applications/settings/useSettingsWrite';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import {
   buildTemplateZones,
@@ -45,6 +51,7 @@ import {
   assignWindowToZone,
   deleteZoneLayout,
   getZoneLayoutSnapshot,
+  getZoneLayoutWriteState,
   hydrateZoneLayout,
   resetZoneLayoutStoreForTests,
   saveZoneLayout,
@@ -52,6 +59,7 @@ import {
   setZoneChord,
   setZoneGap,
   setZoneLayoutEnabled,
+  subscribeZoneLayoutWriteState,
 } from '@/shared/window-system/zoneLayoutStore';
 
 const registryState = vi.hoisted(() => ({
@@ -108,12 +116,20 @@ function setReadLever(value: string | null): void {
   else w[SETTINGS_READ_FAIL_GLOBAL] = value;
 }
 
+/** Clear/set the G-275 write lever (Spec #3526 ST-1 / R-3.1). */
+function setWriteLever(value: string | null): void {
+  const w = window as unknown as Record<string, unknown>;
+  if (value === null) delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+  else w[SETTINGS_WRITE_FAIL_GLOBAL] = value;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   resetZoneLayoutStoreForTests();
   registryState.features = [];
   localStorage.clear();
   setReadLever(null);
+  setWriteLever(null);
   // No Tauri host: the bridge resolves `undefined` (the jsdom / Vite dev-server
   // no-adapter signal), the real settingsService falls back to the shadow.
   adapterBridge.setInvoke((async () => undefined) as never);
@@ -124,6 +140,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   setReadLever(null);
+  setWriteLever(null);
   adapterBridge.setInvoke(undefined as never);
 });
 
@@ -321,14 +338,43 @@ describe('Advanced disclosure (L1.2)', () => {
 // ── 3. Write-through controls + the shared status region (L1.3) ──────────────
 
 describe('immediate write-through', () => {
-  it('writes the enable toggle through and announces it in the shared status region', async () => {
+  it('writes the enable toggle through, moves the observed state to saving then saved', async () => {
+    // Hold the write in flight so `saving` is observed deterministically.
+    let resolveSet: ((value: unknown) => void) | null = null;
+    vi.mocked(settingsService.set).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSet = resolve;
+        }),
+    );
     await renderSection();
 
     fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
-
     await waitFor(() => expect(getZoneLayoutSnapshot().enabled).toBe(true));
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
-      'Layout management enabled.',
+
+    // The write is scheduled, not yet settled: Saving… (never a synchronous Saved).
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(SETTINGS_SAVING_FEEDBACK);
+    expect(screen.getByTestId('layout-enabled-feedback')).toHaveTextContent(
+      SETTINGS_SAVING_FEEDBACK,
+    );
+    expect(screen.getByTestId('layout-save-status')).not.toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
+    );
+
+    // Past the debounce the write is in flight and the state is STILL saving.
+    await waitFor(() => expect(settingsService.set).toHaveBeenCalled());
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(SETTINGS_SAVING_FEEDBACK);
+
+    // Saved only after the write resolves { ok: true }.
+    resolveSet?.({ ok: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-enabled-feedback')).toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
     );
   });
 
@@ -350,12 +396,17 @@ describe('immediate write-through', () => {
     fireEvent.blur(gap);
     // The out-of-range field reverts to the last committed (clamped) value.
     expect(gap).toHaveValue(32);
-    // Visible acknowledgement at the control AND the full sentence in the region.
-    expect(screen.getByTestId('layout-gap-feedback')).toHaveTextContent('Saved');
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Zone gap: 32 px.');
+    // Visible acknowledgement at the control AND the shared region, from the
+    // observed write state (Saved only after the write settles).
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-gap-feedback')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
   });
 
-  it('writes the activation chord through, announces it and spells each option', async () => {
+  it('writes the activation chord through, acknowledges at the control and spells each option', async () => {
     setZoneLayoutEnabled(true);
     await renderSection();
     await openAdvanced();
@@ -364,10 +415,13 @@ describe('immediate write-through', () => {
     fireEvent.change(select, { target: { value: 'primary+alt' } });
 
     expect(getZoneLayoutSnapshot().chord).toBe('primary+alt');
-    expect(screen.getByTestId('layout-chord-feedback')).toHaveTextContent('Saved');
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
-      'Activation chord: Ctrl+Alt.',
+    expect(screen.getByTestId('layout-chord-feedback')).toHaveTextContent(SETTINGS_SAVING_FEEDBACK);
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-chord-feedback')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
     );
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
 
     const option = select.querySelector('option[value="primary+alt"]');
     expect(option).not.toBeNull();
@@ -384,7 +438,7 @@ describe('immediate write-through', () => {
 // ── 4. Per-setting resets (L1.8) ─────────────────────────────────────────────
 
 describe('per-setting resets', () => {
-  it('resets Zone gap to the shipped default through setZoneGap, announces it and disables at default', async () => {
+  it('resets Zone gap to the shipped default through setZoneGap, surfaces Saved and disables at default', async () => {
     setZoneLayoutEnabled(true);
     setZoneGap(12);
     const seeded = seedLayout('l1', 'Work');
@@ -400,9 +454,12 @@ describe('per-setting resets', () => {
     fireEvent.click(reset);
 
     expect(getZoneLayoutSnapshot().gap).toBe(DEFAULT_ZONE_GAP);
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
-      `Zone gap: ${DEFAULT_ZONE_GAP} px.`,
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
     );
+    expect(screen.getByTestId('layout-gap-feedback')).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
     // Disabled once back at its default (never silently discards).
     expect(screen.getByTestId('layout-gap-reset')).toBeDisabled();
     // The reset touches gap/chord ONLY — no layout or assignment changed.
@@ -411,7 +468,7 @@ describe('per-setting resets', () => {
     expect(getZoneLayoutSnapshot().assignments).toHaveLength(1);
   });
 
-  it('resets Activation chord to the shipped default through setZoneChord, announces it and disables at default', async () => {
+  it('resets Activation chord to the shipped default through setZoneChord, surfaces Saved and disables at default', async () => {
     setZoneLayoutEnabled(true);
     setZoneChord('primary+alt');
     await renderSection();
@@ -424,9 +481,192 @@ describe('per-setting resets', () => {
     fireEvent.click(reset);
 
     expect(getZoneLayoutSnapshot().chord).toBe(DEFAULT_ZONE_CHORD);
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Activation chord: Alt.');
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-chord-feedback')).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
     expect(screen.getByTestId('layout-chord-reset')).toBeDisabled();
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
+  });
+
+  it('adds the enabled reset (icon, disabled at default false) that turns layout management off', async () => {
+    await renderSection();
+    const reset = screen.getByTestId('layout-enabled-reset');
+    expect(reset).toHaveAttribute('aria-label', 'Reset Enable layout management to default');
+    expect(reset).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
+    await waitFor(() => expect(getZoneLayoutSnapshot().enabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId('layout-enabled-reset')).toBeEnabled());
+
+    fireEvent.click(screen.getByTestId('layout-enabled-reset'));
+    expect(getZoneLayoutSnapshot().enabled).toBe(false);
+    expect(screen.getByTestId('layout-enabled-reset')).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+  });
+
+  it('adds the active-layout reset (icon, disabled at null) that clears the active layout', async () => {
+    seedLayout('l1', 'Work');
+    setZoneLayoutEnabled(true);
+    await renderSection();
+    expect(screen.getByTestId('layout-active-reset')).toHaveAttribute(
+      'aria-label',
+      'Reset Active layout to default',
+    );
+    expect(screen.getByTestId('layout-active-reset')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('layout-active-select'), { target: { value: 'l1' } });
+    expect(getZoneLayoutSnapshot().activeLayoutId).toBe('l1');
+    await waitFor(() => expect(screen.getByTestId('layout-active-reset')).toBeEnabled());
+
+    fireEvent.click(screen.getByTestId('layout-active-reset'));
+    expect(getZoneLayoutSnapshot().activeLayoutId).toBeNull();
+    expect(screen.getByTestId('layout-active-reset')).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+  });
+});
+
+// ── 4b. Section-level reset (R-1.2) ───────────────────────────────────────────
+
+describe('section-level reset', () => {
+  it('is the LAST group (title Defaults) holding one Section defaults row, disabled at all-defaults', async () => {
+    await renderSection();
+    expect(screen.getByRole('heading', { level: 3, name: 'Defaults' })).toBeInTheDocument();
+    const reset = screen.getByTestId('layout-section-reset');
+    expect(reset).toHaveTextContent('Reset section to defaults');
+    expect(reset).toBeDisabled();
+    expect(screen.getByText('Section defaults')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Restore Layout's settings to their defaults; saved layouts and window assignments are kept.",
+      ),
+    ).toBeInTheDocument();
+    // The Defaults group follows the Layouts group in the section order.
+    const groups = Array.from(
+      screen.getByTestId('layout-settings').querySelectorAll('h3'),
+    ).map((el) => el.textContent);
+    expect(groups[groups.length - 1]).toBe('Defaults');
+  });
+
+  it('resets all four values in ONE commit, preserving layouts/assignments, and opens no dialog', async () => {
+    const seeded = seedLayout('l1', 'Work');
+    setZoneLayoutEnabled(true);
+    setActiveZoneLayout('l1');
+    assignWindowToZone('win1', seeded.zones[0].id);
+    setZoneGap(20);
+    setZoneChord('primary');
+    await renderSection();
+
+    const reset = screen.getByTestId('layout-section-reset');
+    expect(reset).toBeEnabled();
+    fireEvent.click(reset);
+
+    const snap = getZoneLayoutSnapshot();
+    expect(snap.enabled).toBe(false);
+    expect(snap.activeLayoutId).toBeNull();
+    expect(snap.gap).toBe(DEFAULT_ZONE_GAP);
+    expect(snap.chord).toBe(DEFAULT_ZONE_CHORD);
+    // Saved layouts and window assignments are KEPT (never a delete).
+    expect(snap.layouts.map((entry) => entry.id)).toEqual(['l1']);
+    expect(snap.assignments).toEqual([{ windowId: 'win1', layoutId: 'l1', zoneId: seeded.zones[0].id }]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('settings-reset-dialog')).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-section-reset-feedback')).toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
+    );
+    expect(screen.getByTestId('layout-section-reset')).toBeDisabled();
+  });
+
+  it('is a no-op at the all-defaults state — no write, no status change', async () => {
+    await renderSection();
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'idle', result: null });
+    expect(screen.getByTestId('layout-section-reset')).toBeDisabled();
+    expect(screen.getByTestId('layout-save-status').textContent).toBe('');
+  });
+});
+
+// ── 4c. Observed write-state surfacing (R-3.1) ────────────────────────────────
+
+describe('observed write-state surfacing', () => {
+  it('reads idle at rest and exposes the write-state exports', async () => {
+    await renderSection();
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'idle', result: null });
+    expect(screen.getByTestId('layout-save-status').textContent).toBe('');
+    expect(screen.getAllByTestId('layout-save-status')).toHaveLength(1);
+  });
+
+  it('settles error from a { ok: false } result — alert region + initiating control error slot, no Saved', async () => {
+    setWriteLever('disk full');
+    await renderSection();
+
+    const statuses: string[] = [];
+    const unsubscribe = subscribeZoneLayoutWriteState(() =>
+      statuses.push(getZoneLayoutWriteState().status),
+    );
+    fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
+
+    const errorText = settingsWriteErrorText('disk full');
+    expect(errorText).toBe("Couldn't save this setting: disk full");
+    const region = screen.getByTestId('layout-save-status');
+    await waitFor(() => expect(region).toHaveTextContent(errorText));
+    unsubscribe();
+    // The observed state moved saving -> error; it never settled saved.
+    expect(statuses).toEqual(['saving', 'error']);
+    expect(region).toHaveAttribute('role', 'alert');
+    expect(region).toHaveAttribute('aria-live', 'assertive');
+    expect(screen.getByTestId('layout-enabled-error')).toHaveTextContent(errorText);
+    expect(screen.getByTestId('layout-enabled-error')).toHaveAttribute('role', 'alert');
+    expect(region).not.toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
+    expect(getZoneLayoutWriteState()).toEqual({
+      status: 'error',
+      result: { ok: false, error: 'disk full' },
+    });
+
+    // Clearing the lever: a later successful write clears the error and reports Saved.
+    setWriteLever(null);
+    fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-save-status')).toHaveAttribute('role', 'status');
+    expect(screen.queryByTestId('layout-enabled-error')).toBeNull();
+    expect(screen.getByTestId('layout-enabled-feedback')).toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
+    );
+  });
+
+  it('routes the section-reset error into its own error slot', async () => {
+    setZoneLayoutEnabled(true);
+    setWriteLever('disk full');
+    await renderSection();
+
+    fireEvent.click(screen.getByTestId('layout-section-reset'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-section-reset-error')).toHaveTextContent(
+        settingsWriteErrorText('disk full'),
+      ),
+    );
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+      settingsWriteErrorText('disk full'),
+    );
   });
 });
 
@@ -453,7 +693,14 @@ describe('active-layout picker', () => {
     });
 
     expect(getZoneLayoutSnapshot().activeLayoutId).toBe('l1');
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Active layout: Work.');
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.getByTestId('layout-active-feedback')).toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
+    );
   });
 });
 
@@ -490,7 +737,11 @@ describe('defined-layout list', () => {
     fireEvent.click(screen.getByTestId('layout-assign-l1'));
 
     expect(getZoneLayoutSnapshot().activeLayoutId).toBe('l1');
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Active layout: Work.');
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
   });
 
   it('disables assign for a zero-zone layout and writes nothing', async () => {
@@ -510,7 +761,7 @@ describe('defined-layout list', () => {
 // ── 7. Delete through the ONE shared destructive confirm (L1.4) ───────────────
 
 describe('destructive delete confirm', () => {
-  it('opens the shared alertdialog (initial focus Cancel), cancels without change, confirms once', async () => {
+  it('opens the shared alertdialog (initial focus Cancel), gates Confirm on the acknowledgement, cancels without change, confirms once', async () => {
     seedLayout('l1', 'Work');
     setZoneLayoutEnabled(true);
     setActiveZoneLayout('l1');
@@ -522,7 +773,18 @@ describe('destructive delete confirm', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveAttribute('data-testid', 'layout-delete-dialog');
     expect(dialog).toHaveTextContent('Delete Work');
-    expect(dialog).toHaveTextContent('Windows assigned to it return to free float.');
+    expect(dialog).toHaveTextContent(
+      'Deleting this layout removes the saved layout and its window assignments with no undo. Windows assigned to it return to free float.',
+    );
+    const ack = screen.getByTestId('layout-delete-ack');
+    expect(ack).not.toBeChecked();
+    expect(
+      screen.getByText(
+        'I understand this deletes the saved layout and its window assignments, with no undo',
+      ),
+    ).toBeInTheDocument();
+    // Confirm is disabled until the acknowledgement is ticked.
+    expect(screen.getByTestId('layout-delete-confirm')).toBeDisabled();
     const cancel = screen.getByTestId('layout-delete-cancel');
     await waitFor(() => expect(cancel).toHaveFocus());
 
@@ -532,13 +794,23 @@ describe('destructive delete confirm', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(1);
 
-    // Confirm removes the layout and clears the active pointer.
+    // Re-open: the acknowledgement checkbox is reset, so Confirm stays disabled.
     fireEvent.click(screen.getByTestId('layout-delete-l1'));
     await screen.findByRole('alertdialog');
+    expect(screen.getByTestId('layout-delete-ack')).not.toBeChecked();
+    expect(screen.getByTestId('layout-delete-confirm')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('layout-delete-ack'));
+    await waitFor(() => expect(screen.getByTestId('layout-delete-confirm')).toBeEnabled());
     fireEvent.click(screen.getByTestId('layout-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId('layout-delete-dialog')).toBeNull());
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
     expect(getZoneLayoutSnapshot().activeLayoutId).toBeNull();
+    // The delete outcome surfaces in `layout-save-status` only.
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
   });
 
   it('deletes at most once even when confirm is double-activated', async () => {
@@ -548,6 +820,8 @@ describe('destructive delete confirm', () => {
 
     fireEvent.click(screen.getByTestId('layout-delete-l1'));
     await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('layout-delete-ack'));
+    await waitFor(() => expect(screen.getByTestId('layout-delete-confirm')).toBeEnabled());
     const confirm = screen.getByTestId('layout-delete-confirm');
     fireEvent.click(confirm);
     fireEvent.click(confirm);
@@ -638,7 +912,12 @@ describe('editor entry', () => {
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(1);
     expect(getZoneLayoutSnapshot().layouts[0].name).toBe('Work');
     expect(screen.getByTestId(/^layout-list-item-/)).toBeInTheDocument();
-    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Saved layout Work.');
+    // The save outcome surfaces in `layout-save-status` from the observed write state.
+    await waitFor(() =>
+      expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
   });
 
   it('opens the editor preloaded from an existing layout row', async () => {

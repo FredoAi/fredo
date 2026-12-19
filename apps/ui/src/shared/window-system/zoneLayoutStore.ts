@@ -32,7 +32,16 @@
 
 import { useSyncExternalStore } from 'react';
 
-import { SETTINGS_READ_FAIL_GLOBAL, settingsService, serializeValue } from '../../applications/settings';
+import {
+  SETTINGS_READ_FAIL_GLOBAL,
+  settingsService,
+  serializeValue,
+  type SettingsWriteResult,
+} from '../../applications/settings';
+import {
+  SETTINGS_WRITE_FAIL_GLOBAL,
+  type SettingsWriteStatus,
+} from '../../applications/settings/useSettingsWrite';
 
 import {
   clampZoneGap,
@@ -100,6 +109,73 @@ let hydrationPromise: Promise<void> | null = null;
  */
 let hydrationFailure: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+// ── Write-result state (AC3 / R-3.1) ─────────────────────────────────────────
+
+/**
+ * The observed state of the most recently SCHEDULED persistence write
+ * (`settingsService.set(ZONE_LAYOUT_KEY, …)`). `status: 'saving'` with
+ * `result: null` while the debounced write is pending / in flight; `'saved'`
+ * only after `{ ok: true }` resolved; `'error'` with the `{ ok: false, error }`
+ * result when it failed (including a non-empty `SETTINGS_WRITE_FAIL_GLOBAL`
+ * short-circuit, which settles `{ ok: false, error: <string verbatim> }`).
+ */
+export interface ZoneLayoutWriteState {
+  readonly status: SettingsWriteStatus;
+  readonly result: SettingsWriteResult | null;
+}
+
+const INITIAL_WRITE_STATE: ZoneLayoutWriteState = { status: 'idle', result: null };
+let writeState: ZoneLayoutWriteState = INITIAL_WRITE_STATE;
+const writeListeners = new Set<() => void>();
+/**
+ * Monotonic scheduled-write generation — only the LATEST scheduled write
+ * settles; an older in-flight result is ignored.
+ */
+let writeAttempt = 0;
+
+function notifyWrite(): void {
+  for (const listener of writeListeners) listener();
+}
+
+function setWriteState(next: ZoneLayoutWriteState): void {
+  writeState = next;
+  notifyWrite();
+}
+
+/** Sync read of the observed write state (stable ref until a write moves it). */
+export function getZoneLayoutWriteState(): ZoneLayoutWriteState {
+  return writeState;
+}
+
+/** Subscribe to write-state changes (`useSyncExternalStore` contract). */
+export function subscribeZoneLayoutWriteState(listener: () => void): () => void {
+  writeListeners.add(listener);
+  return () => {
+    writeListeners.delete(listener);
+  };
+}
+
+/** React binding — re-renders consumers on every write-state transition. */
+export function useZoneLayoutWriteState(): ZoneLayoutWriteState {
+  return useSyncExternalStore(
+    subscribeZoneLayoutWriteState,
+    getZoneLayoutWriteState,
+    getZoneLayoutWriteState,
+  );
+}
+
+/** Read the G-275 write-failure lever per write (non-empty string only). */
+function readWriteFailureForced(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+}
+
+/** Same string / `Error.message` / `String(e)` rule as `settingsService.set`. */
+function writeErrorMessage(e: unknown): string {
+  return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+}
 
 function notify(): void {
   for (const listener of listeners) listener();
@@ -169,14 +245,24 @@ function schedulePersist(): void {
     return;
   }
   if (persistTimer !== null) clearTimeout(persistTimer);
+  // A write is now scheduled: the observed state moves to `saving` (a
+  // drag-suppressed persistence never reaches here, so it never claims saving).
+  const attempt = ++writeAttempt;
+  setWriteState({ status: 'saving', result: null });
   persistTimer = setTimeout(() => {
     persistTimer = null;
     if (snapshot.dragActive) return; // defensive: never write mid-gesture
-    writePersisted();
+    void writePersisted(attempt);
   }, PERSIST_DEBOUNCE_MS);
 }
 
-function writePersisted(): void {
+/** Settle the LATEST scheduled write only — a stale attempt is ignored. */
+function settleWrite(attempt: number, result: SettingsWriteResult): void {
+  if (attempt !== writeAttempt) return;
+  setWriteState(result.ok ? { status: 'saved', result } : { status: 'error', result });
+}
+
+async function writePersisted(attempt: number): Promise<void> {
   const payload: PersistedZoneLayout = {
     version: ZONE_LAYOUT_VERSION,
     enabled: snapshot.enabled,
@@ -187,11 +273,19 @@ function writePersisted(): void {
     assignments: snapshot.assignments,
   };
   try {
-    // Best-effort: settingsService already swallows its own transport failures,
-    // but a synchronous throw or rejected promise must never reach the caller.
-    void settingsService.set(ZONE_LAYOUT_KEY, serializeValue(payload)).catch(() => {});
-  } catch {
-    // Persistence is best-effort — the in-memory configuration is authoritative.
+    // G-275 write lever, read per write (same rule as `useSettingsWrite.run`):
+    // a non-empty string short-circuits to `{ ok: false, error: <verbatim> }`.
+    const forced = readWriteFailureForced();
+    if (forced !== null) {
+      settleWrite(attempt, { ok: false, error: forced });
+      return;
+    }
+    const result = await settingsService.set(ZONE_LAYOUT_KEY, serializeValue(payload));
+    settleWrite(attempt, result);
+  } catch (e) {
+    // Best-effort persistence: a synchronous throw or rejected promise never
+    // reaches the caller — it settles the observed state as an error instead.
+    settleWrite(attempt, { ok: false, error: writeErrorMessage(e) });
   }
 }
 
@@ -300,6 +394,30 @@ export function setZoneChord(chord: ZoneActivationChord): void {
   if (!ZONE_ACTIVATION_CHORDS.includes(chord)) return;
   if (snapshot.chord === chord) return;
   commitPersistent({ chord });
+}
+
+/**
+ * Restore Layout's settings to their defaults in ONE persistent commit
+ * (R-1.2): `enabled: false`, `activeLayoutId: null`, `gap: DEFAULT_ZONE_GAP`,
+ * `chord: DEFAULT_ZONE_CHORD`. Saved `layouts` and `assignments` are preserved
+ * (no saved layout or window assignment is ever deleted). A no-op — no write,
+ * no status change — when all four values already equal their defaults.
+ */
+export function resetZoneLayoutDefaults(): void {
+  if (
+    snapshot.enabled === false &&
+    snapshot.activeLayoutId === null &&
+    snapshot.gap === DEFAULT_ZONE_GAP &&
+    snapshot.chord === DEFAULT_ZONE_CHORD
+  ) {
+    return;
+  }
+  commitPersistent({
+    enabled: false,
+    activeLayoutId: null,
+    gap: DEFAULT_ZONE_GAP,
+    chord: DEFAULT_ZONE_CHORD,
+  });
 }
 
 // ── Drag gesture (transient) ──────────────────────────────────────────────────
@@ -548,6 +666,11 @@ export function resetZoneLayoutStoreForTests(): void {
   hydrationPromise = null;
   hydrationFailure = null;
   listeners.clear();
+  // Invalidate any in-flight write so its late settlement can never land on the
+  // reset store, and put the observed write state back to idle.
+  writeAttempt += 1;
+  writeState = INITIAL_WRITE_STATE;
+  writeListeners.clear();
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

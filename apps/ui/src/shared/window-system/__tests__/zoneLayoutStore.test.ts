@@ -25,8 +25,10 @@ import {
   endZoneDrag,
   getZoneLayoutHydrationFailure,
   getZoneLayoutSnapshot,
+  getZoneLayoutWriteState,
   hydrateZoneLayout,
   reopenZonedWindows,
+  resetZoneLayoutDefaults,
   resetZoneLayoutStoreForTests,
   saveZoneLayout,
   setActiveZoneLayout,
@@ -35,9 +37,12 @@ import {
   setZoneLayoutEnabled,
   setZoneLayoutWorkspace,
   subscribeZoneLayout,
+  subscribeZoneLayoutWriteState,
   updateZoneDragPointer,
   useZoneLayout,
+  useZoneLayoutWriteState,
 } from '../zoneLayoutStore';
+import { SETTINGS_WRITE_FAIL_GLOBAL } from '../../../applications/settings/useSettingsWrite';
 import {
   getWindowSnapshot,
   openWindow,
@@ -121,6 +126,7 @@ beforeEach(() => {
   setZoneLayoutWorkspace({ left: 0, top: 0, width: 1000, height: 800 });
   raw = null;
   readFailure = null;
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
   getMock.mockImplementation(
     async (
       _key: string,
@@ -136,13 +142,14 @@ beforeEach(() => {
       return deserialize ? deserialize(raw) : raw;
     },
   );
-  setMock.mockResolvedValue(undefined);
+  setMock.mockResolvedValue({ ok: true });
   removeMock.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   resetWindowStoreForTests();
   resetZoneLayoutStoreForTests();
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
   vi.useRealTimers();
 });
 
@@ -427,6 +434,173 @@ describe('zoneLayoutStore — persistence (R-1.2)', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(setMock).toHaveBeenCalledTimes(1);
     expect(getZoneLayoutSnapshot().enabled).toBe(true);
+    // The synchronous throw settles the observed state as an error, never escapes.
+    expect(getZoneLayoutWriteState()).toEqual({
+      status: 'error',
+      result: { ok: false, error: 'sync boom' },
+    });
+  });
+});
+
+describe('zoneLayoutStore — observed write state (AC3 / R-3.1)', () => {
+  it('reads idle with a null result at rest', () => {
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'idle', result: null });
+  });
+
+  it('moves to saving when a write is scheduled, then saved { ok: true } after the debounced write resolves', async () => {
+    vi.useFakeTimers();
+    setZoneLayoutEnabled(true);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+    expect(setMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(149);
+    expect(getZoneLayoutWriteState().status).toBe('saving');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saved', result: { ok: true } });
+  });
+
+  it('settles error with the { ok: false, error } result verbatim', async () => {
+    vi.useFakeTimers();
+    setMock.mockResolvedValue({ ok: false, error: 'disk full' });
+    setZoneLayoutEnabled(true);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getZoneLayoutWriteState()).toEqual({
+      status: 'error',
+      result: { ok: false, error: 'disk full' },
+    });
+  });
+
+  it('honours the SETTINGS_WRITE_FAIL_GLOBAL lever per write and recovers after it clears', async () => {
+    vi.useFakeTimers();
+    const w = window as unknown as Record<string, unknown>;
+    w[SETTINGS_WRITE_FAIL_GLOBAL] = 'disk full';
+    setZoneLayoutEnabled(true);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).not.toHaveBeenCalled();
+    expect(getZoneLayoutWriteState()).toEqual({
+      status: 'error',
+      result: { ok: false, error: 'disk full' },
+    });
+
+    delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+    setZoneLayoutEnabled(false);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saved', result: { ok: true } });
+  });
+
+  it('ignores an empty-string lever (inert — the normal write runs)', async () => {
+    vi.useFakeTimers();
+    (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL] = '';
+    setZoneLayoutEnabled(true);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saved', result: { ok: true } });
+  });
+
+  it('settles only the latest scheduled write — a stale in-flight result is ignored', async () => {
+    vi.useFakeTimers();
+    let resolveFirst: ((value: unknown) => void) | null = null;
+    setMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    setZoneLayoutEnabled(true);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutWriteState().status).toBe('saving');
+
+    // A newer mutation schedules a second write (attempt 2) while attempt 1 is in flight.
+    setZoneLayoutEnabled(false);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+    resolveFirst?.({ ok: false, error: 'stale failure' });
+    await Promise.resolve();
+    await Promise.resolve();
+    // The stale failure must NOT settle the newer attempt.
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saved', result: { ok: true } });
+  });
+
+  it('does not move to saving for a drag-suppressed persistence; scheduling on drag end does', async () => {
+    vi.useFakeTimers();
+    beginZoneDrag('terminal');
+    setZoneLayoutEnabled(true);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'idle', result: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(setMock).not.toHaveBeenCalled();
+
+    endZoneDrag(false);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saving', result: null });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'saved', result: { ok: true } });
+  });
+
+  it('notifies write-state subscribers and the useZoneLayoutWriteState hook', () => {
+    const seen: string[] = [];
+    const unsubscribe = subscribeZoneLayoutWriteState(() =>
+      seen.push(getZoneLayoutWriteState().status),
+    );
+    const { result } = renderHook(() => useZoneLayoutWriteState());
+    expect(result.current).toEqual({ status: 'idle', result: null });
+    act(() => {
+      setZoneLayoutEnabled(true);
+    });
+    expect(result.current).toEqual({ status: 'saving', result: null });
+    unsubscribe();
+    expect(seen).toEqual(['saving']);
+  });
+
+  it('resetZoneLayoutDefaults commits all four defaults in ONE write and preserves layouts/assignments', async () => {
+    vi.useFakeTimers();
+    const layout = seedActiveLayout();
+    assignWindowToZone('terminal', layout.zones[0].id);
+    setZoneGap(20);
+    setZoneChord('primary');
+    await vi.advanceTimersByTimeAsync(150);
+    setMock.mockClear();
+
+    resetZoneLayoutDefaults();
+    expect(getZoneLayoutSnapshot()).toMatchObject({
+      enabled: false,
+      activeLayoutId: null,
+      gap: 8,
+      chord: 'alt',
+    });
+    expect(getZoneLayoutSnapshot().layouts.map((entry) => entry.id)).toEqual(['l1']);
+    expect(getZoneLayoutSnapshot().assignments).toEqual([
+      { windowId: 'terminal', layoutId: 'l1', zoneId: layout.zones[0].id },
+    ]);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setMock).toHaveBeenCalledTimes(1);
+    const [key, value] = setMock.mock.calls[0];
+    expect(key).toBe(ZONE_LAYOUT_KEY);
+    expect(JSON.parse(value as string)).toMatchObject({
+      enabled: false,
+      activeLayoutId: null,
+      gap: 8,
+      chord: 'alt',
+    });
+  });
+
+  it('resetZoneLayoutDefaults is a no-op at the defaults — no write, no status change', async () => {
+    vi.useFakeTimers();
+    resetZoneLayoutDefaults();
+    expect(getZoneLayoutWriteState()).toEqual({ status: 'idle', result: null });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(setMock).not.toHaveBeenCalled();
+    expect(getZoneLayoutSnapshot()).toMatchObject({
+      enabled: false,
+      activeLayoutId: null,
+      gap: 8,
+      chord: 'alt',
+    });
   });
 });
 

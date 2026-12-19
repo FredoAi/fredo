@@ -12,12 +12,20 @@
  * #3496 ST-3 composes this section onto the #3471 shared design language
  * (`SettingsSectionPrimitives` / `SettingsSectionStates`, consumed VERBATIM —
  * never edited): a `description-only` section header (the shell owns the single
- * `<h2>Layout</h2>`, so the retired duplicate `<h3>Layout</h3>` is gone), two
- * `<h3>` groups (`Layout management`, `Layouts`), ONE `Advanced` disclosure
- * holding `Zone gap` + `Activation chord` with per-setting resets, the shared
- * `SettingsStatusRegion`, the ONE shared `SettingsDestructiveConfirm`, and
- * explicit loading / empty / error states derived from the section's own
- * `hydrateZoneLayout()` promise.
+ * `<h2>Layout</h2>`, so the retired duplicate `<h3>Layout</h3>` is gone), three
+ * `<h3>` groups (`Layout management`, `Layouts`, and the trailing `Defaults`
+ * section-reset group), one `Advanced` disclosure holding `Zone gap` +
+ * `Activation chord` with per-setting resets, the shared `SettingsStatusRegion`,
+ * the ONE shared `SettingsDestructiveConfirm`, and explicit loading / empty /
+ * error states derived from the section's own `hydrateZoneLayout()` promise.
+ *
+ * #3526 ST-1: every per-control reset (`enabled`, `active`, `gap`, `chord`) plus
+ * the section-level reset write through the store's debounced persistence; the
+ * `layout-save-status` region and the initiating control's feedback/error slot
+ * are driven from the OBSERVED `ZoneLayoutWriteState` (`useZoneLayoutWriteState`)
+ * — `Saving…` / `Saved` only after `{ ok: true }` / `Couldn't save this setting:
+ * <error>` — never a synchronous "Saved" claim. Delete-layout passes the shared
+ * `SettingsDestructiveConfirm`'s acknowledgement gate (`layout-delete-ack`).
  *
  * Retention (X4.1): every shipped testid is preserved on the SAME element class.
  * The four catalogue anchors (`layout-enabled-toggle`, `layout-active-select`,
@@ -67,15 +75,24 @@ import {
   deleteZoneLayout,
   getZoneLayoutHydrationFailure,
   getZoneLayoutSnapshot,
+  getZoneLayoutWriteState,
   hydrateZoneLayout,
+  resetZoneLayoutDefaults,
   setActiveZoneLayout,
   setZoneChord,
   setZoneGap,
   setZoneLayoutEnabled,
   useZoneLayout,
+  useZoneLayoutWriteState,
 } from '../../../shared/window-system/zoneLayoutStore';
+import {
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_SAVED_FEEDBACK,
+  settingsWriteErrorText,
+} from '../../settings/useSettingsWrite';
 
 import {
+  SETTINGS_SECTION_RESET_LABEL,
   SettingsAdvancedDisclosure,
   SettingsControlField,
   SettingsDestructiveConfirm,
@@ -119,6 +136,32 @@ const LIST_GROUP_COPY = 'Each layout is a set of zones you can assign windows to
  */
 const ADVANCED_DESCRIPTION =
   'Zone gap and activation chord fine-tune zone dragging; the defaults suit most setups.';
+
+/** The `Section defaults` row description (binding copy). */
+const SECTION_RESET_DESCRIPTION =
+  "Restore Layout's settings to their defaults; saved layouts and window assignments are kept.";
+
+/** Delete-layout consequence copy (binding). */
+const DELETE_CONSEQUENCE =
+  'Deleting this layout removes the saved layout and its window assignments with no undo. Windows assigned to it return to free float.';
+
+/** Delete-layout acknowledgement checkbox label (binding copy). */
+const DELETE_ACKNOWLEDGE_LABEL =
+  'I understand this deletes the saved layout and its window assignments, with no undo';
+
+/**
+ * The section handler that issued the current write — decides which control's
+ * feedback/error slot carries the observed write outcome (`layoutSave` /
+ * `layoutDelete` surface in `layout-save-status` only).
+ */
+type LayoutWriteInitiator =
+  | 'enabled'
+  | 'active'
+  | 'gap'
+  | 'chord'
+  | 'sectionReset'
+  | 'layoutSave'
+  | 'layoutDelete';
 
 /** The visible label + spelled accessible name for one activation chord. */
 interface ChordPresentation {
@@ -169,25 +212,25 @@ interface EditorState {
 type LayoutHydration = 'loading' | 'ready' | 'error';
 
 export const LayoutSettings: React.FC = () => {
-  // Stable `useSyncExternalStore` snapshot — re-renders only on a real mutation.
+  // Stable `useSyncExternalStore` snapshots — re-render only on a real mutation.
   const layout = useZoneLayout();
+  const writeState = useZoneLayoutWriteState();
 
-  const [status, setStatus] = useState<string | null>(null);
   /** Non-null while the gap field holds an uncommitted draft; null = show store. */
   const [gapDraft, setGapDraft] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ZoneLayout | null>(null);
   const [hydration, setHydration] = useState<LayoutHydration>('loading');
   const [hydrationError, setHydrationError] = useState<string | null>(null);
-  /**
-   * Visible per-control acknowledgement (L1.3 / design §8): the outcome word at
-   * the owning control, so no essential outcome lives only in the visually
-   * hidden live region. The shared region carries the full sentence.
-   */
-  const [gapFeedback, setGapFeedback] = useState<string | null>(null);
-  const [chordFeedback, setChordFeedback] = useState<string | null>(null);
   /** Focus-return target for the shared destructive confirm (L1.4). */
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
+  /**
+   * The handler that initiated the CURRENT write — read at render time to route
+   * the observed write outcome to that control's feedback/error slot. Updated
+   * synchronously in the same event as the store mutation that schedules a
+   * write (a no-op mutation that schedules nothing leaves it untouched).
+   */
+  const initiatorRef = useRef<LayoutWriteInitiator | null>(null);
 
   const chordPresentation = useMemo(buildChordPresentation, []);
 
@@ -225,117 +268,166 @@ export const LayoutSettings: React.FC = () => {
     };
   }, []);
 
-  const applyStatus = useCallback((message: string | null) => {
-    setStatus(message);
+  /**
+   * Run a store mutation and, iff it SCHEDULED a persistence write (the observed
+   * write state moved synchronously to `saving`), attribute the outcome to
+   * `initiator`. A no-op mutation (value already at target) or a drag-suppressed
+   * persistence leaves the attribution untouched.
+   */
+  const track = useCallback((initiator: LayoutWriteInitiator, mutate: () => void) => {
+    const before = getZoneLayoutWriteState();
+    mutate();
+    if (getZoneLayoutWriteState() !== before) initiatorRef.current = initiator;
   }, []);
 
   // ── Write-through handlers ──────────────────────────────────────────────────
 
   const handleEnabled = useCallback(
     (checked: boolean) => {
-      setZoneLayoutEnabled(checked);
-      applyStatus(checked ? 'Layout management enabled.' : 'Layout management disabled.');
+      track('enabled', () => setZoneLayoutEnabled(checked));
     },
-    [applyStatus],
+    [track],
   );
 
   const handleActive = useCallback(
     (value: string) => {
       const id = value === '' ? null : value;
-      setActiveZoneLayout(id);
-      const name =
-        id === null
-          ? null
-          : (getZoneLayoutSnapshot().layouts.find((entry) => entry.id === id)?.name ?? null);
-      applyStatus(name ? `Active layout: ${name}.` : 'No active layout.');
+      track('active', () => setActiveZoneLayout(id));
     },
-    [applyStatus],
+    [track],
   );
 
-  const handleGapChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = event.target.value;
-    setGapDraft(raw);
-    setGapFeedback(null);
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isFinite(parsed)) setZoneGap(parsed);
-  }, []);
+  const handleGapChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      setGapDraft(raw);
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed)) track('gap', () => setZoneGap(parsed));
+    },
+    [track],
+  );
 
   const handleGapBlur = useCallback(() => {
     if (gapDraft === null) return;
     const parsed = Number.parseInt(gapDraft, 10);
     const next = Number.isFinite(parsed) ? parsed : getZoneLayoutSnapshot().gap;
-    setZoneGap(next);
+    track('gap', () => setZoneGap(next));
     setGapDraft(null);
-    setGapFeedback('Saved');
-    applyStatus(`Zone gap: ${getZoneLayoutSnapshot().gap} px.`);
-  }, [gapDraft, applyStatus]);
+  }, [gapDraft, track]);
 
   const handleChord = useCallback(
     (value: string) => {
-      setZoneChord(value as ZoneActivationChord);
-      const presentation = chordPresentation[value as ZoneActivationChord];
-      setChordFeedback('Saved');
-      applyStatus(presentation ? `Activation chord: ${presentation.label}.` : null);
+      track('chord', () => setZoneChord(value as ZoneActivationChord));
     },
-    [chordPresentation, applyStatus],
+    [track],
   );
+
+  /** Per-control reset for `enabled` (R-1.1) — the shipped default is `false`. */
+  const resetEnabled = useCallback(() => {
+    track('enabled', () => setZoneLayoutEnabled(false));
+  }, [track]);
+
+  /** Per-control reset for `activeLayoutId` (R-1.1) — the shipped default is `null`. */
+  const resetActive = useCallback(() => {
+    track('active', () => setActiveZoneLayout(null));
+  }, [track]);
 
   /** L1.8 — the reset writes the shipped default through the shipped setter (gap/chord ONLY). */
   const resetGap = useCallback(() => {
-    setZoneGap(DEFAULT_ZONE_GAP);
     setGapDraft(null);
-    setGapFeedback('Saved');
-    applyStatus(`Zone gap: ${DEFAULT_ZONE_GAP} px.`);
-  }, [applyStatus]);
+    track('gap', () => setZoneGap(DEFAULT_ZONE_GAP));
+  }, [track]);
 
   const resetChord = useCallback(() => {
-    setZoneChord(DEFAULT_ZONE_CHORD);
-    setChordFeedback('Saved');
-    applyStatus(`Activation chord: ${chordLabel(DEFAULT_ZONE_CHORD, chordPresentation)}.`);
-  }, [chordPresentation, applyStatus]);
+    track('chord', () => setZoneChord(DEFAULT_ZONE_CHORD));
+  }, [track]);
+
+  /**
+   * Section-level reset (R-1.2): ONE persistent commit back to the four
+   * defaults, preserving saved layouts and window assignments (never a delete,
+   * never a confirmation dialog).
+   */
+  const resetSectionDefaults = useCallback(() => {
+    setGapDraft(null);
+    track('sectionReset', () => resetZoneLayoutDefaults());
+  }, [track]);
 
   const handleAssign = useCallback(
     (target: ZoneLayout) => {
-      setActiveZoneLayout(target.id);
-      applyStatus(`Active layout: ${target.name}.`);
+      track('active', () => setActiveZoneLayout(target.id));
     },
-    [applyStatus],
+    [track],
   );
 
   const openNew = useCallback(() => {
     setEditor({ layout: null, untitledIndex: getZoneLayoutSnapshot().layouts.length + 1 });
-    applyStatus(null);
-  }, [applyStatus]);
+  }, []);
 
-  const openEdit = useCallback(
-    (target: ZoneLayout) => {
-      setEditor({ layout: target, untitledIndex: 1 });
-      applyStatus(null);
-    },
-    [applyStatus],
-  );
+  const openEdit = useCallback((target: ZoneLayout) => {
+    setEditor({ layout: target, untitledIndex: 1 });
+  }, []);
 
-  const closeEditor = useCallback(
-    (saved: ZoneLayout | null) => {
-      setEditor(null);
-      if (saved) applyStatus(`Saved layout ${saved.name}.`);
-    },
-    [applyStatus],
-  );
+  const closeEditor = useCallback((saved: ZoneLayout | null) => {
+    setEditor(null);
+    // The editor's confirm already called `saveZoneLayout` (scheduling the
+    // write) before closing; attribute the outcome to the save path, which
+    // surfaces in `layout-save-status` only (no per-control slot).
+    if (saved) initiatorRef.current = 'layoutSave';
+  }, []);
 
   const confirmDelete = useCallback(() => {
     const target = pendingDelete;
     setPendingDelete(null);
     if (!target) return;
-    deleteZoneLayout(target.id);
-    applyStatus(`Deleted layout ${target.name}.`);
-  }, [pendingDelete, applyStatus]);
+    track('layoutDelete', () => deleteZoneLayout(target.id));
+  }, [pendingDelete, track]);
 
   // ── Render ──────────────────────────────────────────────────────────────────
 
   const gapValue = gapDraft ?? String(layout.gap);
   const controlsDisabled = !layout.enabled;
   const hasLayouts = layout.layouts.length > 0;
+
+  // ── Observed write state → region + initiating control's slot (R-3.1) ────────
+  const writeErrorText =
+    writeState.status === 'error' && writeState.result !== null && !writeState.result.ok
+      ? settingsWriteErrorText(writeState.result.error)
+      : null;
+  const regionMessage =
+    writeState.status === 'saving'
+      ? SETTINGS_SAVING_FEEDBACK
+      : writeState.status === 'saved'
+        ? SETTINGS_SAVED_FEEDBACK
+        : writeState.status === 'error'
+          ? writeErrorText
+          : null;
+  const regionTone: 'status' | 'alert' = writeState.status === 'error' ? 'alert' : 'status';
+
+  /**
+   * The initiating control's feedback/error slot. Only the handler that issued
+   * the current write owns it; `layoutSave` / `layoutDelete` surface in
+   * `layout-save-status` only (no per-control slot).
+   */
+  const slotFor = (initiator: LayoutWriteInitiator): { feedback?: string; error?: string } => {
+    if (initiatorRef.current !== initiator) return {};
+    if (writeState.status === 'saving') return { feedback: SETTINGS_SAVING_FEEDBACK };
+    if (writeState.status === 'saved') return { feedback: SETTINGS_SAVED_FEEDBACK };
+    if (writeState.status === 'error' && writeErrorText !== null) {
+      return { error: writeErrorText };
+    }
+    return {};
+  };
+  const enabledSlot = slotFor('enabled');
+  const activeSlot = slotFor('active');
+  const gapSlot = slotFor('gap');
+  const chordSlot = slotFor('chord');
+  const sectionResetSlot = slotFor('sectionReset');
+
+  const allDefaults =
+    layout.enabled === false &&
+    layout.activeLayoutId === null &&
+    layout.gap === DEFAULT_ZONE_GAP &&
+    layout.chord === DEFAULT_ZONE_CHORD;
 
   /**
    * The New-layout action. It is rendered by EXACTLY ONE owner at a time: the
@@ -391,6 +483,18 @@ export const LayoutSettings: React.FC = () => {
             <SettingsSettingRow
               label="Enable layout management"
               description="Turn on zone layouts and chord-drag snapping."
+              feedback={enabledSlot.feedback}
+              error={enabledSlot.error}
+              feedbackTestId="layout-enabled-feedback"
+              errorTestId="layout-enabled-error"
+              reset={
+                <SettingsResetButton
+                  label="Reset Enable layout management to default"
+                  testId="layout-enabled-reset"
+                  disabled={!layout.enabled}
+                  onReset={resetEnabled}
+                />
+              }
             >
               <Switch.Root
                 checked={layout.enabled}
@@ -410,7 +514,21 @@ export const LayoutSettings: React.FC = () => {
               </Switch.Root>
             </SettingsSettingRow>
 
-            <SettingsSettingRow label="Active layout">
+            <SettingsSettingRow
+              label="Active layout"
+              feedback={activeSlot.feedback}
+              error={activeSlot.error}
+              feedbackTestId="layout-active-feedback"
+              errorTestId="layout-active-error"
+              reset={
+                <SettingsResetButton
+                  label="Reset Active layout to default"
+                  testId="layout-active-reset"
+                  disabled={layout.activeLayoutId === null}
+                  onReset={resetActive}
+                />
+              }
+            >
               <chakra.select
                 {...selectStyles}
                 data-testid="layout-active-select"
@@ -445,8 +563,10 @@ export const LayoutSettings: React.FC = () => {
             <SettingsControlField
               label="Zone gap"
               description={`The space between zones, in pixels (${MIN_ZONE_GAP}–${MAX_ZONE_GAP} px).`}
-              feedback={gapFeedback ?? undefined}
+              feedback={gapSlot.feedback}
+              error={gapSlot.error}
               feedbackTestId="layout-gap-feedback"
+              errorTestId="layout-gap-error"
             >
               <HStack gap={2}>
                 <Input
@@ -476,8 +596,10 @@ export const LayoutSettings: React.FC = () => {
             <SettingsControlField
               label="Activation chord"
               description="The key you hold while dragging a window to give it a zone."
-              feedback={chordFeedback ?? undefined}
+              feedback={chordSlot.feedback}
+              error={chordSlot.error}
               feedbackTestId="layout-chord-feedback"
+              errorTestId="layout-chord-error"
             >
               <HStack gap={2}>
                 <chakra.select
@@ -619,22 +741,48 @@ export const LayoutSettings: React.FC = () => {
               </Box>
             ) : null}
           </SettingsSectionGroup>
+
+          {/* ── Defaults (reversible — saved layouts/assignments are kept) ── */}
+          <SettingsSectionGroup title="Defaults" testId="layout-defaults-group">
+            <SettingsSettingRow
+              label="Section defaults"
+              description={SECTION_RESET_DESCRIPTION}
+              feedback={sectionResetSlot.feedback}
+              error={sectionResetSlot.error}
+              feedbackTestId="layout-section-reset-feedback"
+              errorTestId="layout-section-reset-error"
+            >
+              <SettingsResetButton
+                variant="text"
+                label={SETTINGS_SECTION_RESET_LABEL}
+                testId="layout-section-reset"
+                disabled={allDefaults}
+                onReset={resetSectionDefaults}
+              />
+            </SettingsSettingRow>
+          </SettingsSectionGroup>
         </VStack>
       )}
 
       {/* ── Shared, persistently-mounted live region (L1.3) ── */}
-      <SettingsStatusRegion testId="layout-save-status" message={status} />
+      <SettingsStatusRegion
+        testId="layout-save-status"
+        message={regionMessage}
+        tone={regionTone}
+      />
 
       {/* ── The ONE shared destructive confirmation (L1.4) ── */}
       <SettingsDestructiveConfirm
         open={pendingDelete !== null}
         title={`Delete ${pendingDelete?.name ?? ''}`}
-        consequence="Windows assigned to it return to free float."
+        consequence={DELETE_CONSEQUENCE}
+        acknowledgeLabel={DELETE_ACKNOWLEDGE_LABEL}
         confirmLabel="Delete"
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
         triggerRef={deleteTriggerRef}
         testId="layout-delete-dialog"
+        ackTestId="layout-delete-ack"
         confirmTestId="layout-delete-confirm"
         cancelTestId="layout-delete-cancel"
       />
