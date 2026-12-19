@@ -519,15 +519,18 @@ the file:line and the assertion; a live case quotes the observed value._
     unsigned-package note; and the **"no Open control here"** rule (quote it — the pane is a registry
     view). No new token, no new colour, no animation.
   - **EXPECT (the grants heading/intro carry the ADJUDICATED values, not the superseded high-risk-only
-    datum — Adjudication 10.3):** the section heading reads `CONSENT_SECTION_HEADING` = **"What each
-    application can reach"** and the intro reads `CONSENT_SECTION_INTRO` = **"Every application declares
-    what it needs. It can only reach what it declared for itself. Anything that can change data or run
-    programs is refused until you allow it, for that application only."** The constant **names** and the
-    element id `installed-apps-consent-heading` are RETAINED; `CONSENT_SCOPE_LINE` is **kept verbatim**
+    datum — Adjudication 10.3; heading hook RE-CUT by #3498 ST-2):** the section heading reads
+    `CONSENT_SECTION_HEADING` = **"What each application can reach"** on the `SettingsSectionGroup`
+    `h3` carrying the `installed-apps-consent-heading` `headingTestId` data-testid hook, and the
+    intro reads `CONSENT_SECTION_INTRO` = **"Every application declares what it needs. It can only
+    reach what it declared for itself. Anything that can change data or run programs is refused
+    until you allow it, for that application only."** on the group's description. The constant
+    **names** are RETAINED; the element id + `aria-labelledby` form is RETIRED by #3498 ST-2 (the
+    shared group exposes no heading element id); `CONSENT_SCOPE_LINE` is **kept verbatim**
     ("Allowing or revoking here never removes an application or its data."). Quote the heading/intro
     text actually rendered. A surviving `'Extra permissions'` heading, or the old high-risk-only intro,
-    is a FAIL — and so is a heading read from the wrong element (assert against
-    `aria-labelledby="installed-apps-consent-heading"`'s target).
+    is a FAIL — and so is a heading read from the wrong element (assert against the element carrying
+    the `installed-apps-consent-heading` heading hook, never a retired `aria-labelledby` target).
   - **EXPECT (`data-consent-state` values are the ADJUDICATED three — Adjudication 10.2):** every
     `installed-apps-consent-row` carries `data-consent-state` ∈ {`allowed`,`not-allowed`,`none`}; an app
     declaring **no** high-risk capability reads **`none`** (never `allowed`). Quote each row's value.
@@ -855,3 +858,48 @@ the file:line and the assertion; a live case quotes the observed value._
 - [ ] **R-13.9 — build hygiene.** `pnpm --filter @fredo/ui build` ⇒ `EXITCODE=0`; `cargo check --locked` (from
   `apps/tauri/src-tauri`) ⇒ `EXITCODE=0` with zero `warning:` lines. Use `run-exitcode.ps1`.
   - **FAIL:** an unbuilt warning, a TS error, or a suppressed warning (`#[allow(...)]`).
+
+---
+
+## AC-14 — #3498 regression: the Third-party apps pane on the shared section language
+
+> **Spec #3498 EXTENDS this suite IN PLACE.** Row ids `R-14.1` … `R-14.2` are **PROVISIONAL**
+> (G-549), reserved after reading this file's tail (`R-13.9`) at
+> `c281de6b80f88be84a3e1caff99b143adf30a5d3`. The re-cut rows are R-10.4 (above); the functional
+> rows are `F-14.1` … `F-14.10` in `functional.md`; the cross-suite rows are
+> `.opencode/tests/settings/3498-applications-sections.md` (`S3498-1` … `S3498-12`, `S3498-R1`).
+
+- [ ] **R-14.1 — the #3503 addon-folder contract is carried verbatim (hooks, copy, anchors, 44 px
+      floors).** Read `apps/ui/src/applications/settings-app/components/InstalledAppsSettings.tsx`
+      (`AddonFolderBlock`) and `apps/ui/src/applications/settings-app/settingsCatalog.ts:296-307`;
+      then on the served tree read the block with the addon folder configured and unset.
+  - **EXPECT:** every `settings-addon-folder-*` hook is present and named identically
+    (`-block`, `-heading`, `-loading`, `-path`, `-choose`, `-clear`, `-state`, `-apps`,
+    `-shadowed`, `-invalid`, `-conflict`, `-result`, `-refusal`); every `ADDON_FOLDER_*` constant
+    and `addonFolder*` helper is retained verbatim; the block renders unconditionally; the
+    `settings-addon-folder-choose` and `settings-addon-folder-clear` catalogue anchors resolve on
+    the buttons; Choose/Change and Clear keep `minH="44px" minW="44px"`; the only #3498 additions
+    are `borderRadius="md"` on those two buttons and the reduced-motion suppression on the loading
+    skeleton (style-only; no hook, copy or behaviour change); the block's mount read
+    (`refreshAddonFolder`) and the `refreshInstalledApps()` re-read after set/clear are unchanged.
+  - **FAIL:** a hook renamed/dropped, an anchor moved off its button, a 44 px floor lost, the block
+    made conditional, or a #3503 copy constant reworded.
+  - **FAILABILITY:** the committed `InstalledAppsSettings.addonFolder.test.tsx` (ST-2) reddens on
+    any of the above changing.
+
+- [ ] **R-14.2 — the non-goals hold: no store/client/refusal/command/schema change; the #3463
+      gate, consent path, launcher and shell are untouched.** Read the slice diff; read
+      `apps/ui/src/shared/installed-apps/*`, `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`,
+      `SettingsSectionPrimitives.tsx`, `SettingsSectionStates.tsx`, `SettingsSectionShell.tsx`;
+      run `pnpm --filter @fredo/ui build` and `pnpm --filter @fredo/ui test:run` via
+      `run-exitcode.ps1`.
+  - **EXPECT:** `shared/installed-apps/` (client, store, refusals, `RefusalBlocks`,
+    `ThirdPartyWarningDialog`, `InstalledAppModeBadge`, `useInstalledApps`) is byte-unchanged;
+    the #3463 warning gate (`third-party-warning-dialog` / `-acknowledge` / `-decline`), the
+    consent command path, the removal command (`removeInstalledApp`) and the parent's shipped rAF
+    focus hand-off are unchanged; the shell/IA/search and the shared foundation are untouched;
+    the `settingsCatalog.ts` `installed-apps` entry is byte-identical; zero Rust files touched;
+    build exit 0; `test:run` green with executed counts quoted and zero red.
+  - **FAIL:** a non-goal file changes, a command/schema/key changes, a retired file
+    (`ProfileSettingsModal.tsx`, `SettingsPanel.tsx`, `SettingsSaveContext.tsx`) reappears, or any
+    gate exits non-zero.
