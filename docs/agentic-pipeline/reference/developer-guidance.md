@@ -173,7 +173,12 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   styles on root and control), and leave the live bounding-box reading as the receipt (jsdom does not
   compute the recipe layer) (#3488 round 1: the three Telemetry switches rendered at the stock 40 × 20
   against the 24 px floor; round 2 set the larger recipe step 48 × 24 and explicit floors on root and
-  control).
+  control). The floor covers every control the target-size row names in a file your capsule edits —
+  pre-existing controls included, not only the controls the capsule adds — so the capsule owns the
+  recipe step and the committed style pin for each named control (#3526 round 1: a pre-existing SQL
+  Studio switch in an edited file rendered 40 × 20 with no floor and no pin; round 2 set the larger
+  recipe step and explicit control floors; the planning-exit check that enforces the scheduling is
+  routed as M-TARGETSIZE-PLAN-CENSUS in the `#3526` machine-batch note).
 - **G-646 (prove a persisted setting on its STORED path, not only the absent-key fallback).** When a
   reader passes a stored raw value through a generic deserializer, the runtime type can differ from the
   declared model (a stored numeric string parses to a number) and a strict comparison against the
