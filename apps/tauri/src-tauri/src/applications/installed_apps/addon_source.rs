@@ -266,6 +266,27 @@ pub fn resolve_published_app(
     ))
 }
 
+/// Read the declaration of whichever published source provides `id` (Spec #3503).
+///
+/// The ONE declaration reader: a registry package's canonical
+/// `<id>/manifest.json`, or a folder-sourced app's own `<folder>/fredo-app.json`.
+/// The source is decided by [`resolve_published_app`], so the window/serve path,
+/// the authority path AND the consent path all read a published app's declaration
+/// through exactly ONE resolution — there is deliberately **no second dispatcher**
+/// (plan §API Contracts D: "one place decides which source provides a declaration").
+///
+/// The refusal is [`resolve_published_app`]'s own — a built-in id is
+/// [`InstalledAppRefusalCode::IdIsInstalledApp`], an id that names no package in
+/// either root is [`InstalledAppRefusalCode::IdNotInstalled`]. A caller that owes a
+/// more specific refusal shape maps it at its own boundary.
+pub fn read_published_declaration(data_dir: &Path, id: &str) -> InstalledAppResult<AppManifest> {
+    let resolved = resolve_published_app(data_dir, id)?;
+    match resolved.folder_manifest {
+        Some(manifest) => Ok(manifest),
+        None => store::read_manifest_file(&resolved.app_dir),
+    }
+}
+
 /// Read a folder-sourced app's declaration (`<dir>/fredo-app.json`).
 ///
 /// The SHIPPED parser only — there is deliberately no second parser — so a folder

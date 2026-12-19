@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::manifest::AppManifest;
-use super::store::{self, InstalledAppCapabilityStatus};
+use super::store::InstalledAppCapabilityStatus;
 use super::{
     InstalledAppError, InstalledAppRefusalCode, InstalledAppResult, CONSENT_STORE_FILENAME,
     CONSENT_STORE_VERSION,
@@ -231,18 +231,33 @@ fn not_a_declared_high_risk_capability(
     )
 }
 
-/// Read the installed package's canonical manifest, refusing an unknown id with
-/// the frozen `id_not_installed` code.
+/// Read the published application's declaration, refusing an unknown id with the
+/// shipped `id_not_installed` (carrying `field: "appId"`).
+///
+/// The declaration is read through the ONE published-source resolution
+/// ([`super::addon_source::read_published_declaration`]), so a folder-sourced app's
+/// own `fredo-app.json` reaches the consent WRITE path exactly as a registry
+/// package's `manifest.json` does — the SAME resolution every read path already uses
+/// (R-4.2), with no second dispatcher. Before this, the read resolved the id through
+/// the registry root only, so both the grant and the revoke control were dead ends
+/// for a folder app.
 fn read_installed_manifest(app_data_dir: &Path, app_id: &str) -> InstalledAppResult<AppManifest> {
-    let dir = store::app_dir(&store::install_root(app_data_dir), app_id);
-    if !dir.is_dir() {
-        return Err(InstalledAppError::field(
-            InstalledAppRefusalCode::IdNotInstalled,
-            "appId",
-            format!("\"{app_id}\" is not installed, so there is no capability to consent to"),
-        ));
-    }
-    store::read_manifest_file(&dir)
+    super::addon_source::read_published_declaration(app_data_dir, app_id).map_err(|error| {
+        // G-522 — preserve the shipped refusal shape for the ordinary case: an id
+        // that resolves NOWHERE stays `id_not_installed` with `field: "appId"` and
+        // the shipped detail (the pane renders the install-tier copy from it — AC4 /
+        // R-4.2's own control). Everything else propagates unchanged (notably a
+        // built-in id's `id_is_installed_app`).
+        if error.code == InstalledAppRefusalCode::IdNotInstalled {
+            InstalledAppError::field(
+                InstalledAppRefusalCode::IdNotInstalled,
+                "appId",
+                format!("\"{app_id}\" is not installed, so there is no capability to consent to"),
+            )
+        } else {
+            error
+        }
+    })
 }
 
 /// Write the document atomically: a tmp file in the same directory, then a rename.
@@ -284,6 +299,7 @@ fn write_document(app_data_dir: &Path, document: &ConsentDocument) -> InstalledA
 
 #[cfg(test)]
 mod tests {
+    use super::super::store;
     use super::*;
 
     fn data_dir() -> tempfile::TempDir {
@@ -314,6 +330,39 @@ mod tests {
     }
 
     const DECLARED: &str = r#"{ "version": 1, "highRisk": ["high-risk.database-query", "high-risk.database-reset"] }"#;
+
+    /// A folder-sourced app's declaration (Spec #3503): the FOLDER manifest is the
+    /// only declaration such an app has — there is no `<id>/manifest.json`.
+    const DECLARED_FOLDER: &str = r#"{ "version": 1, "highRisk": ["high-risk.database-query"] }"#;
+
+    /// Write a valid FOLDER-sourced app `<app_data_dir>/addon/<folder>` (its
+    /// `fredo-app.json` plus both entry files the manifest names) and point the
+    /// addon-folder document at `<app_data_dir>/addon`, so the ONE published-source
+    /// resolution finds it.
+    fn addon_stub(app_data_dir: &Path, folder: &str, id: &str, capabilities: Option<&str>) {
+        let root = app_data_dir.join("addon");
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("create folder app dir");
+        let capabilities_key = match capabilities {
+            Some(json) => format!(",\n  \"capabilities\": {json}"),
+            None => String::new(),
+        };
+        let manifest = format!(
+            r#"{{
+  "manifestVersion": 1,
+  "id": "{id}",
+  "displayName": "QA3503 {id}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }}{capabilities_key}
+}}"#
+        );
+        std::fs::write(dir.join("fredo-app.json"), manifest).expect("write fredo-app.json");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("write index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("write main");
+        super::super::addon_folder::write_addon_folder(app_data_dir, Some(&root))
+            .expect("set addon folder");
+    }
 
     #[test]
     fn a_missing_consent_file_consents_nothing() {
@@ -550,5 +599,85 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "atomic write must not leave {leftovers:?}");
+    }
+
+    // ── Spec #3503 — the folder source on the consent path (R-4.2) ───────────
+
+    /// R-4.2 — a FOLDER-sourced app's per-application consent can be GRANTED and
+    /// REVOKED, because the write path resolves the id through the SAME ONE source
+    /// resolution every read path already uses.
+    ///
+    /// Red-then-green: on the pre-fix tree (`read_installed_manifest` resolving the
+    /// id through the registry root ONLY) both legs refuse `id_not_installed`, so the
+    /// pane's `Allow`/revoke controls were dead ends for the probe; after the fix the
+    /// status carries the FOLDER manifest's declaration and the grant round-trips.
+    #[test]
+    fn a_folder_sourced_app_grants_and_revokes_its_declared_high_risk_capability() {
+        let data = data_dir();
+        addon_stub(data.path(), "probe-folder", "qa3503-consent-probe", Some(DECLARED_FOLDER));
+
+        // GRANT: the declaration is the FOLDER manifest's, and the grant resolves.
+        let status = grant(data.path(), "qa3503-consent-probe", "high-risk.database-query")
+            .expect("a folder-sourced app must grant its declared high-risk capability");
+        assert_eq!(status.app_id, "qa3503-consent-probe");
+        assert_eq!(
+            status.declared,
+            ["high-risk.database-query"],
+            "the declaration is read from the folder's fredo-app.json"
+        );
+        assert!(status.is_consented("high-risk.database-query"));
+        assert!(is_consented(data.path(), "qa3503-consent-probe", "high-risk.database-query"));
+        // Recorded under the id (per-application), in the ONE consent document.
+        assert_eq!(
+            grants_for(data.path(), "qa3503-consent-probe"),
+            ["high-risk.database-query"]
+        );
+
+        // REVOKE shares the same resolution: it must resolve too (it refused pre-fix).
+        let after = revoke(data.path(), "qa3503-consent-probe", "high-risk.database-query")
+            .expect("a folder-sourced app must revoke its granted capability");
+        assert!(
+            after.consented.is_empty(),
+            "revoke must clear the folder app's grant: {after:?}"
+        );
+        assert!(!is_consented(data.path(), "qa3503-consent-probe", "high-risk.database-query"));
+    }
+
+    /// The negative control BESIDE the fix: a capability the FOLDER manifest did
+    /// NOT declare still refuses `manifest_invalid_field` naming `capability`, and
+    /// records nothing — the fix routes the SOURCE, it does not widen reach.
+    #[test]
+    fn a_folder_sourced_apps_undeclared_capability_still_refuses() {
+        let data = data_dir();
+        addon_stub(data.path(), "probe-folder", "qa3503-consent-probe", Some(DECLARED_FOLDER));
+
+        let error = grant(data.path(), "qa3503-consent-probe", "high-risk.process-spawn")
+            .expect_err("an undeclared capability must be refused");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capability"));
+        assert!(
+            !consent_store_path(data.path()).exists(),
+            "a refused grant records nothing"
+        );
+    }
+
+    /// The DISCLOSED behavioural edge the routing introduces: a BUILT-IN id now
+    /// refuses `id_is_installed_app` (the ONE resolution's own refusal) where the
+    /// registry-only read returned `id_not_installed`. Unreachable from the pane (a
+    /// reserved id is never a listed published app — discovery refuses it
+    /// `id_reserved`), it is observable on a direct command call.
+    #[test]
+    fn a_built_in_id_refuses_id_is_installed_app_on_the_consent_path() {
+        let data = data_dir();
+        for built_in in ["terminal", "settings", "mission-monitor"] {
+            let error = grant(data.path(), built_in, "high-risk.database-query")
+                .expect_err("a built-in id is not a published app");
+            assert_eq!(
+                error.code,
+                InstalledAppRefusalCode::IdIsInstalledApp,
+                "{built_in} must refuse id_is_installed_app"
+            );
+        }
+        assert!(!consent_store_path(data.path()).exists());
     }
 }

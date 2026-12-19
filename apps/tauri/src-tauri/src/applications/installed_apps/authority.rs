@@ -386,21 +386,15 @@ pub fn read_authority_grants(app_data_dir: &Path, app_id: &str) -> AuthorityGran
 /// Read the application's OWN declaration, from whichever published source
 /// provides it (Spec #3503, R-4.2).
 ///
-/// The source is decided by the ONE [`super::addon_source::resolve_published_app`]
-/// the window path and the scheme handler use, so the folder source reaches the
-/// authority path with no addon-specific branch: a registry package's declaration
-/// is its canonical `<id>/manifest.json`, a folder app's is its own
-/// `<folder>/fredo-app.json`. A declaration that cannot be read is the caller's
+/// Delegates to the ONE [`super::addon_source::read_published_declaration`], so the
+/// authority path and the consent path share the SAME single declaration reader —
+/// there is no second dispatcher. A declaration that cannot be read is the caller's
 /// fail-closed default (zero reach).
 fn read_declared_manifest(
     app_data_dir: &Path,
     app_id: &str,
 ) -> super::InstalledAppResult<super::manifest::AppManifest> {
-    let resolved = super::addon_source::resolve_published_app(app_data_dir, app_id)?;
-    match resolved.folder_manifest {
-        Some(manifest) => Ok(manifest),
-        None => super::store::read_manifest_file(&resolved.app_dir),
-    }
+    super::addon_source::read_published_declaration(app_data_dir, app_id)
 }
 
 #[cfg(test)]
