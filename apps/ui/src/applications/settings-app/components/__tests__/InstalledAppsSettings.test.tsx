@@ -32,11 +32,29 @@ const storeMock = vi.hoisted(() => ({
   record: vi.fn(),
   replace: vi.fn(),
   forget: vi.fn(),
+  refreshAddon: vi.fn(async () => {}),
+  recordAddon: vi.fn(),
+  addonBusy: vi.fn(),
+  addonError: vi.fn(),
   status: {
     entries: [] as InstalledAppEntry[],
     loading: false,
     settled: true,
     error: null as { code: string; detail: string } | null,
+  },
+}));
+
+/**
+ * Spec #3503 ST-4 — the addon-folder read the pane consumes. The default is the
+ * NOT-YET-SETTLED state, so a test that does not care about the block sees the
+ * `settings-addon-folder-loading` Skeleton and NO condition word (G-475c); the
+ * block's own suite drives the settled states explicitly.
+ */
+const addonMock = vi.hoisted(() => ({
+  read: { status: null, loading: true, error: null } as {
+    status: null | Record<string, unknown>;
+    loading: boolean;
+    error: null | Record<string, unknown>;
   },
 }));
 
@@ -55,10 +73,15 @@ vi.mock('@/shared/installed-apps/store', () => ({
   recordInstalledApp: (entry: InstalledAppEntry) => storeMock.record(entry),
   replaceInstalledApp: (entry: InstalledAppEntry) => storeMock.replace(entry),
   forgetInstalledApp: (appId: string) => storeMock.forget(appId),
+  refreshAddonFolder: () => storeMock.refreshAddon(),
+  recordAddonFolder: (status: unknown) => storeMock.recordAddon(status),
+  setAddonFolderBusy: (busy: boolean) => storeMock.addonBusy(busy),
+  setAddonFolderError: (error: unknown) => storeMock.addonError(error),
 }));
 
 vi.mock('@/shared/installed-apps/useInstalledApps', () => ({
   useInstalledAppsStatus: () => storeMock.status,
+  useAddonFolder: () => addonMock.read,
 }));
 
 vi.mock('@/shared/installed-apps/client', async (importOriginal) => {
@@ -209,7 +232,14 @@ beforeEach(() => {
   storeMock.record = vi.fn();
   storeMock.replace = vi.fn();
   storeMock.forget = vi.fn();
+  storeMock.refreshAddon = vi.fn(async () => {});
+  storeMock.recordAddon = vi.fn();
+  storeMock.addonBusy = vi.fn();
+  storeMock.addonError = vi.fn();
   storeMock.status = { entries: [], loading: false, settled: true, error: null };
+  // Spec #3503 ST-4 — the default addon read is NOT settled: tests that do not
+  // drive the block see only the Skeleton and no condition word (G-475c).
+  addonMock.read = { status: null, loading: true, error: null };
   clientMock.install = vi.fn();
   clientMock.installDevelopment = vi.fn();
   clientMock.grant = vi.fn();
@@ -1294,7 +1324,7 @@ describe('#3241 — the development load control', () => {
     // one fact the user just chose.
     const success = await screen.findByTestId('installed-apps-install-success');
     expect(success).toHaveTextContent(
-      'Example WIP was loaded as a development build. Open it from the launcher, under Installed apps.',
+      'Example WIP was loaded as a development build. Open it from the launcher, under Third-party apps.',
     );
     expect(success).not.toHaveTextContent('is installed.');
   });

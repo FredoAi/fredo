@@ -15,10 +15,14 @@
 //!    application (`id_invalid` / `id_is_installed_app`).
 //! 2. The disabled check (Spec #3144) refuses a turned-off application before
 //!    anything is resolved (`id_not_installed`, no outcome recorded).
-//! 3. [`window::resolve_open_target`] proves the whole install record against the
-//!    bytes on disk (`integrity_mismatch` / `integrity_record_corrupt`) and the
-//!    directory's existence (`id_not_installed`) — **before any window exists**,
-//!    so the refusal is reported by the launcher the user clicked from (AC-4.4).
+//! 3. [`window::resolve_open_target`] resolves the application's **source** (a
+//!    registry package or an addon-folder app) through the ONE
+//!    `addon_source::resolve_published_app`, and an id that resolves to neither
+//!    source is `id_not_installed` — **before any window exists**, so the refusal
+//!    is reported by the launcher the user clicked from (AC-4.4). For a registry
+//!    package it also proves the whole install record against the bytes on disk
+//!    (`integrity_mismatch` / `integrity_record_corrupt`); a folder-sourced app
+//!    has no `record.json` to verify.
 //! 4. The third-party acknowledgement gate (Spec #3463, R-3.1 / R-3.3 /
 //!    R-3.4): an application with no recorded acknowledgement returns the
 //!    structured [`InstalledAppOpenOutcome::AcknowledgementRequired`] with NO
@@ -52,6 +56,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use super::acknowledgement;
+use super::addon_source::{self, PublishedAppSource};
 use super::lifecycle;
 use super::store;
 use super::window;
@@ -184,8 +189,10 @@ pub async fn installed_app_open(
     // filesystem work, so it stays off the IPC thread; a package that declares
     // no table returns `None` and never reaches the store.
     let manifest_dir = target.app_dir.clone();
-    let declaration = tauri::async_runtime::spawn_blocking(move || open_declaration(&manifest_dir))
-        .await
+    let manifest_source = target.source;
+    let declaration =
+        tauri::async_runtime::spawn_blocking(move || open_declaration(&manifest_dir, manifest_source))
+            .await
         .map_err(|error| {
             InstalledAppError::new(
                 InstalledAppRefusalCode::IoError,
@@ -205,16 +212,25 @@ pub async fn installed_app_open(
     result.map(|()| InstalledAppOpenOutcome::Opened)
 }
 
-/// Compose the declaration an installed package's own declared tables make.
+/// Compose the declaration a published application's own declared tables make.
 ///
-/// `None` when the package declares no table — the zero-cost path: the caller
-/// then performs no store lookup and no database work. Anything the canonical
-/// manifest cannot be read or parsed as is the caller's [`InstalledAppError`]
-/// (`integrity_record_corrupt`), exactly as the open check treats it.
+/// `None` when the application declares no table — the zero-cost path: the caller
+/// then performs no store lookup and no database work. The declaration is read
+/// from the application's OWN declaration file, selected by its source (Spec
+/// #3503): a registry package's canonical `<id>/manifest.json`, or a folder app's
+/// `<id-folder>/fredo-app.json`. Anything that cannot be read or parsed as a
+/// declaration is the caller's [`InstalledAppError`] (`integrity_record_corrupt`),
+/// exactly as the open check treats it — and the addon arm re-reads and re-parses
+/// its declaration here (R-4.4(b): a declaration is re-validated at each surface
+/// that depends on it).
 fn open_declaration(
     app_dir: &std::path::Path,
+    source: PublishedAppSource,
 ) -> InstalledAppResult<Option<ApplicationDataDeclaration>> {
-    let manifest = store::read_manifest_file(app_dir)?;
+    let manifest = match source {
+        PublishedAppSource::Installed => store::read_manifest_file(app_dir)?,
+        PublishedAppSource::AddonFolder => addon_source::read_folder_manifest(app_dir)?,
+    };
     Ok(manifest
         .capabilities
         .as_ref()
@@ -276,6 +292,7 @@ mod tests {
     use super::{open_acknowledgement_gate, open_declaration, InstalledAppOpenOutcome};
     use crate::applications::installed_apps::acknowledgement;
     use crate::applications::installed_apps::acknowledgement::acknowledgement_store_path;
+    use crate::applications::installed_apps::addon_source::PublishedAppSource;
 
     /// The command surface this module owns is exactly two functions — a guard
     /// so a later sub-task's command cannot be added here by accident (the plan
@@ -540,7 +557,7 @@ mod tests {
             ),
         );
 
-        let declaration = open_declaration(data.path())
+        let declaration = open_declaration(data.path(), PublishedAppSource::Installed)
             .expect("a readable canonical manifest")
             .expect("a declaring package composes a declaration");
         assert_eq!(declaration.feature_id, "qa3146-app-a");
@@ -561,7 +578,8 @@ mod tests {
         // A manifest that cannot be read is the open path's own refusal, not a
         // silent skip: an unreadable canonical manifest refuses the open.
         assert!(
-            open_declaration(&data.path().join("not-installed")).is_err(),
+            open_declaration(&data.path().join("not-installed"), PublishedAppSource::Installed)
+                .is_err(),
             "a missing canonical manifest must be refused"
         );
     }
@@ -576,7 +594,7 @@ mod tests {
         let data = tempfile::tempdir().expect("tempdir");
         write_manifest(data.path(), None);
         assert_eq!(
-            open_declaration(data.path()).expect("readable manifest"),
+            open_declaration(data.path(), PublishedAppSource::Installed).expect("readable manifest"),
             None,
             "no capabilities ⇒ nothing to materialise ⇒ no database work"
         );
@@ -593,7 +611,7 @@ mod tests {
             ),
         );
         assert!(
-            open_declaration(data.path())
+            open_declaration(data.path(), PublishedAppSource::Installed)
                 .expect("readable manifest")
                 .is_some(),
             "the same tree with a declared table must compose one"
@@ -601,7 +619,53 @@ mod tests {
 
         // ... and a present-but-empty table list is the zero-cost path too.
         write_manifest(data.path(), Some(r#"{"version": 1, "data": { "tables": [] }}"#));
-        assert_eq!(open_declaration(data.path()).expect("readable manifest"), None);
+        assert_eq!(open_declaration(data.path(), PublishedAppSource::Installed).expect("readable manifest"), None);
+    }
+
+    /// Spec #3503 — a folder-sourced app's declaration is read from its OWN
+    /// `fredo-app.json` (there is no `<id>/manifest.json`), through the SHIPPED
+    /// parser, so its declared tables compose exactly as a package's do.
+    #[test]
+    fn the_declaration_composed_for_a_folder_app_reads_fredo_app_json() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let dir = data.path().join("folder");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("fredo-app.json"),
+            r#"{
+  "manifestVersion": 1,
+  "id": "qa3503-probe",
+  "displayName": "QA3503 Probe",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.0.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": { "version": 1, "data": { "tables": [
+    {"name": "notes", "primaryKey": ["id"], "columns": [
+      {"name": "id", "type": "TEXT", "nullable": false, "owner": "application"}
+    ]}
+  ] } }
+}"#,
+        )
+        .expect("fredo-app.json");
+
+        let declaration = open_declaration(&dir, PublishedAppSource::AddonFolder)
+            .expect("a readable folded declaration")
+            .expect("a declaring folder app composes a declaration");
+        assert_eq!(declaration.feature_id, "qa3503-probe");
+        assert_eq!(
+            declaration.tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>(),
+            ["notes"]
+        );
+
+        // The folder arm reads `fredo-app.json`, never the registry's
+        // `manifest.json`: a directory with only `manifest.json` composes nothing.
+        let registry_shaped = data.path().join("registry-shaped");
+        std::fs::create_dir_all(&registry_shaped).expect("dir");
+        std::fs::write(registry_shaped.join("manifest.json"), b"{}").expect("manifest.json");
+        assert!(
+            open_declaration(&registry_shaped, PublishedAppSource::AddonFolder).is_err(),
+            "the folder arm must read fredo-app.json, not manifest.json"
+        );
     }
 
     /// W-1 — the open command materialises BEFORE it builds (or focuses) the
@@ -622,7 +686,7 @@ mod tests {
             .expect("the close command follows the open command");
 
         let read = body
-            .find("open_declaration(&manifest_dir)")
+            .find("open_declaration(&manifest_dir, manifest_source)")
             .expect("the open command reads the package's declaration");
         let guarded = body
             .find("if let Some(declaration) = declaration {")
@@ -757,7 +821,7 @@ mod tests {
             .find("return Ok(outcome);")
             .expect("the gate returns the structured outcome early");
         let read = body
-            .find("open_declaration(&manifest_dir)")
+            .find("open_declaration(&manifest_dir, manifest_source)")
             .expect("the open command reads the declaration");
         let build = body
             .find("window::open_installed_app_window(&app, &target)")

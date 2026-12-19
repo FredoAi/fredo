@@ -144,7 +144,7 @@ const SECTION_MOUNTS = [
   },
   {
     nav: 'settings-nav-installed-apps',
-    label: 'Installed applications',
+    label: 'Third-party apps',
     heading: 'content',
     roots: ['installed-apps-settings'],
   },
@@ -278,7 +278,7 @@ describe('SettingsSurface — section contributions under Applications (R-3.2, Q
     const sqlStudio = within(applicationsGroup).getByTestId('settings-nav-database-client.preferences');
     const terminal = within(applicationsGroup).getByTestId('settings-nav-terminal.defaults');
 
-    // Order: Apps → Installed applications → sub-list → contributions (resolver order).
+    // Order: Apps → Third-party apps → sub-list → contributions (resolver order).
     expect(
       staticApplications.compareDocumentPosition(installed) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

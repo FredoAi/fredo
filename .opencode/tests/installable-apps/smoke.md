@@ -43,7 +43,7 @@ rows `UNVERIFIED (blocked by S-5)` rather than driving them against a broken cyc
 
 - [ ] **S-11.1 — the pane renders the three states as words.** On the 5-app boot (A1 `working`,
   A2 `failing` via `qa3144-damaged-record`, A3 `disabled`, A4 `working`+grant, A5 `working`), open
-  Settings → Installed applications.
+  Settings → Third-party apps.
   - EXPECT: five `[data-testid="installed-apps-entry"]` rows; A1/A4/A5 show `Working`, A2 shows
     `Failing`, A3 shows `Turned off`; each row carries a matching `data-app-state`. No console error.
   - EDGE: a blank pane with a damaged app present is the pre-change abort — report it as the smoke-level
@@ -106,7 +106,7 @@ the dependent rows `UNVERIFIED (blocked by S-11.x)` rather than driving them aga
     title that carries `Development` as a **suffix** is a FAIL — the constant is a prefix.
 
 - [ ] **S-12.2 — both list surfaces carry the mode on `main`, in one snapshot.** With S-12.1's dev
-  build plus one normally-installed app present, open Settings → Installed applications, then the
+  build plus one normally-installed app present, open Settings → Third-party apps, then the
   launcher.
   - EXPECT: the dev row and the dev entry both carry `data-app-mode="development"` with a `-mode` node
     reading exactly `Development`; the released row and entry both carry `data-app-mode="released"`
@@ -140,11 +140,11 @@ driving them against a broken load.
 ## #3503 smoke (the addon folder source + the one app inventory)
 
 > Ids are **PROVISIONAL** (`S-13.1` … `S-13.4`), reserved after reading this file's tail (`S-12.4`) at
-> `ba1f2180` (G-549). The live addon root is `.opencode/tmp/3503/addon-live/apps/` (a copy of the committed
-> `fixtures/addon/` tree).
+> `ba1f2180` (G-549). The live addon root is **the round's own COPY** of the committed `fixtures/addon/`
+> tree (round 1 used `.opencode/tmp/3503/addon-root`; the pre-fix plan text said `addon-live/apps`).
 
 - [ ] **S-13.1 — the pane renders the addon region and the registry, console clean.** On `main`, open Settings →
-  Installed applications and read the pane.
+  Third-party apps and read the pane.
   - EXPECT: `settings-addon-folder-choose`, `settings-addon-folder-clear`, `settings-addon-folder-path` and
     `settings-addon-folder-state` all render; the registry list still renders; no `Error:`/`Uncaught`/
     `Maximum update depth exceeded` in `tauri_read_logs(source="console", lines=50)` before or after.
@@ -152,11 +152,14 @@ driving them against a broken load.
     for F-13.1, not an env wedge.
 
 - [ ] **S-13.2 — configure the addon root and see both classes in one list.** From `main`,
-  `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}`; then open the
-  launcher.
-  - EXPECT: `installed_apps_addon_folder_get` reads `state:"ok"` with the absolute path and `appCount ≥ 2`; the
-    launcher shows the addon apps with `app-source-badge-third-party` AND the seven in-build ids with
-    `app-source-badge-in-build`. Quote both counts.
+  `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}`; then open the launcher.
+  - EXPECT: `installed_apps_addon_folder_get` reads `state:"ok"` with the absolute path and `appCount` equal to
+    the valid-folder count of that copy — **7** when the committed tree is copied WHOLE (the same read F-13.35
+    asserts by set-equality); the launcher shows the addon apps with `app-source-badge-third-party` AND exactly
+    the **five SHOWABLE** in-build entries (`SQL Studio`, `Mission Monitor`, `Settings`, `Terminal`, `Wireframe`)
+    with `app-source-badge-in-build` — the launcher renders `ALL_FEATURES.filter((f) => f.showable)`, so
+    `theming`/`dev-mode` (`showable = false`) are NOT entries (re-cut, FIX-4 / round 1's F-2, G-419). Quote both
+    counts.
   - EDGE: an addon app absent while its sibling apps are present means the addon arm is not reading the
     configured root — record it, do not read it as an empty folder.
 

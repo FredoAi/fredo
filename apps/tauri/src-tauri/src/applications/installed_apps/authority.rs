@@ -293,7 +293,7 @@ pub const DETAIL_ACTION_NOT_GRANTABLE: &str =
     "This action is not one an installed application may invoke, so Fredo refused it.";
 /// `consent_required`
 pub const DETAIL_CONSENT_REQUIRED: &str = "You have not allowed this capability for this \
-     application yet. Allow it in Settings > Installed applications, then try again.";
+     application yet. Allow it in Settings > Third-party apps, then try again.";
 /// `caller_unknown`
 pub const DETAIL_CALLER_UNKNOWN: &str =
     "Fredo could not establish which application made this call, so it refused it.";
@@ -343,7 +343,9 @@ impl AuthorityGrants {
 ///
 /// * the package's `capabilities` object (`manifest::AppManifest::capabilities`,
 ///   the 8th top-level manifest key) for [`AuthorityGrants::declared`] and
-///   [`AuthorityGrants::data_tables`];
+///   [`AuthorityGrants::data_tables`] — read from the source
+///   [`read_declared_manifest`] resolves (a registry package's canonical
+///   `manifest.json`, or a folder app's own `fredo-app.json`, Spec #3503 R-4.2);
 /// * the host-owned consent store (`<app_data_dir>/installed-apps-consent.json`,
 ///   `{ "version": 1, "grants": { "<id>": ["<capability id>", …] } }`) for
 ///   [`AuthorityGrants::consented`].
@@ -359,8 +361,7 @@ impl AuthorityGrants {
 /// hand-edited consent file can never widen a declaration — and a grant for an
 /// id this build cannot name grants nothing.
 pub fn read_authority_grants(app_data_dir: &Path, app_id: &str) -> AuthorityGrants {
-    let app_dir = super::store::app_dir(&super::store::install_root(app_data_dir), app_id);
-    let Ok(manifest) = super::store::read_manifest_file(&app_dir) else {
+    let Ok(manifest) = read_declared_manifest(app_data_dir, app_id) else {
         return AuthorityGrants::default();
     };
     let Some(capabilities) = manifest.capabilities.as_ref() else {
@@ -380,6 +381,20 @@ pub fn read_authority_grants(app_data_dir: &Path, app_id: &str) -> AuthorityGran
             .map(|table| table.name.clone())
             .collect(),
     }
+}
+
+/// Read the application's OWN declaration, from whichever published source
+/// provides it (Spec #3503, R-4.2).
+///
+/// Delegates to the ONE [`super::addon_source::read_published_declaration`], so the
+/// authority path and the consent path share the SAME single declaration reader —
+/// there is no second dispatcher. A declaration that cannot be read is the caller's
+/// fail-closed default (zero reach).
+fn read_declared_manifest(
+    app_data_dir: &Path,
+    app_id: &str,
+) -> super::InstalledAppResult<super::manifest::AppManifest> {
+    super::addon_source::read_published_declaration(app_data_dir, app_id)
 }
 
 #[cfg(test)]
@@ -681,5 +696,48 @@ mod tests {
         let none = read_authority_grants(data.path(), "qa3146-never-installed");
         assert_eq!(none, AuthorityGrants::default());
         assert!(none.data_tables.is_empty());
+    }
+
+    /// Spec #3503 — a folder-sourced app's declaration reaches the SAME authority
+    /// read (through its own `fredo-app.json`), so R-4.2's "decided exactly as an
+    /// installed package's call" holds with no addon-specific branch.
+    #[test]
+    fn the_authority_read_resolves_a_folder_sourced_apps_declaration() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("addon");
+        let dir = root.join("probe-folder");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("fredo-app.json"),
+            r#"{
+  "manifestVersion": 1,
+  "id": "qa3503-probe",
+  "displayName": "QA3503 Probe",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.0.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": { "version": 1, "data": { "tables": [
+    {"name": "notes", "primaryKey": ["id"], "columns": [
+      {"name": "id", "type": "TEXT", "nullable": false, "owner": "application"}
+    ]}
+  ] }, "highRisk": ["high-risk.database-query"] }
+}"#,
+        )
+        .expect("fredo-app.json");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("main");
+        super::super::addon_folder::write_addon_folder(data.path(), Some(&root)).expect("set folder");
+
+        let grants = read_authority_grants(data.path(), "qa3503-probe");
+        assert!(
+            grants.declares(CapabilityId::DataTables),
+            "the folder app's declared table reaches the authority read"
+        );
+        assert_eq!(grants.data_tables, ["notes"]);
+        assert!(grants.declares(CapabilityId::HighRiskDatabaseQuery));
+        assert!(
+            grants.consented.is_empty(),
+            "a folder app with no consent has its high-risk call refused (R-4.2 leg 3)"
+        );
     }
 }

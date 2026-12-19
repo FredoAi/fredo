@@ -54,12 +54,24 @@ vi.mock('@/applications/ingest/IngestAutostartSettings', () => ({
 vi.mock('@/shared/components/companion/CompanionSettingsPanel', () => ({
   CompanionSettingsPanel: () => <div data-testid="companion-settings" />,
 }));
+/**
+ * Spec #3503 ST-4 — the addon block's read. A STABLE reference (a fresh object
+ * per call would make `useSyncExternalStore` loop) and NOT settled, so the block
+ * renders only its Skeleton and claims no condition word (G-475c).
+ */
+const UNSETTLED_ADDON_READ = { status: null, loading: true, error: null };
+
 vi.mock('@/shared/installed-apps/useInstalledApps', () => ({
   useInstalledAppsStatus: () => ({ entries: [], loading: false, settled: true, error: null }),
+  useAddonFolder: () => UNSETTLED_ADDON_READ,
 }));
 vi.mock('@/shared/installed-apps/store', () => ({
   refreshInstalledApps: vi.fn(async () => {}),
   recordInstalledApp: vi.fn(),
+  refreshAddonFolder: vi.fn(async () => {}),
+  recordAddonFolder: vi.fn(),
+  setAddonFolderBusy: vi.fn(),
+  setAddonFolderError: vi.fn(),
 }));
 vi.mock('@/shared/utils/adapterBridge', () => ({
   adapterBridge: {

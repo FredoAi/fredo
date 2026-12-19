@@ -26,7 +26,7 @@
       `wireframe-status`.
 - [ ] **S-4: Telemetry Settings accessible** — the Settings window renders its 9 surviving static
       sections (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout,
-      Installed applications, Credits — no `Fredo Setup`, retired by #3468) and shows NO Wireframe
+      Third-party apps, Credits — no `Fredo Setup`, retired by #3468) and shows NO Wireframe
       section (`hasSettings=false`), proving the settings shell is untouched.
 - [ ] **S-5: Screenshot captured** —
       `tauri_webview_screenshot(format="jpeg", quality=80, filePath=".opencode/tmp/3070/e2e/smoke.jpeg")`

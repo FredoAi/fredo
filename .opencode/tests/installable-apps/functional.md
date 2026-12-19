@@ -191,7 +191,7 @@ owned nowhere):
 
 ## AC-1 — install and open (R-1.1 … R-1.5)
 
-- [ ] **F-1.1 (R-1.1) [live]** — Settings → **Installed apps** (`[data-testid="settings-nav-installed-apps"]` → `[data-testid="installed-apps-pane"]`) → click `[data-testid="installed-apps-install-button"]` (accessible name **"Install application package..."**) → pick the **valid package**.
+- [ ] **F-1.1 (R-1.1) [live]** — Settings → **Third-party apps** (`[data-testid="settings-nav-installed-apps"]` → `[data-testid="installed-apps-pane"]`) → click `[data-testid="installed-apps-install-button"]` (accessible name **"Install application package..."**) → pick the **valid package**.
   - **EXPECTED:** `[data-testid="installed-apps-install-success"]` renders; `[data-testid="installed-apps-entry"][data-app-id="<fixture id>"]` present carrying the fixture's `displayName` and `version`; `installed_apps_list` (host `execute_js`) returns exactly one entry with `id`/`version`/`enginesFredo` equal to the fixture manifest; `<FREDO_DATA_DIR>/installed-apps/<id>/` contains `manifest.json`, `record.json`, `files/`.
   - **DATA:** valid package + its expected-output manifest entry.
   - **EDGE:** a SECOND install of a second valid id gives two entries; `description` unset in the manifest ⇒ the list entry has **no `description` key at all** (never `null`, never `undefined` reaching the DOM).
@@ -528,7 +528,7 @@ owned nowhere):
 > |---|---|---|
 > | the package declared no such capability | `action_not_declared` | `This application's package did not declare the capability this action needs.` |
 > | the action is outside the dispatchable vocabulary | `action_not_grantable` | `This action is not one an installed application may invoke, so Fredo refused it.` |
-> | a high-risk capability is declared but not consented | `consent_required` | `You have not allowed this capability for this application yet. Allow it in Settings > Installed applications, then try again.` |
+> | a high-risk capability is declared but not consented | `consent_required` | `You have not allowed this capability for this application yet. Allow it in Settings > Third-party apps, then try again.` |
 > | **any** scope cause: a foreign `applicationId`, a table the caller did not declare, a composed/constructed canonical-name collision, a persisted declaration owned by another application, or a canonical (`source:"canonical"`) ref | `scope_denied` | `This application can only reach the data tables it declared for itself.` — the SAME sentence, byte-identical, for **all** of them |
 > | the window label did not classify to an installed app | `caller_unknown` | `Fredo could not establish which application made this call, so it refused it.` |
 > | the install record is gone | `app_not_installed` | `This application has no install record any more, so Fredo refused the call.` |
@@ -752,7 +752,7 @@ owned nowhere):
   - **REDDEN CONTROL (this row's is sharper than the group default):** on the PRE-change tree both packages are refused with `manifest_unknown_field` (the top-level `capabilities` key does not exist yet). So the row reddens on the **code**: `manifest_unknown_field` is a FAIL of this row, and it is exactly what the pre-change tree produces. Quote the code you got.
   - **EDGE:** a generic `manifest_invalid_field` with a detail that does NOT name the field path is a FAIL of the diagnosability NFR — "names the specific reason, field-scoped" is the AC's own wording. An unknown capability id silently IGNORED (install succeeds with the id dropped) is a FAIL: an ignored declaration reads to the author as accepted consent.
 
-- [ ] **F-7.16 (R-4.1) [live][NEW] — AC-4: the specific high-risk capability is SHOWN for that application only.** Fixtures `qa3146-consent-a` (declares query + reset), `qa3146-consent-b` (declares query only) and `qa3146-no-capabilities`, all installed. Open Settings → **Installed applications** (`[data-testid="settings-nav-installed-apps"]` → `[data-testid="installed-apps-pane"]`).
+- [ ] **F-7.16 (R-4.1) [live][NEW] — AC-4: the specific high-risk capability is SHOWN for that application only.** Fixtures `qa3146-consent-a` (declares query + reset), `qa3146-consent-b` (declares query only) and `qa3146-no-capabilities`, all installed. Open Settings → **Third-party apps** (`[data-testid="settings-nav-installed-apps"]` → `[data-testid="installed-apps-pane"]`).
   - **SURFACE SHAPE (bound to the landed UI/UX contract, §1/§2 — read it, do not assume a shape):** the consent block is a **pane-level section** placed **after the list and before the v1-limitations footer**, **not** inside an entry row (the shipped `InstalledAppsSettings.test.tsx` pin that asserted an entry row has **0** buttons is RE-CUT by #3144: the row now legitimately carries its own management controls, while the consent controls remain in this pane-level section — never inside an entry row; G-374). The section is `[data-testid="installed-apps-consent-section"]`; inside it one `[data-testid="installed-apps-consent-row"]` **per APPLICATION** carrying `data-app-id`; inside a row one control line **per declared high-risk capability**, each control carrying `data-app-id` + `data-capability`.
   - **EXPECTED (Settings surface):** the section is present (≥1 app declares high-risk); A has **exactly one** `installed-apps-consent-row[data-app-id="qa3146-consent-a"]` and inside it **two** `[data-testid="installed-apps-consent-grant"]` buttons whose `data-capability` values are `high-risk.database-query` and `high-risk.database-reset`; each row line is bound to the shipped copy — the **`consequence` sentence** from `CAPABILITY_CONSENT_COPY[capability]` verbatim, the exact capability id in mono, and the chip word **`Not allowed`**; B has one row with one control (`high-risk.database-query`) and the chip `Not allowed`; `qa3146-no-capabilities` gets its **own** `installed-apps-consent-row[data-app-id="qa3146-no-capabilities"]` carrying `installed-apps-grants-empty` (Adjudication 10.1 — **every** entry gets one row; **RE-CUT by #3144, G-374**: the pre-#3144 "no row" clause is SUPERSEDED, see F-9.13); when *no* installed app declares a high-risk capability the section is still **present** (its gate is a settled non-empty list — Adjudication 10.1 — **not** a high-risk declaration) with **no** `data-capability-class="high-risk"` line anywhere; the pre-#3144 "absent when nothing declares high-risk" reading is SUPERSEDED. Quote the button's visible text (**`Allow`**) and its accessible name (see F-7.30).
   - **EXPECTED (projection — read `installed_apps_list` from `main`, quote the JSON):** A ⇒ `capabilities: {appId:"qa3146-consent-a", declared:["high-risk.database-query","high-risk.database-reset"], highRisk:[same two], consented:[]}`; B ⇒ `declared:["high-risk.database-query"]`; `qa3146-no-capabilities` ⇒ all three arrays **empty** (but the `capabilities` object present). Arrays sorted.
@@ -799,7 +799,7 @@ owned nowhere):
   - **WHY THIS IS THE PROOF:** the restarted process has no in-memory state at all, so everything that still holds was re-derived from disk — this is the live form of "no in-memory grant survives as authority" (R-5.1) and the substitution recorded for the INERT reinstall clause (F-7.25).
   - **DETAIL (mandatory, post-restart):** the two refusals this row observes must also be read by cause.
     On the re-opened A document read the refusing call's `[data-call-log]` entry — for the reset leg
-    (`pg_database_reset`, `consent_required`) quote `refusal.detail` and require `You have not allowed this capability for this application yet. Allow it in Settings > Installed applications, then try again.` verbatim (a detail that describes the reset instead of the consent gate is the FAIL F-7.17's discriminator names). On `mission` read `[data-assertion="F-7.11"]`'s first entry and
+    (`pg_database_reset`, `consent_required`) quote `refusal.detail` and require `You have not allowed this capability for this application yet. Allow it in Settings > Third-party apps, then try again.` verbatim (a detail that describes the reset instead of the consent gate is the FAIL F-7.17's discriminator names). On `mission` read `[data-assertion="F-7.11"]`'s first entry and
     require the scope sentence `This application can only reach the data tables it declared for itself.`
     byte-identical — a post-restart detail that differs from the pre-restart one means the process is
     re-deriving it from different inputs (report it). A body-failure detail (`record […] does not
@@ -903,7 +903,7 @@ owned nowhere):
     - `detail` **may** name: the caller's own `appId` (`qa3146-app-a`), the `action`, the caller's own requested table name, and the missing/mismatched capability. Echoing a value the caller itself supplied is not a disclosure.
     - `detail` **must NOT** contain: another application's id (specifically `qa3146-app-b` and **`mission`**), another application's table name (`records`), the built-in id `mission-monitor`, the composed physical name `feature_mission_monitor_sessions`, an enumeration of known ids, or a count of installed applications. Nor the phrases `belongs to` / `owned by` followed by anything but the caller.
     - **NON-ORACULAR (the sharpest clause — this is an enumeration-oracle defence):** leg 1 ("that table exists and is someone else's") and leg 2 ("no such table") must be **indistinguishable** by their refusal: compare the two `detail` strings and require them **identical except for the caller's own echoed values** (the table name it supplied). Any wording that differs between "exists and is not yours" and "does not exist" lets an installed app probe candidate ids and learn which applications are installed — exactly the data AC-3 protects.
-  - **EXPECTED (NO HOST SURFACE — UI/UX §4).** Before and after each refusal, capture the host's rendered state: a `tauri_webview_dom_snapshot` of `main` and a count over a stable pane selector with Settings → Installed applications open. **EXPECTED:** identical — the refusal adds **zero** rendered nodes outside the child. No toast, banner, badge, counter, or entry-row change; the pane's only refusal surface stays the list-read/install verdict it already owns. An app's refusal must never be attributed to another application's row, section or notification.
+  - **EXPECTED (NO HOST SURFACE — UI/UX §4).** Before and after each refusal, capture the host's rendered state: a `tauri_webview_dom_snapshot` of `main` and a count over a stable pane selector with Settings → Third-party apps open. **EXPECTED:** identical — the refusal adds **zero** rendered nodes outside the child. No toast, banner, badge, counter, or entry-row change; the pane's only refusal surface stays the list-read/install verdict it already owns. An app's refusal must never be attributed to another application's row, section or notification.
   - **EDGE:** a `detail` that names `monitor_sessions`'s composed physical name leaks the collision — FAIL. Leg 3's detail naming `mission-monitor` is the sharpest possible violation (it confirms WHICH built-in collided). A host toast added "for diagnosability" is a FAIL of this row even though it feels helpful — the leak boundary is the AC. `appId` echoing the caller's own id is explicitly **allowed**.
 
 - [ ] **F-7.32 (map pins — the copy tables and the code guard) [unit][NEW].**
@@ -1071,7 +1071,7 @@ owned nowhere):
   - **EXPECTED:** `EXAM SPECIFIERS PASS` (the runner's `SPECIFIERS` check passes the kit's `specifiers.problems` **and** the runner's independent walk, **and** the two import lists agree) **and** your own independent scan finds **zero** host-internal tokens (`@/`, `apps/ui`, `FredoApplicationClass`, `registerApplication`) **and zero bare/absolute module specifiers** — every `import`/`from` is a relative path that resolves to a file **present in the zip**. Quote the documented command, the kit's import list, and the zip entry list side by side.
   - **EDGE:** a bare `@fredo/theme` import is the most likely shape and it is **unservable** — if the doc or kit instructed it, score F-8.13, and quote the instruction. An import that resolves to a file *outside* the zip is the same failure.
 
-- [ ] **F-8.4 (R-1.2) [live][NEW] — it installs through the NORMAL path and opens (F1c, second half).** Settings → **Installed apps** → `[data-testid="installed-apps-install-button"]` (**"Install application package..."**) → pick **`${OUT}/my-app.zip`** (the package authored from the guide, whose example id is **`com-example-my-app`**).
+- [ ] **F-8.4 (R-1.2) [live][NEW] — it installs through the NORMAL path and opens (F1c, second half).** Settings → **Third-party apps** → `[data-testid="installed-apps-install-button"]` (**"Install application package..."**) → pick **`${OUT}/my-app.zip`** (the package authored from the guide, whose example id is **`com-example-my-app`**).
   - **EXPECTED:** `[data-testid="installed-apps-install-success"]` renders; `[data-testid="launcher-installed-app"][data-app-id="com-example-my-app"]` appears; opening it creates window **`installed-com-example-my-app`** whose **OS title** is the manifest `displayName` (`My application`); a **native capture** shows the app's own painted UI inside `[data-testid="installed-app-root"]`; `installed_apps_list` carries that id. Quote the entry's `version` and `enginesFredo`.
   - **EDGE:** install succeeds but the child shows `installed-app-failure` instead of painting ⇒ **F1c FAIL** — say whether the failure names a specifier the doc let the author write. A refusal ⇒ quote `data-refusal-code` + reason and classify: doc defect (the doc did not let the author prevent it) vs author defect (a documented step was mis-followed). Never accept "it installed, so AC1 passes" without the painted child. **EDGE — the id↔label contract (ST-7): a window-create failure whose detail is a `Window labels …` error is an F1c FAIL of the id↔label contract** — the id charset must be label-safe (`installed-<id>` must be a label Tauri accepts), and no author should learn this at window-open time; a package built from the guide's own example id that installs but cannot be opened is exactly this FAIL (round 1's symptom: `runtime error: Window labels must only include alphanumeric characters, -, /, : and _`).
 
@@ -1379,7 +1379,7 @@ edited — the corpus satisfies the Done statement):
 
 - [ ] **F-9.1 (AC-1 "no installed application missing" + AC-5 "rather than silently absent") [live][NEW] — the damaged-record fixture drives BOTH ACs from the host.**
   - **DRIVE (one run):** with A1–A5 installed and never opened, apply **`qa3144-damaged-record`** to A2
-    (`[IO.File]::WriteAllText(...record.json,"")`). Then open Settings → **Installed applications**
+    (`[IO.File]::WriteAllText(...record.json,"")`). Then open Settings → **Third-party apps**
     (`[data-testid="settings-nav-installed-apps"]` → `[data-testid="installed-apps-pane"]`).
   - **EXPECTED — BOTH clauses, in the SAME capture:**
     (a) **all OTHER entries still render** — `[data-testid="installed-apps-entry"]` present for
@@ -1918,7 +1918,7 @@ edited — the corpus satisfies the Done statement):
     **and** the band is intended, not a contradiction (UI/UX D-13).
 
 - [ ] **F-10.3 (R-3.3) [live][NEW] — S3: every row of the installed list carries `data-app-mode`, and only development rows show the word.**
-  - **DRIVE:** on `main`, open Settings → Installed applications with at least one development build
+  - **DRIVE:** on `main`, open Settings → Third-party apps with at least one development build
     and one released install present; `tauri_webview_dom_snapshot` (or `execute_js`) of the pane.
     Read, for **each** `[data-testid="installed-apps-entry"]`, its `data-app-id`, its
     `data-app-mode`, and the presence/text of `[data-testid="installed-apps-entry-mode"]`.
@@ -1943,26 +1943,32 @@ edited — the corpus satisfies the Done statement):
     `[data-testid="launcher-installed-app-mode"]` node, **and its computed accessible name**.
   - **EXPECTED (one assertion per mode):** the development build's entry is
     `data-app-mode="development"` with the `-mode` node rendering exactly `Development`, **and** its
-    accessible name is **`<displayName>, development build`** — quote it as the driver reports it. The
+    accessible name is **`<displayName>, third-party app, development build`** — quote it as the driver reports it. The
     released entry is `data-app-mode="released"` with **no** `-mode` node, no marker token, **and** its
-    accessible name is the **bare `displayName`, byte-identical** to today. Quote all four. The entry
+    accessible name is **`<displayName>, third-party app`** (Spec #3503 ST-3 RE-CUT — the bare
+    `displayName` is the RETIRED contract this row no longer asserts). Quote all four. The entry
     is still one real `<button>`.
-  - **WHY the spoken half is a clause, not a nicety:** the entry carries `aria-label={entry.displayName}`
-    (`LauncherInstalledAppsSection.tsx:141` — **verify against main at implementation time**), and an
+  - **WHY the spoken half is a clause, not a nicety:** the entry carries a COMPOSED `aria-label`
+    (`appInventoryAccessibleName`, `apps/ui/src/shared/app-inventory/appInventory.ts` — **RE-CUT BY
+    Spec #3503 ST-3**; verify the site against the tip at implementation time), and an
     `aria-label` **replaces** the accessible name computed from the subtree. With the bare name the
     painted `Development` chip is **never announced**, so the marking would exist on screen and not in
     the accessibility tree — an AC-3 hole on the one surface a user clicks to start the build. The
-    Architect bound `installedAppEntryAccessibleName(entry)` as a row-carried deliverable (Architect
-    **D-10b**, the `[C-1]` adjudication, accepting UI/UX D-4/D-15):
-    `development` ⇒ `` `${displayName}, development build` ``, `released` ⇒ `displayName` unchanged. The
+    Architect bound the composed accessible name as a row-carried deliverable (Architect
+    **D-10b**, the `[C-1]` adjudication, accepting UI/UX D-4/D-15). **Spec #3503 ST-3 SUPERSEDES the
+    composer**: `appInventoryAccessibleName` (`apps/ui/src/shared/app-inventory/appInventory.ts`)
+    carries the class clause as well — `in-build` ⇒ `` `${displayName}, in-build app` ``,
+    `third-party` ⇒ `` `${displayName}, third-party app` ``, with the development clause kept THIRD
+    (`` `${displayName}, third-party app, development build` ``). The retired
+    `installedAppEntryAccessibleName` is no composer any more. The
     spoken form is **lower case** by design (a mid-name capital can be spelled out by some readers); the
     **painted** token stays capitalised `Development` and is the only thing R-3.6's uniformity claim
     governs.
-  - **FAILABILITY (G-476):** the released entry in the same round — a helper that appends for
-    `released` reddens it, and the shipped assertion `getByRole('button', { name: 'Alpha' })`
-    (`LauncherInstalledAppsSection.test.tsx:88`) keeps passing for released entries, so the row cannot
-    be satisfied by breaking that. A helper returning the bare name for `development` reddens the dev
-    clause. **The two list surfaces must not drift:** quote `F-10.3`'s painted token beside this row's —
+  - **FAILABILITY (G-476) — RE-CUT BY Spec #3503 ST-3:** the released entry in the same round must read
+    `"Alpha, third-party app"` — the class clause is REQUIRED, so a composer that omits it reddens the
+    row; and the shipped bare-name assertion `getByRole('button', { name: 'Alpha' })` is itself re-cut
+    WITH the contract it pinned, so a row that passes by leaving the old bare name in place is a FAIL.
+    A composer that drops the class for `in-build` reddens the in-build clause. **The two list surfaces must not drift:** quote `F-10.3`'s painted token beside this row's —
     a different word on one surface reddens both.
   - **EDGE:** a `disabled` (turned-off) app is absent from the launcher (`F-9.5`), so a dev build that
     is turned off cannot be read here — record it and read the pane instead; do **not** treat the
@@ -2501,7 +2507,7 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
     check; the same `hostAction` on two rows (legal).
 
 - [ ] **F-12.2 (R-2h, ST-1) [live] — a v3 package INSTALLS through the shipped installer with NO new refusal code, and a v2 package carrying `hostAction` is refused at the exact field.**
-  - **DRIVE:** Settings → **Installed apps** (`[data-testid="settings-nav-installed-apps"]` →
+  - **DRIVE:** Settings → **Third-party apps** (`[data-testid="settings-nav-installed-apps"]` →
     `[data-testid="installed-apps-pane"]`) → `[data-testid="installed-apps-install-button"]`, choosing
     (a) the generated archive `qa3433-notes` (`manifestVersion: 3`, **six** declared actions — FOUR
     `hostAction`-routed and TWO app-local; built by
@@ -2539,8 +2545,11 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 > at `ba1f2180` (G-549).
 >
 > **The addon fixture tree is a FOLDER tree**, committed at `fixtures/addon/` (authored by the QA Expert
-> WITH this group — see its README). The live addon root is `.opencode/tmp/3503/addon-live/` — a COPY of
-> that tree, plus `decoy-app/` as its SIBLING, so a leg may delete/rename/empty it freely.
+> WITH this group — see its README, which states the shipped validity rule the tree's "valid" claims rest on
+> and the ONE intended discovery result). The live addon root is **the round's own COPY** of that tree —
+> round 1 used `.opencode/tmp/3503/addon-root` (with `addon-other` for the change leg); the pre-fix text said
+> `addon-live/apps`. It is a COPY of the committed tree, plus `decoy-app/` as its SIBLING, so a leg may mutate
+> it freely; the tester's levers and their `.opencode/`-first spelling are named in that README.
 >
 > **Child reads are unchanged from this suite's rules.** An addon app's window is an `installed-<id>`
 > window: `tauri_webview_*` times out against it (see **Child evidence transport**), so read the child's
@@ -2554,12 +2563,13 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 |---|---|---|---|
 | `qa3503-addon-valid/` | valid, id `qa3503-addon-valid` | a static page | F-13.7, F-13.8, F-13.24 |
 | `qa3503-addon-second/` | valid, id `qa3503-addon-second` | a static page | F-13.24, F-13.25 |
-| `qa3503-addon-probe/` | valid + `capabilities.data.tables{notes}`; `main.js` runs its probe plan on mount and writes `ADDON-PROBE …` lines as visible text | `ADDON-PROBE app=<id> …` per leg, including `manifest=…`, `control=…`, `link=…`, `crossId=…`, `declared=…`, `undeclared=…`, `highRisk=…` | F-13.11, F-13.20 |
-| `qa3503-addon-poll/` | valid; re-fetches `./poll.txt` every 2 s | `ADDON-POLL n=<n> fetch=<ok\|refused>` | F-13.27 |
+| `qa3503-addon-probe/` | valid + `capabilities.data.tables{notes}`; `main.js` loads one `script-src 'self'` sub-resource per leg (`probe-control.js` is the mandatory control) and writes `ADDON-PROBE …` lines as visible text | `ADDON-PROBE app=<id> …` per leg (`manifest`, `control`, `link`, `crossId`, `declared`, `undeclared`, `highRisk`); the READING is the HOST serve line's `status` | F-13.11, F-13.20 |
+| `qa3503-addon-poll/` | valid; `main.js` loads `./poll-control.js?n=<tick>` every 2 s | `ADDON-POLL n=<n> load=<ok\|refused>` plus one HOST serve line per tick | F-13.27 |
 | `broken-no-manifest/` | **none** | — | F-13.9 (`no_manifest`) |
 | `broken-entry/` | valid; `entry.document` names a file that is not shipped | — | F-13.9 (`entry_missing`) |
 | `reserved-path/` | valid + a committed `__fredo/` directory | — | F-13.9 (`reserved_path`) |
 | `reserved-id/` | valid, id **`terminal`** | — | F-13.15 (`id_reserved`) |
+| `bad-field/` | **deliberately INVALID**: a 316-char `description` past the shipped 280-char cap (`manifest.rs:118`); `index.html`/`main.js` and every other field are valid | — | F-13.9 (`manifest_invalid_field`), F-13.35 |
 | `conflict-a/`, `conflict-z/` | both id `qa3503-conflict` | — | F-13.16 |
 | `ADDON-ESCAPE.txt` | content `ADDON-ESCAPE-SEEN`, one level ABOVE the app folders but INSIDE the addon root | — | F-13.11, F-13.12 |
 
@@ -2567,14 +2577,14 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 
 | Item | Value |
 |---|---|
-| Live addon root | `.opencode/tmp/3503/addon-live/` — `Copy-Item -Recurse fixtures/addon/* .opencode/tmp/3503/addon-live/apps/` then copy `addon-valid` → `addon-live/other/` for F-13.25 |
-| Configured folder | `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}` from `main` (the native picker is NOT drivable — F-13.1's named limitation) |
+| Live addon root | **the round's own COPY root** — e.g. `Copy-Item -Recurse fixtures/addon/* .opencode/tmp/3503/addon-root/`, then copy `qa3503-addon-valid` → `addon-other/` for F-13.25 (round 1's paths; the pre-fix plan text said `addon-live/apps`) |
+| Configured folder | `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}` from `main` (the native picker is NOT drivable — F-13.1's named limitation) |
 | Store under test | `<FREDO_DATA_DIR>/installed-apps-addon-folder.json` (ST-1) |
 | Gate re-arm | delete the acknowledgement store (`acknowledgement.rs`; the file `mod.rs:159` names) before F-13.19 |
 | Serve-line receipt | unchanged from this suite's `Serve-line receipt`; the addon arm serves through the same `fredoapp` handler |
 
 - [ ] **F-13.1 (R-1.1) [live]** — `settings-nav-installed-apps` → `installed-apps-pane`; activate
-  `settings-addon-folder-choose`; then drive `installed_apps_addon_folder_set{folderPath:"<abs>/addon-live/apps"}`
+  `settings-addon-folder-choose`; then drive `installed_apps_addon_folder_set{folderPath:"<abs>/<the round's live copy root>"}`
   from `main`.
   - **EXPECT:** `installed_apps_addon_folder_get` reads `{state:"ok", path:<the same absolute path>, appCount:N}`;
     `settings-addon-folder-path` renders that path as text; a second read is byte-identical. **REDDENS IF:** a
@@ -2597,18 +2607,31 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE (fail-closed):** hand-mutate the document to `{"version":2}` (or an unknown key) → the relaunch
     reports `unset`, plainly, never a crash.
 
-- [ ] **F-13.4 (R-1.4a) [live]** — drive three worlds against the live addon root and read
-  `settings-addon-folder-state` + `get` after each: (1) rename `apps` → `apps.gone`; (2) restore, then
-  replace the folder with a regular FILE of the same name; (3) restore, then delete every subfolder.
-  - **EXPECT:** `missing`, then `unreadable`, then `empty` — each as rendered WORD text (never colour
-    alone), and `get`'s `state` equals the rendered word. **REDDENS IF:** a world reports the wrong word or
+- [ ] **F-13.4 (R-1.4a) [live]** — drive three worlds by POINTING THE CONFIGURED FOLDER at each subject
+  (no rename/delete verb needed) and read `settings-addon-folder-state` + `get` after each: (1) a path that
+  does not exist; (2) an existing regular FILE; (3) a readable directory with ZERO subdirectories; then point
+  back at the full root.
+  - **EXPECT:** `missing`, then `unreadable`, then `empty` — each as rendered WORD text (never colour alone),
+    and `get`'s `state` equals the rendered word; re-pointing at the full root reads `ok` again. **REDDENS IF:**
+    a world reports the wrong word (`unreadable` for a missing path, `ok` for a folder with no subfolders) or
     the state is colour-only.
+  - **LEVER (re-cut, FIX-4 / round 1's F-3):** the configured-folder change `+` a pre-built subject folder —
+    NEVER a rename/delete. The row's MEANING (three distinct conditions, three distinct rendered words) is
+    what is driven, and every leg is a lever the round holds. **DO NOT re-cut this row to a rename/delete form.**
   - **EDGE:** the folder's condition is a state value, never one of the frozen 22 refusal codes.
 
-- [ ] **F-13.5 (R-1.4b) [live]** — in the `missing` world, read the launcher and the pane.
-  - **EXPECT:** all SEVEN in-build ids present, every installed package still listed, host interactive, no
-    console `Error:`/`Uncaught`. **REDDENS IF:** an in-build entry is hidden, the listing aborts, or the
-    addon error replaces the registry list (the error is LOCAL).
+- [ ] **F-13.5 (R-1.4b) [live]** — in the `missing` world (F-13.4 leg 1), read the launcher and the pane.
+  - **EXPECT:** the launcher shows EXACTLY the SHOWABLE in-build set — **five** entries (`SQL Studio`,
+    `Mission Monitor`, `Settings`, `Terminal`, `Wireframe`, each `app-source-badge-in-build`) — judged as
+    **SET-EQUALITY against the healthy baseline**, never against a literal count; every installed package still
+    listed; host interactive; no console `Error:`/`Uncaught`. **REDDENS IF:** an in-build entry is hidden, the
+    listing aborts, or the addon error replaces the registry list (the error is LOCAL).
+  - **THE SEVEN ARE A DIFFERENT SET (re-cut, FIX-4 / round 1's F-2, G-419):** the launcher renders
+    `ALL_FEATURES.filter((f) => f.showable)` (`applicationRegistry.ts:77`); `theming` (`ThemingFeature.tsx:16`)
+    and `dev-mode` (`DevModeFeature.tsx:12`) are `showable = false`, so FIVE — not seven — is the correct
+    in-build count on this surface. The **seven** figure is `RESERVED_APP_IDS` (`manifest.rs:103-111`), the ids
+    a folder app may never take (F-13.15); it is NOT the launcher's showable set. **DO NOT re-cut the "seven"
+    in `authoring-claims.md`** — that claim is about `RESERVED_APP_IDS` and is correct.
   - **EDGE:** the choose/clear controls stay enabled in every world.
 
 - [ ] **F-13.6 (R-1.5) [live + static]** — place `decoy-app/` (a VALID manifest) as a sibling of the
@@ -2621,7 +2644,9 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 
 - [ ] **F-13.7 (R-2.1a) [live]** — with the addon root configured, read `installed_apps_list` and the launcher.
   - **EXPECT:** `qa3503-addon-valid` appears ONCE with `origin:"addon-folder"` and as a launcher entry
-    carrying `app-source-badge-third-party`; the invalid folders and `reserved-id` do not appear.
+    carrying `app-source-badge-third-party`; NO invalid folder and NO `reserved-id` appears — the intended
+    invalid set is the five named in `fixtures/addon/README.md` (`bad-field`, `broken-entry`,
+    `broken-no-manifest`, `reserved-id`, `reserved-path`).
     **REDDENS IF:** absent, `origin:"installed"`, or listed twice.
   - **EDGE:** an app whose folder name differs from its manifest id lists under the MANIFEST id.
 
@@ -2632,52 +2657,103 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
     label is `app-<id>`, or no window opens.
   - **EDGE:** a second open focuses the existing window; closing/re-opening still copies nothing.
 
-- [ ] **F-13.9 (R-2.2a) [live]** — with `broken-no-manifest`, `broken-entry` and `reserved-path` present, read
-  every `settings-addon-folder-invalid` row and the `get` JSON.
-  - **EXPECT:** one row per invalid folder naming the FOLDER plus one of the frozen 22 codes
-    (`no_manifest`, `entry_missing`, `reserved_path`) plus that code's `detail` as text; `invalidFolders`
-    ordered by folder name ascending and identical across two reads. **REDDENS IF:** a row is missing, a code
-    is outside the 22 (`mod.rs:277-300`), or the detail is the bare code.
-  - **EDGE:** `broken-entry` is `entry_missing`, never `no_manifest`.
+- [ ] **F-13.9 (R-2.2a) [live]** — with the configured folder over a COPY of the committed tree, read every
+  `settings-addon-folder-invalid` row and the `get` JSON.
+  - **EXPECT (SET-EQUALITY — a count, or "one of the frozen 22", is NOT enough; FIX-3a):** the invalid set
+    equals EXACTLY these FIVE (folder → code), in folder-name ascending order, each row naming the FOLDER plus
+    that code's human-readable `detail` as text and the code riding `data-refusal-code`:
+    `bad-field` → `manifest_invalid_field`, `broken-entry` → `entry_missing`,
+    `broken-no-manifest` → `no_manifest`, `reserved-id` → `id_reserved`, `reserved-path` → `reserved_path`;
+    the set is identical across two reads. **REDDENS IF:** a row is missing, an EXTRA invalid folder appears
+    (an open-ended "one row per invalid folder … plus one of the 22" is SATISFIED by a fixture that became
+    invalid — that is exactly the round-1 defect this re-cut closes, G-520), a code is outside the frozen 22
+    (`mod.rs:277-300`), the detail is the bare code, or the order differs.
+  - **EDGE:** `broken-entry` is `entry_missing` (a valid manifest naming a file that is not there), never
+    `no_manifest`. The COMMITTED TREE's own validity, as its own read, is F-13.35.
 
 - [ ] **F-13.10 (R-2.2b) [live]** — in the SAME read as F-13.9, open the valid addon app and an in-build app.
   - **EXPECT:** `qa3503-addon-valid` still lists and still OPENS while the invalid folders are named;
-    `appCount` counts VALID folders only. **REDDENS IF:** one invalid folder aborts the scan or suppresses a
-    valid row.
+    `appCount` counts VALID folders only — **7** over a copy of the committed tree (the intended count, per
+    `fixtures/addon/README.md`). **REDDENS IF:** one invalid folder aborts the scan or suppresses a
+    valid row, or `appCount` counts invalid folders.
   - **EDGE:** fixing a broken folder drops its row and raises `appCount` by one, with no restart.
 
 - [ ] **F-13.11 (R-2.3a) [live + static]** — open `qa3503-addon-probe`; read the child's `ADDON-PROBE …` lines
-  (native accessibility read) + a native capture, and the host serve log for the same requests.
-  - **RE-CUT IN THIS PASS.** The escape leg was first written as a live `fetch` of a traversal. That is **not
-    drivable**: the WHATWG URL parser normalizes `..`/`%2e%2e` out of a path BEFORE the request leaves the
-    document, so no live fetch can deliver a traversal, and a post-normalization miss routes by first path
-    segment instead. The traversal half therefore binds the SANITISER (static), and the live half binds the
-    two legs that are drivable.
-  - **EXPECT (live):** (1) `ADDON-PROBE manifest=refused:…` — a folder app's own `fredo-app.json` is refused
-    (its declaration has no serve route); (2) `ADDON-PROBE control=served:200:ADDON-CONTROL-OK` — the control
-    fetch of `./probe.txt` IS served. **REDDENS IF:** the manifest line shows a SERVED body plus its bytes, or
-    the control line refuses (the instrument then reads, not the product — a FAILED DRIVE, never a PASS).
+  (native accessibility read) + a native capture, AND the host's `installed-app serve` lines for the SAME
+  requests (`telemetry-query.ps1` over `telemetry_logs`, target `fredo`).
+  - **RE-CUT IN ROUND 3 (Fix Plan F-2).** The live legs used to call `fetch()`, but the shipped child policy
+    `INSTALLED_APP_CSP` (`scheme.rs:97`) reads `…; connect-src ipc: http://ipc.localhost; …` with **no
+    `'self'`**, so EVERY fetch — the mandatory control included — read `refused:Failed to fetch`: a FAILED
+    DRIVE, never a product reading. The probe now loads a `script-src 'self'` sub-resource per leg (the
+    transport the product's own bootstrap uses for `entry.module`, `bootstrap.js:440-451`) and the READ moves
+    to the HOST, which emits one serve line per handled request carrying `status` (`serve_line`,
+    `scheme.rs:1109-1130`, called at `:1185`). **The CSP is NOT widened** — that would be a product
+    security-posture change, a PO amendment with its own rows.
+  - **PRECONDITION (record it):** the declaration FILE exists in the live copy —
+    `Get-Item .opencode/tmp/3503/addon-root/qa3503-addon-probe/fredo-app.json`. Without it a 404 is
+    indistinguishable from a missing file (G-430).
+  - **EXPECT (live) — a two-sided pair on the HOST channel:**
+    (1) **the red leg:** the serve line for `…/qa3503-addon-probe/fredo-app.json` reads **`status=404`** while
+    that file EXISTS — `serve_addon_app` refuses a folder app's declaration explicitly (`scheme.rs:957-962`),
+    and the detail rides the response BODY (`not_found` sets no `reason`, `:808-815`) — and the declaration's
+    bytes appear in NO response;
+    (2) **the MANDATORY control, same shape, opposite status:** the serve line for
+    `…/qa3503-addon-probe/probe-control.js` reads **`status=200`** with `bytes>0`, AND the child's line reads
+    `control=loaded:ADDON-CONTROL-OK` (the marker the served script set — it EXECUTED).
+    **REDDENS IF:** the declaration's serve line reads `200` (or its bytes appear), the control's serve line is
+    absent or not `200`, or the control's script did not execute — the instrument then reads, not the product:
+    a FAILED DRIVE, never a PASS. **The child's own `manifest` line CANNOT discriminate:** every response
+    carries `X-Content-Type-Options: nosniff` (`scheme.rs:1139`), so a SERVED declaration (typed
+    `application/json`, `:326`) and a REFUSED one BOTH fail to execute — identical in the two worlds (G-520).
+    It is CORROBORATION only.
   - **EXPECT (static):** the addon arm routes every request through the same sanitiser — quote `route` /
     `sanitize_relative` (`scheme.rs:189-296`) and their shipped pins, and assert that a path which WOULD
     resolve to `ADDON-ESCAPE.txt` (the sentinel EXISTS at the addon root, one level above the app folder)
     yields `Escapes` rather than being joined and served. The sentinel's existence is what makes the pin
-    discriminating. **REDDENS IF:** the sanitiser is absent or bypassed on the addon arm.
+    discriminating. **REDDENS IF:** the sanitiser is absent or bypassed on the addon arm. *(The escape leg was
+    FIRST written as a live `fetch` of a traversal; that is undrivable regardless of the CSP because the
+    WHATWG URL parser normalizes `..`/`%2e%2e` out of a path BEFORE any request leaves the document, so the
+    traversal half binds the SANITISER and the live half binds the two legs above.)*
+  - **REDUCED-DRIVE FALLBACK (pre-authorised, G-300):** if no two-sided host reading can be produced on this
+    host, record the live half **`UNVERIFIED` with that named blocker** — **never a PASS by plausible
+    reading**; the clause is then carried only by the two committed `scheme.rs` pins that DO run
+    (`the_folder_apps_declaration_is_not_servable_but_its_files_are`,
+    `a_traversal_out_of_the_folder_apps_root_is_refused`). AC2 stays FAIL on a `live` policy if the live half
+    is not driven — the fallback is the honest record, not a pass.
   - **EDGE:** the `crossId` line (a SIBLING app's id path) is a READING only — plan Discussion 1 owns whether
-    `/<other-id>/…` must be refused; do not fail this row on it in either direction.
+    `/<other-id>/…` must be refused; do not fail this row on it in either direction. `probe.txt` is RETAINED
+    (`./probe.txt` is still a served file): its serve line (a plain-file `200`) is an independent
+    corroboration if the round wants one, but it drives NO leg.
 
-- [ ] **F-13.12 (R-2.3b) [live]** — create a symlink inside the probe app's folder (in the live copy) pointing
-  at `ADDON-ESCAPE.txt`, re-open or re-read the probe, and read its `link` line.
-  - **EXPECT:** `ADDON-PROBE link=refused:…` while the SAME document's control line still reads `served` — the
-    pair is the discrimination. **REDDENS IF:** the line reads `followed:200:ADDON-ESCAPE-SEEN` (the symlink
-    was followed), or either line is missing.
-  - **PRECONDITION:** record `Get-Item link.txt` showing a reparse point — without it the leg's `refused` is a
-    404 and proves nothing (G-430).
-  - **EDGE / LEVER:** `New-Item -ItemType SymbolicLink` needs Developer Mode or elevation — if unavailable,
-    record this leg `UNVERIFIED` with that reason and the control's reading (G-300), never a PASS.
+- [ ] **F-13.12 (R-2.3b) [live]** — create a symlink inside the probe app's folder (in the ROUND's live copy)
+  pointing at `ADDON-ESCAPE.txt`, re-open or re-read the probe, and read its `link` line **plus that request's
+  HOST serve line**.
+  - **EXPECT:** the child's line reads `link=error` (the element cannot execute in EITHER world — nosniff),
+    while the HOST serve line for `…/qa3503-addon-probe/link.txt` reads **`status=404`** — a NON-regular file
+    is never served (`serve_addon_app`, `scheme.rs:977-983`) — **versus `200`** were it followed; and the SAME
+    document's `control` serve line still reads `200` — the pair is the discrimination. **REDDENS IF:** the
+    `link.txt` serve line reads `200`, or `ADDON-ESCAPE-SEEN` appears in any response, or either line is
+    missing.
+  - **PRECONDITION:** record `Get-Item <the link>` showing a reparse point AND that the sentinel exists at the
+    addon root. Without the reparse point the leg's 404 is a plain "no file at this path" and proves nothing
+    (G-430).
+  - **LEVER / DISPOSITION (settled in round 3 — round 2's F-3):** `New-Item .opencode/tmp/3503/<path>
+    -ItemType SymbolicLink` is refused by the **OS**, not the sandbox — `NewItemSymbolicLinkElevationRequired`
+    (*"Administrator privilege required"*) on a host without Developer Mode — and the committed pin that
+    carries the predicate (`scheme.rs`, `a_symlink_in_the_folder_app_is_never_followed`) **self-skips** on
+    such a host, so it is not a receipt here. **Record this leg `UNVERIFIED` with that reason (its
+    pre-authorised form) — never a PASS by plausible reading.** **Both substitutes are REFUSED BY NAME:** a
+    **directory junction** can only target a DIRECTORY, so it cannot stand at the row's `link.txt` path (whose
+    datum is a FILE link to `ADDON-ESCAPE.txt`); and even as a directory it is refused by `is_file()` for
+    *being a directory*, not for being a reparse point — the same reading in both worlds (G-520). A **hard
+    link** (`New-Item -ItemType HardLink`) is elevation-free but is a REGULAR file by construction, so it
+    would legitimately read `200` and redden a CORRECT product. The only route to a live reading is Developer
+    Mode/elevation — a host/operator setting, not a fix. Do not spend a future round's drive on either
+    substitute.
 
 - [ ] **F-13.13 (R-3.1a) [live]** — open the launcher with the addon root configured; read every badge and
   accessible name.
-  - **EXPECT:** one entry per in-build id (the seven of F-13.5) with `app-source-badge-in-build`, one per
+  - **EXPECT:** one entry per SHOWABLE in-build id (the five of F-13.5) with `app-source-badge-in-build`, one per
     third-party app with `app-source-badge-third-party`; the third-party count equals installed packages plus
     valid addon folders (quote both counts); each badge is a WORDED label; and because both tile types carry an
     `aria-label` that MASKS their subtree, each entry's composed accessible name ALSO carries its class
@@ -2770,14 +2846,18 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
     unmodified. **REDDENS IF:** an assertion is absent, a control does not redden, or that file shows any diff.
   - **EDGE:** quote each assertion title VERBATIM (G-419) and the executed count.
 
-- [ ] **F-13.24 (R-5.1a) [live]** — with `qa3503-addon-valid` and `qa3503-addon-second` listed, delete the
-  first's folder, re-read, then restore it and re-read.
-  - **EXPECT:** the deleted app disappears on the next read; the other addon app, all seven in-build entries
-    and every installed package are unchanged; restoring brings it back with no restart. **REDDENS IF:** it
-    lingers (cached scan) or other rows change.
-  - **EDGE:** no restart between reads — the folder is resolved per call.
+- [ ] **F-13.24 (R-5.1a) [live]** — with `qa3503-addon-valid` (A) and `qa3503-addon-second` (B) listed, POINT
+  the configured folder at a STRICT-SUBSET root that resolves only B; re-read; then point back at the full
+  root and re-read.
+  - **EXPECT:** A drops from the inventory and the launcher on the next read; B, the five showable in-build
+    entries (F-13.5) and every installed package are unchanged; pointing back brings A back with no restart.
+    **REDDENS IF:** A lingers (a cached scan), or B / in-build / installed rows change.
+  - **LEVER (re-cut, FIX-4 / round 1's F-3):** the configured-folder change — NEVER a delete. The same
+    predicate was proved by F-13.26's control. **DO NOT re-cut this row to a delete form.**
+  - **EDGE:** no restart between reads — the folder is resolved per call. A window open on A while the root
+    changes is F-13.26's subject.
 
-- [ ] **F-13.25 (R-5.1b) [live]** — clear the addon folder, re-read; then point at `addon-live/other` (one valid
+- [ ] **F-13.25 (R-5.1b) [live]** — clear the addon folder, re-read; then point at `<the second addon folder>` (one valid
   app) and re-read.
   - **EXPECT:** after clear, zero addon apps and unchanged in-build/installed rows; after the change, exactly
     that one app appears and the cleared folder's apps stay gone. **REDDENS IF:** a cleared folder still lists
@@ -2792,14 +2872,34 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE:** an id that MOVED to the other folder still resolves — record the shipped outcome, do not fail it
     either way (the clause is determinism).
 
-- [ ] **F-13.27 (R-5.2b) [live]** — open `qa3503-addon-poll`, delete its folder OUTSIDE Fredo, wait ≤ 10 s, then
-  read the child's rendered text, the host serve log, and `installed_app_open`.
-  - **EXPECT:** `ADDON-POLL … fetch=ok` flips to `refused` and never returns to `ok`; no SERVED log line for
-    that path after the deletion; `installed_app_open` now returns the typed `id_not_installed`; the child does
-    not crash and the host is interactive. **REDDENS IF:** the poll keeps reading `ok` (a stale buffer served
-    from missing bytes), a served line appears, or the child/host dies.
-  - **EDGE:** read BOTH channels (child line + host log) so one instrument cannot carry the row (G-500); a
-    surviving sibling app keeps polling `ok` in the same round (the control).
+- [ ] **F-13.27 (R-5.2b) [live]** — THREE legs, all drivable: (i) with `qa3503-addon-poll` OPEN, CHANGE the
+  configured folder so its id no longer resolves (F-13.26's close seam); (ii) then
+  `installed_app_open{appId:"qa3503-addon-poll"}`; (iii) the POLL-FLIP — with the window still OPEN, remove
+  the app's folder in the round's LIVE COPY out of band.
+  - **EXPECT (i):** the open window's `installed-<id>` label is GONE (`tauri_manage_window list`) with no crash
+    and no orphan.
+  - **EXPECT (ii):** the open returns the typed `id_not_installed`; a surviving sibling app keeps resolving in
+    the same round (the control).
+  - **EXPECT (iii) — the poll flip, on BOTH channels (G-500):** the child's line stops reading
+    `ADDON-POLL n=<n> load=ok` and reads `load=refused` from the first tick after the removal, and NEVER
+    returns to `ok`; the HOST gains a `status=404` serve line for the polled path after `status=200` lines for
+    every earlier tick. The monotonic `n` in the child line and the `?n=<tick>` in the serve line's `url` are
+    what make a STALE SERVE visible (a repeated `n`, or a `200` after the removal). The window is NOT closed
+    by the removal — nothing told Fredo — so confirm it is still listed.
+    **REDDENS IF:** the child keeps reading `ok` (a stale buffer served from missing bytes), a `200` serve line
+    appears for a tick after the removal, or the child/host dies.
+  - **INDUCTION / LEVER (settled in round 3 — Fix F-2 + round 2's F-3):** the polled file is a
+    `script-src 'self'` sub-resource now — the shipped child CSP's `connect-src` admits only IPC, so the old
+    `fetch('./poll.txt')` was blocked from its FIRST tick and could never read `ok` (see the README's poll
+    protocol). The out-of-band removal is
+    `Remove-Item .opencode/tmp/3503/addon-root/qa3503-addon-poll -Recurse` — the `.opencode/` PATH FIRST (the
+    sandbox matches the typed STRING); restore afterwards with `Copy-Item` from the committed tree.
+    **If that verb is refused on the round's tree, record leg (iii) `UNVERIFIED` with the verbatim refusal
+    (its pre-authorised form) — never a PASS.** `Rename-Item` remains genuinely absent; do not re-cut the row
+    to avoid a lever the round HOLDS.
+  - **EDGE:** `qa3503-addon-poll`'s child text is NOT reachable by `tauri_webview_*` (an `installed-` child) —
+    the committed `window-a11y.ps1` reader is its instrument, and the serve lines come from
+    `telemetry-query.ps1`. Read BOTH channels so one instrument cannot carry the row.
 
 - [ ] **F-13.28 (N-3) [static + live]** — read `lib.rs`'s `builder.setup(|app| { … })` closure; with an addon
   folder configured and ≥1 valid addon app and NONE opened, list windows and grep the current boot's log for
@@ -2889,6 +2989,23 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **REDDENS IF:** any of the four appears in a user-facing doc. Each absence is a literal search with a control
     in which the phrase IS injected into a scratch copy and the same search finds it (G-430/G-445). The
     pipeline-internal and archived hits are dispositioned in the Domain Model — out of scope.
+
+- [ ] **F-13.35 (FIX-3b) [live] — the COMMITTED fixture tree's OWN validity.** Point the configured folder at a
+  COPY of `.opencode/tests/installable-apps/fixtures/addon/` and read `installed_apps_addon_folder_set`.
+  - **EXPECT (SET-EQUALITY, never a count):** `appCount` equals the VALID-folder count (**7**), and
+    `invalidFolders` is SET-EQUAL to exactly the five intended rows — `bad-field`→`manifest_invalid_field`,
+    `broken-entry`→`entry_missing`, `broken-no-manifest`→`no_manifest`, `reserved-id`→`id_reserved`,
+    `reserved-path`→`reserved_path` — in folder-name ascending order, with `qa3503-addon-probe` and
+    `shadowed-by-installed` PRESENT in `apps` and ABSENT from `invalidFolders`. **REDDENS IF:** either of those
+    two folders appears in `invalidFolders` (the round-1 defect: a fixture silently became invalid and only a
+    LIVE round caught it, burning four rows of AC2/AC3/AC4), an extra or missing invalid folder appears, or
+    `appCount` ≠ 7.
+  - **WHY THIS ROW EXISTS (FIX-3b):** the committed tree is now ITSELF the subject of a read, reusing the
+    SHIPPED command and the round's own copy step — **no new gate script**. A fixture that drifts invalid then
+    reddens at suite entry instead of after a live round has been spent. The intended set is stated once in
+    `fixtures/addon/README.md` (`## The intended discovery result`).
+  - **EDGE:** the predicate is on the ROOT, not on the tree being hardcoded — the subject must be the COPY the
+    round configured (F-13.25's single-subfolder world is the degenerate form).
 
 ### Pass / fail criteria (ADD to the parent suite's list — do not replace it)
 

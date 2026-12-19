@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-bad-field",
+  "displayName": "QA3503 Bad Field",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "Spec 3503 FIX-6a fixture: a DELIBERATELY invalid manifest whose `description` exceeds the shipped 280-character limit (manifest.rs:118), so this folder is refused `manifest_invalid_field` at discovery and the folder-context refusal sentence for that code stays live-verified next to its shipped package/archive twin."
+}

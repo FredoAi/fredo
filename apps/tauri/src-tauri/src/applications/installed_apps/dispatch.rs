@@ -11,7 +11,10 @@
 //!
 //! 1. **Identity** — the IPC webview's own label,
 //!    [`authority::classify_window_label`]. A payload can never supply it.
-//! 2. **Install record** — the derived id must still have an install directory.
+//! 2. **Published application** — the derived id must still resolve to a
+//!    published application: a registry package or a folder-sourced app,
+//!    through the ONE [`super::addon_source::resolve_published_app`] the window
+//!    path and the scheme handler use (Spec #3503, R-4.2).
 //! 3. **Vocabulary** — the action must be in [`DISPATCH_TABLE`]; anything else
 //!    (including every `installed_app_*`, `application_store_*`,
 //!    `subscribe_events`, `application_data_watch` and window-opening command)
@@ -45,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::Manager;
 
+use super::addon_source;
 use super::authority::{
     classify_window_label, read_authority_grants, AuthorityGrants, CallerScope, CallerTier,
     CapabilityId, CapabilityRefusal, CapabilityRefusalCode, DETAIL_ACTION_NOT_DECLARED,
@@ -597,8 +601,12 @@ pub async fn installed_app_invoke(
             DETAIL_APP_NOT_INSTALLED,
         )));
     };
-    let install_root = store::install_root(&state.data_dir);
-    if !store::app_dir(&install_root, &app_id).is_dir() {
+    // Spec #3503 — the derived id must still resolve to a PUBLISHED application
+    // (a registry package OR a folder app), through the ONE resolution the window
+    // path and the scheme handler use. A folder-sourced app is a published
+    // application exactly as a registry package is, so it is decided by the SAME
+    // authority path with no addon-specific branch (R-4.2).
+    if addon_source::resolve_published_app(&state.data_dir, &app_id).is_err() {
         return Err(traced(refusal(
             CapabilityRefusalCode::AppNotInstalled,
             &app_id,
@@ -606,7 +614,6 @@ pub async fn installed_app_invoke(
             DETAIL_APP_NOT_INSTALLED,
         )));
     }
-
     let inputs = load_authority_inputs(state.inner(), &app_id);
     let planned = plan_call(&caller, &request, &inputs).map_err(traced)?;
     let action = request.action.clone();
@@ -1127,7 +1134,7 @@ mod tests {
             refusal.capability.as_deref(),
             Some("high-risk.database-reset")
         );
-        assert!(refusal.detail.contains("Settings > Installed applications"));
+        assert!(refusal.detail.contains("Settings > Third-party apps"));
 
         // Revoking the one grant re-imposes the gate on the query leg only.
         inputs.grants.consented.clear();
@@ -1333,6 +1340,65 @@ mod tests {
             assert_eq!(refusal.detail, SCOPE_DENIED_DETAIL);
             assert_eq!(refusal.app_id, "qa3146-app-a");
         }
+    }
+
+    /// Spec #3503 — a FOLDER-sourced app reaches the SAME authority inputs
+    /// (`load_authority_inputs`), so its declared table is admissible exactly as a
+    /// package's is (R-4.2 leg 1): "decided exactly as an installed package's call".
+    #[test]
+    fn a_folder_apps_declared_table_reaches_the_authority_inputs() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("addon");
+        let dir = root.join("probe-folder");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let manifest = json!({
+            "manifestVersion": 1,
+            "id": "qa3503-probe",
+            "displayName": "QA3503 Probe",
+            "version": "1.0.0",
+            "engines": { "fredo": ">=0.0.0" },
+            "entry": { "document": "index.html", "module": "main.js" },
+            "capabilities": { "version": 1, "data": { "tables": [table_declaration("notes")] } }
+        });
+        std::fs::write(dir.join("fredo-app.json"), serde_json::to_vec(&manifest).expect("serialize"))
+            .expect("fredo-app.json");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("main");
+        super::super::addon_folder::write_addon_folder(data.path(), Some(&root)).expect("set folder");
+
+        let state = pending_state(data.path());
+        let inputs = load_authority_inputs(&state, "qa3503-probe");
+        assert_eq!(
+            inputs.declared_tables,
+            ["notes"],
+            "a folder app's declared table reaches the authority inputs (R-4.2)"
+        );
+        assert_eq!(inputs.grants.data_tables, ["notes"]);
+
+        // The folder app's OWN declared table resolves — the addon arm did not
+        // lose the tier.
+        let caller = installed_caller("qa3503-probe");
+        plan_call(
+            &caller,
+            &request(
+                "application_data_read",
+                json!({"ref": {"source": "application", "table": "notes"}}),
+            ),
+            &inputs,
+        )
+        .expect("a folder app's own declared table must resolve (R-4.2 leg 1)");
+
+        // The fence still holds: a table the folder app did NOT declare is refused.
+        let refusal = plan_call(
+            &caller,
+            &request(
+                "application_data_read",
+                json!({"ref": {"source": "application", "table": "secrets"}}),
+            ),
+            &inputs,
+        )
+        .expect_err("an undeclared table is still refused");
+        assert_eq!(refusal.code, CapabilityRefusalCode::ScopeDenied);
     }
 
     /// W-2 direction control — a PERSISTED row for a table the package did not

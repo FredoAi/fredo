@@ -118,7 +118,7 @@ vi.mock('@/applications/settings-app/components/AppPresentationSettings', () => 
 vi.mock('@/applications/settings-app/components/InstalledAppsSettings', () => ({
   InstalledAppsSettings: () => (
     <div data-testid="installed-apps-settings">
-      <h2 id="installed-apps-heading">Installed applications</h2>
+      <h2 id="installed-apps-heading">Third-party apps</h2>
       <button type="button" data-testid="installed-apps-install-button">
         Install application package
       </button>
@@ -279,7 +279,7 @@ describe('SettingsSurface — nav row activation (R-1.3)', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Companion' })).toBeNull();
   });
 
-  it('keyboard activation (Enter on Credits, Space on Installed applications) focuses the shipped content H2', async () => {
+  it('keyboard activation (Enter on Credits, Space on Third-party apps) focuses the shipped content H2', async () => {
     const user = userEvent.setup();
     renderWithChakra(<SettingsSurface />);
 
@@ -299,7 +299,7 @@ describe('SettingsSurface — nav row activation (R-1.3)', () => {
     expect(creditsHeading).toHaveAttribute('tabindex', '-1');
     expect(screen.queryByTestId('settings-section-heading')).toBeNull();
 
-    // Space on Installed applications (content-heading mode).
+    // Space on Third-party apps (content-heading mode).
     const installedRow = screen.getByTestId('settings-nav-installed-apps');
     installedRow.focus();
     expect(installedRow).toHaveFocus();
@@ -312,7 +312,7 @@ describe('SettingsSurface — nav row activation (R-1.3)', () => {
       'aria-current',
       'page',
     );
-    const installedHeading = screen.getByRole('heading', { level: 2, name: 'Installed applications' });
+    const installedHeading = screen.getByRole('heading', { level: 2, name: 'Third-party apps' });
     expect(installedHeading).toHaveFocus();
     expect(installedHeading).toHaveAttribute('tabindex', '-1');
   });
@@ -513,7 +513,7 @@ describe('SettingsSurface — setting-label result activation (R-2.5, Q-17 integ
     expect(scrollSpy).toHaveBeenCalledWith({ block: 'center' });
     expect(scrollSpy.mock.instances[0]).toBe(anchor);
 
-    const heading = screen.getByRole('heading', { level: 2, name: 'Installed applications' });
+    const heading = screen.getByRole('heading', { level: 2, name: 'Third-party apps' });
     expect(heading).not.toHaveFocus();
   });
 

@@ -44,7 +44,7 @@
 ## AC-1 (R-2.1 … R-2.4) — installing a third-party app requires the warning and acknowledgement
 
 - [ ] **F-1 (R-2.1) [live]** — Settings install control warns BEFORE any picker or install.
-  Steps: on `main`, open Settings → Installed applications (`[data-testid="settings-nav-installed-apps"]`
+  Steps: on `main`, open Settings → Third-party apps (`[data-testid="settings-nav-installed-apps"]`
   → `[data-testid="installed-apps-pane"]`), activate `[data-testid="installed-apps-install-button"]`.
   - EXPECTED: `[data-testid="third-party-warning-dialog"]` renders with `role="alertdialog"` and
     `aria-modal="true"`; `[data-testid="third-party-warning-title"]` reads exactly
@@ -102,7 +102,7 @@
     Rust/TS literals differ, or the pin test is absent.
 
 - [ ] **F-31 (R-2.2) [live]** — Double activation of the Settings acknowledge control starts at most one install flow.
-  Steps: Settings → Installed applications; activate `[data-testid="installed-apps-install-button"]`; when
+  Steps: Settings → Third-party apps; activate `[data-testid="installed-apps-install-button"]`; when
   `third-party-warning-dialog` renders, double-click `[data-testid="third-party-warning-acknowledge"]`.
   - EXPECTED: at most ONE native picker window appears (`window-a11y.ps1 -TitleLike "Choose an application package"`
     MATCHED=1; single activation control also MATCHED=1), one install flow is in flight (install controls

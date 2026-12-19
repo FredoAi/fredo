@@ -81,7 +81,7 @@ const EXPECTED_SECTIONS: readonly ExpectedSection[] = [
   { id: 'ingest', group: 'agent-data', label: 'Background capture', order: 1, heading: 'shell', testId: 'settings-nav-ingest' },
   { id: 'postgres', group: 'agent-data', label: 'Database', order: 2, heading: 'shell', testId: 'settings-nav-postgres' },
   { id: 'apps', group: 'applications', label: 'Apps', order: 0, heading: 'content', testId: 'settings-nav-apps' },
-  { id: 'installed-apps', group: 'applications', label: 'Installed applications', order: 1, heading: 'content', testId: 'settings-nav-installed-apps' },
+  { id: 'installed-apps', group: 'applications', label: 'Third-party apps', order: 1, heading: 'content', testId: 'settings-nav-installed-apps' },
   { id: 'credits', group: 'about', label: 'Credits', order: 0, heading: 'content', testId: 'settings-nav-credits' },
 ];
 
@@ -94,7 +94,7 @@ const RETAINED_LABELS: Readonly<Record<string, string>> = {
   ingest: 'Background capture',
   postgres: 'Database',
   layout: 'Layout',
-  'installed-apps': 'Installed applications',
+  'installed-apps': 'Third-party apps',
   credits: 'Credits',
 };
 
@@ -153,6 +153,9 @@ const EXPECTED_SETTING_LABELS: Readonly<Record<string, ReadonlyArray<readonly [s
   'installed-apps': [
     ['Install application package', 'installed-apps-install-button'],
     ['Load development build', 'installed-apps-install-development-button'],
+    ['Choose folder', 'settings-addon-folder-choose'],
+    ['Change folder', 'settings-addon-folder-choose'],
+    ['Clear', 'settings-addon-folder-clear'],
     ['Turn off', undefined],
     ['Turn on', undefined],
     ['Remove', undefined],

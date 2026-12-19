@@ -276,6 +276,34 @@ pub fn write_development_marker(staging_dir: &Path) -> InstalledAppResult<()> {
     Ok(())
 }
 
+/// Where a listed application is sourced from (Spec #3503).
+///
+/// The two sources are the `installed-apps` registry and the configured addon
+/// folder. Serialised `kebab-case` (the wire values are exactly `installed` and
+/// `addon-folder`) to match the frontend mirror (`AppOrigin` in
+/// `apps/ui/src/shared/installed-apps/types.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppOrigin {
+    /// A package copied into `<app_data_dir>/installed-apps/<id>/`.
+    Installed,
+    /// An app read from a direct subfolder of the configured addon folder.
+    AddonFolder,
+}
+
+impl AppOrigin {
+    /// Every origin, in wire order. The ONE runtime source for the frontend mirror.
+    pub const ALL: [Self; 2] = [Self::Installed, Self::AddonFolder];
+
+    /// The wire string (`"installed"` | `"addon-folder"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::AddonFolder => "addon-folder",
+        }
+    }
+}
+
 /// The list projection (plan §API Contracts) — what the launcher/settings show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -306,6 +334,11 @@ pub struct InstalledAppEntry {
     /// those, not the optional-key rule). A `replaceInstalledApp` that received an
     /// entry without it would silently unmark a row until the next listing.
     pub mode: InstalledAppMode,
+    /// Where the application is sourced from (Spec #3503). **ALWAYS present** —
+    /// never omitted, never `null`, exactly like `state`/`mode`/`capabilities`.
+    /// `installed` for a package in the registry, `addon-folder` for an app read
+    /// from the configured addon folder.
+    pub origin: AppOrigin,
 }
 
 impl InstalledAppEntry {
@@ -332,6 +365,7 @@ impl InstalledAppEntry {
             state: InstalledAppState::Working,
             failure_code: None,
             mode,
+            origin: AppOrigin::Installed,
         }
     }
 
@@ -363,6 +397,38 @@ impl InstalledAppEntry {
             state: InstalledAppState::Working,
             failure_code: None,
             mode,
+            origin: AppOrigin::Installed,
+        }
+    }
+
+    /// Project a validated folder manifest into a list entry (Spec #3503).
+    ///
+    /// A folder-sourced app has no `<id>/` tree, no install record and no
+    /// lifecycle document, but every shipped field is still bound to a REAL
+    /// value so the struct shape — and therefore every consumer — is unchanged:
+    /// `state` = `working` (the host has no record of a problem), `mode` =
+    /// `released` (the development marker is written only by the development
+    /// install path, which a folder app never travels), `installed_at` is empty
+    /// (there is no install), and `capabilities` carries the app's OWN
+    /// declaration with the shipped per-id consent applied.
+    pub fn from_addon_manifest(manifest: &AppManifest, granted: &[String]) -> Self {
+        Self {
+            id: manifest.id.clone(),
+            display_name: manifest.display_name.clone(),
+            version: manifest.version.clone(),
+            engines_fredo: manifest.engines.fredo.clone(),
+            installed_at: String::new(),
+            window_label: window_label_for(&manifest.id),
+            description: manifest.description.clone(),
+            capabilities: InstalledAppCapabilityStatus::declared_by(
+                &manifest.id,
+                manifest.capabilities.as_ref(),
+            )
+            .with_consented(granted),
+            state: InstalledAppState::Working,
+            failure_code: None,
+            mode: InstalledAppMode::Released,
+            origin: AppOrigin::AddonFolder,
         }
     }
 
@@ -394,6 +460,7 @@ impl InstalledAppEntry {
             state: InstalledAppState::Failing,
             failure_code: Some(failure_code),
             mode,
+            origin: AppOrigin::Installed,
         }
     }
 
@@ -423,6 +490,7 @@ impl InstalledAppEntry {
             state: InstalledAppState::Failing,
             failure_code: Some(failure_code),
             mode,
+            origin: AppOrigin::Installed,
         }
     }
 
@@ -1307,6 +1375,34 @@ mod tests {
         // Spec #3146: the capability status is always carried, empty when undeclared.
         assert_eq!(entry.capabilities.app_id, "qa3147-sample");
         assert!(entry.capabilities.declared.is_empty());
+        assert_eq!(entry.origin, AppOrigin::Installed, "a registry entry is `installed`");
+    }
+
+    #[test]
+    fn the_app_origin_set_is_the_plans_ordered_exact_set() {
+        let wire: Vec<&str> = AppOrigin::ALL.iter().map(|origin| origin.as_str()).collect();
+        assert_eq!(wire, vec!["installed", "addon-folder"]);
+        for origin in AppOrigin::ALL {
+            let encoded = serde_json::to_string(&origin).expect("serialize origin");
+            assert_eq!(encoded, format!("\"{}\"", origin.as_str()), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn the_entry_projection_always_carries_an_origin_key() {
+        let manifest = manifest::parse_manifest(manifest_json("qa3503-origin").as_bytes())
+            .expect("manifest");
+        let entry = InstalledAppEntry::from_manifest(
+            &manifest,
+            "2026-01-01T00:00:00Z".into(),
+            InstalledAppMode::Released,
+        );
+        let value = serde_json::to_value(&entry).expect("serialize");
+        assert_eq!(
+            value.get("origin").and_then(|origin| origin.as_str()),
+            Some("installed"),
+            "`origin` is ALWAYS present, never omitted: {value}"
+        );
     }
 
     #[test]

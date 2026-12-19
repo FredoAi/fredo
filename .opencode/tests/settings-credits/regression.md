@@ -25,7 +25,7 @@
     credits module — if importing the Credits component breaks that render (a module-scope
     side effect), it fails there. That is a real signal, not a flaky test.
 - [ ] **R-2 (live).** Click each pre-existing static nav item (Companion, Appearance,
-      Telemetry, Apps, Background capture, Database, Layout, Installed applications, Credits —
+      Telemetry, Apps, Background capture, Database, Layout, Third-party apps, Credits —
       the `Fredo Setup` section was retired by #3468; the nav carries the 9 surviving static
       sections) once.
   - **Expected:** each renders its own pane; no pane is blank; `credits-settings` is absent

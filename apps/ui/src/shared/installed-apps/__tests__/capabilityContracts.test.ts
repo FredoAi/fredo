@@ -196,7 +196,7 @@ describe('#3146 — CAPABILITY_REFUSAL_COPY (six codes, separate vocabulary)', (
       code: 'consent_required',
       appId: 'qa3146-app-a',
       action: 'db_query_execute',
-      detail: 'allow it in Settings \u2192 Installed applications',
+      detail: 'allow it in Settings \u2192 Third-party apps',
       capability: 'high-risk.database-query',
     } satisfies CapabilityRefusal;
     expect(Object.keys(JSON.parse(JSON.stringify(present)))).toHaveLength(5);
@@ -206,7 +206,7 @@ describe('#3146 — CAPABILITY_REFUSAL_COPY (six codes, separate vocabulary)', (
       code: 'action_not_grantable',
       appId: 'qa3146-app-a',
       action: 'installed_apps_list',
-      detail: 'that action can never be granted to an installed application',
+      detail: 'that action can never be granted to a third-party app',
     } satisfies CapabilityRefusal;
     const wire = JSON.parse(JSON.stringify(absent)) as Record<string, unknown>;
     expect(Object.keys(wire)).toHaveLength(4);

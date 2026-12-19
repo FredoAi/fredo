@@ -11,6 +11,9 @@
 //! | Module | Owns |
 //! |---|---|
 //! | [`acknowledgement`] | the host-owned third-party acknowledgement store (`installed-apps-acknowledgements.json`): the recorded per-id disclosure acknowledgement, fail-closed reads, atomic writes and the `InstallAcknowledgement` literal token (Spec #3463) |
+//! | [`addon_folder`] | the host-owned addon-folder document (`installed-apps-addon-folder.json`, Spec #3503): the persisted folder a user points Fredo at, the FAIL-CLOSED read (missing/corrupt/unknown-version/unset all read as *no folder*), the atomic write, and the non-destructive `AddonFolderState` condition probe (`unset`/`ok`/`missing`/`unreadable`/`empty`) |
+//! | [`addon_source`] | the addon-folder discovery scan (`scan_addon_apps`, Spec #3503): the direct-subfolder enumeration, validation through the SHIPPED [`manifest::parse_manifest`] only, the resilient per-folder failure rows, the duplicate-id conflict resolution, and the registry-id names it needs to keep the cross-origin precedence single — it reads NO `record.json` |
+//! | [`commands_addon_folder`] | exactly `installed_apps_addon_folder_get`, `installed_apps_addon_folder_set` and `installed_apps_addon_folder_clear` (Spec #3503): the webview-facing folder commands, the `AddonFolderStatus` wire shape, and the close of every live `installed-<id>` window whose id no longer resolves after a change |
 //! | [`manifest`] | `fredo-app.json` decoding + every field rule, the reserved-id set, the `engines.fredo` range check against the running Fredo version |
 //! | [`archive`] | ZIP reading, entry-name safety (zip-slip, reserved paths, non-regular entries) and the three archive budgets |
 //! | [`store`] | the on-disk install root, `manifest.json`/`record.json`/`files/`, SHA-256 pinning, the atomic install transaction, the registry listing, and the development marker (`development.json`, Spec #3241) |
@@ -53,9 +56,12 @@
 //! [`theme_state`] is empty until the host's theme effect pushes a value.
 
 pub mod acknowledgement;
+pub mod addon_folder;
+pub mod addon_source;
 pub mod archive;
 pub mod authority;
 pub mod beacon;
+pub mod commands_addon_folder;
 pub mod commands_consent;
 pub mod commands_development;
 pub mod commands_install;
@@ -164,6 +170,24 @@ pub const ACKNOWLEDGEMENT_STORE_FILENAME: &str = "installed-apps-acknowledgement
 /// A document that declares another version is read FAIL-CLOSED (nothing
 /// acknowledged), exactly like a missing or corrupt one.
 pub const ACKNOWLEDGEMENT_STORE_VERSION: u32 = 1;
+
+/// The host-owned addon-folder document's file name
+/// (`<app_data_dir>/installed-apps-addon-folder.json`, Spec #3503).
+///
+/// A SIBLING of `<app_data_dir>/installed-apps/`, the consent store, the
+/// lifecycle state file and the acknowledgement store — never inside the
+/// registry (a registry directory name would become an "application") and never
+/// inside an integrity-pinned `<id>/` tree (a folder write must not touch a
+/// package's pinned bytes).
+pub const ADDON_FOLDER_STORE_FILENAME: &str = "installed-apps-addon-folder.json";
+
+/// The one version of the addon-folder document
+/// (`<app_data_dir>/installed-apps-addon-folder.json`).
+///
+/// A document that declares another version is read FAIL-CLOSED (*no addon
+/// folder configured*) — a `version` this build does not implement is NO folder,
+/// never an error banner.
+pub const ADDON_FOLDER_STORE_VERSION: u32 = 1;
 
 
 /// The running Fredo version, used for the `engines.fredo` range check.
@@ -515,5 +539,18 @@ mod tests {
         assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, INSTALLED_RECORD_FILENAME);
         assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, CONSENT_STORE_FILENAME);
         assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, INSTALLED_APPS_STATE_FILENAME);
+    }
+
+    #[test]
+    fn the_addon_folder_store_constants_are_the_plans_values() {
+        assert_eq!(ADDON_FOLDER_STORE_FILENAME, "installed-apps-addon-folder.json");
+        assert_eq!(ADDON_FOLDER_STORE_VERSION, 1);
+        // Host-owned data, distinct from every package artifact and sibling store —
+        // the addon document is a SIBLING of the registry, never inside it.
+        assert_ne!(ADDON_FOLDER_STORE_FILENAME, PACKAGE_MANIFEST_FILENAME);
+        assert_ne!(ADDON_FOLDER_STORE_FILENAME, INSTALLED_RECORD_FILENAME);
+        assert_ne!(ADDON_FOLDER_STORE_FILENAME, CONSENT_STORE_FILENAME);
+        assert_ne!(ADDON_FOLDER_STORE_FILENAME, INSTALLED_APPS_STATE_FILENAME);
+        assert_ne!(ADDON_FOLDER_STORE_FILENAME, ACKNOWLEDGEMENT_STORE_FILENAME);
     }
 }

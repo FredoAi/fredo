@@ -10,5 +10,5 @@
     "document": "index.html",
     "module": "main.js"
   },
-  "description": "Spec 3503 R-3.5 shadow fixture. This addon folder's manifest id is the SAME as the committed qa3147-valid PACKAGE fixture's id. With that package installed, the registry WINS: exactly ONE inventory entry for the id (origin \"installed\") and this folder is reported shadowed (AddonFolderStatus.shadowed, code \"already_installed\"). The folder itself is VALID, so appCount counts it. The folder name differs from the manifest id on purpose (the manifest id, not the folder name, is a folder app's identity)."
+  "description": "Spec 3503 R-3.5 shadow fixture: valid folder whose manifest id equals the committed qa3147-valid PACKAGE fixture's id, so an installed app wins and this folder is reported shadowed. See fixtures/addon/README.md."
 }

@@ -7159,7 +7159,7 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   archives under `.opencode/tmp/3147/fixtures/behaviour`) → read the `qa3147-lazy-trace` `id` and archive
   path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` →
   `invoke('installed_app_install', { archivePath })` from `main` → the product's own per-webview
-  `refreshInstalledApps()` (Settings → `Installed applications` pane, confirm
+  `refreshInstalledApps()` (Settings → `Third-party apps` pane, confirm
   `[data-testid="installed-apps-entry"][data-app-id="<id>"]`, or the launcher installed section —
   the former `Fredo Setup` nav item is retired by #3468) →
   `invoke('installed_app_open', { appId })` → bind via the command surface

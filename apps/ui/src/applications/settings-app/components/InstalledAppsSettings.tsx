@@ -1,42 +1,60 @@
 /**
- * Settings → Installed applications (Spec #3147, ST-6; UI/UX §3.1; Spec #3146
+ * Settings → Third-party apps (Spec #3147, ST-6; UI/UX §3.1; Spec #3146
  * adds the consent section; Spec #3144 adds the lifecycle state and the three
- * management controls).
+ * management controls; **Spec #3503 ST-4** adds the addon-folder block and
+ * re-cuts the class vocabulary — the section's `id: 'installed-apps'` and its
+ * `settings-nav-installed-apps` hook are UNCHANGED).
  *
  * The settings half of the two entry points the acceptance criteria describe:
- * choose a package, read the named refusal, and — since #3144 — see each
- * installed application's state, turn it off or on, or remove it. This pane is
- * still a **registry view, not an open surface** — installed applications are
- * opened from the launcher (§3.2), so there is exactly one open path and
- * therefore exactly one place that renders an open failure. The row's controls
- * are only **off / on / remove**; there is deliberately no Open control here.
+ * choose a package, point Fredo at an addon folder, read the named refusal, and
+ * — since #3144 — see each listed application's state, turn it off or on, or
+ * remove it. This pane is still a **registry view, not an open surface** —
+ * third-party apps are opened from the launcher (§3.2), so there is exactly one
+ * open path and therefore exactly one place that renders an open failure. A
+ * REGISTRY row's controls are only **off / on / remove**; there is deliberately
+ * no Open control here, and an `origin: 'addon-folder'` row paints none of them
+ * (it has no install tree and no lifecycle record — it states its removal route
+ * in words instead).
  *
- * # Anatomy, in DOM order (§3.1, plus #3146's consent section and #3144's state)
+ * # Anatomy, in DOM order (§3.1, plus #3146's consent section, #3144's state and
+ * #3503's addon-folder block)
  *
  * 1. Header + the one-line trust-tier statement.
  * 2. The install action row — the pane's FIRST control.
  * 3. The unsigned-package note, immediately under the button.
- * 4. The verdict slot — install success (`role="status"` polite), an install
+ * 4. The **addon-folder block** (`settings-addon-folder-block`) — the second way
+ *    in: the path row, the Choose/Change + Clear controls, the plain condition
+ *    report, the discovered-app / shadow / invalid / conflict rows, and the
+ *    action-result strip. It is rendered UNCONDITIONALLY, so an unset, missing,
+ *    unreadable or empty folder changes ONLY this block.
+ * 5. The verdict slot — install success (`role="status"` polite), an install
  *    refusal, a failed LIST fetch, and (new) a refused MANAGEMENT action
  *    (`installed-apps-action-refusal`, `role="alert"`). The instal-verdict pair
  *    still has exactly one member with content; the action-refusal is its own
  *    slot beneath it.
- * 5. The list (`role="list"`) with one `installed-apps-entry` per application —
+ * 6. The list (`role="list"`) with one `installed-apps-entry` per application —
  *    identity, state word, failure reason and the row's own controls — then the
  *    inventory legend (`installed-apps-state-legend`), rendered iff the list is
  *    non-empty. The list is NOT rendered when empty (the shipped absence rule).
- * 6. The grants section (`What each application can reach`) — one row per
+ * 7. The grants section (`What each application can reach`) — one row per
  *    application, one line per **declared** capability, tagged `ordinary` /
  *    `high-risk`. Never inside an entry row: the management controls live in the
  *    row, the consent controls live here, and they never mix.
- * 7. The v1 limitations block — always visible, never dismissible, not focusable.
+ * 8. The v1 limitations block — always visible, never dismissible, not focusable.
+ *
+ * The class badge (`AppSourceClassBadge`) is deliberately NOT painted on this
+ * pane's rows: a single class is on screen here, and the section states it once,
+ * in its heading — per-entry class words belong where the classes MIX (the
+ * launcher's two bands).
  *
  * # States
  *
  * `loading` (three Skeleton rows), `empty`, `populated`, `refusal`, `success`,
- * `list-load-failed`, plus #3144's refused-management-action state. A refusal
- * never leaves a control disabled or spinning (`finally` clears the in-flight
- * flag whichever way the call went) — R-3.5.
+ * `list-load-failed`, plus #3144's refused-management-action state and — inside
+ * the addon block only — its own not-yet-settled / unset / ok / missing /
+ * unreadable / empty conditions. A refusal never leaves a control disabled or
+ * spinning (`finally` clears the in-flight flag whichever way the call went) —
+ * R-3.5.
  *
  * # The third-party insecurity gate (#3463)
  *
@@ -67,6 +85,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
+  chakra,
   Heading,
   HStack,
   Icon,
@@ -77,6 +96,8 @@ import {
 import {
   LuCircleAlert,
   LuCircleCheck,
+  LuFolderOpen,
+  LuInfo,
   LuPackageOpen,
   LuPackagePlus,
   LuPowerOff,
@@ -92,14 +113,17 @@ import {
   THIRD_PARTY_INSTALL_DECLINED_SENTENCE,
 } from '../../../shared/installed-apps/ThirdPartyWarningDialog';
 import {
+  clearAddonFolder,
   disableInstalledApp,
   enableInstalledApp,
+  getAddonFolder,
   grantCapabilityConsent,
   installDevelopmentPackage,
   installPackage,
   installedAppErrorFrom,
   removeInstalledApp,
   revokeCapabilityConsent,
+  setAddonFolder,
 } from '../../../shared/installed-apps/client';
 import {
   declaredCapabilityCopy,
@@ -107,15 +131,20 @@ import {
 } from '../../../shared/installed-apps/capabilityRefusals';
 import { installedAppFailureReason } from '../../../shared/installed-apps/failureReasons';
 import { InstalledAppRefusal } from '../../../shared/installed-apps/RefusalBlocks';
-import { refusalCopy } from '../../../shared/installed-apps/refusals';
+import { folderRefusalCopy, refusalCopy } from '../../../shared/installed-apps/refusals';
 import {
   forgetInstalledApp,
+  recordAddonFolder,
   recordInstalledApp,
+  refreshAddonFolder,
   refreshInstalledApps,
   replaceInstalledApp,
+  setAddonFolderBusy,
+  setAddonFolderError,
 } from '../../../shared/installed-apps/store';
-import { useInstalledAppsStatus } from '../../../shared/installed-apps/useInstalledApps';
+import { useAddonFolder, useInstalledAppsStatus } from '../../../shared/installed-apps/useInstalledApps';
 import type {
+  AddonFolderStatus,
   InstalledAppCapabilityStatus,
   InstalledAppEntry,
   InstalledAppError,
@@ -140,14 +169,15 @@ export const INSTALL_DEVELOPMENT_BUTTON_LABEL = 'Load development build...';
 export const UNSIGNED_PACKAGE_NOTE =
   "Fredo doesn't verify who built a package. Install only packages you trust.";
 
-/** The empty state's headline (UI/UX §5). */
-export const EMPTY_HEADLINE = 'No applications installed yet.';
+/** The empty state's headline (UI/UX §5; Spec #3503 re-cut: the class + both routes in). */
+export const EMPTY_HEADLINE = 'No third-party apps yet.';
 
 /** The empty state's next-action line — the pane is never a dead end. */
-export const EMPTY_NEXT_ACTION = 'Install a package (a .zip file) to add one.';
+export const EMPTY_NEXT_ACTION =
+  'Install a package (a .zip file), or point Fredo at an addon folder, to add one.';
 
-/** The v1 limitations heading (UI/UX §8(ii)). */
-export const LIMITATIONS_HEADING = 'Not yet supported for installed applications';
+/** The v1 limitations heading (UI/UX §8(ii); Spec #3503 re-cut to the class). */
+export const LIMITATIONS_HEADING = 'Not yet supported for third-party apps';
 
 /** The v1 limitations sentence (UI/UX §8(ii)) — verbatim. */
 export const LIMITATIONS_SENTENCE =
@@ -155,7 +185,7 @@ export const LIMITATIONS_SENTENCE =
 
 /** The success strip's sentence — it names the destination, because this pane is not an open surface. */
 export function installSuccessSentence(displayName: string): string {
-  return `${displayName} is installed. Open it from the launcher, under Installed apps.`;
+  return `${displayName} is installed. Open it from the launcher, under Third-party apps.`;
 }
 
 /**
@@ -169,8 +199,94 @@ export function installSuccessSentence(displayName: string): string {
  * down on this same pane.
  */
 export function installDevelopmentSuccessSentence(displayName: string): string {
-  return `${displayName} was loaded as a development build. Open it from the launcher, under Installed apps.`;
+  return `${displayName} was loaded as a development build. Open it from the launcher, under Third-party apps.`;
 }
+
+// ── Spec #3503 — the addon-folder block's copy (UI/UX Surface 1) ────────────
+//
+// Every sentence below names the datum it reads, so a claim can be checked
+// against its source (G-475). A folder CONDITION is a state — it never renders a
+// refusal code and never reuses the #3463 amber band.
+
+/** The block's own group heading (h3: the pane's h2 is the section heading). */
+export const ADDON_FOLDER_HEADING = 'Addon folder';
+
+/** The plain resting line when no folder is configured (the `path` key is absent). */
+export const ADDON_FOLDER_UNSET_LINE = 'No addon folder is set.';
+
+/** The resting help line — R-2.1's discovery rule, in the user's words. */
+export const ADDON_FOLDER_UNSET_HELP =
+  'Third-party apps can be read from a folder you choose. Every app folder directly inside it appears in the app list.';
+
+/**
+ * The count sentence — it reads `appCount` ONLY.
+ *
+ * An `ok` folder with ZERO valid apps must never read as a count, which is why
+ * the zero case has its own sentence (a claim about the folder's CONTENT).
+ */
+export function addonFolderCountSentence(appCount: number): string {
+  return appCount === 1 ? '1 app folder is readable here.' : `${appCount} app folders are readable here.`;
+}
+
+/** The zero sentence (`state: 'ok'` with no valid app folder). */
+export const ADDON_FOLDER_ZERO_LINE = 'No app folder here is readable as a Fredo app.';
+
+/** The `empty` condition — readable, but with no subfolder at all. */
+export const ADDON_FOLDER_EMPTY_LINE =
+  'This folder has no folders inside it. Put each app in its own folder directly inside it.';
+
+/** The `missing` condition — nothing at the configured path now. */
+export const ADDON_FOLDER_MISSING_LINE =
+  'There is nothing at this path now. Apps Fredo ships with and apps you installed are still listed.';
+
+/** The `unreadable` condition — a read failure; never "it is a file" (the probe cannot tell). */
+export const ADDON_FOLDER_UNREADABLE_LINE =
+  "Fredo can't read this folder. Check that Fredo is allowed to read it, or choose another folder.";
+
+/** The choose control's label, `unset` (one DOM slot whose label swaps on state). */
+export const ADDON_FOLDER_CHOOSE_LABEL = 'Choose folder...';
+
+/** The choose control's label once a folder is set. */
+export const ADDON_FOLDER_CHANGE_LABEL = 'Change folder...';
+
+/** The clear control's label. */
+export const ADDON_FOLDER_CLEAR_LABEL = 'Clear';
+
+/** The result strip after a set/re-choose — it reads the RETURNED status's path. */
+export function addonFolderSetSentence(path: string): string {
+  return `Addon folder set to ${path}.`;
+}
+
+/**
+ * The result strip after a clear.
+ *
+ * Deliberately NOT "Nothing is listed any more": installed packages stay (AC5) —
+ * only the folder's apps are gone.
+ */
+export const ADDON_FOLDER_CLEARED_LINE = 'Addon folder cleared. Apps from a folder are no longer listed.';
+
+/** One conflict row — it names the id, BOTH folders and the folder Fredo lists (R-3.3). */
+export function addonFolderConflictSentence(
+  id: string,
+  folders: readonly string[],
+  picked: string,
+): string {
+  return `Two folders declare the app id ${id}: ${folders.join(' and ')}. Fredo lists ${picked} — the folder name that comes first.`;
+}
+
+/** One shadow row — the frozen `already_installed` code, naming the folder (R-3.5). */
+export function addonFolderShadowSentence(folder: string): string {
+  return `The folder ${folder} declares an id an installed package already provides, so Fredo lists the installed one.`;
+}
+
+/**
+ * The removal route for an `origin: 'addon-folder'` row (Spec #3503, §C/Item D).
+ *
+ * A folder app has no `<id>/` tree and no lifecycle record, so the row paints
+ * NEITHER Turn off/Turn on NOR Remove — it states the route in words instead.
+ */
+export const ADDON_ROW_REMOVAL_GUIDANCE =
+  'To remove this app, delete its folder from the addon folder.';
 
 // ── The lifecycle state (Spec #3144, UI/UX §2.2) ────────────────────────────
 
@@ -420,6 +536,11 @@ const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
   registerToggle,
 }) => {
   const isDisabled = entry.state === 'disabled';
+  // Spec #3503 (§C/Item D): a folder-sourced app has no `<id>/` tree and no
+  // lifecycle record, so Turn off/Turn on and Remove have no subject. The row
+  // still carries `data-app-state`/`data-app-mode` (the shipped row shape); what
+  // is origin-keyed is which controls and chips are PAINTED.
+  const isAddonSourced = entry.origin === 'addon-folder';
   return (
     <HStack
       role="listitem"
@@ -450,13 +571,18 @@ const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
           <Text fontWeight={600} color="fg.default" lineClamp={1} minW={0}>
             {entry.displayName}
           </Text>
-          <StateChip state={entry.state} />
+          {/* A folder-sourced row paints NO lifecycle chip: there is no lifecycle
+              record to report, and the state word would be a claim about a record
+              that does not exist. */}
+          {isAddonSourced ? null : <StateChip state={entry.state} />}
           {/* The mode marker (Spec #3241) — an ADJACENT SIBLING of the state chip,
               never a replacement for it and never inside it. A shipped assertion
               pins the `-state` hook's cardinality at exactly 1 per row, so the
               badge must not share its slot; the `-no-description` slot below stays
-              byte-identical too. */}
-          <InstalledAppModeBadge mode={entry.mode} testId="installed-apps-entry-mode" size="row" />
+              byte-identical too. A folder-sourced row paints neither (Spec #3503). */}
+          {isAddonSourced ? null : (
+            <InstalledAppModeBadge mode={entry.mode} testId="installed-apps-entry-mode" size="row" />
+          )}
         </HStack>
         <Text fontFamily="mono" fontSize="xs" color="fg.muted" lineClamp={1}>
           {entry.id} @ {entry.version}
@@ -505,37 +631,397 @@ const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
             </Text>
           </HStack>
         ) : null}
-        {isDisabled ? (
+        {isDisabled && !isAddonSourced ? (
           <Text fontSize="xs" color="fg.muted" mt={0.5}>
             {DISABLED_HELPER_LINE}
           </Text>
         ) : null}
+        {/* A folder-sourced row states its removal ROUTE in words instead of
+            offering controls with no subject (Spec #3503, §C/Item D). */}
+        {isAddonSourced ? (
+          <Text data-testid="installed-apps-entry-addon-guidance" fontSize="xs" color="fg.muted" mt={0.5}>
+            {ADDON_ROW_REMOVAL_GUIDANCE}
+          </Text>
+        ) : null}
       </Box>
-      <HStack gap={2} flexShrink={0} alignSelf="flex-start">
-        {/* ONE control in ONE DOM slot — its testid and label swap on state, so a
-            toggle never reflows the row and focus is never lost. Only THIS control
-            acknowledges (loading + disabled); no other control is touched. */}
+      {isAddonSourced ? null : (
+        <HStack gap={2} flexShrink={0} alignSelf="flex-start">
+          {/* ONE control in ONE DOM slot — its testid and label swap on state, so a
+              toggle never reflows the row and focus is never lost. Only THIS control
+              acknowledges (loading + disabled); no other control is touched. */}
+          <Button
+            ref={(node) => registerToggle(entry.id, node)}
+            size="sm"
+            data-testid={isDisabled ? 'installed-apps-enable' : 'installed-apps-disable'}
+            aria-label={isDisabled ? turnOnLabel(entry.displayName) : turnOffLabel(entry.displayName)}
+            loading={busy}
+            disabled={busy}
+            onClick={() => onToggle(entry)}
+          >
+            {isDisabled ? 'Turn on' : 'Turn off'}
+          </Button>
+          <Button
+            size="sm"
+            data-testid="installed-apps-remove"
+            aria-label={removeLabel(entry.displayName)}
+            onClick={() => onRemove(entry)}
+          >
+            Remove
+          </Button>
+        </HStack>
+      )}
+    </HStack>
+  );
+};
+
+// ── Spec #3503 — the addon-folder block (UI/UX Surface 1) ────────────────────
+
+/** The result strip's state: the outcome of a USER action, never a condition. */
+type AddonActionNote =
+  | { readonly kind: 'set'; readonly path: string }
+  | { readonly kind: 'clear' }
+  | null;
+
+/**
+ * The addon-folder block — the pane's second way in (Spec #3503, AC1/AC2).
+ *
+ * Rendered UNCONDITIONALLY between the install action row and the verdict slot:
+ * an unset, missing, unreadable or empty folder changes only this block, so
+ * "never hides in-build apps" and "never crashes the listing" are structural
+ * rather than defensive. The block's own condition rows are NOT written into the
+ * shipped verdict slot — a folder condition is not an `InstalledAppError`.
+ *
+ * # The first read claims NOTHING (G-475c)
+ *
+ * Until the first read settles (`status === null`, no refusal) the block renders
+ * ONE `Skeleton` line where the path row goes and NO condition word and NO count
+ * — a claim before the datum exists would be invented. The registry list and the
+ * install controls are untouched by any of it.
+ *
+ * # Every sentence reads one datum
+ *
+ * The count sentence reads `appCount` only; the zero sentence reads `appCount ===
+ * 0` AND `state === 'ok'`; each condition sentence reads its own `state`. A
+ * folder CONDITION never renders a refusal code, and an invalid/shadow row always
+ * renders the FOLDER-context sentence (`folderRefusalCopy`) while the frozen code
+ * rides `data-refusal-code` unchanged.
+ *
+ * # Focus is never stranded
+ *
+ * After the picker returns (including a dismissed one) and after Clear — whose
+ * control unmounts — focus is put back on the Choose/Change control with an
+ * explicit `requestAnimationFrame`, so a keyboard user never lands on `<body>`.
+ */
+const AddonFolderBlock: React.FC = () => {
+  const read = useAddonFolder();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<AddonActionNote>(null);
+  const chooseRef = useRef<HTMLButtonElement | null>(null);
+
+  // The block reads the folder when it mounts — a user action (opening the
+  // pane), never startup work (R-5.5). A `[]` dependency: the store notifies on
+  // its own, so a store update never re-runs this effect (#523).
+  useEffect(() => {
+    void refreshAddonFolder();
+  }, []);
+
+  const focusChoose = React.useCallback(() => {
+    const frame = window.requestAnimationFrame(() => chooseRef.current?.focus());
+    void frame;
+  }, []);
+
+  const status: AddonFolderStatus | null = read.status;
+  const unsettled = status === null && read.error === null;
+
+  const handleChoose = React.useCallback(async () => {
+    if (busy) return;
+    setNote(null);
+    setAddonFolderError(null);
+    setBusy(true);
+    setAddonFolderBusy(true);
+    try {
+      // No `folderPath`: the host opens the native picker, and a DISMISSED picker
+      // is a successful no-op returning the unchanged status.
+      const next = await setAddonFolder();
+      // The RETURNED status is the only authority for this block's state.
+      recordAddonFolder(next);
+      setNote(next.path !== undefined ? { kind: 'set', path: next.path } : null);
+    } catch (rejection) {
+      setAddonFolderError(installedAppErrorFrom(rejection));
+    } finally {
+      setBusy(false);
+      setAddonFolderBusy(false);
+      // A folder change changes the listing too: re-read it so the rows the user
+      // manages describe the folder they just set.
+      void refreshInstalledApps();
+      focusChoose();
+    }
+  }, [busy, focusChoose]);
+
+  const handleClear = React.useCallback(async () => {
+    if (busy) return;
+    setNote(null);
+    setAddonFolderError(null);
+    setBusy(true);
+    setAddonFolderBusy(true);
+    try {
+      const next = await clearAddonFolder();
+      recordAddonFolder(next);
+      setNote({ kind: 'clear' });
+    } catch (rejection) {
+      setAddonFolderError(installedAppErrorFrom(rejection));
+    } finally {
+      setBusy(false);
+      setAddonFolderBusy(false);
+      void refreshInstalledApps();
+      // Clear just unmounted its own control — hand focus back to Choose.
+      focusChoose();
+    }
+  }, [busy, focusChoose]);
+
+  const hasFolder = status !== null && status.path !== undefined;
+  const conditionLine =
+    status !== null && (status.state === 'missing' || status.state === 'unreadable' || status.state === 'empty')
+      ? status.state === 'missing'
+        ? ADDON_FOLDER_MISSING_LINE
+        : status.state === 'unreadable'
+          ? ADDON_FOLDER_UNREADABLE_LINE
+          : ADDON_FOLDER_EMPTY_LINE
+      : null;
+
+  return (
+    <Box px={5} pb={4} data-testid="settings-addon-folder-block">
+      <Heading as="h3" size="sm" fontFamily="heading" color="fg.default">
+        {ADDON_FOLDER_HEADING}
+      </Heading>
+
+      {/* 2 — the path row (or the not-yet-settled line). The path is a DATUM and
+          is never clamped: a truncated path cannot be checked against the folder
+          the user picked (G-274). */}
+      {unsettled ? (
+        <Box data-testid="settings-addon-folder-loading" mt={2}>
+          <Skeleton height="14px" width="220px" />
+        </Box>
+      ) : (
+        <Box data-testid="settings-addon-folder-path" mt={2}>
+          {status !== null && status.path !== undefined ? (
+            <>
+              <Text fontFamily="mono" fontSize="xs" color="fg.default" wordBreak="break-all">
+                {status.path}
+              </Text>
+              <Text fontSize="xs" color="fg.muted" mt={0.5}>
+                {status.appCount > 0
+                  ? addonFolderCountSentence(status.appCount)
+                  : status.state === 'ok'
+                    ? ADDON_FOLDER_ZERO_LINE
+                    : ''}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text fontSize="xs" color="fg.default">
+                {ADDON_FOLDER_UNSET_LINE}
+              </Text>
+              <Text fontSize="xs" color="fg.muted" mt={0.5}>
+                {ADDON_FOLDER_UNSET_HELP}
+              </Text>
+            </>
+          )}
+        </Box>
+      )}
+
+      {/* 3 — the controls. ONE Choose/Change slot whose label swaps on state (the
+          shipped toggle idiom), then Clear only when there is something to clear.
+          Both carry explicit 44px floors: the pane's shipped `size="sm"` Buttons
+          do NOT declare one (A11Y-TARGET-SIZE). */}
+      <HStack gap={2} align="center" mt={3}>
         <Button
-          ref={(node) => registerToggle(entry.id, node)}
+          ref={chooseRef}
+          type="button"
           size="sm"
-          data-testid={isDisabled ? 'installed-apps-enable' : 'installed-apps-disable'}
-          aria-label={isDisabled ? turnOnLabel(entry.displayName) : turnOffLabel(entry.displayName)}
+          data-testid="settings-addon-folder-choose"
+          minH="44px"
+          minW="44px"
+          px={4}
           loading={busy}
           disabled={busy}
-          onClick={() => onToggle(entry)}
+          onClick={() => void handleChoose()}
+          transition="background-color 0.15s ease, border-color 0.15s ease"
+          _motionReduce={{ transition: 'none' }}
         >
-          {isDisabled ? 'Turn on' : 'Turn off'}
+          {hasFolder ? ADDON_FOLDER_CHANGE_LABEL : ADDON_FOLDER_CHOOSE_LABEL}
         </Button>
-        <Button
-          size="sm"
-          data-testid="installed-apps-remove"
-          aria-label={removeLabel(entry.displayName)}
-          onClick={() => onRemove(entry)}
-        >
-          Remove
-        </Button>
+        {hasFolder ? (
+          <Button
+            type="button"
+            size="sm"
+            data-testid="settings-addon-folder-clear"
+            minH="44px"
+            minW="44px"
+            px={4}
+            loading={busy}
+            disabled={busy}
+            onClick={() => void handleClear()}
+            transition="background-color 0.15s ease, border-color 0.15s ease"
+            _motionReduce={{ transition: 'none' }}
+          >
+            {ADDON_FOLDER_CLEAR_LABEL}
+          </Button>
+        ) : null}
       </HStack>
-    </HStack>
+
+      {/* 4 — the condition row: missing/unreadable/empty only. A plain state
+          report — never a refusal code, never the #3463 amber band. */}
+      {conditionLine !== null ? (
+        <Text data-testid="settings-addon-folder-state" fontSize="xs" color="fg.default" mt={2}>
+          {conditionLine}
+        </Text>
+      ) : null}
+
+      {/* 5 + 6 — the folder's own list: the valid app folders first, then the
+          shadowed ones, then the rows that name a failure. The valid siblings
+          stay visible ABOVE the row that names a failure (R-2.2c). */}
+      {status !== null && status.apps.length > 0 ? (
+        <VStack role="list" align="stretch" gap={0} mt={2}>
+          {status.apps.map((app) => (
+            <HStack
+              key={`valid:${app.folder}`}
+              role="listitem"
+              data-testid="settings-addon-folder-apps"
+              data-app-id={app.id}
+              data-folder={app.folder}
+              py={2}
+              gap={2}
+              borderBottom="1px solid"
+              borderColor="border.subtle"
+            >
+              <Text fontSize="sm" color="fg.default" lineClamp={1}>
+                {app.displayName}
+              </Text>
+              <Text fontFamily="mono" fontSize="xs" color="fg.muted" lineClamp={1}>
+                {app.id}
+              </Text>
+              <Text fontFamily="mono" fontSize="xs" color="fg.muted" lineClamp={1} ml="auto">
+                {app.folder}
+              </Text>
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
+
+      {status !== null && status.shadowed.length > 0 ? (
+        <VStack role="list" align="stretch" gap={0} mt={2}>
+          {status.shadowed.map((row) => (
+            <HStack
+              key={`shadowed:${row.folder}`}
+              role="listitem"
+              data-testid="settings-addon-folder-shadowed"
+              data-app-id={row.id}
+              data-folder={row.folder}
+              data-refusal-code={row.code}
+              mt={1}
+              gap={1.5}
+              align="flex-start"
+            >
+              <Icon
+                as={LuInfo}
+                boxSize="3.5"
+                color="fg.muted"
+                aria-hidden="true"
+                flexShrink={0}
+                mt="0.5"
+              />
+              <Text fontSize="xs" color="fg.muted">
+                {'"'}{row.id}{'"'} — {addonFolderShadowSentence(row.folder)}
+              </Text>
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
+
+      {status !== null && status.invalidFolders.length > 0 ? (
+        <VStack role="list" align="stretch" gap={0} mt={2}>
+          {status.invalidFolders.map((row) => (
+            <HStack
+              key={`invalid:${row.folder}`}
+              role="listitem"
+              data-testid="settings-addon-folder-invalid"
+              data-folder={row.folder}
+              data-refusal-code={row.code}
+              mt={1}
+              gap={1.5}
+              align="flex-start"
+            >
+              <Icon
+                as={LuCircleAlert}
+                boxSize="3.5"
+                color="status.errorStrong"
+                aria-hidden="true"
+                flexShrink={0}
+                mt="0.5"
+              />
+              <Text fontSize="xs" color="fg.default">
+                <chakra.span fontFamily="mono">{row.folder}</chakra.span>{' '}
+                {folderRefusalCopy(row.code)}
+              </Text>
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
+
+      {status !== null && status.conflicts.length > 0 ? (
+        <VStack role="list" align="stretch" gap={0} mt={2}>
+          {status.conflicts.map((row) => (
+            <HStack
+              key={`conflict:${row.id}`}
+              role="listitem"
+              data-testid="settings-addon-folder-conflict"
+              data-app-id={row.id}
+              data-picked={row.picked}
+              mt={1}
+              gap={1.5}
+              align="flex-start"
+            >
+              <Icon
+                as={LuInfo}
+                boxSize="3.5"
+                color="fg.muted"
+                aria-hidden="true"
+                flexShrink={0}
+                mt="0.5"
+              />
+              <Text fontSize="xs" color="fg.muted">
+                {addonFolderConflictSentence(row.id, row.folders, row.picked)}
+              </Text>
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
+
+      {/* 7 — the result strip: the outcome of a USER action (set / re-choose /
+          clear), politely announced. The condition rows report the CONDITION;
+          this reports the ACTION — two claims, two sources. */}
+      <Box role="status" aria-live="polite" mt={2}>
+        {note !== null ? (
+          <Text data-testid="settings-addon-folder-result" fontSize="xs" color="fg.default">
+            {note.kind === 'set'
+              ? addonFolderSetSentence(note.path)
+              : ADDON_FOLDER_CLEARED_LINE}
+          </Text>
+        ) : null}
+      </Box>
+
+      {/* The block's OWN refusal (a refused set/clear) — never a condition word. */}
+      {read.error !== null ? (
+        <Box mt={2}>
+          <InstalledAppRefusal
+            code={read.error.code}
+            detail={read.error.detail}
+            testId="settings-addon-folder-refusal"
+          />
+        </Box>
+      ) : null}
+    </Box>
   );
 };
 
@@ -754,13 +1240,15 @@ export const InstalledAppsSettings: React.FC = () => {
 
   return (
     <VStack data-testid="installed-apps-pane" align="stretch" gap={0}>
-      {/* 1 — header + the trust-tier statement */}
+      {/* 1 — header + the trust-tier statement (Spec #3503: the class, and BOTH
+          routes into it, are named here). */}
       <VStack align="stretch" gap={1} px={5} pt={5} pb={3}>
         <Heading as="h2" size="md" fontFamily="heading" color="fg.default">
-          Installed applications
+          Third-party apps
         </Heading>
         <Text fontSize="sm" color="fg.muted">
-          Applications you added yourself. Each opens in its own window, separate from Fredo.
+          Third-party apps you added yourself — a package you installed, or an app folder in your
+          addon folder. Each opens in its own window, separate from Fredo.
         </Text>
       </VStack>
 
@@ -801,6 +1289,12 @@ export const InstalledAppsSettings: React.FC = () => {
           {UNSIGNED_PACKAGE_NOTE}
         </Text>
       </VStack>
+
+      {/* 2b — the addon-folder block (Spec #3503, AC1/AC2). Rendered
+          UNCONDITIONALLY: the two ways to add a third-party app read as one
+          chunk, and a folder's condition changes ONLY this block — the pane's
+          list, empty and consent regions are untouched by it. */}
+      <AddonFolderBlock />
 
       {/* 4 — the verdict slot. The install verdict pair is always in the DOM region
           and exactly ONE member has content, so the region never reflows the list.

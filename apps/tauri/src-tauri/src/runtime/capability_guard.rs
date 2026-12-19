@@ -996,3 +996,334 @@ fn control_c9_the_installed_tier_widenings_still_redden_g_o8() {
         "a core:* installed grant must redden G-O8, got {violations:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Spec #3503 ST-6 — the FOLDER-SOURCE boundary assertions (AC4 / R-4.5)
+// ---------------------------------------------------------------------------
+//
+// The installed tier gained a SECOND source: an app folder read straight from a
+// user-chosen addon folder (no archive, no copy, no `record.json`). AC4 requires
+// the guardrails to assert that this second source travels the SAME authority
+// path as a zip install — the boundary is single, not doubled. These assertions
+// are ADDITIVE: the shipped #3146/#3383 pins above are untouched, and
+// `capabilities/installed-app-commands.json` is never edited by this capsule
+// (it stays BYTE-IDENTICAL; a diff on it is a defect in its own right).
+
+/// The addon-root vocabulary the folder source resolves through — the tokens the
+/// plan's §B/§D name for the addon arm (`addon_folder.rs`'s config, `addon_source.rs`'s
+/// discovery + resolution). A module that resolves the addon root carries at
+/// least one of these.
+const ADDON_ROOT_TOKENS: [&str; 6] = [
+    "addon_folder",
+    "ADDON_FOLDER",
+    "read_addon_folder",
+    "scan_addon_apps",
+    "addon_root",
+    "AddonFolder",
+];
+
+/// A module file name that belongs to the FOLDER source (the addon arm): any
+/// `addon*.rs` — `addon_folder.rs` (the persisted config) and `addon_source.rs`
+/// (the discovery + resolution half) are the plan's two, whichever lands first.
+fn is_addon_source_module(name: &str) -> bool {
+    name.starts_with("addon")
+}
+
+/// The installed-apps module directory — the ONE place an installed application
+/// is listed, resolved, served and opened.
+fn installed_apps_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/applications/installed_apps")
+}
+
+/// The PRODUCT source of every `.rs` module in the installed-apps directory, by
+/// file name, with the `#[cfg(test)]` half stripped (the tests are not product
+/// code).
+///
+/// Read at RUNTIME, deliberately: a compile-time `include_str!` of a module a
+/// sibling capsule is still landing would make the guard fail to BUILD, so the
+/// assertion is armed over whatever .rs files the tree currently carries.
+fn installed_apps_product_sources() -> Vec<(String, String)> {
+    let dir = installed_apps_dir();
+    let entries = fs::read_dir(&dir).unwrap_or_else(|error| {
+        panic!(
+            "installed-apps dir {} is unreadable: {error}",
+            dir.display()
+        )
+    });
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("rs"))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a utf-8 file name")
+                .to_string();
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{} is unreadable: {error}", path.display()));
+            let product = text
+                .find("#[cfg(test)]")
+                .map(|split| &text[..split])
+                .unwrap_or(text.as_str())
+                .to_string();
+            (name, product)
+        })
+        .collect()
+}
+
+/// Does this product source READ an install record (`record.json`)?
+///
+/// The two real read shapes only (`store::read_record` / `scheme::verify_install`),
+/// never the file-name constant a module may merely declare.
+fn reads_an_install_record(source: &str) -> bool {
+    source.contains("read_record(") || source.contains("verify_install(")
+}
+
+/// Does this product source resolve the REGISTRY root (`<data_dir>/installed-apps`)?
+fn resolves_the_registry_root(source: &str) -> bool {
+    source.contains("install_root(") || source.contains("app_dir(")
+}
+
+/// Does this product source resolve the ADDON root?
+fn resolves_the_addon_root(source: &str) -> bool {
+    ADDON_ROOT_TOKENS.iter().any(|token| source.contains(token))
+}
+
+/// The folder-source boundary audit (R-4.5(i)): one NAMED violation per
+/// departure from "the addon arm resolves through the addon root ALONE and reads
+/// no `record.json`".
+///
+/// # Why this is a separate, PURE predicate
+///
+/// The property is the same one the committed tests assert on the real tree, but
+/// a guard merely green on the shipped tree is not evidence (G-520): taking the
+/// parsed source set as an argument lets the controls apply each departure to a
+/// **synthetic copy** and assert the violation it produces, without ever writing
+/// a shipped file (G-447). `installed_apps_product_sources()` is the real
+/// tree's feeder.
+///
+/// Two properties, both stated POSITIVELY so a control can assert the exact one
+/// it broke:
+///
+/// 1. **The record read is REGISTRY-BOUND** — a folder-sourced app has no
+///    `record.json`, so wherever the product source reads one, that module must
+///    be resolving the registry root.
+/// 2. **The addon module is registry-AGNOSTIC** — no `addon*` module reads a
+///    record, and the module that carries the folder source resolves it through
+///    the addon root.
+fn audit_folder_source_boundary(sources: &[(String, String)]) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    for (name, source) in sources {
+        if reads_an_install_record(source) && !resolves_the_registry_root(source) {
+            violations.push(format!(
+                "{name}: reads an install record (`record.json`) without resolving the registry \
+                 root — a folder-sourced app has no record, so this is an addon arm reaching a \
+                 record it must never read"
+            ));
+        }
+    }
+
+    for (name, source) in sources {
+        if !is_addon_source_module(name) {
+            continue;
+        }
+        if reads_an_install_record(source) {
+            violations.push(format!(
+                "{name}: the addon arm reads a `record.json`; a folder-sourced app's bytes are \
+                 read straight from the addon root and are never recorded"
+            ));
+        }
+        if !resolves_the_addon_root(source) {
+            violations.push(format!(
+                "{name}: the addon arm does not resolve the addon root; a folder-sourced app must \
+                 resolve through the addon root ALONE"
+            ));
+        }
+    }
+
+    violations
+}
+
+/// The installed-window build audit (R-4.5(ii)): one NAMED violation per
+/// departure from "a folder-sourced app's window is built at `WebviewUrl::External`
+/// like any installed one".
+///
+/// The property is the ONE-BUILDER invariant: the installed tier mints its
+/// windows in exactly ONE place, and that place is built at an EXTERNAL URL
+/// (`window.rs`'s `WebviewUrl::External`, the origin-separation guard at
+/// `window.rs:7-19`). A folder-sourced app therefore cannot arrive on a second,
+/// internal-URL path without reddening this — which is what makes "like any
+/// installed one" a mechanical claim rather than a promise.
+fn audit_installed_window_build(sources: &[(String, String)]) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut builder_sites = 0usize;
+    let mut external_urls = 0usize;
+    for (name, source) in sources {
+        builder_sites += source.matches("WebviewWindowBuilder::new(").count();
+        external_urls += source.matches("WebviewUrl::External(").count();
+        if source.contains("WebviewUrl::App(") {
+            violations.push(format!(
+                "{name}: builds a window at WebviewUrl::App — the HOST-origin variant, off limits \
+                 for the installed tier (it would defeat the origin separation AC-2 preserves)"
+            ));
+        }
+    }
+    if builder_sites != 1 {
+        violations.push(format!(
+            "exactly ONE installed window-build site is allowed (WebviewWindowBuilder::new), found \
+             {builder_sites}"
+        ));
+    }
+    if external_urls != 1 {
+        violations.push(format!(
+            "the ONE installed window-build site must be built at WebviewUrl::External, found \
+             {external_urls}"
+        ));
+    }
+    violations
+}
+
+/// R-4.5(i) / ST-6 — the addon arm resolves through the addon root ALONE and
+/// reads no `record.json`.
+///
+/// The control is the mutation row: an addon module that READS A RECORD reddens
+/// the named assertion, and so does an addon module that resolves no addon root.
+///
+/// CONFIRMED (Spec #3503 wave-C, tip `7b55506`): ST-1/ST-2 landed the addon seam
+/// (`addon_folder.rs`, `addon_source.rs`), so the addon clause below is asserted
+/// over the LANDED modules — not merely armed.
+#[test]
+fn the_addon_arm_resolves_through_the_addon_root_alone_and_reads_no_record() {
+    let real = installed_apps_product_sources();
+
+    // Non-vacuity: the instrument can SEE a record read — the shipped open
+    // resolution reads one. A guard whose feeder never produced a record read
+    // could not tell "the addon arm reads none" from "nothing is read at all"
+    // (G-430).
+    assert!(
+        real.iter()
+            .any(|(name, source)| name == "window.rs" && reads_an_install_record(source)),
+        "the open resolution must read an install record, or the instrument is dead"
+    );
+
+    // The addon arm's OWN modules are in the feeder, so the addon clause is
+    // asserted over the LANDED seam rather than skipped (G-435/G-520): ST-1/ST-2
+    // landed `addon_folder.rs` and `addon_source.rs`, the two modules the plan's
+    // API Contracts B/D name. Without this, deleting them would leave the addon
+    // clause vacuously green — the exact reading this guard exists to refuse.
+    for module in ["addon_folder.rs", "addon_source.rs"] {
+        assert!(
+            real.iter().any(|(name, _)| name == module),
+            "the addon arm's module {module} must be in the feeder, or the addon clause is vacuous"
+        );
+    }
+
+    assert_eq!(
+        audit_folder_source_boundary(&real),
+        Vec::<String>::new(),
+        "the shipped folder-source boundary is exactly the committed shape"
+    );
+
+    // CONTROL (a): a synthetic addon module that READS A RECORD reddens.
+    let mut record_reading_addon = real.clone();
+    record_reading_addon.push((
+        "addon_source.rs".to_string(),
+        "fn scan_addon_apps(dir: &Path) { let _ = store::read_record(dir); }".to_string(),
+    ));
+    let violations = audit_folder_source_boundary(&record_reading_addon);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("the addon arm reads a `record.json`")),
+        "an addon module reading a record must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): an addon module that resolves NO addon root reddens.
+    let mut rootless_addon = real.clone();
+    rootless_addon.push((
+        "addon_folder.rs".to_string(),
+        "pub fn read(registry: &Path) { let _ = registry; }".to_string(),
+    ));
+    let violations = audit_folder_source_boundary(&rootless_addon);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("does not resolve the addon root")),
+        "an addon module that resolves no addon root must redden, got {violations:?}"
+    );
+
+    // CONTROL (c): a record read OUTSIDE the registry resolution reddens the
+    // registry-bound clause.
+    let mut stray_record_read = real.clone();
+    stray_record_read.push((
+        "stray.rs".to_string(),
+        "fn peek(dir: &Path) { let _ = store::read_record(dir); }".to_string(),
+    ));
+    let violations = audit_folder_source_boundary(&stray_record_read);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("without resolving the registry root")),
+        "a record read outside the registry resolution must redden, got {violations:?}"
+    );
+
+    // The shipped source was never touched by the controls (G-447).
+    assert_eq!(
+        audit_folder_source_boundary(&real),
+        Vec::<String>::new()
+    );
+}
+
+/// R-4.5(ii) / ST-6 — a folder-sourced app's window is built at
+/// `WebviewUrl::External` like any installed one.
+///
+/// The control is the mutation row: an internal-URL (host-origin) window build
+/// reddens the named assertion.
+#[test]
+fn a_folder_sourced_apps_window_is_built_at_an_external_url_like_any_installed_one() {
+    let real = installed_apps_product_sources();
+    assert!(
+        real.iter().any(|(name, source)| name == "window.rs"
+            && source.contains("WebviewWindowBuilder::new(")),
+        "the installed-apps product source (window.rs) is unreadable"
+    );
+
+    assert_eq!(
+        audit_installed_window_build(&real),
+        Vec::<String>::new(),
+        "every installed window (folder-sourced included) is built at WebviewUrl::External"
+    );
+
+    // CONTROL: a window built at the HOST-origin (internal) URL reddens. The
+    // mutation is applied to a fixture COPY — the shipped source is never touched
+    // (G-447).
+    let internal_url: Vec<(String, String)> = real
+        .iter()
+        .map(|(name, source)| {
+            if name == "window.rs" {
+                (
+                    name.clone(),
+                    source.replace("WebviewUrl::External(", "WebviewUrl::App("),
+                )
+            } else {
+                (name.clone(), source.clone())
+            }
+        })
+        .collect();
+    let violations = audit_installed_window_build(&internal_url);
+    assert!(
+        violations.iter().any(|violation| violation
+            .contains("WebviewUrl::App")
+            || violation.contains("must be built at WebviewUrl::External")),
+        "an internal-URL window build must redden, got {violations:?}"
+    );
+
+    // The shipped source is untouched by the control (G-447).
+    assert_eq!(audit_installed_window_build(&real), Vec::<String>::new());
+}

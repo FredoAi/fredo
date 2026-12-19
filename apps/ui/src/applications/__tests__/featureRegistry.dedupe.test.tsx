@@ -181,8 +181,11 @@ describe('LauncherAppGrid — one tile per distinct id (no ghost tiles)', () => 
     expect(tiles).toHaveLength(4);
 
     // One tile per distinct feature id (no ghost duplicate label anywhere).
+    // Spec #3503 ST-3 — the tile's accessible name now composes its source CLASS
+    // (the tile's `aria-label` masks the subtree, so the badge is otherwise never
+    // announced): `<displayName>, in-build app` (R-3.1).
     const labels = tiles.map((t) => t.querySelector('[role="button"]')?.getAttribute('aria-label'));
-    expect(labels.filter((l) => l === 'Mission Monitor')).toHaveLength(1);
+    expect(labels.filter((l) => l === 'Mission Monitor, in-build app')).toHaveLength(1);
     expect(new Set(labels).size).toBe(4);
   });
 
@@ -222,7 +225,8 @@ describe('LauncherAppGrid — one tile per distinct id (no ghost tiles)', () => 
 
       expect(selectedTiles).toHaveLength(1, `exactly one selected tile at index ${i}`);
       const selectedLabel = selectedTiles[0].querySelector('[role="button"]')?.getAttribute('aria-label');
-      expect(selectedLabel).toBe(deduped[i].name);
+      // Spec #3503 ST-3 — the name composes the in-build class clause (R-3.1).
+      expect(selectedLabel).toBe(`${deduped[i].name}, in-build app`);
     }
   });
 });
@@ -290,12 +294,17 @@ describe('LauncherShell — entryCount/safeSelectedIndex/activeTileId collapse i
         .getAllByRole('gridcell')
         .find((t) => t.querySelector('[role="button"]')?.getAttribute('tabindex') === '0');
 
-    expect(selectedTile()?.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe('Mission Monitor');
+    // Spec #3503 ST-3 — the composed in-build class clause rides in the name.
+    expect(selectedTile()?.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe(
+      'Mission Monitor, in-build app',
+    );
 
     // ArrowRight → index 1 (Wireframe), no gap onto a ghost tile.
     act(() => {
       fireEvent.keyDown(searchbox, { key: 'ArrowRight' });
     });
-    expect(selectedTile()?.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe('Wireframe');
+    expect(selectedTile()?.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe(
+      'Wireframe, in-build app',
+    );
   });
 });

@@ -2,7 +2,7 @@
 
 > Durable functional suite for the shared Settings dialog shell (`ProfileSettingsModal`) — the
 > chrome that hosts the surviving static sections (Companion / Appearance / Telemetry / Apps /
-> Background capture / Database / Layout / Installed applications / Credits) and feature settings
+> Background capture / Database / Layout / Third-party apps / Credits) and feature settings
 > sections. (The `Fredo Setup` section was retired by #3468.)
 > Seeded at Issue #2864 (Settings → Companion chrome + theming conformance). Rows map 1:1 to the
 > QA Plan `Q-1..Q-13` in `.opencode/tmp/2864/triage.md` `## QA Expert`.
@@ -126,7 +126,7 @@
 
 - [ ] F-10: Open and capture each surviving section: Appearance (ThemingSettings +
       BackgroundSettings), Telemetry (TelemetrySettings), the other static sections (Apps /
-      Background capture / Database / Layout / Installed applications / Credits), and the two
+      Background capture / Database / Layout / Third-party apps / Credits), and the two
       discovered app-settings panels (Terminal and SQL Studio). *(Re-cut by #3487: the four
       feature panels that once registered a SaveFooter save fn — `RunCliSettings`,
       `WorkItemsSettings`, `DiagramSettings`, `ModelStorageSettings` — are long retired from the
@@ -248,7 +248,9 @@
 - [ ] **F-19 (R-5.1 / AC5):** Open the dialog, switch sections (Companion → Appearance →
       Telemetry → Apps), and confirm the not-ready gate still renders the wizard ONLY and
       swaps to the controls in place.
-  **Expected:** dialog opens from the gear; nav order/labels unchanged; no orphan section/crash; the
+  **Expected:** dialog opens from the gear; nav ORDER unchanged and every label as shipped (the
+      installed-apps section's label is `Third-party apps` — #3503's re-cut; its id/testid do not move);
+      no orphan section/crash; the
       gate swap needs no reload. Reference regression R-1/R-2/R-7.
   - **Edge:** rapid section churn; the modal open across the swap; console clean.
 
@@ -289,7 +291,7 @@
       a feature-window surface `div[role="group"][aria-label="Settings"]` whose
       `header.fredo-window__header` title reads "Settings"; the section nav — the 9 surviving
       static sections (Companion/Appearance/Telemetry/Apps/Background capture/Database/Layout/
-      Installed applications/Credits) — renders inside. Screenshot + DOM receipt.
+      Third-party apps/Credits) — renders inside. Screenshot + DOM receipt.
   - **Edge:** present after app reload; present with an empty/fresh settings store; no duplicate
     tile (the grid is `dedupeByFeatureId`); the launcher sinks below the opened window and is
     re-revealed on close.
@@ -382,7 +384,7 @@
       rendered content. Compare against the pre-change `ProfileSettingsModal` section set on the
       tested tip.
   **Expected:** the nav contains exactly the **9** surviving static sections in order — Companion,
-      Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed applications,
+      Appearance, Telemetry, Apps, Background capture, Database, Layout, Third-party apps,
       Credits — and **no** `plugin-setup` item / `Fredo Setup` label (retired by #3468); plus every
       retained feature whose `hasSettings === true && typeof renderSettings === 'function'` (after
       P8 that is `database-client`) under the "Applications" group; each renders its real content —
@@ -392,7 +394,7 @@
       `retainedApplicationSet.test.ts`.)
   - **Edge:** open each after a theme switch; long feature labels wrap; nav order matches the
     9-section order (Companion, Appearance, Telemetry, Apps, Background capture, Database,
-    Layout, Installed applications, Credits), then the discovered application sections.
+    Layout, Third-party apps, Credits), then the discovered application sections.
 
 ## F-30 (REQ-5 / AC-3) — Section switching + feature icon rendering
 
@@ -728,7 +730,7 @@
       `settings-nav-telemetry`, `settings-nav-ingest`, `settings-nav-postgres` (agent-data),
       `settings-nav-apps`, `settings-nav-installed-apps` (applications), `settings-nav-credits`
       (about); each appears once; labels read Appearance, Layout, Companion, Telemetry,
-      Background capture, Database, Apps, Installed applications, Credits.
+      Background capture, Database, Apps, Third-party apps, Credits.
   - **Edge:** discovered rows are not part of the nine and never appear outside applications.
 
 - [ ] **F-52 (Q-4 / R-1.2):** Run `pnpm --filter @fredo/ui test:run` and read
@@ -769,7 +771,7 @@
   **Expected:** ZERO `settings-section-heading` nodes; the content H2 renders through
       `SettingsSectionHeader` — Companion ready `[data-testid="settings-section-title"]` reading
       `Companion`, not-ready gate `[data-testid="settings-section-title"]` reading
-      `Set up Fredo Companion`, plus the Apps, Installed applications and Credits H2s; zero nodes
+      `Set up Fredo Companion`, plus the Apps, Third-party apps and Credits H2s; zero nodes
       carry the retired Companion heading ids (`companion-settings-heading` /
       `companion-setup-heading`); the region carries `aria-label` equal to the section label in
       content mode.
@@ -839,7 +841,7 @@
 
 - [ ] **F-65 (Q-17 / R-2.5):** Type `install` and activate `settings-search-setting-installed-apps-0`;
       type `tracing` and activate `settings-search-setting-telemetry-0`.
-  **Expected:** first opens Installed applications with focus on `installed-apps-install-button`
+  **Expected:** first opens Third-party apps with focus on `installed-apps-install-button`
       and its rect inside the `settings-section-shell` viewport; second opens Telemetry with focus
       on its `settings-section-heading` (deterministic fallback for an unanchored label).
   - **Edge:** do NOT use `layout-gap-input` (disabled while layout management is off) as a focus
@@ -877,7 +879,7 @@
       DatabaseClientSettings controls); zero nodes carry the retired heading ids
       `companion-settings-heading` / `companion-setup-heading`; state changes read back; Fredo Setup
       absent; sidebar shows 9 static + 2 discovered rows.
-  - **Edge:** Companion not-ready wizard; Installed apps loading/empty states.
+  - **Edge:** Companion not-ready wizard; Third-party apps loading/empty states.
 
 - [ ] **F-70 (Q-22 / R-3.2):** Read the applications group and select the discovered rows.
   **Expected:** after `settings-nav-apps` and `settings-nav-installed-apps`,
@@ -902,7 +904,7 @@
 
 - [ ] **F-73 (Q-25 / R-3.4):** Read the nine live labels and the catalogue-test labels.
   **Expected:** exactly Companion, Appearance, Telemetry, Apps, Background capture, Database,
-      Layout, Installed applications, Credits in both places (case-sensitive).
+      Layout, Third-party apps, Credits in both places (case-sensitive).
   - **Edge:** long label wraps without changing its accessible name.
 
 - [ ] **F-74 (Q-26 / R-3.5):** Read `docs/ENGINEERING_RULES.md` Settings UI Hierarchy and quote the
@@ -916,13 +918,13 @@
       remain as the description.
 
 - [ ] **F-75 (Q-27 / R-3.5 — RE-CUT by #3487):** Read `docs/ARCHITECTURE.md` settings entries (dir
-      map `:611`/`:612`, Active UI Applications `settings` row `:876`, Installed applications row)
+      map `:611`/`:612`, Active UI Applications `settings` row `:876`, Third-party apps row)
       and quote them.
   **Expected:** grouped sidebar + search + legacy discovery named; the `settings/` line names
       `settingsService` + the settings write hooks (`useSettingsWrite`) and NO LONGER
       `SettingsSaveContext` ([NEW] — #3487); the `settings-app/` line and the `settings` row state
       five groups and nine sections plus search and immediate apply with per-control saved/saving/
-      error feedback — NO "unified Save" claim ([NEW] — #3487); Installed applications row states
+      error feedback — NO "unified Save" claim ([NEW] — #3487); Third-party apps row states
       its Applications-group placement and no longer claims a NavItem after `settings-nav-layout`
       ([NEW]); Layout and Credits entries still accurate ([RETAINED]). Full contract:
       `.opencode/tests/settings-save/` F-24.
@@ -933,7 +935,7 @@
       ([NEW]); the keyboard answer still states the three global chords and notes the Settings
       search field is ordinary in-surface text entry with no new chord ([RETAINED]/[GUARD]);
       polarity positive; case-sensitive naming.
-  - **Edge:** the Settings -> Installed applications answer stays accurate.
+  - **Edge:** the Settings -> Third-party apps answer stays accurate.
 
 - [ ] **F-77 (Q-29 / R-3.5):** `git diff --name-only origin/main...HEAD -- docs` plus the root-file
       absence check.

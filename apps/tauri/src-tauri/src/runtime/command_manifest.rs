@@ -236,6 +236,15 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     "installed_app_disable",
     "installed_app_enable",
     "installed_app_remove",
+    // Spec #3503 ST-1 — the addon folder's three webview-facing commands. The
+    // user points Fredo at a folder whose direct subfolders become third-party
+    // apps; these read, set and clear it. Built-in windows only: their three
+    // grants are in `permissions/app/default.toml`, and the installed tier's one
+    // capability (`installed-app-commands.json`) grants none, so an
+    // `installed-<id>` document cannot reach them.
+    "installed_apps_addon_folder_get",
+    "installed_apps_addon_folder_set",
+    "installed_apps_addon_folder_clear",
     // Spec #3491 ST-3 — the advisory package security check
     // (`installed_app_security_check`). Built-in windows only: its one grant is
     // `allow-installed-app-security-check` in `permissions/app/default.toml`;

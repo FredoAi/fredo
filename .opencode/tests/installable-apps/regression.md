@@ -179,7 +179,7 @@ code. "No change" without a quoted artifact is not evidence._
 
 - [ ] **R-4.1** — the Settings sidebar still renders its static sections and the feature sections
   built from the registry: the **9** surviving static sections — Companion, Appearance, Telemetry,
-  Apps, Background capture, Database, Layout, Installed applications, Credits — with **no**
+  Apps, Background capture, Database, Layout, Third-party apps, Credits — with **no**
   `Fredo Setup` item (retired by #3468), plus the `Applications` group for `hasSettings` apps.
   - EXPECT: every pre-spec nav item still present with its existing `data-testid`
     (`settings-nav-apps`, `settings-nav-ingest`, `settings-nav-postgres`, `settings-nav-layout`)
@@ -716,9 +716,15 @@ the file:line and the assertion; a live case quotes the observed value._
     {`working`,`failing`,`disabled`} with its three words, and the mode is a **separate** attribute
     (`data-app-mode`) plus a separate node (never folded into `STATE_WORDS`). A released row's DOM
     differs from the pre-change row **only** by the added `data-app-mode="released"` and the absent
-    `-mode` node; **the launcher entry's accessible name for a released app is the bare `displayName`,
-    byte-identical** (`installedAppEntryAccessibleName` returns it unchanged — the composed form is only
-    for `development`), so the shipped `getByRole('button', { name: 'Alpha' })` assertion still passes;
+    `-mode` node; **RE-CUT BY Spec #3503 ST-3 (R-3.1) — the launcher entry's accessible name is no
+    longer the bare `displayName`**: the composed name now carries the entry's SOURCE CLASS as well
+    (`"<displayName>, third-party app"`, with the shipped development clause retained THIRD:
+    `"<displayName>, third-party app, development build"`), because both tiles' `aria-label` masks
+    their subtree so the painted class badge is otherwise never announced. The retired composer is
+    `installedAppEntryAccessibleName`; the ONE composer is `appInventoryAccessibleName`
+    (`apps/ui/src/shared/app-inventory/appInventory.ts`). Assert the NEW composed name — a row that
+    passes by leaving the old bare-name assertion in place is a FAIL (the shipped
+    `getByRole('button', { name: 'Alpha' })` pin is exactly the contract this item falsifies);
     the launcher section still renders **nothing** when its filtered list is empty; the suite's
     `R-10.4`/`R-10.5` assertions still hold. **Both surfaces render the marker through the ONE
     shared badge** — grep both components for a second inline marker implementation ⇒ 0 matches.

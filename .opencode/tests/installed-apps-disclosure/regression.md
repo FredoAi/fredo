@@ -43,13 +43,17 @@ this spec extends; run its `regression.md` alongside this file.
   - FAIL IF: a pre-existing install discovery/list route breaks, or an install refuses a valid
     acknowledgement-carrying call.
 
-- [ ] **R-6 — Built-in apps and launcher/settings surfaces unchanged.** Open the launcher and Settings:
+- [ ] **R-6 — Built-in apps and launcher/settings surfaces unchanged (re-cut by #3503: this surface's
+  LABELS moved, its STRUCTURE did not).** Open the launcher and Settings:
   the seven built-in applications still register and open; the launcher installed-apps shelf still
   hides when empty, shows each entry with `own window`, and `Send Fredo over` accessible name is still
   `send Fredo over this app`; the Settings pane still has no Open control and its success/refusal/state
   slots are unchanged when no warning/decline occurred.
-  - FAIL IF: a built-in app fails to open, the shelf structure/labels change, or a refused open no
-    longer renders its existing refusal block.
+  - FAIL IF: a built-in app fails to open; the shelf STRUCTURE changes, or a retained id/testid moves
+    (`launcher-installed-apps-section`, `installed-apps-pane`, `settings-nav-installed-apps`); or a shelf
+    or Settings label changes OTHER than by #3503's own re-cut (the `| THIRD-PARTY APPS` heading, the
+    `Third-party apps` region label, and each entry's composed class clause — re-cut by #3503); or a
+    refused open no longer renders its existing refusal block.
 
 - [ ] **R-7 — Existing consent and lifecycle stores unchanged.** The consent file
   `<app_data_dir>/installed-apps-consent.json` and lifecycle file

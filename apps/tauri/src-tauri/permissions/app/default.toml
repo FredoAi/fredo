@@ -197,6 +197,14 @@ permissions = [
   "allow-installed-app-disable",
   "allow-installed-app-enable",
   "allow-installed-app-remove",
+  # Spec #3503 ST-1 — the addon folder's three commands (get/set/clear), called by
+  # the Settings pane (a BUILT-IN window). Granted to the built-in window class
+  # only: the `installed-<id>` window matches exactly ONE capability
+  # (`installed-app-commands.json`), which grants only `allow-installed-app-invoke`,
+  # so an installed document can neither read nor change the addon folder.
+  "allow-installed-apps-addon-folder-get",
+  "allow-installed-apps-addon-folder-set",
+  "allow-installed-apps-addon-folder-clear",
   # Spec #3192 ST-1 — the resident shell. Granted to the built-in window class
   # only (`open_main_window` is also the tray/second-launch seam; `quit_app` is
   # the IPC seam and is never rendered in any UI).

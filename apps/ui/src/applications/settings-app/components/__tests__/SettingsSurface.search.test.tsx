@@ -151,7 +151,7 @@ describe('SettingsSidebar — idle mode: grouped IA (R-1.1, R-1.2, R-1.6, R-3.3,
       ['agent-data', 'settings-nav-ingest', 'Background capture'],
       ['agent-data', 'settings-nav-postgres', 'Database'],
       ['applications', 'settings-nav-apps', 'Apps'],
-      ['applications', 'settings-nav-installed-apps', 'Installed applications'],
+      ['applications', 'settings-nav-installed-apps', 'Third-party apps'],
       ['about', 'settings-nav-credits', 'Credits'],
     ];
 

@@ -457,7 +457,7 @@ pub fn parse_manifest(bytes: &[u8]) -> InstalledAppResult<AppManifest> {
         return Err(InstalledAppError::field(
             InstalledAppRefusalCode::IdReserved,
             "id",
-            format!("\"{id}\" is a built-in Fredo application id and cannot be installed"),
+            format!("\"{id}\" is an in-build Fredo application id and cannot be installed"),
         ));
     }
 

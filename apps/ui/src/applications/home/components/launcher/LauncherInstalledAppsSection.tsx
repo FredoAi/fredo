@@ -1,18 +1,27 @@
 /**
- * Launcher → Installed apps (Spec #3147, ST-6; UI/UX §3.2).
+ * Launcher → third-party apps (Spec #3147, ST-6; UI/UX §3.2; Spec #3503, ST-3).
  *
- * The launcher half of the two entry points the acceptance criteria describe:
- * open an installed application. It is a **sibling** of the built-in app grid —
- * not inside it, not a gridcell, not part of `showableFeatures` — and it
- * contributes **no verb, no place and no stroke**: installed applications are
- * ordinary focusable buttons outside Fredo's declared navigation surface, so
- * arrow keys never move into them and the grid's keyboard contract is untouched.
+ * The launcher's THIRD-PARTY band: the second half of AC3's one app inventory.
+ * It is a **sibling** of the in-build app grid — not inside it, not a gridcell,
+ * not part of `showableFeatures` — and it contributes **no verb, no place and no
+ * stroke**: third-party apps are ordinary focusable buttons outside Fredo's
+ * declared navigation surface, so arrow keys never move into them and the grid's
+ * keyboard contract is untouched.
+ *
+ * # The band reads the ONE projection (Spec #3503, R-3.1)
+ *
+ * The rows are the third-party slice of `buildAppInventory` — never a second
+ * model — so every entry carries its `sourceClass`, its composed accessible name
+ * and its own `AppSourceClassBadge`, and the order is the projection's
+ * (third-party by id ascending). The class is painted AND spoken: the tile's
+ * `aria-label` masks its subtree, so `appInventoryAccessibleName` composes
+ * `"<displayName>, third-party app"` (development clause retained third).
  *
  * # Absence, not an empty container (§5)
  *
  * With nothing installed (or when the query filters everything out, or when every
  * installed application is turned off — Spec #3144) the section renders
- * **nothing** — no heading, no box. A user with no openable installed apps is
+ * **nothing** — no heading, no box. A user with no openable third-party apps is
  * not taught about a shelf that has nothing on it.
  *
  * # "own window" (§8(iii))
@@ -32,21 +41,23 @@
  * # Third-party insecurity gate (Spec #3463)
  *
  * Both levers — the tile's open and "Send Fredo over this app" — share ONE
- * `attemptOpen(entry, intent)` path. The first `openInstalledApp(entry.id)` call
- * carries no acknowledgement: on `'acknowledgement_required'` the shared
+ * `attemptOpen(entry, intent)` path, which routes through the ONE
+ * `openAppEntry(entry)` dispatcher (Spec #3503, R-3.4). The first call carries no
+ * acknowledgement: on `'acknowledgement_required'` the shared
  * `ThirdPartyWarningDialog` opens naming the application and NO window is built.
- * Only an explicit acknowledge retries with `{ acknowledge: true }`; a decline /
- * Escape / backdrop renders the visible `launcher-installed-app-open-declined`
- * `role="alert"` strip. The binding + `companion-teleport` emit run ONLY after an
- * `'opened'` outcome — never on a decline, a refusal, or an unacknowledged open.
+ * Only an explicit acknowledge retries through the dispatcher with
+ * `{ acknowledge: true }`; a decline / Escape / backdrop renders the visible
+ * `launcher-installed-app-open-declined` `role="alert"` strip. The binding +
+ * `companion-teleport` emit run ONLY after an `'opened'` outcome — never on a
+ * decline, a refusal, or an unacknowledged open.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, chakra, HStack, Icon, Text } from '@chakra-ui/react';
 import { LuPackageOpen, LuShieldAlert } from 'react-icons/lu';
 
 import { tint } from '../../../../shared/utils/colorTint';
-import { openInstalledApp, installedAppErrorFrom } from '../../../../shared/installed-apps/client';
+import { installedAppErrorFrom } from '../../../../shared/installed-apps/client';
 import { InstalledAppModeBadge } from '../../../../shared/installed-apps/InstalledAppModeBadge';
 import { InstalledAppOpenRefusal } from '../../../../shared/installed-apps/RefusalBlocks';
 import { refreshInstalledApps } from '../../../../shared/installed-apps/store';
@@ -55,7 +66,18 @@ import {
   THIRD_PARTY_OPEN_DECLINED_SENTENCE,
 } from '../../../../shared/installed-apps/ThirdPartyWarningDialog';
 import { useInstalledApps } from '../../../../shared/installed-apps/useInstalledApps';
+import {
+  AppSourceClassBadge,
+} from '../../../../shared/app-inventory/AppSourceClassBadge';
+import {
+  appInventoryAccessibleName,
+  buildAppInventory,
+  openAppEntry,
+} from '../../../../shared/app-inventory/appInventory';
+import type { AppInventoryEntry } from '../../../../shared/app-inventory/appInventory';
+import { folderRefusalCopy } from '../../../../shared/installed-apps/refusals';
 import type {
+  AppOrigin,
   InstalledAppEntry,
   InstalledAppError,
 } from '../../../../shared/installed-apps/types';
@@ -65,8 +87,16 @@ import type {
 // gesture uses (never a second teleport path).
 import { IS_TAURI, recordTeleportBinding } from '../../../../shared/components/companion/CompanionEntity';
 
-/** The section's decorative heading (the region's `aria-label` is the accessible name). */
-export const INSTALLED_APPS_HEADING = '| INSTALLED APPS';
+/**
+ * The section's decorative heading (the region's `aria-label` is the accessible
+ * name). Spec #3503 ST-3 (SWEEP-1): the band holds exactly the third-party class
+ * (each installed package + each valid addon app), so the retired
+ * `| INSTALLED APPS` spelling becomes `| THIRD-PARTY APPS`.
+ */
+export const INSTALLED_APPS_HEADING = '| THIRD-PARTY APPS';
+
+/** The region's accessible name — the same class the heading names (Spec #3503 ST-3). */
+export const INSTALLED_APPS_REGION_LABEL = 'Third-party apps';
 
 /** The non-colour carrier of the v1 "not an in-window panel" limitation. */
 export const OWN_WINDOW_LABEL = 'own window';
@@ -86,32 +116,22 @@ export const SEND_FREDO_OVER_TEXT = 'Send Fredo over';
 export const SEND_FREDO_OVER_ACCESSIBLE_NAME = 'send Fredo over this app';
 
 /**
- * S4's accessible name for one entry (Spec #3241, R-3.4; Architect D-10b).
+ * RETIRED by Spec #3503 ST-3 (G-412): `installedAppEntryAccessibleName` composed
+ * this entry's accessible name for the third-party band. It is SUPERSEDED by
+ * `appInventoryAccessibleName` (`shared/app-inventory/appInventory.ts`), which
+ * composes the SAME development clause as its third element and additionally
+ * carries the class clause the band now needs. Two helpers composing one name is
+ * the duplicate-source window, so the replacement landed WITH the retirement —
+ * there is no second composer here any more.
  *
- * The entry is a `<button>` carrying `aria-label`, and an `aria-label`
- * **REPLACES the subtree's accessible name** — so the painted chip is never
- * announced. Without this composition a screen-reader user would hear
- * "Example Tools, button" and never learn the build is a development build. The
- * mark must therefore ride in the NAME.
- *
- * **The released branch is `displayName` BYTE-IDENTICAL**, so a released entry's
- * announcement is exactly what it was before this feature (the shipped
- * `getByRole('button', { name: 'Alpha' })` assertion keeps passing).
- *
- * **The case difference is deliberate — do not "fix" it.** The PAINTED chip says
- * `Development` (capitalised, for R-3.6's cross-surface uniformity) while the
- * SPOKEN form is `development build` in lower case, because an accessible name is
- * a spoken sentence and some screen readers spell out a mid-name capital. A comma
- * separates name and qualifier (a bare `—` is read as "dash" by several engines,
- * and parentheses are elided), so the user hears "Example Tools, development
- * build, button" — name first, qualifier second, matching how the rest of the
- * product speaks (`Loading <displayName>`).
+ * The composed form is `"<displayName>, third-party app"`, or
+ * `"<displayName>, third-party app, development build"` for a development build.
+ * The PAINTED chip still says `Development` (capitalised, for cross-surface
+ * uniformity) while the SPOKEN form is `development build` in lower case,
+ * because an accessible name is a spoken sentence and some screen readers spell
+ * out a mid-name capital. A comma separates name and qualifiers (a bare `—` is
+ * read as "dash" by several engines, and parentheses are elided).
  */
-export function installedAppEntryAccessibleName(entry: InstalledAppEntry): string {
-  return entry.mode === 'development'
-    ? `${entry.displayName}, development build`
-    : entry.displayName;
-}
 
 /**
  * The query filter — drops turned-off applications (Spec #3144), then matches
@@ -140,7 +160,8 @@ export interface LauncherInstalledAppsSectionProps {
 type LauncherOpenIntent = 'open' | 'send-over';
 
 interface PendingAck {
-  entry: InstalledAppEntry;
+  /** The ONE inventory entry (`shared/app-inventory`) — never a bare row. */
+  entry: AppInventoryEntry;
   intent: LauncherOpenIntent;
 }
 
@@ -149,7 +170,9 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
 }) => {
   const entries = useInstalledApps();
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<InstalledAppError | null>(null);
+  const [openError, setOpenError] = useState<
+    { readonly error: InstalledAppError; readonly origin?: AppOrigin } | null
+  >(null);
   // Spec #3463 — the pending acknowledgement target and the visible decline strip.
   const [pendingAck, setPendingAck] = useState<PendingAck | null>(null);
   const [acknowledging, setAcknowledging] = useState(false);
@@ -164,7 +187,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
   /**
    * Spec #3383 ST-4 — the "send Fredo over this app" effect.
    *
-   * It FIRST ensures the app's own window is live (`openInstalledApp` focuses an
+   * It FIRST ensures the app's own window is live (the ONE dispatcher focuses an
    * already-open one) — there is no window to draw over otherwise — and then
    * addresses the SHIPPED `companion-teleport` channel to that app's
    * `installed-<id>` label. The HOST re-addresses an installed-tier arrival to the
@@ -176,7 +199,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
    * app was already acknowledged, or the acknowledged retry) — never on a
    * decline, a refusal, or an unacknowledged open.
    */
-  const sendFredoOver = useCallback((entry: InstalledAppEntry) => {
+  const sendFredoOver = useCallback((entry: AppInventoryEntry) => {
     const toWindow = `installed-${entry.id}`;
     // The default landing point (the shipped composer-teleport default): the
     // host re-positions the overlay over the target, so this is only the
@@ -197,7 +220,8 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
   }, []);
 
   /**
-   * The ONE open path both levers share (Spec #3463, UI/UX flow B).
+   * The ONE open path both levers share (Spec #3463, UI/UX flow B; Spec #3503
+   * ST-3 — R-3.4 routes it through the ONE `openAppEntry` dispatcher).
    *
    * The first call carries NO acknowledgement. `'acknowledgement_required'`
    * opens the warning dialog and performs no open/binding/teleport; `'opened'`
@@ -205,14 +229,14 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
    * and never opens the dialog.
    */
   const attemptOpen = useCallback(
-    async (entry: InstalledAppEntry, intent: LauncherOpenIntent) => {
+    async (entry: AppInventoryEntry, intent: LauncherOpenIntent) => {
       if (openingId !== null) return;
       // Not sticky: the previous attempt's refusal/decline is cleared by the next attempt.
       setOpenError(null);
       setOpenDeclined(false);
       setOpeningId(entry.id);
       try {
-        const outcome = await openInstalledApp(entry.id);
+        const outcome = await openAppEntry(entry);
         if (outcome === 'acknowledgement_required') {
           setPendingAck({ entry, intent });
           return;
@@ -223,7 +247,9 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
           sendFredoOver(entry);
         }
       } catch (rejection) {
-        setOpenError(installedAppErrorFrom(rejection));
+        // Spec #3503 R-2.4b — the STALE entry's source rides with the refusal, so
+        // the block can render the FOLDER-context sentence for a vanished folder.
+        setOpenError({ error: installedAppErrorFrom(rejection), origin: entry.origin });
       } finally {
         setOpeningId(null);
       }
@@ -240,7 +266,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
     setOpeningId(entry.id);
     setOpenError(null);
     try {
-      const outcome = await openInstalledApp(entry.id, { acknowledge: true });
+      const outcome = await openAppEntry(entry, { acknowledge: true });
       if (outcome !== 'opened') {
         // Defensive edge: the gate is still unsatisfied (or an unexpected
         // outcome). Keep the dialog open, idle; perform no open/binding/teleport.
@@ -257,7 +283,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
       setPendingAck(null);
       setAcknowledging(false);
       setOpeningId(null);
-      setOpenError(installedAppErrorFrom(rejection));
+      setOpenError({ error: installedAppErrorFrom(rejection), origin: entry.origin });
     }
   }, [acknowledging, pendingAck, sendFredoOver]);
 
@@ -270,27 +296,34 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
     setOpenDeclined(true);
   }, [acknowledging, pendingAck]);
 
-  const visible = filterInstalledApps(entries, query);
+  // The ONE app inventory (Spec #3503 ST-3): the third-party band of the shared
+  // projection. The band reads the projection — never a second model — so its
+  // order is the projection's (third-party by id ascending), and every entry
+  // carries its class.
+  const inventory = useMemo(
+    () => buildAppInventory([], filterInstalledApps(entries, query)),
+    [entries, query],
+  );
 
   // An entries list that empties while the dialog is open unmounts the dialog
   // and drops the pending intent — no binding, no teleport (Spec #3463).
   useEffect(() => {
-    if (visible.length === 0) {
+    if (inventory.length === 0) {
       setPendingAck(null);
       setAcknowledging(false);
     }
-  }, [visible.length]);
+  }, [inventory.length]);
 
   // An all-filtered-out query (or an empty registry) is an ABSENCE, never an empty
-  // `| INSTALLED APPS` box — and with no entries there is no row for the refusal to
-  // sit under. The refusal state itself is not lost: it clears on the next
+  // `| THIRD-PARTY APPS` box — and with no entries there is no row for the refusal
+  // to sit under. The refusal state itself is not lost: it clears on the next
   // activation attempt and cannot be produced without a click on an entry.
-  if (visible.length === 0) return null;
+  if (inventory.length === 0) return null;
 
   return (
     <Box
       role="region"
-      aria-label="Installed apps"
+      aria-label={INSTALLED_APPS_REGION_LABEL}
       data-testid="launcher-installed-apps-section"
       width="100%"
       display="flex"
@@ -309,7 +342,13 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
       </Text>
 
       <Box display="flex" flexWrap="wrap" gap={3} width="100%">
-        {visible.map((entry) => (
+        {inventory.map((entry) => {
+          // The authoritative row for the third-party class. `buildAppInventory`
+          // always supplies it for a `third-party` entry, so this is a total
+          // narrowing, never a fallback.
+          const app = entry.thirdParty;
+          if (app === undefined) return null;
+          return (
           <Box
             key={entry.id}
             // Spec #3383 ST-4 — the per-entry wrapper is a ROW: the lever is a
@@ -325,10 +364,11 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               data-app-id={entry.id}
               // The mode as its own attribute (separate from the painted chip and
               // from the lifecycle state).
-              data-app-mode={entry.mode}
-              // The SPOKEN carrier: an `aria-label` masks the subtree, so the mark
-              // must ride in the name as well as the chip. Released is byte-identical.
-              aria-label={installedAppEntryAccessibleName(entry)}
+              data-app-mode={app.mode}
+              // The SPOKEN carrier: an `aria-label` masks the subtree, so BOTH the
+              // mode mark and the source CLASS must ride in the name (Spec #3503
+              // R-3.1/R-3.4 — the badge is the only class carrier on a tile).
+              aria-label={appInventoryAccessibleName(entry)}
               aria-busy={openingId === entry.id ? 'true' : undefined}
               disabled={openingId !== null}
               onClick={() => void attemptOpen(entry, 'open')}
@@ -364,19 +404,20 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               <Box display="flex" flexDirection="column" minWidth={0}>
                 {/* The ONE ellipsizing child (G-274). */}
                 <Text fontSize="12px" lineHeight="tight" lineClamp={1} color="fg.default">
-                  {entry.displayName}
+                  {app.displayName}
                 </Text>
                 {/* Non-colour limitation label — exempt from the clamp (G-274). */}
                 <Text fontSize="10px" color="fg.subtle" textTransform="uppercase" letterSpacing="0.04em">
-                  {entry.version} · {OWN_WINDOW_LABEL}
+                  {app.version} · {OWN_WINDOW_LABEL}
                 </Text>
-                {/* The mode chip (Spec #3241) — the SAME renderer as the settings row,
-                    so the word cannot drift between the two surfaces. A released entry
-                    renders NO node here; the third line is reserved on every entry so
-                    the shelf's wrap grid never goes ragged when one entry is taller. */}
-                <Box minHeight="16px" display="flex" alignItems="center">
+                {/* The class label + the mode chip (Spec #3503 ST-3 / Spec #3241) —
+                    the SAME renderers as the grid band, so neither word can drift. A
+                    released entry renders NO mode node; the row is reserved on every
+                    entry so the shelf's wrap grid never goes ragged. */}
+                <Box minHeight="16px" display="flex" alignItems="center" gap={1}>
+                  <AppSourceClassBadge sourceClass={entry.sourceClass} />
                   <InstalledAppModeBadge
-                    mode={entry.mode}
+                    mode={app.mode}
                     testId="launcher-installed-app-mode"
                     size="shelf"
                   />
@@ -425,13 +466,22 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               <Text as="span" lineClamp={1}>{SEND_FREDO_OVER_TEXT}</Text>
             </chakra.button>
           </Box>
-        ))}
+          );
+        })}
       </Box>
 
       {/* Below the entries, never sticky — the code names which app failed via its
           row immediately above (§3.2). */}
       {openError !== null ? (
-        <InstalledAppOpenRefusal code={openError.code} detail={openError.detail} />
+        <InstalledAppOpenRefusal
+          code={openError.error.code}
+          detail={openError.error.detail}
+          // R-2.4b — the FOLDER-context sentence when the clicked entry was
+          // folder-sourced; a registry entry keeps the shipped install-tier one.
+          reasonText={
+            openError.origin === 'addon-folder' ? folderRefusalCopy(openError.error.code) : undefined
+          }
+        />
       ) : null}
 
       {/* Spec #3463 — the visible decline verdict (role=alert). Not a refusal

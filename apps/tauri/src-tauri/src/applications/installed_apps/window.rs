@@ -35,20 +35,25 @@
 //! const or static here reads the install root: building a window is the only
 //! side effect in the file, and only a command performs it.
 //!
-//! # Verify before the window exists (AC-4.4)
+//! # Verify before the window exists (AC-4.4) — the registry arm
 //!
-//! [`resolve_open_target`] calls [`super::scheme::verify_install`] over the whole
-//! install record **before** any window is created. A tampered file therefore
-//! reports `integrity_mismatch` on the launcher surface — where the user asked —
-//! instead of inside a child document whose only content could be the failure,
-//! and a corrupt record reports `integrity_record_corrupt` rather than being
-//! mistaken for "not installed".
+//! [`resolve_open_target`] resolves the application's **source** through the ONE
+//! [`addon_source::resolve_published_app`]. For a **registry** app it also calls
+//! [`super::scheme::verify_install`] over the whole install record **before** any
+//! window is created: a tampered file therefore reports `integrity_mismatch` on
+//! the launcher surface — where the user asked — instead of inside a child
+//! document whose only content could be the failure, and a corrupt record reports
+//! `integrity_record_corrupt` rather than being mistaken for "not installed". A
+//! **folder-sourced** app has no `record.json` to verify (R-2.1b's no-copy rule),
+//! so its arm resolves through the same addon source and builds the window from
+//! those values.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use super::addon_source::{self, PublishedAppSource};
 use super::manifest;
 use super::scheme;
 use super::store::{self, InstalledAppRecord};
@@ -119,14 +124,19 @@ pub fn installed_app_window_label(id: &str) -> String {
 /// Everything the open path needs, resolved **before** any window is created.
 ///
 /// Holding one means: the id is a well-formed installed-application id, it is
-/// not a built-in id, it is installed, its whole record verified against the
-/// bytes on disk, and the record names the same application as its directory.
+/// not a built-in id, it is a published application (a registry package or an
+/// addon-folder app), and — for the registry arm — its whole record verified
+/// against the bytes on disk and the record names the same application as its
+/// directory. The folder arm has no record to verify (R-2.1b: no copy), so it is
+/// resolved through the SAME [`addon_source::resolve_published_app`] the scheme
+/// handler uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTarget {
     pub id: String,
     /// `installed-<id>` — the window's implementation identity.
     pub label: String,
-    /// `<install root>/<id>`.
+    /// `<install root>/<id>` for a registry app, `<addon-folder>/<folder-name>`
+    /// for a folder-sourced app.
     pub app_dir: PathBuf,
     /// The OS window title: the app's `displayName`, falling back to the id when
     /// the manifest omitted one. The label is what the host keys on; the title is
@@ -135,6 +145,11 @@ pub struct OpenTarget {
     pub title: String,
     /// The `fredoapp` document URL (see [`installed_app_document_url`]).
     pub url: String,
+    /// Which published source this window was resolved from (Spec #3503). The
+    /// registry arm verifies a record; the folder arm has none and reads its
+    /// declaration from `fredo-app.json` (see
+    /// [`super::commands_window`]'s declaration read).
+    pub source: PublishedAppSource,
 }
 
 /// Normalise and validate the id a command was given.
@@ -160,13 +175,21 @@ pub fn normalize_app_id(requested: &str) -> InstalledAppResult<String> {
     Ok(id.to_string())
 }
 
-/// Resolve an installed application for opening: the refusal gate, the
-/// integrity pre-flight, and the values the window is built from.
+/// Resolve a published application for opening: the ONE source resolution, the
+/// registry arm's integrity pre-flight, and the values the window is built from.
 ///
-/// Pure apart from reading the install root, so every refusal path is unit-
-/// testable without a window. `id` must already be normalised by
-/// [`normalize_app_id`]; `data_dir` is the app-data dir the install root lives
-/// under.
+/// Pure apart from reading the install root and the addon folder, so every
+/// refusal path is unit-testable without a window. `id` must already be
+/// normalised by [`normalize_app_id`]; `data_dir` is the app-data dir the install
+/// root lives under (the same dir [`addon_source::resolve_published_app`] reads
+/// the addon-folder document from).
+///
+/// The source is decided by [`addon_source::resolve_published_app`] — the SAME
+/// resolution the `fredoapp` scheme handler uses — so a folder-sourced app
+/// travels the SAME open path as a zip install. The registry arm is byte-identical
+/// in effect: it verifies its whole record before any window exists (AC-4.4). A
+/// folder-sourced app has no record to verify and no development marker (R-2.1b:
+/// no copy), so its title is the bare `displayName`.
 ///
 /// Spec #3241: the OS title is surface **S1** of the development marking. A
 /// development build's title is `Development — <displayName>` — the marker LEADS,
@@ -176,15 +199,30 @@ pub fn normalize_app_id(requested: &str) -> InstalledAppResult<String> {
 /// application itself cannot touch: the child holds no `core:*` grant, so its
 /// markup cannot unset its own chrome.
 pub fn resolve_open_target(data_dir: &Path, id: &str) -> InstalledAppResult<OpenTarget> {
+    let resolved = addon_source::resolve_published_app(data_dir, id)?;
+    match resolved.source {
+        PublishedAppSource::Installed => resolve_installed_target(data_dir, id),
+        PublishedAppSource::AddonFolder => Ok(OpenTarget {
+            id: resolved.id.clone(),
+            label: installed_app_window_label(&resolved.id),
+            // A folder-sourced app never travels the development-install path, so
+            // there is no marker to lead with: the bare displayName is the title.
+            title: resolved.display_name.clone(),
+            url: installed_app_document_url(&resolved.id),
+            app_dir: resolved.app_dir,
+            source: PublishedAppSource::AddonFolder,
+        }),
+    }
+}
+
+/// The registry arm of [`resolve_open_target`]: resolve `<install_root>/<id>`,
+/// prove the whole record against the bytes on disk, and read the title's mode.
+///
+/// Byte-identical in effect to the pre-#3503 open path — the addon arm did not
+/// touch it.
+fn resolve_installed_target(data_dir: &Path, id: &str) -> InstalledAppResult<OpenTarget> {
     let root = store::install_root(data_dir);
     let app_dir = store::app_dir(&root, id);
-
-    if !app_dir.is_dir() {
-        return Err(InstalledAppError::new(
-            InstalledAppRefusalCode::IdNotInstalled,
-            format!("no installed application with id {id}"),
-        ));
-    }
 
     // AC-4.4: the bytes are re-proven BEFORE a window exists, so the refusal is
     // reported by the surface the user clicked from.
@@ -206,6 +244,7 @@ pub fn resolve_open_target(data_dir: &Path, id: &str) -> InstalledAppResult<Open
         title: open_target_title(&display_name, mode),
         url: installed_app_document_url(&record.id),
         app_dir,
+        source: PublishedAppSource::Installed,
     })
 }
 
@@ -793,6 +832,73 @@ mod tests {
             .expect_err("nothing installed");
         assert_eq!(error.code, InstalledAppRefusalCode::IdNotInstalled);
         assert!(error.detail.contains("qa3147-absent"));
+    }
+
+    /// Write a valid addon-folder app (`<root>/<folder>/fredo-app.json` plus both
+    /// entry files) and point the addon document at `root`.
+    fn addon_fixture(data_dir: &Path, root: &Path, folder: &str, id: &str) {
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("app dir");
+        std::fs::write(
+            dir.join(super::super::PACKAGE_MANIFEST_FILENAME),
+            format!(
+                r#"{{
+  "manifestVersion": 1,
+  "id": "{id}",
+  "displayName": "QA3503 {id}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }}
+}}"#
+            ),
+        )
+        .expect("manifest");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("main");
+        super::super::addon_folder::write_addon_folder(data_dir, Some(root)).expect("set folder");
+    }
+
+    // ── 4c. The folder source (Spec #3503 ST-2) ──────────────────────────────
+
+    /// A folder-sourced app resolves through the SAME open path and mints the
+    /// SAME `installed-<id>` label and the SAME `fredoapp` document URL as a zip
+    /// install — the "one open path" AC4 requires.
+    #[test]
+    fn a_folder_sourced_app_resolves_to_its_own_window_target() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path().join("addon");
+        addon_fixture(directory.path(), &root, "probe-folder", "qa3503-probe");
+
+        let target = resolve_open_target(directory.path(), "qa3503-probe").expect("resolvable");
+        assert_eq!(target.id, "qa3503-probe");
+        assert_eq!(target.label, "installed-qa3503-probe", "the SAME installed-<id> label");
+        assert_eq!(target.title, "QA3503 qa3503-probe", "a folder app's title is its displayName");
+        assert_eq!(target.url, installed_app_document_url("qa3503-probe"));
+        assert_eq!(target.app_dir, root.join("probe-folder"), "the app's own folder is the serve root");
+        assert_eq!(target.source, PublishedAppSource::AddonFolder);
+
+        // The SAME resolution the scheme handler uses names this app — one source.
+        let resolved = super::addon_source::resolve_published_app(directory.path(), "qa3503-probe")
+            .expect("resolves");
+        assert_eq!(resolved.source, PublishedAppSource::AddonFolder);
+        assert_eq!(resolved.app_dir, target.app_dir);
+    }
+
+    /// A registry install resolves as `Installed` through the same entry point.
+    #[test]
+    fn a_registry_install_resolves_as_installed() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        install_fixture(directory.path(), "qa3147-test", &standard_files(), Some("QA3147 Test"));
+        let target = resolve_open_target(directory.path(), "qa3147-test").expect("resolvable");
+        assert_eq!(target.source, PublishedAppSource::Installed);
+    }
+
+    /// R-3.2 (resolve-time half) — a built-in id never resolves to a window.
+    #[test]
+    fn a_built_in_id_never_resolves_to_a_window_from_the_resolution() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let error = resolve_open_target(directory.path(), "terminal").expect_err("refused");
+        assert_eq!(error.code, InstalledAppRefusalCode::IdIsInstalledApp);
     }
 
     // ── 4. Resolving a real install directory ──────────────────────────────

@@ -154,6 +154,86 @@ export function refusalCopy(code: InstalledAppRefusalCode): string {
   return INSTALL_REFUSAL_COPY[code];
 }
 
+/**
+ * The FOLDER-context refusal sentences (Spec #3503, R-2.4) — authored by the
+ * UI/UX Expert, keyed on the reachable code set the Architect binds
+ * (`## API Contracts H`: the 16 discovery-reachable codes + the OPEN path's
+ * `id_not_installed` = **17**).
+ *
+ * # Why an override map and not a second copy table
+ *
+ * EVERY shipped `INSTALL_REFUSAL_COPY` sentence is a claim about a PACKAGE or an
+ * ARCHIVE, and a folder is neither — there is no archive, no copy step and no
+ * `record.json`. So each sentence below is a REWRITE of a shipped sentence that
+ * would be FALSE of a folder. This mirrors the shipped
+ * `MANAGEMENT_REFUSAL_COPY_OVERRIDES` precedent exactly: the FROZEN code set is
+ * untouched (no 23rd), the code still rides `data-refusal-code` unchanged, and
+ * every code NOT in this map keeps the shipped sentence (total via the
+ * `??` fallback below).
+ *
+ * Six codes are deliberately ABSENT because they are unreachable for a folder
+ * source (no archive is picked, so no archive budget and no package integrity
+ * record; a reserved id is refused at discovery with `id_reserved`, not
+ * `id_is_installed_app`): `not_a_zip`, `archive_too_large`, `integrity_mismatch`,
+ * `integrity_record_corrupt`, `id_is_installed_app`, and — in the DISCOVERY
+ * context — `id_not_installed`. That last one IS carried, because on the OPEN
+ * path a folder that has vanished is exactly what it reports.
+ *
+ * One member is TRUE of its datum and is overridden only to name the OUTCOME:
+ * `already_installed`, whose shipped sentence ("An application with that id is
+ * already installed.") is honest, but does not say that Fredo uses the installed
+ * one and not the folder.
+ */
+export const FOLDER_REFUSAL_COPY_OVERRIDES: Partial<Record<InstalledAppRefusalCode, string>> = {
+  // ── the folder's own structural checks (discovery) ──────────────────────────
+  no_manifest:
+    "That folder has no fredo-app.json in it, so Fredo can't tell what app it is.",
+  entry_missing: "That folder is missing a file its fredo-app.json points to.",
+  // The `__fredo` segment is words in the sentence, never markdown: the shipped
+  // copy carries no markup, and backticks would render literally to the user.
+  reserved_path:
+    'That app folder has a __fredo folder inside it, which is reserved for Fredo, so Fredo left it out.',
+  unsafe_path:
+    "That entry isn't a real folder in the addon folder — it's a link or a shortcut — so Fredo didn't follow it.",
+  io_error: "Fredo couldn't read that folder.",
+
+  // ── the SHIPPED manifest parser's own set (reached through a folder) ────────
+  manifest_malformed:
+    "That folder's fredo-app.json isn't valid JSON, so Fredo can't read what it declares.",
+  manifest_unknown_field:
+    "That folder's fredo-app.json declares a field this version of Fredo doesn't recognise.",
+  manifest_invalid_field:
+    "A field in that folder's fredo-app.json doesn't follow the format Fredo requires.",
+  unsupported_manifest_version:
+    "That folder's fredo-app.json uses a manifest version this Fredo doesn't support.",
+  id_invalid: "The id in that folder's fredo-app.json isn't a valid application id.",
+  id_reserved: "That folder's id is reserved for an app Fredo ships with, so Fredo left it out.",
+  version_invalid: "The version in that folder's fredo-app.json isn't a valid version number.",
+  engines_range_invalid:
+    "The required-Fredo range in that folder's fredo-app.json can't be read, so Fredo can't tell whether the app is compatible.",
+  host_incompatible:
+    "That app was built for a different version of Fredo than the one you're running.",
+  entry_invalid: "That folder's entry point isn't a usable document-and-script pair.",
+
+  // ── the cross-origin shadow (R-3.5): the ONE code whose shipped sentence is
+  //    true of the datum — overridden only to name which copy Fredo uses ───────
+  already_installed:
+    'An app with that id is already installed, so Fredo uses the installed one and not this folder.',
+
+  // ── the OPEN path (R-5.2): a folder-sourced app whose folder has vanished ───
+  id_not_installed: "This app's folder is not in the addon folder any more.",
+};
+
+/**
+ * The honest sentence for a code in the FOLDER context (override, else shipped).
+ *
+ * Total for the frozen 22: an entry with no override keeps its shipped sentence
+ * (a code this context cannot reach never renders a folder sentence).
+ */
+export function folderRefusalCopy(code: InstalledAppRefusalCode): string {
+  return FOLDER_REFUSAL_COPY_OVERRIDES[code] ?? refusalCopy(code);
+}
+
 /** The severity a family carries — `error` families mean nothing was installed. */
 export function refusalSeverity(code: InstalledAppRefusalCode): RefusalSeverity {
   switch (INSTALL_REFUSAL_FAMILY[code]) {
