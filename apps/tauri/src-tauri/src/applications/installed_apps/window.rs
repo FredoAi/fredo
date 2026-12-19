@@ -35,14 +35,18 @@
 //! const or static here reads the install root: building a window is the only
 //! side effect in the file, and only a command performs it.
 //!
-//! # Verify before the window exists (AC-4.4)
+//! # Verify before the window exists (AC-4.4) — the registry arm
 //!
-//! [`resolve_open_target`] calls [`super::scheme::verify_install`] over the whole
-//! install record **before** any window is created. A tampered file therefore
-//! reports `integrity_mismatch` on the launcher surface — where the user asked —
-//! instead of inside a child document whose only content could be the failure,
-//! and a corrupt record reports `integrity_record_corrupt` rather than being
-//! mistaken for "not installed".
+//! [`resolve_open_target`] resolves the application's **source** through the ONE
+//! [`addon_source::resolve_published_app`]. For a **registry** app it also calls
+//! [`super::scheme::verify_install`] over the whole install record **before** any
+//! window is created: a tampered file therefore reports `integrity_mismatch` on
+//! the launcher surface — where the user asked — instead of inside a child
+//! document whose only content could be the failure, and a corrupt record reports
+//! `integrity_record_corrupt` rather than being mistaken for "not installed". A
+//! **folder-sourced** app has no `record.json` to verify (R-2.1b's no-copy rule),
+//! so its arm resolves through the same addon source and builds the window from
+//! those values.
 
 use std::path::{Path, PathBuf};
 

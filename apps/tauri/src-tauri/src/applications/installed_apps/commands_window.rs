@@ -15,10 +15,14 @@
 //!    application (`id_invalid` / `id_is_installed_app`).
 //! 2. The disabled check (Spec #3144) refuses a turned-off application before
 //!    anything is resolved (`id_not_installed`, no outcome recorded).
-//! 3. [`window::resolve_open_target`] proves the whole install record against the
-//!    bytes on disk (`integrity_mismatch` / `integrity_record_corrupt`) and the
-//!    directory's existence (`id_not_installed`) — **before any window exists**,
-//!    so the refusal is reported by the launcher the user clicked from (AC-4.4).
+//! 3. [`window::resolve_open_target`] resolves the application's **source** (a
+//!    registry package or an addon-folder app) through the ONE
+//!    `addon_source::resolve_published_app`, and an id that resolves to neither
+//!    source is `id_not_installed` — **before any window exists**, so the refusal
+//!    is reported by the launcher the user clicked from (AC-4.4). For a registry
+//!    package it also proves the whole install record against the bytes on disk
+//!    (`integrity_mismatch` / `integrity_record_corrupt`); a folder-sourced app
+//!    has no `record.json` to verify.
 //! 4. The third-party acknowledgement gate (Spec #3463, R-3.1 / R-3.3 /
 //!    R-3.4): an application with no recorded acknowledgement returns the
 //!    structured [`InstalledAppOpenOutcome::AcknowledgementRequired`] with NO
