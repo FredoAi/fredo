@@ -881,6 +881,16 @@ The long form of the receipt rules the playbook states in one line each.
   yet` line; the second launch is clean, it is a boot-order race rather than the orphan case G-297
   names, and it is not by itself a spec finding — record it in the console disclosure, do not burn a
   round on it.
+- **A relaunch row drives the GOVERNED fresh boot, and an authorization gap is not a blocker
+  (G-655).** A row whose clause is that a choice survives a restart is driven by taking the
+  environment Down and Up on the same data root, same env id and slot (never the restart verb,
+  G-328), reading the persisted state before touching the pane; the Orchestrator authorizes that
+  boot in the round brief. When the brief withholds the authorization, report the row and the
+  missing authorization — never record UNVERIFIED as though the host could not do it.
+- **A permission "denial" is a claim about the exact typed string (G-598).** Read your own allowlist
+  entry per verb before reporting a gap: the file verbs are held with the `.opencode/` path operand
+  FIRST (a flag-first spelling does not match the resource pattern), and a genuinely absent verb is
+  named separately rather than bundled into a blanket denial.
 - **A directly-denied tool is usually reachable through the sanctioned runner (G-399).** Route it
   through `.opencode/scripts/run-exitcode.ps1 -Command`, whose body runs inside the script and is not
   subject to the direct deny or the no-chaining rule; only when the wrapper ALSO fails is the leg a
