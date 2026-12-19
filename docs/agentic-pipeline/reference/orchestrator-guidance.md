@@ -263,6 +263,16 @@ source — an inherited number is not a validated constant — and re-derive any
 box model the plan itself mandates. For a negative leg, walk from the fixture write to the asserting
 read and name every step that can recreate the path.
 
+**A brief authorizes the governed fresh boot its relaunch rows need (G-655).** When a plan row's
+clause is that a choice survives a relaunch, or that a persisted document is read fail-closed after a
+restart, the round brief authorizes the governed fresh boot on the SAME data root: take the
+environment Down, then Up on the same env id and slot — never the restart verb, which drops the slot
+(G-328) — and state the order (read the persisted state before touching the pane). "Already up — do
+not bring it up" is a convenience note, never a prohibition on an AC-bearing row's lever; a brief
+that withholds the authorization turns a drivable row into a three-round named blocker. An UNVERIFIED
+row whose blocker is an authorization gap is a brief defect returned before the round closes, not a
+host limit (G-316, G-535).
+
 **A receipt is accepted only for the tree condition it was taken in (G-443).** Every AC whose evidence
 is a build, scan, guard run or "clean tree" claim names the tree the receipt must come from and the
 control that makes it attributable. A check in a fresh worktree cannot witness a defect that only
