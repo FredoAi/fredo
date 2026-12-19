@@ -210,7 +210,7 @@ describe('SettingsSurface — grouped shell IA (R-1.1, R-1.2, R-3.4)', () => {
     expect(screen.getByTestId('settings-nav-postgres')).toHaveTextContent('Database');
     expect(screen.getByTestId('settings-nav-apps')).toHaveTextContent('Apps');
     expect(screen.getByTestId('settings-nav-installed-apps')).toHaveTextContent(
-      'Installed applications',
+      'Third-party apps',
     );
     expect(screen.getByTestId('settings-nav-credits')).toHaveTextContent('Credits');
 

@@ -467,3 +467,120 @@ export type InstalledAppOpenOutcome = 'opened' | 'acknowledgement_required';
  * are equal — the literal is ONE wire contract, never two drifting strings.
  */
 export const INSTALL_ACKNOWLEDGEMENT_TOKEN = 'third-party-insecure-v1';
+
+// ── Spec #3503 — the addon-folder contract (AC1 / AC2 / R-3.3 / R-3.5) ────────
+
+/**
+ * The addon folder's condition (Spec #3503, R-1.4) — an ORDERED closed set.
+ *
+ * Mirrors the Rust `AddonFolderState` (`addon_folder.rs`, serde `snake_case`).
+ * It is a STATE, never one of the frozen 22 refusal codes: `missing` /
+ * `unreadable` / `empty` are reported plainly, and only a per-FOLDER failure
+ * (an invalid subfolder) carries a code. The array is the ONE runtime source;
+ * never add a member without adding it to the Rust enum too.
+ */
+export const ADDON_FOLDER_STATES = ['unset', 'ok', 'missing', 'unreadable', 'empty'] as const;
+
+/** The addon folder's condition. */
+export type AddonFolderState = (typeof ADDON_FOLDER_STATES)[number];
+
+/** Runtime guard: is this value one of the five addon-folder states? */
+export function isAddonFolderState(value: unknown): value is AddonFolderState {
+  return (
+    typeof value === 'string' && (ADDON_FOLDER_STATES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * One VALID app folder discovered in the addon folder (Spec #3503, R-2.1).
+ *
+ * `id` is the MANIFEST id (the app's identity — never the folder name), and
+ * `folder` is the direct subfolder it was read from.
+ */
+export interface AddonFolderApp {
+  id: string;
+  displayName: string;
+  folder: string;
+}
+
+/**
+ * One direct subfolder of the addon folder that is NOT a valid Fredo app package
+ * (Spec #3503, R-2.2): the folder name, one of the FROZEN 22 codes, and the
+ * backend's `detail`. The code renders a FOLDER-context sentence via
+ * `folderRefusalCopy` — a folder is not a package and there is no archive, so the
+ * shipped package/archive sentence would be false of this datum.
+ */
+export interface InvalidAddonFolder {
+  folder: string;
+  code: InstalledAppRefusalCode;
+  detail: string;
+}
+
+/**
+ * Two app folders inside the addon folder declaring the SAME id (Spec #3503,
+ * R-3.3). Exactly ONE entry is listed for the id, and this row names the id, BOTH
+ * folder names and which one was picked (code-unit first) — the user cannot audit
+ * a silent choice.
+ */
+export interface AddonIdConflict {
+  id: string;
+  folders: string[];
+  /** The folder name that comes first by code unit — the one Fredo lists. */
+  picked: string;
+}
+
+/**
+ * A VALID addon app whose id an installed PACKAGE already provides (Spec #3503,
+ * R-3.5). The registry wins, so the listing carries one entry for the id; this
+ * row is what makes the drop AUDITABLE rather than silent.
+ */
+export interface ShadowedAddonApp {
+  id: string;
+  folder: string;
+  /** The frozen `already_installed` code — semantically exact; no 23rd code. */
+  code: InstalledAppRefusalCode;
+}
+
+/**
+ * The addon folder's status (Spec #3503, AC1/AC2) — the ONE wire shape every
+ * addon-folder command returns.
+ *
+ * Mirrors the Rust `AddonFolderStatus` (`commands_addon_folder.rs`, `camelCase`).
+ * `path` is an **ABSENT KEY** when no folder is configured (`state: "unset"`) —
+ * never `null` (G-413), so a renderer tests `'path' in status`, never for null.
+ * `appCount` counts VALID app folders only (a shadowed folder is valid, so it is
+ * counted); a folder CONDITION is a state, never a refusal code.
+ */
+export interface AddonFolderStatus {
+  /** The configured folder — ABSENT when none is configured. */
+  path?: string;
+  state: AddonFolderState;
+  /** VALID app folders discovered (0 when unset/missing/unreadable). */
+  appCount: number;
+  /** One row per valid app folder, sorted by the backend. */
+  apps: AddonFolderApp[];
+  /** Every invalid direct subfolder, folder-name ascending. */
+  invalidFolders: InvalidAddonFolder[];
+  /** The duplicate-id conflicts inside the folder, id ascending. */
+  conflicts: AddonIdConflict[];
+  /** Every valid app whose id an installed package already provides, id ascending. */
+  shadowed: ShadowedAddonApp[];
+}
+
+/**
+ * Compile-time pin of the absent-`path` contract (Spec #3503, G-413).
+ *
+ * `path` must stay OPTIONAL: the wire omits the key entirely when no folder is
+ * configured, and a renderer discriminates on the KEY. Making it required (or
+ * `| null`) stops this compiling, which `pnpm --filter @fredo/ui build` (a `tsc`
+ * run) turns into a build failure — so "unset" can never be modelled as an
+ * explicit null.
+ */
+type AddonFolderPathIsOptional = undefined extends AddonFolderStatus['path'] ? 'optional' : never;
+type AddonFolderPathIsNotNullable = null extends AddonFolderStatus['path'] ? never : 'not-null';
+export const ADDON_FOLDER_PATH_KEY_PIN: [
+  AddonFolderPathIsOptional,
+  AddonFolderPathIsNotNullable,
+] extends ['optional', 'not-null']
+  ? 'optional'
+  : never = 'optional';

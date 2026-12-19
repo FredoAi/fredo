@@ -15,6 +15,9 @@
  * | `disableInstalledApp` | `installed_app_disable` | `appId` | `InstalledAppEntry` |
  * | `enableInstalledApp` | `installed_app_enable` | `appId` | `InstalledAppEntry` |
  * | `removeInstalledApp` | `installed_app_remove` | `appId` | `InstalledAppRemovalOutcome` |
+ * | `getAddonFolder` | `installed_apps_addon_folder_get` | — | `AddonFolderStatus` |
+ * | `setAddonFolder` | `installed_apps_addon_folder_set` | optional `folderPath` (absent/blank ⇒ native picker) | `AddonFolderStatus` |
+ * | `clearAddonFolder` | `installed_apps_addon_folder_clear` | — | `AddonFolderStatus` |
  *
  * # Transport
  *
@@ -38,6 +41,7 @@ import { adapterBridge } from '../utils/adapterBridge';
 import {
   INSTALL_ACKNOWLEDGEMENT_TOKEN,
   isInstalledAppRefusalCode,
+  type AddonFolderStatus,
   type FredoThemeTokens,
   type InstalledAppCapabilityStatus,
   type InstalledAppEntry,
@@ -182,16 +186,16 @@ export async function installDevelopmentPackage(
   }
 }
 
-/** List every installed application. Rejects with a typed refusal error. */export async function listInstalledApps(): Promise<InstalledAppEntry[]> {
+/** List every listed application (registry packages + addon-folder apps). Rejects with a typed refusal error. */export async function listInstalledApps(): Promise<InstalledAppEntry[]> {
   try {
     const entries = await adapterBridge.invoke<InstalledAppEntry[]>('installed_apps_list');
-    const value = requireResult(entries, 'read the installed applications');
+    const value = requireResult(entries, 'read the app list');
     // A malformed payload is a failed read, not an empty list — an empty list
     // would teach the user "nothing is installed" when the truth is otherwise.
     if (!Array.isArray(value)) {
       throw new InstalledAppsCommandError({
         code: FALLBACK_CODE,
-        detail: 'Fredo could not read the installed applications: the listing was not a list',
+        detail: 'Fredo could not read the app list: the listing was not a list',
       });
     }
     return value;
@@ -352,9 +356,65 @@ export async function removeInstalledApp(appId: string): Promise<InstalledAppRem
   }
 }
 
-/** The eleven wrappers, also available as one object for injection in tests. */
-export const installedAppsClient = {
-  installPackage,
+// ── Spec #3503 — the three addon-folder commands (AC1) ──────────────────────
+
+/**
+ * Read the addon folder's status without changing anything (Spec #3503, R-1.1).
+ *
+ * The read is per call — nothing about the addon folder is cached between calls,
+ * so a folder changed outside Fredo is observed on the next read with no restart.
+ */
+export async function getAddonFolder(): Promise<AddonFolderStatus> {
+  try {
+    const status = await adapterBridge.invoke<AddonFolderStatus>('installed_apps_addon_folder_get');
+    return requireResult(status, 'read the addon folder');
+  } catch (rejection) {
+    throw asCommandError(rejection);
+  }
+}
+
+/**
+ * Point Fredo at an addon folder (Spec #3503, R-1.1).
+ *
+ * `folderPath` omitted (or blank) means "open the native folder picker" — the
+ * Rust command treats an absent path that way, and a DISMISSED picker is a
+ * successful no-op returning the unchanged status. The returned status is the
+ * ONLY authority for the block's state (never the requested path).
+ */
+export async function setAddonFolder(folderPath?: string): Promise<AddonFolderStatus> {
+  try {
+    const args: Record<string, unknown> =
+      folderPath === undefined || folderPath.trim() === '' ? {} : { folderPath };
+    const status = await adapterBridge.invoke<AddonFolderStatus>(
+      'installed_apps_addon_folder_set',
+      args,
+    );
+    return requireResult(status, 'set the addon folder');
+  } catch (rejection) {
+    throw asCommandError(rejection);
+  }
+}
+
+/**
+ * Clear the addon folder (Spec #3503, R-1.2).
+ *
+ * No folder is configured afterwards and the document is KEPT (versioned) with no
+ * `addonFolder` key — the returned status reads `state: "unset"` with the `path`
+ * key absent.
+ */
+export async function clearAddonFolder(): Promise<AddonFolderStatus> {
+  try {
+    const status = await adapterBridge.invoke<AddonFolderStatus>(
+      'installed_apps_addon_folder_clear',
+    );
+    return requireResult(status, 'clear the addon folder');
+  } catch (rejection) {
+    throw asCommandError(rejection);
+  }
+}
+
+/** The fourteen wrappers, also available as one object for injection in tests. */
+export const installedAppsClient = {  installPackage,
   installDevelopmentPackage,
   listInstalledApps,
   openInstalledApp,
@@ -365,4 +425,7 @@ export const installedAppsClient = {
   disableInstalledApp,
   enableInstalledApp,
   removeInstalledApp,
+  getAddonFolder,
+  setAddonFolder,
+  clearAddonFolder,
 };

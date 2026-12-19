@@ -144,7 +144,7 @@ const SECTION_MOUNTS = [
   },
   {
     nav: 'settings-nav-installed-apps',
-    label: 'Installed applications',
+    label: 'Third-party apps',
     heading: 'content',
     roots: ['installed-apps-settings'],
   },

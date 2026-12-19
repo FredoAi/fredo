@@ -75,7 +75,9 @@ import {
   openAppEntry,
 } from '../../../../shared/app-inventory/appInventory';
 import type { AppInventoryEntry } from '../../../../shared/app-inventory/appInventory';
+import { folderRefusalCopy } from '../../../../shared/installed-apps/refusals';
 import type {
+  AppOrigin,
   InstalledAppEntry,
   InstalledAppError,
 } from '../../../../shared/installed-apps/types';
@@ -168,7 +170,9 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
 }) => {
   const entries = useInstalledApps();
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<InstalledAppError | null>(null);
+  const [openError, setOpenError] = useState<
+    { readonly error: InstalledAppError; readonly origin?: AppOrigin } | null
+  >(null);
   // Spec #3463 — the pending acknowledgement target and the visible decline strip.
   const [pendingAck, setPendingAck] = useState<PendingAck | null>(null);
   const [acknowledging, setAcknowledging] = useState(false);
@@ -243,7 +247,9 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
           sendFredoOver(entry);
         }
       } catch (rejection) {
-        setOpenError(installedAppErrorFrom(rejection));
+        // Spec #3503 R-2.4b — the STALE entry's source rides with the refusal, so
+        // the block can render the FOLDER-context sentence for a vanished folder.
+        setOpenError({ error: installedAppErrorFrom(rejection), origin: entry.origin });
       } finally {
         setOpeningId(null);
       }
@@ -277,7 +283,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
       setPendingAck(null);
       setAcknowledging(false);
       setOpeningId(null);
-      setOpenError(installedAppErrorFrom(rejection));
+      setOpenError({ error: installedAppErrorFrom(rejection), origin: entry.origin });
     }
   }, [acknowledging, pendingAck, sendFredoOver]);
 
@@ -467,7 +473,15 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
       {/* Below the entries, never sticky — the code names which app failed via its
           row immediately above (§3.2). */}
       {openError !== null ? (
-        <InstalledAppOpenRefusal code={openError.code} detail={openError.detail} />
+        <InstalledAppOpenRefusal
+          code={openError.error.code}
+          detail={openError.error.detail}
+          // R-2.4b — the FOLDER-context sentence when the clicked entry was
+          // folder-sourced; a registry entry keeps the shipped install-tier one.
+          reasonText={
+            openError.origin === 'addon-folder' ? folderRefusalCopy(openError.error.code) : undefined
+          }
+        />
       ) : null}
 
       {/* Spec #3463 — the visible decline verdict (role=alert). Not a refusal

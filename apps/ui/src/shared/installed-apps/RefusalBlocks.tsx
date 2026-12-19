@@ -162,6 +162,15 @@ export function InstalledAppRefusal({
 export interface InstalledAppOpenRefusalProps {
   code: InstalledAppRefusalCode;
   detail?: string;
+  /**
+   * An honest reason sentence for this context (Spec #3503, R-2.4b): a
+   * folder-sourced app whose folder has vanished reports `id_not_installed`, and
+   * the shipped install-tier sentence ("That application isn't installed any
+   * more.") would be FALSE of a folder — the launcher passes
+   * `folderRefusalCopy(code)` when the clicked entry's origin is
+   * `'addon-folder'`. The frozen code still rides `data-refusal-code`.
+   */
+  reasonText?: string;
 }
 
 /**
@@ -169,6 +178,13 @@ export interface InstalledAppOpenRefusalProps {
  * window existed, so the launcher — the surface the user clicked from — reports
  * it. Not sticky; the section clears it on the next activation attempt.
  */
-export function InstalledAppOpenRefusal({ code, detail }: InstalledAppOpenRefusalProps) {
-  return <RefusalBlock code={code} detail={detail} testId="launcher-installed-app-error" />;
+export function InstalledAppOpenRefusal({ code, detail, reasonText }: InstalledAppOpenRefusalProps) {
+  return (
+    <RefusalBlock
+      code={code}
+      detail={detail}
+      testId="launcher-installed-app-error"
+      reasonText={reasonText}
+    />
+  );
 }

@@ -1,13 +1,14 @@
 /**
- * Spec #3147 ST-6 — the Installed applications pane is a STATIC section of the
- * live Settings shell.
+ * Spec #3147 ST-6 — the third-party apps pane is a STATIC section of the
+ * live Settings shell (Spec #3503 ST-4 re-cut the visible label to the class it
+ * manages; the `id` and the `settings-nav-installed-apps` hook are unchanged).
  *
  * Static (not a `featureSettingsTab`) is the point: the feature-tab memo is
  * built from the built-in registry, and an installed app must never join it.
  *
  * Spec #3470 ST-4 (Q-39 conversion) — the flat sidebar's "after
  * settings-nav-layout, before the Applications header" ordering is replaced by
- * the grouped IA: Installed applications is the second static row of the
+ * the grouped IA: the section is the second static row of the
  * Applications group (after Apps), still STATIC and never part of the
  * registry-driven legacy discovery that renders under the "Application
  * settings" sub-list. The DOM-order check is kept with that rationale.
@@ -45,27 +46,39 @@ vi.mock('@/applications/ingest/IngestAutostartSettings', () => ({
 vi.mock('@/shared/components/companion/CompanionSettingsPanel', () => ({
   CompanionSettingsPanel: () => <div data-testid="companion-settings" />,
 }));
+/**
+ * Spec #3503 ST-4 — the addon block's read. A STABLE reference (a fresh object
+ * per call would make `useSyncExternalStore` loop) and NOT settled, so the block
+ * renders only its Skeleton and claims no condition word (G-475c).
+ */
+const UNSETTLED_ADDON_READ = { status: null, loading: true, error: null };
+
 vi.mock('@/shared/installed-apps/useInstalledApps', () => ({
   useInstalledAppsStatus: () => ({ entries: [], loading: false, settled: true, error: null }),
+  useAddonFolder: () => UNSETTLED_ADDON_READ,
 }));
 vi.mock('@/shared/installed-apps/store', () => ({
   refreshInstalledApps: vi.fn(async () => {}),
   recordInstalledApp: vi.fn(),
   replaceInstalledApp: vi.fn(),
   forgetInstalledApp: vi.fn(),
+  refreshAddonFolder: vi.fn(async () => {}),
+  recordAddonFolder: vi.fn(),
+  setAddonFolderBusy: vi.fn(),
+  setAddonFolderError: vi.fn(),
 }));
 
 import { SettingsSurface } from '../SettingsSurface';
 
 afterEach(cleanup);
 
-describe('#3147 ST-6 — Installed applications static section wiring (grouped shell)', () => {
+describe('#3147 ST-6 — third-party apps static section wiring (grouped shell)', () => {
   it('is the second static Applications-group row (after Apps) and opens the pane', () => {
     registryState.features = [];
     renderWithChakra(<SettingsSurface />);
 
     const nav = screen.getByTestId('settings-nav-installed-apps');
-    expect(nav).toHaveTextContent('Installed applications');
+    expect(nav).toHaveTextContent('Third-party apps');
 
     const applicationsGroup = screen.getByTestId('settings-group-applications');
     const apps = screen.getByTestId('settings-nav-apps');

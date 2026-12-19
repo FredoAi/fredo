@@ -18,12 +18,14 @@
 import { useSyncExternalStore } from 'react';
 
 import {
+  getAddonFolderRead,
   getInstalledApps,
   getInstalledAppsListError,
   getInstalledAppsVersion,
   isInstalledAppsLoading,
   isInstalledAppsSettled,
   subscribeInstalledApps,
+  type AddonFolderRead,
 } from './store';
 import type { InstalledAppEntry, InstalledAppError } from './types';
 
@@ -36,6 +38,19 @@ import type { InstalledAppEntry, InstalledAppError } from './types';
  */
 export function useInstalledApps(): readonly InstalledAppEntry[] {
   return useSyncExternalStore(subscribeInstalledApps, getInstalledApps, getInstalledApps);
+}
+
+/**
+ * The addon folder's read (Spec #3503, AC1; §API Contracts F).
+ *
+ * The snapshot is the store's frozen `AddonFolderRead` object, whose identity
+ * changes only on a real mutation — the same stability contract
+ * `useInstalledApps` relies on. `status === null` with no error is the
+ * NOT-YET-SETTLED state, and the block claims no condition word and no count
+ * until it clears (G-475c).
+ */
+export function useAddonFolder(): AddonFolderRead {
+  return useSyncExternalStore(subscribeInstalledApps, getAddonFolderRead, getAddonFolderRead);
 }
 
 /** The derived status the settings pane and the launcher read. */

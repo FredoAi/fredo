@@ -279,7 +279,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionEntry[] = [
   {
     id: 'installed-apps',
     group: 'applications',
-    label: 'Installed applications',
+    // Spec #3503 (AC3, the PO ruling): the section's IDENTITY is unchanged —
+    // `id`, `settings-nav-installed-apps` and its position in the Applications
+    // group — while the visible label names the class it manages. The pane's own
+    // H2 says the same words, so the nav row and the heading cannot drift.
+    label: 'Third-party apps',
     icon: LuPackageOpen,
     order: 1,
     heading: 'content',
@@ -287,10 +291,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionEntry[] = [
     keywords: [
       'installed', 'install', 'package', 'uninstall', 'remove', 'grants',
       'capabilities', 'applications', 'extensions',
+      'third-party', 'addon', 'addon folder', 'folder', 'in-build',
     ],
     settingLabels: [
       { label: 'Install application package', anchorTestId: 'installed-apps-install-button' },
       { label: 'Load development build', anchorTestId: 'installed-apps-install-development-button' },
+      { label: 'Choose folder', anchorTestId: 'settings-addon-folder-choose' },
+      { label: 'Change folder', anchorTestId: 'settings-addon-folder-choose' },
+      { label: 'Clear', anchorTestId: 'settings-addon-folder-clear' },
       { label: 'Turn off' },
       { label: 'Turn on' },
       { label: 'Remove' },

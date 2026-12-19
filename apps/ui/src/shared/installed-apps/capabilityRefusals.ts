@@ -49,9 +49,9 @@ export const CAPABILITY_REFUSAL_COPY: Record<CapabilityRefusalCode, string> = {
   action_not_declared:
     "This application's package doesn't include that action, so Fredo refused it.",
   action_not_grantable:
-    "That action can't be given to an installed application, so Fredo refused it.",
+    "That action can't be given to a third-party app, so Fredo refused it.",
   consent_required:
-    "You haven't allowed this application to do that yet. Allow it in Settings → Installed applications.",
+    "You haven't allowed this application to do that yet. Allow it in Settings → Third-party apps.",
   scope_denied:
     'This application can only reach the data it declared for itself, so Fredo refused that request.',
   caller_unknown:

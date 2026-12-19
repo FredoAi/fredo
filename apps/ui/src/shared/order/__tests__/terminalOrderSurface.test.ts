@@ -1036,28 +1036,28 @@ const REPO_ROOT = resolve(__dirname, '../../../../../..');
  */
 const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: string }> = [
   {
-    // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
-    // advisory package security check's grant): `c822a0a3...7020b` ->
-    // `cb072cbd...80d90`. #3532 added ONE permission ADDITION to this
-    // app-manifest default set — `"allow-installed-app-security-check"` at
-    // `permissions/app/default.toml:214-219`, the grant for the registered
-    // command `installed_app_security_check`
-    // (`src/runtime/command_manifest.rs:244`) — and did not re-cut this file's
-    // baseline. The grant is REQUIRED: the shipped guard
+    // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
+    // folder's three commands): `cb072cbd...80d90` -> `3b0e29eb...83bfa`.
+    // #3503 ST-1 added THREE permission ADDITIONS to this app-manifest default
+    // set — `"allow-installed-apps-addon-folder-get"` / `-set` / `-clear` at
+    // `permissions/app/default.toml:200-207`, the grants for the registered
+    // commands `installed_apps_addon_folder_get` / `_set` / `_clear` — and did
+    // not re-cut this file's baseline. The grants are REQUIRED: the shipped guard
     // `every_registered_command_is_granted_to_the_built_in_windows`
     // (`command_manifest.rs:342-361`) fails a registered command with no
-    // built-in grant, so the artifact and the product behaviour are intended and
-    // correct — reverting #3491's grant is NOT the fix. This pin is a WHOLE-FILE
-    // freeze, so it reddened on the ADDITION alone: no command, capability or
-    // command-list change accompanied it. Two sibling baselines moved in the
-    // SAME landing (`runtime/command_manifest.rs` and `lib.rs`) and are re-cut
-    // below with the same named cause; the remaining four compare green in the
-    // same run. Digest re-measured in
-    // this tree with this file's OWN normalisation (CRLF->LF, SHA-256 over
-    // UTF-8, BOM preserved), cross-checked with an independent `node -e`
-    // pipeline.
+    // built-in grant (and R-4.3 requires the three to reach the built-in window
+    // class ONLY, which is exactly this file), so the artifact and the product
+    // behaviour are intended and correct — reverting the grants is NOT the fix.
+    // This pin is a WHOLE-FILE freeze, so it reddened on the ADDITION alone: no
+    // capability or command-list change accompanied it (the other six baselines
+    // compare green in the same run — in particular
+    // `capabilities/installed-app-commands.json` is still BYTE-IDENTICAL, which
+    // is R-4.3's own invariant). Re-measured by this file's own hashing verb in
+    // the #3503 ST-4 worktree; the `git log` for this path names `2d024dc`
+    // (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4 file is in
+    // this artifact's change set.
     path: 'apps/tauri/src-tauri/permissions/app/default.toml',
-    sha256: 'cb072cbd451e851eae2e9cf0e666ccb9ed8968cc137327cfd19aad7c20380d90',
+    sha256: '3b0e29ebb57f0fd7fad1859f4bf1716c9390361bc2c6da7879b50fac15883bfa',
   },
   {
     path: 'apps/tauri/src-tauri/capabilities/app-commands.json',
@@ -1072,22 +1072,39 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'dabe8c034ad227aeb9fa33d82daab91b262f50cff9a72939e8c8770db112d0cb',
   },
   {
-    // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
-    // advisory package security check): `aef1976f...cccb6` -> `1effe1db...88793`.
-    // #3532 registered the command `installed_app_security_check` in this
-    // manifest array (`:239-244`) and did not re-cut this file's baseline. The
-    // registration is REQUIRED by the spec's contract (the command is wired
-    // through `generate_handler!` and granted to the built-in window class by
-    // `permissions/app/default.toml`), so the artifact is intended and correct.
+    // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
+    // folder's three commands): `1effe1db...88793` -> `8a566637...8c3f1`.
+    // #3503 ST-1 registered THREE commands in this manifest array — the
+    // `"installed_apps_addon_folder_get"` / `"_set"` / `"_clear"` entries at
+    // `:245-247` — and did not re-cut this file's baseline. The registrations are
+    // REQUIRED by the spec's contract (§B: the three commands are webview-facing,
+    // registered + listed + granted), so the artifact is intended and correct.
     // This pin is a WHOLE-FILE freeze, so it reddened on the registered-command
-    // ADDITION alone — no capability change accompanied it, and the remaining
-    // baselines compare green in the same run. Digest re-measured in this tree
-    // with this file's OWN normalisation (CRLF->LF, SHA-256 over UTF-8, BOM
-    // preserved), cross-checked with an independent `node -e` pipeline.
+    // ADDITION alone — no capability change accompanied it, and the other
+    // baselines compare green in the same run. Re-measured by this file's own
+    // hashing verb in the #3503 ST-4 worktree; the `git log` for this path names
+    // `2d024dc` (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4
+    // file is in this artifact's change set.
     path: 'apps/tauri/src-tauri/src/runtime/command_manifest.rs',
-    sha256: '1effe1db375daaf8491700cb5d4b2b650e7bd7f388a820515331eb886b088793',
+    sha256: '8a566637ca0244f228946f9de25849f9b900e13146173e2d6484322edbb8c3f1',
   },
   {
+    // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
+    // folder's three commands): `20d6cb53...4f22f` -> `95126278...1808b`.
+    // Unlike the whole-file freezes below, the SURFACE really moved this time:
+    // #3503 ST-1 added THREE `generate_handler![]` entries
+    // (`applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_get`
+    // / `_set` / `_clear`) and the corresponding module wiring, so this pin
+    // reddened on a LEARNED command-surface ADDITION — the exact thing it exists
+    // to catch — not merely on whole-file churn; the same landing also moved
+    // `permissions/app/default.toml` and `runtime/command_manifest.rs`, and no
+    // other baseline moved. The additions are REQUIRED by §B (the three commands
+    // are registered + listed + granted to the built-in window class ONLY), so
+    // the artifact is intended and correct. Re-measured by this file's own
+    // hashing verb in the #3503 ST-4 worktree; the `git log` for this path names
+    // `2d024dc` (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4
+    // file is in this artifact's change set.
+    //
     // Re-cut 2026-12-17 (Spec #3491 ST-3, landed by #3532 `b328344` — the
     // advisory package security check): `0db2f476...50fc` -> `20d6cb53...4f22f`.
     // Unlike the whole-file freezes below, the SURFACE really moved this time:
@@ -1150,7 +1167,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: '20d6cb53fab943112bc73a08fb0e58b9834f8d7340255a84c0be73ff9b94f22f',
+    sha256: '9512627889615e4a19bda72d8ccbd5ed613347cb9995830733de6e039fc1808b',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what

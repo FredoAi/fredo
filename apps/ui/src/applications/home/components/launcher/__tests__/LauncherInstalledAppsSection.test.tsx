@@ -176,6 +176,39 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     );
   });
 
+  it('#3503 R-2.4b: a vanished FOLDER app renders the folder-context sentence, keyed on the entry\'s origin', async () => {
+    storeMock.entries = [
+      entry({ id: 'qa3503-addon-valid', displayName: 'Addon Valid', origin: 'addon-folder' }),
+    ];
+    clientMock.open = vi.fn().mockRejectedValue({ code: 'id_not_installed', detail: 'gone' });
+
+    renderWithChakra(<LauncherInstalledAppsSection query="" />);
+
+    fireEvent.click(screen.getByTestId('launcher-installed-app'));
+
+    const alert = await screen.findByTestId('launcher-installed-app-error');
+    // The frozen code rides `data-refusal-code`; the SENTENCE is the folder one.
+    expect(alert).toHaveAttribute('data-refusal-code', 'id_not_installed');
+    expect(alert).toHaveTextContent('This app\'s folder is not in the addon folder any more.');
+    // Control (mandatory, same round): the shipped install-tier sentence is NOT read.
+    expect(alert.textContent).not.toContain("That application isn't installed any more.");
+  });
+
+  it('#3503 R-2.4b CONTROL: the same vanished id on a REGISTRY entry keeps the shipped sentence', async () => {
+    storeMock.entries = [entry({ id: 'dev.example.tools', origin: 'installed' })];
+    clientMock.open = vi.fn().mockRejectedValue({ code: 'id_not_installed', detail: 'gone' });
+
+    renderWithChakra(<LauncherInstalledAppsSection query="" />);
+
+    fireEvent.click(screen.getByTestId('launcher-installed-app'));
+
+    const alert = await screen.findByTestId('launcher-installed-app-error');
+    expect(alert).toHaveAttribute('data-refusal-code', 'id_not_installed');
+    // The keying follows the ENTRY's origin — not the code, and not the surface.
+    expect(alert).toHaveTextContent(INSTALL_REFUSAL_COPY.id_not_installed);
+    expect(alert.textContent).not.toContain('not in the addon folder any more');
+  });
+
   it('filters on displayName only (case-insensitive substring); an empty result renders nothing', () => {
     const entries = [entry({ id: 'a', displayName: 'Alpha Tool' }), entry({ id: 'b', displayName: 'Beta' })];
     expect(filterInstalledApps(entries, 'alpha')).toHaveLength(1);

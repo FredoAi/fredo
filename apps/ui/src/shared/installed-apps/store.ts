@@ -35,8 +35,8 @@
  * renderer.
  */
 
-import { installedAppErrorFrom, listInstalledApps } from './client';
-import type { InstalledAppEntry, InstalledAppError } from './types';
+import { installedAppErrorFrom, listInstalledApps, getAddonFolder } from './client';
+import type { AddonFolderStatus, InstalledAppEntry, InstalledAppError } from './types';
 
 /**
  * The module-scoped snapshot. Frozen so a consumer cannot mutate the store by
@@ -189,5 +189,83 @@ export function resetInstalledAppsStoreForTests(): void {
   loading = false;
   settled = false;
   version = 0;
+  addonRead = INITIAL_ADDON_READ;
   listeners.clear();
+}
+
+// ── Spec #3503 — the addon-folder read (AC1) ────────────────────────────────
+
+/**
+ * The addon folder's settled read: the status the host returned, the in-flight
+ * flag, and the last refusal.
+ *
+ * `status === null && error === null` is the NOT-YET-SETTLED state (the design's
+ * state 0) — the surface must claim NO condition word and NO count there. The
+ * object is rebuilt (and frozen) only on a real change, so it is a stable
+ * `useSyncExternalStore` snapshot between mutations (the #523 loop guard).
+ */
+export interface AddonFolderRead {
+  /** The host's last returned status, or `null` before the first settled read. */
+  readonly status: AddonFolderStatus | null;
+  /** A read (or a set/clear) is in flight. */
+  readonly loading: boolean;
+  /** The last failure — the block's own refusal, never a condition word. */
+  readonly error: InstalledAppError | null;
+}
+
+const INITIAL_ADDON_READ: AddonFolderRead = Object.freeze({
+  status: null,
+  loading: true,
+  error: null,
+});
+
+let addonRead: AddonFolderRead = INITIAL_ADDON_READ;
+
+/** The addon folder's current read (a stable snapshot between mutations). */
+export function getAddonFolderRead(): AddonFolderRead {
+  return addonRead;
+}
+
+function setAddonRead(next: AddonFolderRead): void {
+  addonRead = Object.freeze(next);
+  notify();
+}
+
+/**
+ * Re-read the addon folder. The pane calls this once on mount — never at startup
+ * (R-5.5): nothing about the addon folder is read at boot.
+ *
+ * A failure records the refusal and KEEPS the previously-known status, so a
+ * transient failure cannot erase a folder the user can still act on.
+ */
+export async function refreshAddonFolder(): Promise<void> {
+  setAddonRead({ ...addonRead, loading: true });
+  try {
+    const status = await getAddonFolder();
+    setAddonRead({ status, loading: false, error: null });
+  } catch (rejection) {
+    setAddonRead({ status: addonRead.status, loading: false, error: installedAppErrorFrom(rejection) });
+  }
+}
+
+/**
+ * Record the status a set/clear command RETURNED.
+ *
+ * State is CONFIRMED, never optimistic: the returned `AddonFolderStatus` is the
+ * only authority for the block's condition, so a failed action paints the refusal
+ * and leaves the prior status standing.
+ */
+export function recordAddonFolder(status: AddonFolderStatus): void {
+  setAddonRead({ status, loading: false, error: null });
+}
+
+/** Mark the addon folder's action in flight (the pressed control acknowledges). */
+export function setAddonFolderBusy(busy: boolean): void {
+  if (addonRead.loading === busy) return;
+  setAddonRead({ ...addonRead, loading: busy });
+}
+
+/** Mark the addon folder's last action refused (the block's own refusal slot). */
+export function setAddonFolderError(error: InstalledAppError | null): void {
+  setAddonRead({ ...addonRead, error });
 }
