@@ -419,12 +419,16 @@ owned nowhere):
     it clears on the next activation attempt.
 
 - [ ] **F-6.3 (R-1.1/R-1.2) [live]** — the two UI/UX-added pane states. (a) On a **clean install
-  root**, open the pane: `[data-testid="installed-apps-empty"]` renders `role="status"` with
-  "No applications installed yet."; `[data-testid="installed-apps-list"]` is **absent** (the shipped
-  absence rule — not an empty `<ul>` beside a message); the install button is still focusable above
-  it. (b) With ≥1 app installed, `[data-testid="installed-apps-limitations"]` renders the v1-limitation
-  block (always visible, not dismissible).
-  - **EXPECTED:** (a) the empty state renders exactly once and announces once (no live-region spam);
+  root**, open the pane: `[data-testid="installed-apps-empty"]` renders the static
+  `SettingsEmptyState` — title `EMPTY_HEADLINE` "No applications installed yet." + description
+  `EMPTY_NEXT_ACTION` — and carries **NO** `role="status"` (RE-CUT by #3498 ST-2: the empty block
+  is a static inset block, not a live region); `[data-testid="installed-apps-list"]` is **absent**
+  (the shipped absence rule — not an empty `<ul>` beside a message); the install button is still
+  focusable above it. (b) With ≥1 app installed,
+  `[data-testid="installed-apps-limitations"]` renders the v1-limitation block (always visible,
+  not dismissible).
+  - **EXPECTED:** (a) the empty state renders exactly once as a static inset block (no live-region
+    announcement — a surviving `role="status"` on the empty block is a FAIL of the re-cut);
     (b) the block's text states that installed apps open in their own window, cannot be placed as
     in-window panels, and take no part in Fredo's keyboard navigation; the trust line
     ("Fredo doesn't verify who built a package. Install only packages you trust.") is visible under
@@ -437,19 +441,27 @@ owned nowhere):
 - [ ] **F-6.4 (R-3.5 / F6) [live]** — make the pane's list fetch fail: with the app installed, put a
   non-directory file where a listing entry must be (or make `<FREDO_DATA_DIR>/installed-apps/<id>/manifest.json`
   unreadable) and re-open the pane.
-  - **EXPECTED:** the pane is **not blank** — it renders the refusal block with
-    `data-refusal-code="io_error"` (UI/UX §3.1's specified code) and a reason sentence read from
-    `INSTALL_REFUSAL_COPY` for that code, and the empty state (`installed-apps-empty`) does NOT render
-    (that is reserved for a genuinely empty registry). A failed list fetch is a verdict, never
-    emptiness.
+  - **EXPECTED (RE-CUT by #3498 ST-2 — the list-load-failed state moves onto the shared error
+    primitive):** the pane is **not blank** — it renders `[data-testid="installed-apps-list-error"]`
+    (`SettingsErrorState`, `role="alert"`) carrying `data-refusal-code="io_error"` (the error's
+    frozen code), message `THIRD_PARTY_LIST_ERROR_MESSAGE` ("Third-party apps could not be
+    listed."), next step `THIRD_PARTY_LIST_ERROR_NEXT_STEP` ("Your installed apps are unchanged.
+    Retry the list to try again."), the error's `detail` text and a Retry button
+    `[data-testid="installed-apps-list-error-retry"]` (label `Retry`); the empty state
+    (`installed-apps-empty`) does NOT render (that is reserved for a genuinely empty registry); the
+    verdict slot does NOT mirror the failed read; a stale non-empty snapshot stays listed beside
+    the error; restoring the entry and pressing Retry re-runs `refreshInstalledApps()` and clears
+    the error. A failed list fetch is a verdict, never emptiness.
   - **EDGE:** a blank pane or a spinner that never resolves is a FAIL; an `io_error` block rendered
     as the empty state is a FAIL (two different facts must not share one surface); a refusal that
-    leaves the install button disabled forever fails R-3.5 too.
-  - **Known open copy issue (not the tester's to adjudicate):** UI/UX's `io_error` sentence reads
-    "Fredo couldn't finish *writing* that package to disk", which is wrong for this READ path. Record
-    the sentence and whether it matches the map entry; if UI/UX resolves it by re-coding the
-    read-failure (23rd code) or splitting the sentence, re-derive this row (G-136) — do **not** FAIL
-    the row for the wording.
+    leaves the install button disabled forever fails R-3.5 too; a failed list read rendered as
+    `installed-apps-refusal` (the retired `InstalledAppRefusal` io_error path) is a FAIL of the
+    re-cut.
+  - **Superseded note (RE-CUT by #3498 ST-2):** the earlier "known open copy issue" about the
+    install-time `io_error` sentence ("Fredo couldn't finish *writing* that package to disk") no
+    longer applies to this READ path — the list-load-failed state carries its own
+    `THIRD_PARTY_LIST_ERROR_MESSAGE` + `THIRD_PARTY_LIST_ERROR_NEXT_STEP`, never the install-time
+    `INSTALL_REFUSAL_COPY` sentence.
 
 - [ ] **F-6.2 (R-3.1/R-3.2 family sweep) [unit]** — the copy map completeness pin:
   `pnpm --filter @fredo/ui test:run <the INSTALL_REFUSAL_COPY test>` (quote the test's file path from
@@ -890,7 +902,7 @@ owned nowhere):
 
 - [ ] **F-7.30 (R-4.1 / R-4.2 — the CONSENT COPY + accessible-name contract) [live+static][NEW].**
   > Re-homed from the UI/UX section's proposed `F-7.2`.
-  - **EXPECTED (verbatim copy, per declared capability):** each control line's body sentence equals `CAPABILITY_CONSENT_COPY[capability].consequence` **verbatim** (quote it for both of A's capabilities — they are DIFFERENT sentences); the chip word is `Allowed` / `Not allowed`; the visible button label is `Allow` / `Revoke`; the section heading is the string "What each application can reach" VERBATIM (the constant name `CONSENT_SECTION_HEADING` and the element id `installed-apps-consent-heading` are RETAINED; the shipped value `'Extra permissions'` is SUPERSEDED — a claim about the high-risk half only, false once the section is widened to all `declared` capabilities; Adjudication 10.3), and the intro is "Every application declares what it needs. It can only reach what it declared for itself. Anything that can change data or run programs is refused until you allow it, for that application only." VERBATIM (constant name `CONSENT_SECTION_INTRO` retained). `CONSENT_SCOPE_LINE` is KEPT VERBATIM ("Allowing or revoking here never removes an application or its data."). A surviving `'Extra permissions'` heading is a FAIL of this row.
+  - **EXPECTED (verbatim copy, per declared capability):** each control line's body sentence equals `CAPABILITY_CONSENT_COPY[capability].consequence` **verbatim** (quote it for both of A's capabilities — they are DIFFERENT sentences); the chip word is `Allowed` / `Not allowed`; the visible button label is `Allow` / `Revoke`; the section heading is the string "What each application can reach" VERBATIM (the constant name `CONSENT_SECTION_HEADING` is RETAINED and the heading hook `installed-apps-consent-heading` is the `SettingsSectionGroup` `headingTestId` (h3 data-testid — the element id + `aria-labelledby` form is RETIRED by #3498 ST-2; the shared group exposes no heading element id); the shipped value `'Extra permissions'` is SUPERSEDED — a claim about the high-risk half only, false once the section is widened to all `declared` capabilities; Adjudication 10.3), and the intro is "Every application declares what it needs. It can only reach what it declared for itself. Anything that can change data or run programs is refused until you allow it, for that application only." VERBATIM (constant name `CONSENT_SECTION_INTRO` retained). `CONSENT_SCOPE_LINE` is KEPT VERBATIM ("Allowing or revoking here never removes an application or its data."). A surviving `'Extra permissions'` heading is a FAIL of this row.
   - **EXPECTED (accessible names, AC-4's wording):** unconsented ⇒ `` `Allow <displayName> to <verb>` ``; consented ⇒ `` `Revoke permission for <displayName> to <verb>` ``. Quote both. Each **contains its visible label** ("Allow"/"Revoke") so voice control still matches (WCAG 2.5.3) — and each contains the application name **and** the capability's verb, so two apps' controls are never indistinguishable.
   - **EXPECTED (copy rules, grep-checkable — UI/UX §3 rules 1-4):** (a) **no verification or safety vocabulary** anywhere in the section or in either copy map — the exact banned tokens are `verified`, `signed`, `publisher`, `trusted author`, `safe`, `secure`, `sandbox`, `read-only`; (b) no blanket scope — `allow`/`grant`/`revoke` never appear without an application and a capability in the same sentence or accessible name; (c) an in-section sentence is Fredo's (second person to the user) and an app-side sentence is about the application in the third person; (d) the `scope_denied` copy **never names or implies another application**.
   - **SCAN SCOPE (G-430/G-431 — this is where the guard would otherwise lie).** The scan root is the **two changed UI files** (`InstalledAppsSettings.tsx` and the new `capabilityRefusals.ts`), not the repo: the banned token `sandbox` legitimately appears in *this suite* and in product docs where the spec says NO OS sandbox exists, and the token `read-only` appears in the DB-client copy discussion. The allowlist is `.opencode/tests/**` + `docs/**`. Report the **raw-token count** beside the stripped count, and run the non-vacuity control: a seeded one-line hit inside the scan root is caught, and a synthetic hit outside it is not scanned.
@@ -917,7 +929,13 @@ owned nowhere):
   > Re-homed from the UI/UX section's proposed `F-7.7`. Complements **N-7** (which covers the loading/failure panels) and does not replace it.
   - **EXPECTED (structure):** both controls are real `<button>`s (Chakra `Button`) at the two testids, in DOM order after the row's text — **no `<div>` click handlers, no `tabIndex`, no key handling of our own**. Accessible names per F-7.30. The chip's **word** carries the state; the glyph differs in shape **and** presence, and the capability id is text — **never colour-only**.
   - **EXPECTED (live regions):** the pair's state line carries `role="status" aria-live="polite"`; **only** `[data-testid="installed-apps-consent-refusal"]` is `role="alert"`. `aria-live="assertive"` on the state line is a FAIL (the user caused that change; it is not an emergency).
-  - **EXPECTED (landmark + headings):** the section is `<section aria-labelledby>` its own `id`'d `h3`, inside a pane whose heading is `h2` — reachable by heading navigation. Absent section ⇒ **no tab stop** (assert the same way the pane asserts it for the limitations block).
+  - **EXPECTED (landmark + headings, RE-CUT by #3498 ST-2):** the section is a `SettingsSectionGroup`
+    (`installed-apps-consent-section` testid on the group's root `Box`) whose `h3` carries the
+    heading hook `installed-apps-consent-heading` (`headingTestId`; the element id +
+    `aria-labelledby` form is RETIRED — the shared group exposes no heading element id and is not a
+    `<section aria-labelledby>`), inside a pane whose heading is `h2` — the `h3` is still reachable
+    by heading navigation. Absent section ⇒ **no tab stop** (assert the same way the pane asserts it
+    for the limitations block).
   - **EXPECTED (tokens):** **zero** hex/rgba/hsl literals in the changed files; tints via `tint('var(--status-success)', 12)` / `tint(var, 10)`; **no alpha-append onto a `var()` reference** (`var(--x)22` is invalid CSS and silently drops the declaration). **No new token, no new colour, no contrast floor** — every legible string is `fg.default`/`fg.muted` over `bg.canvas`/`bg.subtle`, the same pairing the pre-change pane ships on the same surfaces (the G-235 control is the untouched limitations block). If a contrast ratio needs computing here, the DESIGN changed — report it, do not adjudicate a floor.
   - **EXPECTED (the pin is RE-CUT — #3144, G-374; the row now carries its OWN controls):** an entry
     row contains **exactly** the management controls its state warrants and **no other** button — a
@@ -1520,8 +1538,11 @@ edited — the corpus satisfies the Done statement):
     row count); click `[data-testid="installed-apps-remove"]` on A4; read the dialog **before**
     confirming; then click `[data-testid="installed-apps-remove-confirm"]`.
   - **EXPECTED (the Done statement's comparison — shown statement vs observed data):**
-    (1) `[data-testid="installed-apps-remove-dialog"]` renders (role=`dialog`, `aria-modal="true"`)
-    with `[data-testid="installed-apps-remove-disclosure"]` **and nothing is removed yet**;
+    (1) `[data-testid="installed-apps-remove-dialog"]` renders (role=`alertdialog`,
+    `aria-modal="true"` — RE-CUT by #3498 ST-3; the shipped `role="dialog"` is RETIRED), its initial
+    focus is `[data-testid="installed-apps-remove-cancel"]`, the title hook
+    `[data-testid="installed-apps-remove-title"]` reads `Remove <displayName>?`, and
+    `[data-testid="installed-apps-remove-disclosure"]` renders **and nothing is removed yet**;
     (2) the disclosure states the stored data is **kept**; (3) the call returns
     `InstalledAppRemovalOutcome` = `{removed:true, dataKept:true, dataTables:[…]}`; (4) the SAME
     `application_data_read` still returns the same rows. Quote the disclosure text **and** the two
@@ -1622,9 +1643,13 @@ edited — the corpus satisfies the Done statement):
     order, with the accessible name **"Turn off <displayName>"** / **"Turn on <displayName>"** /
     **"Remove <displayName>"**; the state word and the failure text are rendered **text** (never a
     colour-only cue, never a `title`-only cue). The dialog's own controls (`·remove-confirm`,
-    `·remove-cancel`) are real buttons with their visible names ("Remove application" / "Cancel"), the
-    dialog is labelled by `installed-apps-remove-dialog-heading` (element id), and it traps focus and
-    returns it on close.
+    `·remove-cancel`) are real buttons with their visible names ("Remove application" / "Cancel"),
+    the dialog is labelled through the primitive-generated title id (`aria-labelledby` = the id of
+    the element carrying the `installed-apps-remove-title` hook — the
+    `installed-apps-remove-dialog-heading` element id and `REMOVE_DIALOG_HEADING_ID` are RETIRED by
+    #3498 ST-3), and it traps focus, initial focus on Cancel, and returns focus to the
+    `installed-apps-remove` trigger on Cancel (the parent's shipped rAF hand-off moves it to the
+    next row's toggle, else `installed-apps-install-button`, after a successful removal).
   - **EXPECTED (static — `Read`/`Grep`, `run-exitcode.ps1`):** the changed files
     (`InstalledAppsSettings.tsx`, the NEW `RemoveInstalledAppDialog.tsx`, and ST-3's
     `capabilityRefusals.ts` additions) contain **zero** hex/rgba/hsl literals; tints go through
@@ -3013,3 +3038,164 @@ The parent suite's criteria apply unchanged. For this group: a PASS requires the
 `main` DOM read) PLUS the host-side corroboration named in the row (serve log, window list, or the store read);
 a window/JSON read that is stale relative to the folder mutation is a FAIL of that row. Rows that cannot run
 are `UNVERIFIED` with the reason.
+
+## AC-14 — the Third-party apps pane on the shared section language (#3498)
+
+> **Spec #3498 EXTENDS this suite IN PLACE** (every earlier row keeps its id and its subject; F-6.3,
+> F-6.4, F-7.30, F-7.33, F-9.9 and F-9.20 are re-cut above). The pane is rebuilt onto the landed
+> #3471 shared section primitives while carrying #3503's addon-folder control verbatim. Row ids
+> `F-14.1` … `F-14.10` are **PROVISIONAL** (G-549), reserved after reading this file's tail
+> (`F-13.35`) at `c281de6b80f88be84a3e1caff99b143adf30a5d3`. Owning sub-tasks: **ST-2** (pane,
+> addon-folder carry, states, `AUDITED_FILES`, `docs/ARCHITECTURE.md:1676`) and **ST-3** (the
+> removal-confirmation adapter — its rows live in `.opencode/tests/settings/3498-applications-sections.md`
+> `S3498-4` and the re-cut F-9.9/F-9.20 above). Cross-suite rows for both panes:
+> `.opencode/tests/settings/3498-applications-sections.md` (`S3498-1` … `S3498-12`, `S3498-R1`).
+>
+> **Tree condition (G-443):** live rows on the built served tree at the `Tested commit:` of the
+> round's `## Tests Runs` verdict; seam rows on the pristine tree at the same commit in the ST-2
+> harness `InstalledAppsSettings.test.tsx`; structural rows name the pristine tree at the same
+> commit. This slice ships **no** OTLP producer — receipts are rendered-webview receipts
+> (`tauri_webview_dom_snapshot`, `tauri_webview_execute_js`, screenshots attached to the posted
+> `## Tests Runs`), never a `telemetry_spans` leg (G-256).
+
+- [ ] **F-14.1 (AC1 / ST-2) — the pane renders the header, four groups, the verdict slot and the
+      limitations block on the shared primitives.** Open Settings → Third-party apps
+      (`settings-nav-installed-apps`); DOM-snapshot the pane.
+  - **EXPECT:** `installed-apps-pane` root `VStack gap={6}` (24 px); `settings-section-title` h2
+    reading `Third-party apps` + `settings-section-description` reading the section description
+    verbatim; the retired label `Installed applications` appears nowhere rendered or announced;
+    groups `installed-apps-group-add` (`h3` `Add a third-party app`), `settings-addon-folder-block`
+    (h3 hook `settings-addon-folder-heading`), `installed-apps-group-installed` (`h3` `Installed
+    third-party apps`), `installed-apps-consent-section` (h3 hook `installed-apps-consent-heading`);
+    the verdict slot nodes and `installed-apps-limitations` are DIRECT pane children outside every
+    group.
+  - **REDDENS IF:** a carrier-local `<Heading>` paints a second section heading, a group testid is
+    absent, or the verdict/limitations nodes sit inside a group.
+
+- [ ] **F-14.2 (AC1 / AC4 / ST-2) — the install row is one `SettingsSettingRow` inside the add
+      group; the testids stay on the controls.** Read `installed-apps-group-add`.
+  - **EXPECT:** one `SettingsSettingRow` `installed-apps-install-row` (label `Add from a package`,
+    description `UNSIGNED_PACKAGE_NOTE` verbatim) with `controlTestId="installed-apps-install-controls"`;
+    the two controls keep their testids on the buttons — `installed-apps-install-button`
+    (`INSTALL_BUTTON_LABEL`) and `installed-apps-install-development-button`
+    (`INSTALL_DEVELOPMENT_BUTTON_LABEL`) — and both carry the catalogue anchors (the anchor rides
+    the control); both `loading={installing} disabled={installing}`.
+  - **REDDENS IF:** a testid moves off the button, the unsigned note leaves the row description, or
+    the install controls are not inside a shared row primitive.
+
+- [ ] **F-14.3 (AC1 / AC4 / ST-2) — a registry entry row renders through `SettingsSettingRow`
+      inside its `role="listitem"` wrapper, with every retained hook.** With ≥1 installed registry
+      app, read `installed-apps-list`.
+  - **EXPECT:** `installed-apps-list` is `role="list"`; each `installed-apps-entry` is
+    `role="listitem"` carrying `data-app-id` / `data-app-state` / `data-app-mode`; inside it one
+    `SettingsSettingRow` body — label = package icon + displayName + `installed-apps-entry-state`
+    chip + `installed-apps-entry-mode` badge (`size="row"`), description = mono `id @ version`,
+    the description or `installed-apps-entry-no-description` marker (`role="status"`), the failure
+    line `installed-apps-entry-failure` + `data-failure-code` on a failing row, `DISABLED_HELPER_LINE`
+    on a disabled row, `installed-apps-entry-addon-guidance` only on addon rows; controls = ONE
+    toggle in ONE DOM slot (`installed-apps-enable` / `installed-apps-disable`, accessible name
+    `turnOnLabel` / `turnOffLabel`) plus `installed-apps-remove` (`aria-label removeLabel(displayName)`);
+    `installed-apps-state-legend` renders once iff the list is non-empty.
+  - **REDDENS IF:** a row loses its wrapper or a retained hook, an absent `description` key renders
+    a placeholder, or a control moves into the description column.
+
+- [ ] **F-14.4 (AC1 / ST-2) — an addon-sourced row paints no chip, no mode badge and no management
+      controls.** Configure the addon folder (`installed_apps_addon_folder_set{folderPath}` from
+      `main` over a copy of `fixtures/addon/`); read the addon entry and a registry entry.
+  - **EXPECT:** the addon entry (`data-app-id="qa3503-addon-valid"`, `origin: 'addon-folder'`) keeps
+    `data-app-state` and `data-app-mode`, renders `installed-apps-entry-addon-guidance`
+    (`ADDON_ROW_REMOVAL_GUIDANCE`), and paints NO `installed-apps-entry-state` chip, NO
+    `installed-apps-entry-mode` badge and NO `installed-apps-enable` / `-disable` / `-remove`
+    control; a registry entry paints its chip, badge and both controls.
+  - **REDDENS IF:** an addon row paints a chip/badge/management control, loses the data attributes
+    or the guidance, or a registry row loses its chip/badge/controls.
+
+- [ ] **F-14.5 (AC3 / ST-2) — a failed list read renders `SettingsErrorState` + Retry; never the
+      empty state; the stale snapshot stays listed.** With one installed app, damage a listing
+      entry (the F-6.4 lever) and re-open the pane; restore and press Retry.
+  - **EXPECT:** `installed-apps-list-error` renders `role="alert"` with `data-refusal-code` = the
+    error's frozen code (`io_error`), message `Third-party apps could not be listed.`, next step
+    `Your installed apps are unchanged. Retry the list to try again.`, the detail text and
+    `installed-apps-list-error-retry` (label `Retry`); `installed-apps-empty` does NOT render; the
+    verdict slot carries none of it; a stale non-empty snapshot stays listed beside the error;
+    Retry re-runs `refreshInstalledApps()` and clears the error once the entry is restored.
+  - **REDDENS IF:** the failure renders as `installed-apps-refusal` (io_error) or as the empty
+    state, Retry is missing or inert, the error is mirrored into the verdict slot, or the stale
+    entries vanish.
+
+- [ ] **F-14.6 (AC3 / ST-2) — the empty state is a static inset block (no `role="status"`) and the
+      loading skeleton is the shared primitive (seam).** (a) fresh `FREDO_DATA_DIR`, open the pane;
+    (b) the ST-2 harness `InstalledAppsSettings.test.tsx` with `loading && !settled`.
+  - **EXPECT (a, live):** `installed-apps-empty` renders `SettingsEmptyState` — title `EMPTY_HEADLINE`
+    + description `EMPTY_NEXT_ACTION` verbatim — with **NO** `role="status"`; `installed-apps-list`
+    and `installed-apps-state-legend` are absent; the install controls stay present/focusable.
+  - **EXPECT (b, seam):** `installed-apps-loading` (`SettingsLoadingSkeleton`, `role="status"`
+    `aria-busy="true"`, 3 rows, label `Loading third-party apps`) renders and no empty state/list.
+    **NAMED LIMITATION:** the live loading window is ~ms — the seam pin is the receipt.
+  - **REDDENS IF:** the empty block still carries `role="status"`, the list renders beside it, or
+    the loading branch is absent (a blank pane).
+
+- [ ] **F-14.7 (AC2 / AC4 / ST-2) — the grants section is a `SettingsSectionGroup`; no grant
+      control sits inside an entry row.** With a settled non-empty list, read
+      `installed-apps-consent-section`.
+  - **EXPECT:** the group carries testid `installed-apps-consent-section`, `title` =
+    `CONSENT_SECTION_HEADING` ("What each application can reach") on an `h3` with the heading hook
+    `installed-apps-consent-heading`, `description` = `CONSENT_SECTION_INTRO` verbatim,
+    `CONSENT_SCOPE_LINE` verbatim as the first child; one `installed-apps-consent-row` per
+    application (`role="listitem"`, `data-app-id`, `data-consent-state` ∈
+    {`allowed`,`not-allowed`,`none`}); `installed-apps-grants-empty` or one line per declared
+    capability (`data-capability`, `data-capability-class`, class tag, consequence or
+    `UNKNOWN_CAPABILITY_LINE`, mono id, chip word, state line, Allow/Revoke control only for a
+    nameable high-risk capability); every `installed-apps-consent-grant` / `-revoke` control's
+    nearest `installed-apps-entry` ancestor is `null`.
+  - **REDDENS IF:** the section is a bespoke `<Box as="section" aria-labelledby>` (retired element
+    id), the heading hook is missing, an ordinary-only app reads `data-consent-state="allowed"`,
+    or a grant control's nearest `installed-apps-entry` ancestor is non-null.
+
+- [ ] **F-14.8 (AC1 / AC2 / AC3 / ST-2) — the #3503 addon-folder block is a `SettingsSectionGroup`
+      with every #3503 hook retained verbatim.** Read `settings-addon-folder-block`; point
+      `installed_apps_addon_folder_set{folderPath}` at a copy of `fixtures/addon/`, then at a
+      missing path, a regular file and an empty directory.
+  - **EXPECT:** the block is a `SettingsSectionGroup` (`settings-addon-folder-block` testid, h3 hook
+    `settings-addon-folder-heading` = `ADDON_FOLDER_HEADING`), rendered UNCONDITIONALLY; every
+    #3503 hook retained: `settings-addon-folder-loading` (skeleton with `_motionReduce` animation
+    none, no condition word and no count before the first settled read), `settings-addon-folder-path`,
+    `settings-addon-folder-choose` (Choose/Change label, catalogue anchor on the button),
+    `settings-addon-folder-clear` (only when set, anchor on the button), `settings-addon-folder-state`
+    (condition word only, never a refusal code), `settings-addon-folder-apps`,
+    `settings-addon-folder-shadowed`, `settings-addon-folder-invalid`,
+    `settings-addon-folder-conflict`, `settings-addon-folder-result` (`role="status"`
+    `aria-live="polite"`), `settings-addon-folder-refusal`; Choose/Change and Clear keep
+    `minH="44px" minW="44px"`; the two style-only additions (#3498) are `borderRadius="md"` on
+    those two buttons and the reduced-motion suppression on the loading skeleton.
+  - **NAMED LIMITATION (picker arm only):** the native folder picker cannot be scripted by the
+    driver — `logic-verified, no discriminating run` (same limitation as F-13.1); the
+    configured-folder change is driven by `installed_apps_addon_folder_set{folderPath}`.
+  - **REDDENS IF:** a #3503 hook is renamed or dropped, the block is conditional, a condition word
+    renders as a refusal code, or the 44 px floors are lost.
+
+- [ ] **F-14.9 (AC3 / ST-2) — the verdict slot keeps the four outcome states and shows one at a
+      time.** Decline the `third-party-warning-dialog`; acknowledge + install a valid package
+      fixture; refuse an install/management/consent command.
+  - **EXPECT:** exactly ONE of `installed-apps-install-success` (`role="status"` `aria-live="polite"`,
+    `installSuccessSentence` / `installDevelopmentSuccessSentence`), `installed-apps-refusal` /
+    `installed-apps-action-refusal` (`reasonText = managementRefusalCopy(code)`) /
+    `installed-apps-consent-refusal` (`data-refusal-code`), or `installed-apps-install-declined`
+    (`role="alert"`, `THIRD_PARTY_INSTALL_DECLINED_SENTENCE`) holds content at a time; every
+    control stays live after a refusal.
+  - **REDDENS IF:** two verdict members hold content at once, the decline shows a refusal code, or
+    a refused action wedges a control.
+
+- [ ] **F-14.10 (AC5 / ST-2) — docs truthful, `AUDITED_FILES` covers the three carriers, gates
+      green.** Read `docs/ARCHITECTURE.md:1676, 1407, 1671`, `docs/ENGINEERING_RULES.md:97`,
+      `docs/FAQ.md:34, 42, 52`, `SettingsSurface.theming.test.tsx` `AUDITED_FILES`; run
+      `pnpm --filter @fredo/ui build`, `test:run`, `contrast:gate`, `composition:gate` via
+      `run-exitcode.ps1`.
+  - **EXPECT:** `docs/ARCHITECTURE.md:1676` now states a failed list read renders the shared
+    `SettingsErrorState` (`installed-apps-list-error`) carrying the frozen `data-refusal-code` and
+    a Retry action, never the empty state; the other doc claims re-read remain true; the three
+    carriers (`AppPresentationSettings.tsx`, `InstalledAppsSettings.tsx`,
+    `RemoveInstalledAppDialog.tsx`) are in `AUDITED_FILES`; build exit 0; `test:run` green with
+    executed counts and zero red; both gates exit 0; zero colour literals in the carriers.
+  - **REDDENS IF:** `:1676` still says the refusal block with `io_error`, a carrier is missing from
+    `AUDITED_FILES`, or any gate exits non-zero.
