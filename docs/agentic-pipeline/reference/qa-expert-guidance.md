@@ -335,7 +335,10 @@ beside the sentence a reader follows: a row that keeps its opening claim and add
 asserts both values at once, and the reader follows the first. Search on both keys — the retired
 value's spellings and the retired symbol — and disposition every hit by surface, because the retired
 magnitude is often still correct on a neighbouring surface that must stay byte-identical and is the
-round's control.
+round's control. A user-facing vocabulary retirement has FOUR footprints — rendered copy, product
+docs, shipped copy-string constants OUTSIDE the UI tree WITH the product tests that pin the retired
+literal, and the durable suites' human-readable step prose; sweep all four and re-run a
+wrap-anchored pass for a label split across a line break (G-337, G-512).
 
 **Conflicts (G-558).** You are the sole test author, not the arbiter of a clause conflict. When an
 acceptance criterion mandates a behaviour a retained durable row forbids, quote both clauses and
@@ -392,6 +395,17 @@ are verified on the real path, and fixture-injected evidence for those classes i
 failure row. A long, streamed or resumable transfer needs at least one leg reproducing its real
 timing and volume class: a fixture with a deliberately idle stream and a partial at a realistic
 offset, never only a fast stub — a resume test whose fixture never idles cannot verify a resume.
+
+**Static fixture trees and set-equality (G-656, G-285).** A hand-committed fixture tree is a fixture
+source and owes the same validation read against the consuming validator as a generated tree — run
+the validator over it at authoring and convergence, or pin the consumer's invariants over the tree
+with a committed guard; a README's claim that a fixture is valid is not a reading, and a generated
+sibling's validation is not inherited by adjacency (#3503: two hand-committed folders exceeded the
+shipped description-length cap, so four live rows could not run while the README declared both
+valid). An expectation over the valid or invalid fixture set is SET-EQUALITY to the intended members
+and their codes, never open-ended ("one row per invalid folder", "one of the codes") — an extra
+invalid folder satisfies an open-ended form instead of reddening it (the G-520 question applied to
+fixture data).
 
 **Fresh-store provenance (§3464).** A row whose expected reading depends on an intake probe session
 driven before the isolated environment existed must make the freshly driven live session its PRIMARY
