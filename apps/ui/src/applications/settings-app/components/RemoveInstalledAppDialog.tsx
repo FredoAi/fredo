@@ -22,17 +22,21 @@
  *   - otherwise:              "… Nothing of its own is removed. Its stored data
  *     is kept."
  *
- * # Focus contract (Spec #3498 ST-3)
+ * # Focus contract (Spec #3498 ST-3; re-cut round 2)
  *
  * Confirm is NEVER the initial focus (a destructive default). The shared
  * `SettingsDestructiveConfirm` primitive owns the `role="alertdialog"` modal,
  * initial focus on Cancel, Escape/Cancel calling `onCancel` without performing
- * anything, and focus return to the opening Remove control (`triggerRef`) — or
- * the section `h2` when the trigger is disconnected (a successful removal drops
- * the row, and the parent's shipped rAF hand-off moves focus to the next row's
- * toggle, else `installed-apps-install-button`). The primitive generates the
- * dialog's title id; the retired `REMOVE_DIALOG_HEADING_ID` /
- * `installed-apps-remove-dialog-heading` element id is gone.
+ * anything, and focus return to `triggerRef.current` — read lazily in BOTH close
+ * sites (the close effect and Ark's `finalFocusEl`). On Cancel/Escape the trigger
+ * is the connected Remove control that opened the dialog. On a successful
+ * removal the parent re-points `triggerRef` to the next row's toggle, else
+ * `installed-apps-install-button`, BEFORE closing, so the primitive's close
+ * return lands on that connected control; the primitive's section-`<h2>`
+ * fallback (taken only when the trigger is disconnected) is unreachable on this
+ * flow. The primitive generates the dialog's title id; the retired
+ * `REMOVE_DIALOG_HEADING_ID` / `installed-apps-remove-dialog-heading` element id
+ * is gone.
  *
  * Token-only presentation comes from the shared primitive — no hex, no rgba,
  * no new contrast pair.

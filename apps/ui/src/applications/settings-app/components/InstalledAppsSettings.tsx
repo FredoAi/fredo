@@ -1258,17 +1258,30 @@ export const InstalledAppsSettings: React.FC = () => {
     setManageBusyId(target.id);
     try {
       await removeInstalledApp(target.id);
+      // Spec #3498 ST-2 (round 2) — the next row's toggle, else the install
+      // control. Resolved while both are still connected, BEFORE the close.
+      const focusTarget =
+        (nextId ? toggleRefs.current.get(nextId) : null) ?? installButtonRef.current;
+      // The shared destructive-confirm primitive reads `triggerRef.current`
+      // lazily in BOTH close sites (its close effect and Ark's `finalFocusEl`).
+      // The clicked Remove control unmounts with the removed row, so RE-POINT
+      // the ref to the connected next control BEFORE closing the dialog: the
+      // primitive's own close return then lands there (never the section `h2`
+      // fallback), with no primitive edit and no new prop. Success path ONLY —
+      // a refusal leaves the ref on the still-connected Remove trigger.
+      if (focusTarget) removalTriggerRef.current = focusTarget;
       setRemovalTarget(null);
       forgetInstalledApp(target.id);
-      // Never leave focus on a detached node: the next row's toggle, else install.
+      // Idempotent safety net: re-focus the same target on the next frame.
       const frame = window.requestAnimationFrame(() => {
-        const nextToggle = nextId ? toggleRefs.current.get(nextId) : null;
-        (nextToggle ?? installButtonRef.current)?.focus();
+        focusTarget?.focus();
       });
       // Best-effort: cancel the frame if the pane unmounts first.
       void frame;
     } catch (rejection) {
       // The dialog closes on submit; the pane reports the refusal (one slot).
+      // `removalTriggerRef` is NOT re-pointed here: focus returns to the
+      // still-connected Remove control that opened the dialog.
       setRemovalTarget(null);
       setActionRefusal(installedAppErrorFrom(rejection));
     } finally {
@@ -1737,7 +1750,11 @@ export const InstalledAppsSettings: React.FC = () => {
 
       {/* AC-3 — the removal confirmation. Rendered only while a target is set
           (`open={entry !== null}` inside the adapter); the clicked Remove control
-          is the trigger whose focus is returned on Cancel/Escape. */}
+          is the trigger whose focus is returned on Cancel/Escape. On a successful
+          removal `handleRemoveConfirm` re-points that ref to the next row's
+          toggle, else `installed-apps-install-button`, BEFORE closing, so the
+          primitive's close return lands on a connected control (never the
+          section `h2` fallback). */}
       <RemoveInstalledAppDialog
         entry={removalTarget}
         busy={manageBusyId !== null}

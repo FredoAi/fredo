@@ -1236,6 +1236,89 @@ describe('#3144 — the removable dialog (AC-3)', () => {
     await waitFor(() => expect(nextToggle).toHaveFocus());
   });
 
+  it('SEAM PIN (R-2.2b) — with the parent rAF suppressed, a first-of-two removal settles on the next row toggle, never the section h2', async () => {
+    // Spec #3498 ST-2/ST-3 (round 2). The parent's rAF hand-off is stubbed to a
+    // no-op so the shared primitive's close return is the ONLY writer: it reads
+    // `triggerRef.current`, which the carrier re-points to the connected next
+    // control BEFORE closing. Reverting that re-point leaves the ref on the
+    // removed row's detached Remove control, so the close effect falls back to
+    // the pane `<h2>` (`settings-section-title`) and this pin reddens.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      const first = lifecycleEntry({ id: 'a', displayName: 'A' });
+      const second = lifecycleEntry({ id: 'b', displayName: 'B', state: 'disabled' });
+      storeMock.status = { entries: [first, second], loading: false, settled: true, error: null };
+      storeMock.forget = vi.fn((id: string) => {
+        storeMock.status = {
+          ...storeMock.status,
+          entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+        };
+      });
+      clientMock.remove = vi.fn(async () => ({
+        appId: 'a',
+        removed: true,
+        dataKept: true,
+        dataTables: [],
+      }));
+      renderWithChakra(<InstalledAppsSettings />);
+
+      const rows = screen.getAllByTestId('installed-apps-entry');
+      fireEvent.click(within(rows[0]).getByTestId('installed-apps-remove'));
+      await screen.findByTestId('installed-apps-remove-dialog');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+      });
+
+      await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('a'));
+      const nextToggle = within(rows[1]).getByTestId('installed-apps-enable');
+      await waitFor(() => expect(nextToggle).toHaveFocus());
+      expect(document.activeElement).toBe(nextToggle);
+      expect(document.activeElement).not.toBe(screen.getByTestId('settings-section-title'));
+      expect(document.activeElement?.tagName).not.toBe('H2');
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
+  it('SEAM PIN (R-2.2b, last row) — with the parent rAF suppressed, a last-row removal settles on installed-apps-install-button, never the section h2', async () => {
+    // Spec #3498 ST-2/ST-3 (round 2). Same discriminating seam as the sibling
+    // pin: the close effect alone must land on the connected fallback target
+    // (the install control) — never the pane `<h2>`.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      const target = lifecycleEntry({ id: 'only', displayName: 'Only App' });
+      storeMock.status = { entries: [target], loading: false, settled: true, error: null };
+      storeMock.forget = vi.fn((id: string) => {
+        storeMock.status = {
+          ...storeMock.status,
+          entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+        };
+      });
+      clientMock.remove = vi.fn(async () => ({
+        appId: 'only',
+        removed: true,
+        dataKept: true,
+        dataTables: [],
+      }));
+      renderWithChakra(<InstalledAppsSettings />);
+
+      fireEvent.click(screen.getByTestId('installed-apps-remove'));
+      await screen.findByTestId('installed-apps-remove-dialog');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+      });
+
+      await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('only'));
+      const installButton = screen.getByTestId('installed-apps-install-button');
+      await waitFor(() => expect(installButton).toHaveFocus());
+      expect(document.activeElement).toBe(installButton);
+      expect(document.activeElement).not.toBe(screen.getByTestId('settings-section-title'));
+      expect(document.activeElement?.tagName).not.toBe('H2');
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
   it('a removal refusal closes the dialog and reports in the ONE pane slot', async () => {
     const target = lifecycleEntry({ id: 'gone', displayName: 'Gone App' });
     storeMock.status = { entries: [target], loading: false, settled: true, error: null };
