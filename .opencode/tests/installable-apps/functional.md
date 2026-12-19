@@ -438,9 +438,15 @@ owned nowhere):
     empty `<ul>` alongside the empty message is a FAIL; a limitations/trust block implying provenance
     verification is a FAIL.
 
-- [ ] **F-6.4 (R-3.5 / F6) [live]** — make the pane's list fetch fail: with the app installed, put a
-  non-directory file where a listing entry must be (or make `<FREDO_DATA_DIR>/installed-apps/<id>/manifest.json`
-  unreadable) and re-open the pane.
+- [ ] **F-6.4 (R-3.5 / F6) [live]** — make the pane's list fetch fail: with the app installed, back
+  up and replace the registry root `<FREDO_DATA_DIR>/installed-apps` with a regular file (or make it
+  unreadable) so the root `read_dir` errors (`io_error`), then re-open the pane; restore the root and
+  press Retry. (RE-CUT by #3498 ST-2: `store.rs::list_installed_resilient` (`:662-719`) returns an
+  empty list for a `NotFound` root (`:665`), skips non-directory entries (`:686-688`) and invalid-id
+  directories (`:692-694`), and turns a damaged `record.json` / `manifest.json` into a `Failing` row
+  (`:707-713`); only a root `read_dir` error (`:667-670`) or an entry-inspection error (`:676-685`)
+  is `io_error`. A non-directory entry at the root or an unreadable `<id>/manifest.json` does NOT
+  fail the resilient listing — damaged installs are the separate fact F-9.17.)
   - **EXPECTED (RE-CUT by #3498 ST-2 — the list-load-failed state moves onto the shared error
     primitive):** the pane is **not blank** — it renders `[data-testid="installed-apps-list-error"]`
     (`SettingsErrorState`, `role="alert"`) carrying `data-refusal-code="io_error"` (the error's
@@ -450,7 +456,7 @@ owned nowhere):
     `[data-testid="installed-apps-list-error-retry"]` (label `Retry`); the empty state
     (`installed-apps-empty`) does NOT render (that is reserved for a genuinely empty registry); the
     verdict slot does NOT mirror the failed read; a stale non-empty snapshot stays listed beside
-    the error; restoring the entry and pressing Retry re-runs `refreshInstalledApps()` and clears
+    the error; restoring the root and pressing Retry re-runs `refreshInstalledApps()` and clears
     the error. A failed list fetch is a verdict, never emptiness.
   - **EDGE:** a blank pane or a spinner that never resolves is a FAIL; an `io_error` block rendered
     as the empty state is a FAIL (two different facts must not share one surface); a refusal that
@@ -896,7 +902,10 @@ owned nowhere):
   - **S1/S3 — declared-not-consented / consented.** F-7.16 owns the render; this row owns the pair's **mutual exclusivity**: at any instant a `(app, capability)` pair has **either** `…-consent-grant` **or** `…-consent-revoke`, in the **same DOM slot**, so the layout does not reflow on toggle. Quote both states for one pair across F-7.18's cycle.
   - **S4 — just revoked.** No distinct "revoked" chrome: after a revoke the row reads exactly like S1 (chip `Not allowed`, control `Allow`) and the pair's `role="status"` line re-announces `CONSENT_BLOCKED_LINE`. A sticky "revoked" badge is a FAIL (one fact, one representation).
   - **S6 — list not yet read.** With `loading && !settled` the section renders **nothing**: a skeleton would have to guess whether any app declares high-risk. **This is a STATIC/UNIT clause, not a live race** — the live window is ~ms and not reliably observable, so it is verified in the component unit test (F-7.34) and by reading the render path (quote the `status` guard). Do not attempt to catch it live and record a spurious PASS.
-  - **S7 — list read failed.** Drive the shipped failure lever (`functional.md` **F-6.4**: put a non-directory file where a listing entry must be, then re-open the pane). **EXPECTED:** the consent section still describes **the same last-known snapshot the list itself is still showing** — if the list renders entries, the section renders rows for those entries; only when there is **no** snapshot at all is the section absent. A list on screen with no consent section beside it is a **FAIL**: it reads as "none of these ask for anything", which is a false claim. Explicitly: S7 must never be reported as S0.
+  - **S7 — list read failed.** Drive the shipped failure lever (`functional.md` **F-6.4**: replace the
+    registry root `<FREDO_DATA_DIR>/installed-apps` with a regular file — or make it unreadable —
+    backed up and restored, then re-open the pane; a non-directory entry or an unreadable
+    `<id>/manifest.json` does not fail the resilient listing). **EXPECTED:** the consent section still describes **the same last-known snapshot the list itself is still showing** — if the list renders entries, the section renders rows for those entries; only when there is **no** snapshot at all is the section absent. A list on screen with no consent section beside it is a **FAIL**: it reads as "none of these ask for anything", which is a false claim. Explicitly: S7 must never be reported as S0.
   - **S8 — unrecognised high-risk id.** An id this build's union does not know renders `UNKNOWN_CAPABILITY_LINE` verbatim + the raw id in mono + chip `Not allowed`, and **no control at all** (Fredo cannot honestly ask for a scope it cannot read) — and it is **never omitted**. **UNIT-ONLY, and say why:** the installer refuses an unknown capability id at install (F-7.15), so a live installed app carrying an out-of-union id is **not producible**; assert the render branch in F-7.34 with a crafted projection. Do not attempt to install one.
   - **EDGE:** S0 vs S6/S7 must never be confused — three different facts. A section rendered for an app declaring only `data.tables` is a FAIL (S0 per-app).
 
@@ -1647,9 +1656,11 @@ edited — the corpus satisfies the Done statement):
     the dialog is labelled through the primitive-generated title id (`aria-labelledby` = the id of
     the element carrying the `installed-apps-remove-title` hook — the
     `installed-apps-remove-dialog-heading` element id and `REMOVE_DIALOG_HEADING_ID` are RETIRED by
-    #3498 ST-3), and it traps focus, initial focus on Cancel, and returns focus to the
-    `installed-apps-remove` trigger on Cancel (the parent's shipped rAF hand-off moves it to the
-    next row's toggle, else `installed-apps-install-button`, after a successful removal).
+    #3498 ST-3), and it traps focus, initial focus on Cancel, and on Cancel/Escape the dialog's
+    trigger is the connected `installed-apps-remove` control; on a successful removal the parent
+    re-points the dialog's `triggerRef` to the next row's toggle, else
+    `installed-apps-install-button`, before closing (the rAF hand-off stays as the idempotent
+    safety net).
   - **EXPECTED (static — `Read`/`Grep`, `run-exitcode.ps1`):** the changed files
     (`InstalledAppsSettings.tsx`, the NEW `RemoveInstalledAppDialog.tsx`, and ST-3's
     `capabilityRefusals.ts` additions) contain **zero** hex/rgba/hsl literals; tints go through
@@ -3089,15 +3100,23 @@ are `UNVERIFIED` with the reason.
   - **EXPECT:** `installed-apps-list` is `role="list"`; each `installed-apps-entry` is
     `role="listitem"` carrying `data-app-id` / `data-app-state` / `data-app-mode`; inside it one
     `SettingsSettingRow` body — label = package icon + displayName + `installed-apps-entry-state`
-    chip + `installed-apps-entry-mode` badge (`size="row"`), description = mono `id @ version`,
+    chip + the mode marker: a `released` row carries `data-app-mode="released"` and paints NO
+    `installed-apps-entry-mode` node (`InstalledAppModeBadge` returns `null` for `mode !==
+    'development'`, `InstalledAppModeBadge.tsx:65`; row carries `data-app-mode={entry.mode}`,
+    `InstalledAppsSettings.tsx:718`); a `development` row paints the `installed-apps-entry-mode`
+    badge (`size="row"`, word `Development`, `data-app-mode="development"`); description = mono
+    `id @ version`,
     the description or `installed-apps-entry-no-description` marker (`role="status"`), the failure
     line `installed-apps-entry-failure` + `data-failure-code` on a failing row, `DISABLED_HELPER_LINE`
     on a disabled row, `installed-apps-entry-addon-guidance` only on addon rows; controls = ONE
     toggle in ONE DOM slot (`installed-apps-enable` / `installed-apps-disable`, accessible name
     `turnOnLabel` / `turnOffLabel`) plus `installed-apps-remove` (`aria-label removeLabel(displayName)`);
     `installed-apps-state-legend` renders once iff the list is non-empty.
-  - **REDDENS IF:** a row loses its wrapper or a retained hook, an absent `description` key renders
-    a placeholder, or a control moves into the description column.
+  - **REDDENS IF:** a row loses its wrapper or a retained hook, a released row paints an
+    `installed-apps-entry-mode` badge node, a development row lacks the badge, an absent
+    `description` key renders a placeholder, or a control moves into the description column.
+  - **Mutation:** render an `installed-apps-entry-mode` badge for a released row (or skip it for a
+    development row) → the seam row reds.
 
 - [ ] **F-14.4 (AC1 / ST-2) — an addon-sourced row paints no chip, no mode badge and no management
       controls.** Configure the addon folder (`installed_apps_addon_folder_set{folderPath}` from
@@ -3106,19 +3125,26 @@ are `UNVERIFIED` with the reason.
     `data-app-state` and `data-app-mode`, renders `installed-apps-entry-addon-guidance`
     (`ADDON_ROW_REMOVAL_GUIDANCE`), and paints NO `installed-apps-entry-state` chip, NO
     `installed-apps-entry-mode` badge and NO `installed-apps-enable` / `-disable` / `-remove`
-    control; a registry entry paints its chip, badge and both controls.
+    control; a registry entry paints its chip and both controls — its `released` row carries
+    `data-app-mode="released"` and paints no `installed-apps-entry-mode` badge node, a `development`
+    row paints the badge (F-14.3; #3241).
   - **REDDENS IF:** an addon row paints a chip/badge/management control, loses the data attributes
-    or the guidance, or a registry row loses its chip/badge/controls.
+    or the guidance, or a registry row loses its chip/controls (or paints a mode badge while
+    `released`).
 
 - [ ] **F-14.5 (AC3 / ST-2) — a failed list read renders `SettingsErrorState` + Retry; never the
-      empty state; the stale snapshot stays listed.** With one installed app, damage a listing
-      entry (the F-6.4 lever) and re-open the pane; restore and press Retry.
+      empty state; the stale snapshot stays listed.** With one installed app, back up and replace
+      the registry root `<FREDO_DATA_DIR>/installed-apps` with a regular file (or make it unreadable)
+      — the re-cut F-6.4 lever: a root `read_dir` error is `io_error`, while a non-directory entry
+      or an unreadable `<id>/manifest.json` does NOT fail `list_installed_resilient` (`:662-719`;
+      damaged installs → `Failing` rows, the separate fact F-9.17) — and re-open the pane; restore
+      the root and press Retry.
   - **EXPECT:** `installed-apps-list-error` renders `role="alert"` with `data-refusal-code` = the
     error's frozen code (`io_error`), message `Third-party apps could not be listed.`, next step
     `Your installed apps are unchanged. Retry the list to try again.`, the detail text and
     `installed-apps-list-error-retry` (label `Retry`); `installed-apps-empty` does NOT render; the
     verdict slot carries none of it; a stale non-empty snapshot stays listed beside the error;
-    Retry re-runs `refreshInstalledApps()` and clears the error once the entry is restored.
+    Retry re-runs `refreshInstalledApps()` and clears the error once the root is restored.
   - **REDDENS IF:** the failure renders as `installed-apps-refusal` (io_error) or as the empty
     state, Retry is missing or inert, the error is mirrored into the verdict slot, or the stale
     entries vanish.
@@ -3175,16 +3201,29 @@ are `UNVERIFIED` with the reason.
     renders as a refusal code, or the 44 px floors are lost.
 
 - [ ] **F-14.9 (AC3 / ST-2) — the verdict slot keeps the four outcome states and shows one at a
-      time.** Decline the `third-party-warning-dialog`; acknowledge + install a valid package
-      fixture; refuse an install/management/consent command.
+      time.** (a) decline the `third-party-warning-dialog`; (b) the ST-2 harness
+      `InstalledAppsSettings.test.tsx` `#3147 ST-6 — install verdicts (R-3.5 recovery)` test
+      `success: records the entry and renders the polite success strip` (`:468, :491-504`); (c)
+      refuse an install/management/consent command.
   - **EXPECT:** exactly ONE of `installed-apps-install-success` (`role="status"` `aria-live="polite"`,
     `installSuccessSentence` / `installDevelopmentSuccessSentence`), `installed-apps-refusal` /
     `installed-apps-action-refusal` (`reasonText = managementRefusalCopy(code)`) /
     `installed-apps-consent-refusal` (`data-refusal-code`), or `installed-apps-install-declined`
     (`role="alert"`, `THIRD_PARTY_INSTALL_DECLINED_SENTENCE`) holds content at a time; every
     control stays live after a refusal.
+  - **EXPECT (b — seam pin):** the success strip `installed-apps-install-success` renders `role="status"`
+    `aria-live="polite"`, text `${displayName} is installed.`, the store record call with the
+    installed entry, and no `installed-apps-refusal`.
+  - **NAMED LIMITATION (G-300, clause (b)):** the pane's install/development buttons call
+    `installPackage()` / `installDevelopmentPackage()` with NO `archivePath`
+    (`InstalledAppsSettings.tsx:1182`), so the client opens the native OS file picker after the
+    warning acknowledge (`client.ts:140-152`, `:159-180`; `commands_install.rs:126-141`) —
+    undrivable by the driver, the same class as the addon-folder native picker (F-13.1 / F-14.8).
+    Fixture installation for the other arms uses the shipped `installed_app_install{archivePath}`
+    command from `main` (`commands_install.rs:126`, registered at `lib.rs:1349`).
   - **REDDENS IF:** two verdict members hold content at once, the decline shows a refusal code, or
-    a refused action wedges a control.
+    a refused action wedges a control; (b) reddens if the success strip loses `role="status"` /
+    `aria-live="polite"`, the sentence, or the recorded entry.
 
 - [ ] **F-14.10 (AC5 / ST-2) — docs truthful, `AUDITED_FILES` covers the three carriers, gates
       green.** Read `docs/ARCHITECTURE.md:1676, 1407, 1671`, `docs/ENGINEERING_RULES.md:97`,
@@ -3199,3 +3238,108 @@ are `UNVERIFIED` with the reason.
     executed counts and zero red; both gates exit 0; zero colour literals in the carriers.
   - **REDDENS IF:** `:1676` still says the refusal block with `io_error`, a carrier is missing from
     `AUDITED_FILES`, or any gate exits non-zero.
+
+### Round 1 evidence — #3498 ST-2/ST-3 Third-party apps pane (b60a94b, env `spec3498`, live)
+
+- **F-14.1 — PASS (live).** `installed-apps-pane` root gap 24px; h2 "Third-party apps" + description;
+  groups `installed-apps-group-add` ("Add a third-party app"), `settings-addon-folder-block` (hook "Addon
+  folder"), `installed-apps-group-installed` ("Installed third-party apps"), `installed-apps-consent-section`
+  (hook "What each application can reach"); verdict slot + `installed-apps-limitations` are direct pane
+  children; retired label absent; no carrier-local Heading.
+- **F-14.2 — PASS (live).** `installed-apps-install-row` (label "Add from a package", description
+  `UNSIGNED_PACKAGE_NOTE`, `controlTestId="installed-apps-install-controls"`); testids stay on the buttons
+  (`installed-apps-install-button` 233×36, `installed-apps-install-development-button` 195×36).
+- **F-14.3 — PASS (live), one clause's badge is development-only (#3241).** 4 registry rows `role=listitem`
+  `data-app-id`/`data-app-state`/`data-app-mode`, state chip, description mono `id @ version` + description;
+  ONE toggle slot (`installed-apps-disable`/`-enable`) + `installed-apps-remove` (aria-label "Remove
+  <displayName>"); legend once. The `installed-apps-entry-mode` badge: released rows paint NO node (per
+  #3241); the development row (`installed_app_install_development` qa3146-app-b) paints the badge
+  "Development" with `data-app-mode="development"`; released control row `data-app-mode="released"`, no badge.
+- **F-14.4 — PASS (live).** Addon rows (`origin: "addon-folder"`, e.g. `qa3503-addon-valid`): no chip, no
+  mode badge, no enable/disable/remove control; keep `data-app-state`/`data-app-mode`;
+  `installed-apps-entry-addon-guidance` "To remove this app, delete its folder from the addon folder.";
+  registry rows paint chip + both controls.
+- **F-14.5 — PASS (live; lever substituted — plan defect).** The named F-6.4 lever does not fail the shipped
+  resilient listing (`list_installed_resilient` skips non-dirs; damaged installs become `Failing` rows). Drove
+  by replacing `<data>/installed-apps` with a regular file (backed up/restored): `installed-apps-list-error`
+  `role=alert` `aria-live=assertive` `data-refusal-code="io_error"` + `installed-apps-list-error-retry`
+  "Retry"; empty absent; verdict slot empty; stale snapshot still listed; restored + Retry cleared it.
+- **F-14.6 — PASS (live empty; seam loading).** Fresh data dir: `installed-apps-empty` (no `role="status"`),
+  no list/legend, install controls present; loading seam pinned by InstalledAppsSettings.test.tsx.
+- **F-14.7 — PASS (live).** Grants group: heading hook "What each application can reach" (h3 data-testid, no
+  element id), `CONSENT_SECTION_INTRO` + `CONSENT_SCOPE_LINE` verbatim; 9 rows (`data-app-id`,
+  `data-consent-state` ∈ {allowed, not-allowed, none}); ordinary/high-risk lines; Allow/Revoke only for
+  nameable high-risk; every grant control's nearest `installed-apps-entry` ancestor is `null`.
+- **F-14.8 — PASS (live; picker arm named limitation).** Addon block unconditional `SettingsSectionGroup`
+  (h3 hook "Addon folder"); `installed_apps_addon_folder_set` over the live copy → `state ok` `appCount 7`,
+  invalidFolders SET-EQUAL the five intended, shadowed + conflict rows; Choose/Change + Clear 44px floors,
+  radius 6px; missing/unreadable/empty worlds render their plain condition sentence only (no refusal code);
+  Clear → unset pair + Choose label; restored to addon-root.
+- **F-14.9 — PASS (live decline + refusal arms; success arm seam-pinned — native picker).** Declining
+  `third-party-warning-dialog` paints `installed-apps-install-declined` `role=alert` (only verdict member);
+  management refusal (`installed-apps-action-refusal` `id_not_installed`) and consent refusal
+  (`installed-apps-consent-refusal` `id_not_installed`) each observed alone; controls stay live. The pane's
+  install/development buttons open the native OS picker after acknowledge (undrivable) — success strip pinned
+  by InstalledAppsSettings.test.tsx "install verdicts (R-3.5 recovery) success...".
+- **F-14.10 — PASS (structural + gates).** Docs re-read true; `AUDITED_FILES` lists the three carriers; build
+  EXITCODE=0; `test:run` 1796 files / 5607 tests green; `contrast:gate` 50/50; `composition:gate` 54/54; zero
+  colour literals in the carriers.
+- **ST-3 removal adapter (F-9.9 / F-9.20 / S3498-4) — FAIL (live): the settled post-removal focus is the
+  section `<h2>`, not the next row's toggle / install control.** See `.opencode/tests/settings/3498-applications-sections.md`
+  S3498-4 round-1 note for the expected-vs-actual, the focus log and the repro. The rest of the removal
+  dialog (`role="alertdialog"`, Cancel initial focus, both disclosure variants, nothing removed before
+  Confirm, Cancel/Escape returns focus to the Remove trigger) PASSES live.
+
+### Round 2 evidence — #3498 ST-2/ST-3 Third-party apps pane (b7a628abb326f4a58517942dcc91d0189ac8891e, env `spec3498`, live)
+
+- **F-6.4 — PASS (live; re-cut registry-root lever).** Backed up `<FREDO_DATA_DIR>/installed-apps` and
+  replaced the registry root with a regular file (`swap-registry.cjs break`), remounted the pane:
+  `installed-apps-list-error` DIV `role=alert` `aria-live=assertive` `data-refusal-code="io_error"`, message
+  "Third-party apps could not be listed.", next step "Your installed apps are unchanged. Retry the list to
+  try again.", the detail ("listing …\\installed-apps: The directory name is invalid. (os error 267)") and
+  `installed-apps-list-error-retry` "Retry" (63.7×36, radius 6px); `installed-apps-empty` absent; retired
+  `installed-apps-refusal` absent; verdict slot empty; the stale 8-entry snapshot stayed listed beside the
+  error; restored the root (`swap-registry.cjs restore`) and pressed Retry → the error cleared and the list
+  re-listed 8 entries. Screenshot `e2e/ac3-list-error.png`.
+- **F-14.3 — PASS (live; re-cut badge wording).** 4 registry rows `role=listitem` carrying
+  `data-app-id`/`data-app-state`/`data-app-mode` + state chip + `installed-apps-entry-state`; each carries
+  ONE toggle slot (`installed-apps-disable`) + `installed-apps-remove` (aria-label "Remove <displayName>");
+  legend once. Released rows: `data-app-mode="released"` and NO `installed-apps-entry-mode` node (0 nodes);
+  development row `qa3146-app-b` (`installed_app_install_development`): `data-app-mode="development"` and
+  the badge "Development" (1 node).
+- **F-14.4 — PASS (live).** Addon rows (`qa3503-addon-poll`, `-probe`, `-second`, `-valid`,
+  `qa3503-conflict`): `data-app-state`/`data-app-mode`, `installed-apps-entry-addon-guidance` "To remove this
+  app, delete its folder from the addon folder.", NO chip, NO mode badge, NO management control; registry
+  rows paint chip + both controls.
+- **F-14.5 — PASS (live; re-cut lever).** Same re-cut registry-root lever as F-6.4: error block with
+  `data-refusal-code="io_error"` + Retry, never the empty state, stale snapshot listed beside the error,
+  Retry clears it once the root is restored.
+- **F-14.9 — PASS (live decline + refusal arms; success arm seam-pinned — native picker limitation).**
+  (a) install button → `third-party-warning-dialog` `role="alertdialog"` `aria-modal="true"`, title
+  "Third-party apps are insecure", decline `third-party-warning-decline` "Cancel" initial focus (75.9×44),
+  acknowledge `third-party-warning-acknowledge` "I understand, continue" (177.3×44); decline →
+  `installed-apps-install-declined` `role=alert` direct pane child "Nothing was installed — you declined
+  the third-party app warning." (only verdict member). (c) `qa3146-consent-a` dir moved out of band with the
+  row still in the mounted snapshot: Turn off → `installed-apps-action-refusal` `role=alert`
+  `data-refusal-code="id_not_installed"` direct pane child "That application is no longer in the installed
+  list." (toggle stays live; only verdict member); Allow → `installed-apps-consent-refusal` `role=alert`
+  `data-refusal-code="id_not_installed"` inside `installed-apps-consent-section` "That application isn't
+  installed any more." (taken alone after a remount: verdict slot empty). (b) success strip seam pin
+  "install verdicts (R-3.5 recovery) success: records the entry and renders the polite success strip" passed
+  in the 5609-test run; the pane's install/development buttons open the native OS picker (NAMED LIMITATION,
+  undrivable); fixtures installed via `installed_app_install{archivePath}` from `main`.
+- **ST-3 removal adapter (F-9.9 / F-9.20 / S3498-4) — PASS (live, round-2 re-drive — R-2.2b fixed).**
+  After a successful `installed-apps-remove-confirm` the removed entry is gone from the list and the settled
+  `document.activeElement` is the NEXT row's toggle (`installed-apps-disable`, "Turn off QA3146 App A") for
+  the first registry row, else `installed-apps-install-button` ("Install application package...") for the
+  last registry row — never the section `<h2>` `settings-section-title` and never `<body>` (focus log ends
+  on the expected control; re-read 1.2 s later unchanged). Cancel/Escape still settle on the
+  `installed-apps-remove` trigger that opened the dialog and remove nothing. Dialog: `role="alertdialog"`
+  `aria-modal="true"`, generated `aria-labelledby` (no `installed-apps-remove-dialog-heading`), initial
+  focus Cancel, title hook, both disclosure variants verbatim, Confirm "Remove application", nothing
+  removed before Confirm. Full receipt in `.opencode/tests/settings/3498-applications-sections.md` S3498-4
+  round-2 note.
+- **F-14.10 — PASS (structural + gates at the new tip).** Docs re-read true; `AUDITED_FILES` lists the three
+  carriers; build EXITCODE=0 (2862 modules); `test:run` EXITCODE=0 — 1796/1796 files, 5609/5609 tests
+  (InstalledAppsSettings.test.tsx 64 incl. the 2 new ST-3 seam pins); `contrast:gate` 4 files / 50 tests;
+  `composition:gate` 4 files / 54 tests; zero colour literals in the carriers; zero Rust touched.
