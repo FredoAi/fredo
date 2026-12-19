@@ -1417,6 +1417,16 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // capability grants exactly `allow-installed-app-invoke`. Nothing here
             // runs at startup.
             applications::installed_apps::commands_security::installed_app_security_check,
+            // Spec #3503 — the addon folder (`applications::installed_apps::commands_addon_folder`):
+            // the user points Fredo at a folder whose direct subfolders become
+            // third-party apps, and the three webview-facing commands read, set
+            // and clear it. Built-in tier only: the installed tier's one
+            // capability grants exactly `allow-installed-app-invoke`, so an
+            // `installed-<id>` document cannot read or change the folder. Nothing
+            // here runs at startup — the folder is read when a command asks.
+            applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_get,
+            applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_set,
+            applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_clear,
             // Spec #3192 ST-1 — the resident shell (`infrastructure::app_lifecycle`):
             // `open_main_window` focuses the `main` window or rebuilds it when it was
             // destroyed (the SAME `ensure_main_window` the tray Open item and the

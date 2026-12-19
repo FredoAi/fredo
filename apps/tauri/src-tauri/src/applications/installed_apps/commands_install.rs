@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 use super::acknowledgement::{self, InstallAcknowledgement};
+use super::addon_source;
 use super::consent;
 use super::lifecycle;
 use super::store::{self, InstalledAppEntry};
@@ -173,6 +174,12 @@ pub async fn installed_app_install(
 /// read ONCE for the whole listing, and `disabled > failing > working` is resolved
 /// per entry. A damaged install is already a `Failing` row from the resilient
 /// reader, so it is never hidden and never aborts the listing.
+///
+/// Spec #3503 — the addon folder's valid apps are merged in with
+/// `origin: "addon-folder"`, and the cross-origin precedence (R-3.5) is applied
+/// HERE: when an installed PACKAGE already provides an id, the REGISTRY wins (the
+/// SAME precedence the open path applies), so the wire list never carries two
+/// rows for one id. The addon arm reads no `record.json`.
 #[tauri::command]
 pub async fn installed_apps_list(app: tauri::AppHandle) -> InstalledAppResult<Vec<InstalledAppEntry>> {
     let data_dir = app_data_dir(&app)?;
@@ -182,7 +189,7 @@ pub async fn installed_apps_list(app: tauri::AppHandle) -> InstalledAppResult<Ve
         let entries = store::list_installed_resilient(&root)?;
         let consent_document = consent::read_document(&data_dir);
         let state_document = lifecycle::read_state(&data_dir);
-        Ok(entries
+        let mut listed: Vec<InstalledAppEntry> = entries
             .into_iter()
             .map(|entry| {
                 let granted = consent_document
@@ -196,7 +203,27 @@ pub async fn installed_apps_list(app: tauri::AppHandle) -> InstalledAppResult<Ve
                     .with_consented(&granted)
                     .with_lifecycle(state, failure_code)
             })
-            .collect())
+            .collect();
+
+        // Spec #3503 — the addon folder's apps, with the registry winning for a
+        // shared id (R-3.5). The scan resolves duplicate ids INSIDE the folder;
+        // the registry id set decides the cross-origin shadow here.
+        let scan = addon_source::scan_addon_apps(&data_dir);
+        for app in &scan.resolved {
+            if scan.registry_ids.contains(&app.id) {
+                // The registry provides this id: its package is already listed.
+                continue;
+            }
+            let granted = consent_document
+                .grants
+                .get(&app.id)
+                .cloned()
+                .unwrap_or_default();
+            listed.push(InstalledAppEntry::from_addon_manifest(&app.manifest, &granted));
+        }
+
+        listed.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(listed)
     })
     .await
     .map_err(|error| {
