@@ -16,6 +16,8 @@
  * timer advance, and no transition/animation wait.
  */
 import type { ReactElement } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ChakraProvider, createSystem, defaultBaseConfig } from '@chakra-ui/react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,8 +172,17 @@ describe('DatabaseClientSettings — defaults, wrappers and no Save button', () 
     expect(panel).toHaveTextContent('SQL Studio preferences');
     expect(panel.textContent).not.toMatch(/PostgreSQL/);
 
-    // R-3.1: no Save button anywhere in the panel.
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    // R-3.1 / R-1.5: no Save button anywhere in the panel — the only buttons are
+    // the three per-control reset triggers and the section-reset trigger.
+    // (Spec #3526 ST-4 refreshed this assertion: the panel now ships its resets.)
+    const buttons = screen.queryAllByRole('button');
+    expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
+      'db-settings-default-row-limit-reset',
+      'db-settings-page-size-reset',
+      'db-settings-confirm-destructive-reset',
+      'db-settings-section-reset',
+    ]);
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
     expect(screen.queryByTestId('db-settings-save-probe')).toBeNull();
 
     // Q-17: the preserved labels render and the live region is mounted while idle.
@@ -189,6 +200,72 @@ describe('DatabaseClientSettings — defaults, wrappers and no Save button', () 
     const root = screen.getByTestId('db-settings-confirm-destructive');
     expect(root).toHaveStyle({ minHeight: '32px', minWidth: '32px' });
     expect(screen.getByTestId('db-settings-confirm-destructive-control')).toBeInTheDocument();
+  });
+});
+
+/**
+ * A11Y-TARGET-SIZE (Spec #3526 retry round 2, ST-4 rework) — the
+ * `Confirm destructive statements` switch CONTROL TRACK floor.
+ *
+ * The live round-1 census measured the control track at 40 × 20 (`size="md"` →
+ * `--switch-height: sizes.5` = 1.25rem = 20px). The fix is the same token-only
+ * mechanism the passing Layout / Ingest switches use: `size="lg"` (derives
+ * `--switch-height: sizes.6` = 1.5rem = 24px) plus an explicit `minH`/`minW`
+ * 24 px floor on the `Switch.Control`. jsdom cannot parse Chakra's `@layer
+ * recipes` stylesheets, so the floor is pinned on the inline style props and
+ * the size variant is pinned against the source + the merged switch recipe
+ * through the app system's token CSS (same derivation as
+ * `LayoutSettings.test.tsx` X2.3). Negative control: `md` derives 20px < 24.
+ */
+describe('DatabaseClientSettings — confirm-destructive switch target size (A11Y-TARGET-SIZE, R-4.2)', () => {
+  const SOURCE = readFileSync(
+    resolve(
+      process.cwd(),
+      'src/applications/database-client/components/DatabaseClientSettings.tsx',
+    ),
+    'utf8',
+  );
+
+  /** The size variant the carrier declares on its ONE `Switch.Root`. */
+  function declaredSwitchSize(): string | undefined {
+    return /<Switch\.Root[\s\S]*?size="([a-z]+)"/.exec(SOURCE)?.[1];
+  }
+
+  /** Derive the switch CONTROL height (px) for a size variant, via the app system. */
+  function derivedSwitchHeightPx(size: string): number {
+    const recipe = system.getSlotRecipe('switch') as unknown as {
+      variants: { size: Record<string, { root: Record<string, string> }> };
+    };
+    const token = recipe.variants.size[size].root['--switch-height'];
+    const value = system.token(token) as string;
+    const rem = /^([\d.]+)rem$/.exec(value);
+    expect(rem, `--switch-height ${token} → ${value}`).not.toBeNull();
+    return Number(rem![1]) * 16;
+  }
+
+  it('declares the token-stepped `lg` size variant on the Switch.Root', () => {
+    expect(declaredSwitchSize()).toBe('lg');
+  });
+
+  it('derives a >= 24px control height from the declared variant and reddens for md', () => {
+    const declared = declaredSwitchSize();
+    expect(declared).toBe('lg');
+    expect(derivedSwitchHeightPx(declared as string)).toBeGreaterThanOrEqual(24);
+    // Negative control: the md default derives 20px < 24 (the round-1 failure).
+    expect(derivedSwitchHeightPx('md')).toBe(20);
+    expect(derivedSwitchHeightPx('md')).toBeLessThan(24);
+  });
+
+  it('pins the 24 px min-height/min-width floor on the rendered control track', async () => {
+    await renderSettings();
+
+    const control = screen.getByTestId('db-settings-confirm-destructive-control');
+    expect(control).toHaveStyle({ minHeight: '24px', minWidth: '24px' });
+    // The Root label keeps its 32 px minimum target beside the control floor.
+    expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveStyle({
+      minHeight: '32px',
+      minWidth: '32px',
+    });
   });
 });
 
@@ -523,6 +600,224 @@ describe('DatabaseClientSettings — pinned borderRadius="md" radius trait (R-3.
     expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveStyle({
       minHeight: '32px',
       minWidth: '32px',
+    });
+  });
+});
+
+describe('DatabaseClientSettings — resets (Spec #3526 ST-4, R-1.5)', () => {
+  it('renders the three per-control resets and the section reset at defaults, all disabled, with the binding labels', async () => {
+    await renderSettings();
+
+    const rowLimitReset = screen.getByTestId('db-settings-default-row-limit-reset');
+    expect(rowLimitReset).toHaveAttribute('aria-label', 'Reset Default row limit to 100');
+    expect(rowLimitReset).toHaveAttribute('title', 'Reset Default row limit to 100');
+    expect(rowLimitReset).toBeDisabled();
+
+    const pageSizeReset = screen.getByTestId('db-settings-page-size-reset');
+    expect(pageSizeReset).toHaveAttribute('aria-label', 'Reset Page size to 100');
+    expect(pageSizeReset).toHaveAttribute('title', 'Reset Page size to 100');
+    expect(pageSizeReset).toBeDisabled();
+
+    const confirmReset = screen.getByTestId('db-settings-confirm-destructive-reset');
+    expect(confirmReset).toHaveAttribute(
+      'aria-label',
+      'Reset Confirm destructive statements to on',
+    );
+    expect(confirmReset).toHaveAttribute('title', 'Reset Confirm destructive statements to on');
+    expect(confirmReset).toBeDisabled();
+
+    const sectionReset = screen.getByTestId('db-settings-section-reset');
+    expect(sectionReset).toHaveTextContent('Reset section to defaults');
+    expect(sectionReset).toBeDisabled();
+    expect(screen.getByText('Section defaults')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Restore SQL Studio preferences to their defaults; connections, history and saved queries are untouched.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('resets each per-control value through the shared write path, surfaces Saved at that control and never opens a dialog', async () => {
+    await renderSettings();
+
+    // Default row limit → 250, then reset.
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    const rowLimitReset = screen.getByTestId('db-settings-default-row-limit-reset');
+    expect(rowLimitReset).not.toBeDisabled();
+    fireEvent.click(rowLimitReset);
+    await flushAsync();
+
+    expect(rowLimit()).toHaveValue(100);
+    expect(persisted()).toEqual({ defaultRowLimit: 100, pageSize: 100, confirmDestructive: true });
+    expect(screen.getByTestId('db-settings-default-row-limit-feedback').textContent).toBe('Saved');
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('Saved');
+    expect(rowLimitReset).toBeDisabled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('settings-reset-dialog')).toBeNull();
+
+    // Page size → 200, then reset.
+    fireEvent.change(pageSize(), { target: { value: '200' } });
+    fireEvent.blur(pageSize());
+    await flushAsync();
+    const pageSizeReset = screen.getByTestId('db-settings-page-size-reset');
+    expect(pageSizeReset).not.toBeDisabled();
+    fireEvent.click(pageSizeReset);
+    await flushAsync();
+    expect(pageSize()).toHaveValue(100);
+    expect(persisted()?.pageSize).toBe(100);
+    expect(screen.getByTestId('db-settings-page-size-feedback').textContent).toBe('Saved');
+    expect(pageSizeReset).toBeDisabled();
+
+    // Confirm destructive off, then reset back to on.
+    fireEvent.click(screen.getByTestId('db-settings-confirm-destructive-control'));
+    await flushAsync();
+    expect(persisted()?.confirmDestructive).toBe(false);
+    const confirmReset = screen.getByTestId('db-settings-confirm-destructive-reset');
+    expect(confirmReset).not.toBeDisabled();
+    fireEvent.click(confirmReset);
+    await flushAsync();
+    expect(persisted()?.confirmDestructive).toBe(true);
+    expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
+      'data-state',
+      'checked',
+    );
+    expect(
+      screen.getByTestId('db-settings-confirm-destructive-feedback').textContent,
+    ).toBe('Saved');
+    expect(confirmReset).toBeDisabled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('commits only the reset control field and leaves the other persisted fields unchanged', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    fireEvent.change(pageSize(), { target: { value: '200' } });
+    fireEvent.blur(pageSize());
+    await flushAsync();
+    expect(persisted()).toEqual({ defaultRowLimit: 250, pageSize: 200, confirmDestructive: true });
+
+    fireEvent.click(screen.getByTestId('db-settings-default-row-limit-reset'));
+    await flushAsync();
+
+    expect(persisted()).toEqual({ defaultRowLimit: 100, pageSize: 200, confirmDestructive: true });
+    expect(pageSize()).toHaveValue(200);
+    expect(screen.getByTestId('db-settings-page-size-reset')).not.toBeDisabled();
+  });
+
+  it('section reset commits all three defaults as ONE DbClientPrefs document under the section source', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    fireEvent.change(pageSize(), { target: { value: '200' } });
+    fireEvent.blur(pageSize());
+    await flushAsync();
+    fireEvent.click(screen.getByTestId('db-settings-confirm-destructive-control'));
+    await flushAsync();
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 200,
+      confirmDestructive: false,
+    });
+    saved.length = 0;
+
+    const sectionReset = screen.getByTestId('db-settings-section-reset');
+    expect(sectionReset).not.toBeDisabled();
+    fireEvent.click(sectionReset);
+    await flushAsync();
+
+    // ONE write to Fredo_dbclient_prefs carrying all three defaults.
+    expect(saved).toHaveLength(1);
+    expect(saved[0].key).toBe(DBCLIENT_PREFS_KEY);
+    expect(JSON.parse(saved[0].value)).toEqual({
+      defaultRowLimit: 100,
+      pageSize: 100,
+      confirmDestructive: true,
+    });
+    expect(persisted()).toEqual({
+      defaultRowLimit: 100,
+      pageSize: 100,
+      confirmDestructive: true,
+    });
+    expect(rowLimit()).toHaveValue(100);
+    expect(pageSize()).toHaveValue(100);
+    expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
+      'data-state',
+      'checked',
+    );
+    expect(screen.getByTestId('db-settings-section-reset-feedback').textContent).toBe('Saved');
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('Saved');
+    // Saved only at the section-reset slot (internal source `sectionReset`).
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-page-size-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-confirm-destructive-feedback')).toBeNull();
+    expect(sectionReset).toBeDisabled();
+    expect(screen.getByTestId('db-settings-default-row-limit-reset')).toBeDisabled();
+    expect(screen.getByTestId('db-settings-page-size-reset')).toBeDisabled();
+    expect(screen.getByTestId('db-settings-confirm-destructive-reset')).toBeDisabled();
+  });
+
+  it('is a disabled no-op at the displayed defaults (no write, no status change)', async () => {
+    await renderSettings();
+
+    const sectionReset = screen.getByTestId('db-settings-section-reset');
+    expect(sectionReset).toBeDisabled();
+    fireEvent.click(sectionReset);
+    await flushAsync();
+
+    expect(saved).toHaveLength(0);
+    expect(persisted()).toBeNull();
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('');
+    expect(screen.queryByTestId('db-settings-section-reset-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-section-reset-error')).toBeNull();
+  });
+
+  it('a reset whose persisted document already equals the default issues NO write (uncommitted draft)', async () => {
+    await renderSettings();
+
+    // Uncommitted draft: displayed 250, persisted still the default 100.
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    const rowLimitReset = screen.getByTestId('db-settings-default-row-limit-reset');
+    expect(rowLimitReset).not.toBeDisabled();
+    fireEvent.click(rowLimitReset);
+    await flushAsync();
+
+    expect(rowLimit()).toHaveValue(100);
+    expect(saved).toHaveLength(0);
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(rowLimitReset).toBeDisabled();
+  });
+
+  it('surfaces a failed section reset in db-settings-section-reset-error + db-settings-status alert and keeps the persisted document', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    saved.length = 0;
+
+    failSave = new Error('disk full');
+    fireEvent.click(screen.getByTestId('db-settings-section-reset'));
+    await flushAsync();
+
+    const errorNode = screen.getByTestId('db-settings-section-reset-error');
+    expect(errorNode).toHaveAttribute('role', 'alert');
+    expect(errorNode).toHaveTextContent("Couldn't save this setting: disk full");
+    expect(screen.queryByTestId('db-settings-section-reset-feedback')).toBeNull();
+    const status = screen.getByTestId('db-settings-status');
+    expect(status).toHaveAttribute('role', 'alert');
+    expect(status.textContent).toBe("Couldn't save this setting: disk full");
+    expect(saved).toHaveLength(0);
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 100,
+      confirmDestructive: true,
     });
   });
 });

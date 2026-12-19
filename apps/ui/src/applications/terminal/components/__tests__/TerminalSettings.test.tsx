@@ -209,8 +209,16 @@ describe('TerminalSettings — controls, wrappers and no Save button', () => {
     expect(liveRegion()).toHaveAttribute('role', 'status');
     expect(liveRegion().textContent).toBe('');
 
-    // R-3.1: no Save button anywhere in the panel.
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    // R-3.1 / R-1.6: no Save button anywhere in the panel — the only buttons are
+    // the two per-control reset triggers and the section-reset trigger.
+    // (Spec #3526 ST-5 refreshed this assertion: the panel now ships its resets.)
+    const buttons = screen.queryAllByRole('button');
+    expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
+      'terminal-default-type-reset',
+      'terminal-working-directory-reset',
+      'terminal-section-reset',
+    ]);
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });
 
   it('defaults to Terminal (plain shell) when no default type has been chosen', async () => {
@@ -691,5 +699,154 @@ describe('TerminalSettings — pinned borderRadius="md" radius trait (R-3.3 / R-
         `item control radius for ${value}`,
       ).toBe(MD_RADIUS_REF);
     }
+  });
+});
+
+describe('TerminalSettings — resets (Spec #3526 ST-5, R-1.6)', () => {
+  it('renders the two per-control resets and the section reset at defaults, all disabled, with the binding labels', async () => {
+    await renderSettings();
+
+    const kindReset = screen.getByTestId('terminal-default-type-reset');
+    expect(kindReset).toHaveAttribute('aria-label', 'Reset Default session type to shell');
+    expect(kindReset).toHaveAttribute('title', 'Reset Default session type to shell');
+    expect(kindReset).toBeDisabled();
+
+    const dirReset = screen.getByTestId('terminal-working-directory-reset');
+    expect(dirReset).toHaveAttribute('aria-label', 'Reset Working directory to blank');
+    expect(dirReset).toHaveAttribute('title', 'Reset Working directory to blank');
+    expect(dirReset).toBeDisabled();
+
+    const sectionReset = screen.getByTestId('terminal-section-reset');
+    expect(sectionReset).toHaveTextContent('Reset section to defaults');
+    expect(sectionReset).toBeDisabled();
+    expect(screen.getByText('Section defaults')).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Restore Terminal's default session type and working directory; live terminal sessions are untouched.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('per-control resets commit their default through the existing controllers, show Saved and open no dialog', async () => {
+    settings = { terminal_default_cli: 'opencode', terminal_work_dir: 'C:\\tmp' };
+    await renderSettings();
+
+    const kindReset = screen.getByTestId('terminal-default-type-reset');
+    const dirReset = screen.getByTestId('terminal-working-directory-reset');
+    expect(kindReset).not.toBeDisabled();
+    expect(dirReset).not.toBeDisabled();
+
+    fireEvent.click(kindReset);
+    await flushAsync();
+    expect(saved).toEqual([{ key: 'terminal_default_cli', value: 'shell' }]);
+    expect(settings.terminal_default_cli).toBe('shell');
+    expect(radio('shell')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('terminal-default-type-feedback').textContent).toBe('Saved');
+    expect(liveRegion().textContent).toBe('Saved');
+    expect(kindReset).toBeDisabled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('settings-reset-dialog')).toBeNull();
+
+    fireEvent.click(dirReset);
+    await flushAsync();
+    expect(workDirInput().value).toBe('');
+    expect(saved).toEqual([
+      { key: 'terminal_default_cli', value: 'shell' },
+      { key: 'terminal_work_dir', value: '' },
+    ]);
+    expect(settings.terminal_work_dir).toBe('');
+    expect(screen.getByTestId('terminal-working-directory-feedback').textContent).toBe('Saved');
+    expect(dirReset).toBeDisabled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('section reset commits both defaults and skips a key already at its persisted default', async () => {
+    settings = { terminal_default_cli: 'opencode', terminal_work_dir: 'C:\\tmp' };
+    await renderSettings();
+
+    const sectionReset = screen.getByTestId('terminal-section-reset');
+    expect(sectionReset).not.toBeDisabled();
+    fireEvent.click(sectionReset);
+    await flushAsync();
+
+    expect(saved).toEqual([
+      { key: 'terminal_default_cli', value: 'shell' },
+      { key: 'terminal_work_dir', value: '' },
+    ]);
+    expect(settings.terminal_default_cli).toBe('shell');
+    expect(settings.terminal_work_dir).toBe('');
+    expect(radio('shell')).toHaveAttribute('aria-checked', 'true');
+    expect(workDirInput().value).toBe('');
+    expect(screen.getByTestId('terminal-section-reset-feedback').textContent).toBe('Saved');
+    expect(screen.getByTestId('terminal-settings-status').textContent).toBe('Saved');
+    expect(screen.queryByTestId('terminal-default-type-feedback')).toBeNull();
+    expect(screen.queryByTestId('terminal-working-directory-feedback')).toBeNull();
+    expect(sectionReset).toBeDisabled();
+    expect(screen.getByTestId('terminal-default-type-reset')).toBeDisabled();
+    expect(screen.getByTestId('terminal-working-directory-reset')).toBeDisabled();
+  });
+
+  it('section reset with only one key non-default writes ONLY that key', async () => {
+    settings = { terminal_default_cli: 'opencode', terminal_work_dir: '' };
+    await renderSettings();
+
+    const sectionReset = screen.getByTestId('terminal-section-reset');
+    expect(sectionReset).not.toBeDisabled();
+    fireEvent.click(sectionReset);
+    await flushAsync();
+
+    expect(saved).toEqual([{ key: 'terminal_default_cli', value: 'shell' }]);
+    expect(settings.terminal_default_cli).toBe('shell');
+    expect(settings.terminal_work_dir).toBe('');
+    expect(screen.getByTestId('terminal-section-reset-feedback').textContent).toBe('Saved');
+    expect(sectionReset).toBeDisabled();
+  });
+
+  it('section reset at both defaults is disabled and issues no write and no status change', async () => {
+    await renderSettings();
+
+    const sectionReset = screen.getByTestId('terminal-section-reset');
+    expect(sectionReset).toBeDisabled();
+    fireEvent.click(sectionReset);
+    await flushAsync();
+
+    expect(saved).toHaveLength(0);
+    expect(liveRegion().textContent).toBe('');
+    expect(screen.queryByTestId('terminal-section-reset-feedback')).toBeNull();
+    expect(screen.queryByTestId('terminal-section-reset-error')).toBeNull();
+  });
+
+  it('surfaces a failed section reset in terminal-section-reset-error + terminal-settings-status alert and keeps the persisted keys', async () => {
+    settings = { terminal_default_cli: 'opencode', terminal_work_dir: 'C:\\tmp' };
+    await renderSettings();
+    failSave = new Error('disk full');
+
+    fireEvent.click(screen.getByTestId('terminal-section-reset'));
+    await flushAsync();
+
+    const errorNode = screen.getByTestId('terminal-section-reset-error');
+    expect(errorNode).toHaveAttribute('role', 'alert');
+    expect(errorNode).toHaveTextContent("Couldn't save this setting: disk full");
+    expect(screen.queryByTestId('terminal-section-reset-feedback')).toBeNull();
+    expect(liveRegion()).toHaveAttribute('role', 'alert');
+    expect(liveRegion().textContent).toBe("Couldn't save this setting: disk full");
+    expect(saved).toHaveLength(0);
+    expect(settings.terminal_default_cli).toBe('opencode');
+    expect(settings.terminal_work_dir).toBe('C:\\tmp');
+  });
+
+  it('resets never mutate a live terminal session or any other persisted record (R-1.6 / R-4.3)', async () => {
+    settings = { terminal_default_cli: 'opencode', terminal_work_dir: 'C:\\tmp' };
+    await renderSettings();
+
+    fireEvent.click(screen.getByTestId('terminal-default-type-reset'));
+    await flushAsync();
+    fireEvent.click(screen.getByTestId('terminal-working-directory-reset'));
+    await flushAsync();
+
+    expect(commands.filter((c) => c !== 'get_setting' && c !== 'save_setting')).toEqual([]);
+    expect(
+      saved.every((s) => s.key === 'terminal_work_dir' || s.key === 'terminal_default_cli'),
+    ).toBe(true);
   });
 });

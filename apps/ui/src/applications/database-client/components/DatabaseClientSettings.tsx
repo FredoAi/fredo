@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Flex, Input, Switch, Text, VStack } from '@chakra-ui/react';
+import { Flex, HStack, Input, Switch, Text, VStack } from '@chakra-ui/react';
 import {
   DEFAULT_DB_CLIENT_PREFS,
   loadPrefs,
@@ -12,7 +12,9 @@ import {
   useSettingsWrite,
 } from '../../settings/useSettingsWrite';
 import {
+  SETTINGS_SECTION_RESET_LABEL,
   SettingsControlField,
+  SettingsResetButton,
   SettingsSettingRow,
 } from '../../settings-app/components/SettingsSectionPrimitives';
 import { SettingsStatusRegion } from '../../settings-app/components/SettingsSectionStates';
@@ -41,6 +43,16 @@ import type { DbClientPrefs } from '../lib/types';
  *
  * Defaults: default row limit 100, page size 100, confirm destructive true.
  *
+ * Resets (Spec #3526 ST-4, R-1.5): per-control resets commit each control's
+ * default (`DEFAULT_DB_CLIENT_PREFS`) through the same `commitPref` / `savePrefs`
+ * / `useSettingsWrite` path and are disabled when the displayed value equals its
+ * default; the section reset commits all three defaults as ONE `DbClientPrefs`
+ * document under internal source `'sectionReset'`, is disabled when the
+ * displayed prefs all equal the defaults, and no-ops when the persisted document
+ * already equals them. Only `Fredo_dbclient_prefs` is touched — connections,
+ * history, saved queries and the layout document are untouched. No reset is a
+ * destructive action (no confirm dialog, no acknowledgement).
+ *
  * Token-first: semantic tokens only, no hex/rgba literal.
  */
 
@@ -52,7 +64,11 @@ export function clampPref(value: number, min: number, max: number, fallback: num
 }
 
 /** Source ids (Names Block) — the shared controller attributes the line. */
-type SqlStudioPrefSource = 'defaultRowLimit' | 'pageSize' | 'confirmDestructive';
+type SqlStudioPrefSource =
+  | 'defaultRowLimit'
+  | 'pageSize'
+  | 'confirmDestructive'
+  | 'sectionReset';
 
 /** Parse an input's raw text; a blank field is non-finite so clampPref falls back. */
 function parseNumberInput(raw: string): number {
@@ -104,11 +120,15 @@ export const DatabaseClientSettings: React.FC = () => {
         next = { ...persistedRef.current, defaultRowLimit: candidateDraft.defaultRowLimit };
       } else if (controlSource === 'pageSize') {
         next = { ...persistedRef.current, pageSize: candidateDraft.pageSize };
-      } else {
+      } else if (controlSource === 'confirmDestructive') {
         next = {
           ...persistedRef.current,
           confirmDestructive: candidateDraft.confirmDestructive,
         };
+      } else {
+        // Section reset: the whole document is the three defaults, written as
+        // ONE `DbClientPrefs` document (ST-4 / R-1.5).
+        next = { ...candidateDraft };
       }
       if (samePrefs(next, persistedRef.current)) return;
       const result = await run(() => savePrefs(next), controlSource);
@@ -151,6 +171,46 @@ export const DatabaseClientSettings: React.FC = () => {
   const handleConfirmChange = (checked: boolean) => {
     void commitPref('confirmDestructive', { ...prefs, confirmDestructive: checked });
   };
+
+  // ── Resets (Spec #3526 ST-4, R-1.5) ────────────────────────────────────────
+  // Per-control resets commit that control's default through the same
+  // `commitPref` / `savePrefs` / `useSettingsWrite` path (persisted baseline
+  // supplies the other fields); the section reset commits all three defaults as
+  // ONE `DbClientPrefs` document under internal source `'sectionReset'`. A
+  // reset whose persisted document already equals the default is a no-op write.
+  const resetRowLimit = () => {
+    if (prefs.defaultRowLimit === DEFAULT_DB_CLIENT_PREFS.defaultRowLimit) return;
+    void commitPref('defaultRowLimit', {
+      ...prefs,
+      defaultRowLimit: DEFAULT_DB_CLIENT_PREFS.defaultRowLimit,
+    });
+  };
+
+  const resetPageSize = () => {
+    if (prefs.pageSize === DEFAULT_DB_CLIENT_PREFS.pageSize) return;
+    void commitPref('pageSize', { ...prefs, pageSize: DEFAULT_DB_CLIENT_PREFS.pageSize });
+  };
+
+  const resetConfirmDestructive = () => {
+    if (prefs.confirmDestructive === DEFAULT_DB_CLIENT_PREFS.confirmDestructive) return;
+    void commitPref('confirmDestructive', {
+      ...prefs,
+      confirmDestructive: DEFAULT_DB_CLIENT_PREFS.confirmDestructive,
+    });
+  };
+
+  const resetSection = () => {
+    if (samePrefs(prefs, DEFAULT_DB_CLIENT_PREFS)) return;
+    void commitPref('sectionReset', { ...DEFAULT_DB_CLIENT_PREFS });
+  };
+
+  // Disabled predicates evaluate the DISPLAYED values (nothing differs).
+  const rowLimitAtDefault =
+    prefs.defaultRowLimit === DEFAULT_DB_CLIENT_PREFS.defaultRowLimit;
+  const pageSizeAtDefault = prefs.pageSize === DEFAULT_DB_CLIENT_PREFS.pageSize;
+  const confirmAtDefault =
+    prefs.confirmDestructive === DEFAULT_DB_CLIENT_PREFS.confirmDestructive;
+  const sectionAtDefaults = samePrefs(prefs, DEFAULT_DB_CLIENT_PREFS);
 
   const handleRowLimitKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') commitRowLimit();
@@ -212,19 +272,30 @@ export const DatabaseClientSettings: React.FC = () => {
           errorTestId="db-settings-default-row-limit-error"
           feedbackTestId="db-settings-default-row-limit-feedback"
         >
-          <Input
-            data-testid="db-settings-default-row-limit"
-            aria-label="Default row limit"
-            type="number"
-            min={1}
-            max={5000}
-            size="sm"
-            borderRadius="md"
-            value={Number.isNaN(prefs.defaultRowLimit) ? '' : prefs.defaultRowLimit}
-            onChange={(event) => handleRowLimitChange(event.target.value)}
-            onBlur={commitRowLimit}
-            onKeyDown={handleRowLimitKeyDown}
-          />
+          <HStack gap={2} align="center">
+            <Input
+              data-testid="db-settings-default-row-limit"
+              aria-label="Default row limit"
+              type="number"
+              min={1}
+              max={5000}
+              size="sm"
+              borderRadius="md"
+              flex="1"
+              minW={0}
+              value={Number.isNaN(prefs.defaultRowLimit) ? '' : prefs.defaultRowLimit}
+              onChange={(event) => handleRowLimitChange(event.target.value)}
+              onBlur={commitRowLimit}
+              onKeyDown={handleRowLimitKeyDown}
+            />
+            <SettingsResetButton
+              variant="icon"
+              label="Reset Default row limit to 100"
+              testId="db-settings-default-row-limit-reset"
+              disabled={rowLimitAtDefault}
+              onReset={resetRowLimit}
+            />
+          </HStack>
         </SettingsControlField>
 
         <SettingsControlField
@@ -234,19 +305,30 @@ export const DatabaseClientSettings: React.FC = () => {
           errorTestId="db-settings-page-size-error"
           feedbackTestId="db-settings-page-size-feedback"
         >
-          <Input
-            data-testid="db-settings-page-size"
-            aria-label="Page size"
-            type="number"
-            min={1}
-            max={5000}
-            size="sm"
-            borderRadius="md"
-            value={Number.isNaN(prefs.pageSize) ? '' : prefs.pageSize}
-            onChange={(event) => handlePageSizeChange(event.target.value)}
-            onBlur={commitPageSize}
-            onKeyDown={handlePageSizeKeyDown}
-          />
+          <HStack gap={2} align="center">
+            <Input
+              data-testid="db-settings-page-size"
+              aria-label="Page size"
+              type="number"
+              min={1}
+              max={5000}
+              size="sm"
+              borderRadius="md"
+              flex="1"
+              minW={0}
+              value={Number.isNaN(prefs.pageSize) ? '' : prefs.pageSize}
+              onChange={(event) => handlePageSizeChange(event.target.value)}
+              onBlur={commitPageSize}
+              onKeyDown={handlePageSizeKeyDown}
+            />
+            <SettingsResetButton
+              variant="icon"
+              label="Reset Page size to 100"
+              testId="db-settings-page-size-reset"
+              disabled={pageSizeAtDefault}
+              onReset={resetPageSize}
+            />
+          </HStack>
         </SettingsControlField>
 
         <SettingsSettingRow
@@ -255,11 +337,23 @@ export const DatabaseClientSettings: React.FC = () => {
           {...controlMessages('confirmDestructive')}
           errorTestId="db-settings-confirm-destructive-error"
           feedbackTestId="db-settings-confirm-destructive-feedback"
+          reset={
+            <SettingsResetButton
+              variant="icon"
+              label="Reset Confirm destructive statements to on"
+              testId="db-settings-confirm-destructive-reset"
+              disabled={confirmAtDefault}
+              onReset={resetConfirmDestructive}
+            />
+          }
         >
           <Switch.Root
             data-testid="db-settings-confirm-destructive"
             checked={prefs.confirmDestructive}
-            size="md"
+            // Spec #3526 retry round 2 — the `lg` size variant is the token-stepped
+            // mechanism that meets the 24×24 target floor: `--switch-height: sizes.6`
+            // = 1.5rem = 24px (the `md` default is `sizes.5` = 1.25rem = 20px).
+            size="lg"
             colorPalette="accent"
             alignItems="center"
             minH="32px"
@@ -270,8 +364,28 @@ export const DatabaseClientSettings: React.FC = () => {
               aria-label="Confirm destructive statements"
               aria-invalid={confirmError ? true : undefined}
             />
-            <Switch.Control data-testid="db-settings-confirm-destructive-control" />
+            <Switch.Control
+              data-testid="db-settings-confirm-destructive-control"
+              minH="24px"
+              minW="24px"
+            />
           </Switch.Root>
+        </SettingsSettingRow>
+
+        <SettingsSettingRow
+          label="Section defaults"
+          description="Restore SQL Studio preferences to their defaults; connections, history and saved queries are untouched."
+          {...controlMessages('sectionReset')}
+          errorTestId="db-settings-section-reset-error"
+          feedbackTestId="db-settings-section-reset-feedback"
+        >
+          <SettingsResetButton
+            variant="text"
+            label={SETTINGS_SECTION_RESET_LABEL}
+            testId="db-settings-section-reset"
+            disabled={sectionAtDefaults}
+            onReset={resetSection}
+          />
         </SettingsSettingRow>
       </VStack>
 

@@ -589,3 +589,132 @@ describe('Spec #3498 ST-1 — Apps section on the shared section language', () =
     );
   });
 });
+
+describe('Spec #3526 ST-2 — Apps section-level reset (R-1.3, R-2.2, R-3.2)', () => {
+  it('renders the section reset as the last row inside the Window presentation group, disabled at the default', async () => {
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId('app-presentation-row-terminal')).toBeTruthy());
+
+    const reset = screen.getByTestId('app-presentation-section-reset');
+    expect(reset).toHaveTextContent('Reset section to defaults');
+    expect(reset).toHaveAttribute('title', 'Reset section to defaults');
+    expect(reset).toBeDisabled();
+
+    const group = screen.getByTestId(APPS_GROUP_TEST_ID);
+    expect(group).toContainElement(reset);
+    expect(group).toHaveTextContent('Section defaults');
+    expect(group).toHaveTextContent('Set every app back to the main window.');
+
+    // The section row comes after every app row (last row of the group).
+    const rows = screen.getAllByTestId(/^app-presentation-row-/);
+    const lastRow = rows[rows.length - 1];
+    expect(
+      lastRow.compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByTestId('app-presentation-status')).toBeNull();
+  });
+
+  it('resets every differing non-multi-window app to the main window and shows each affected row outcome', async () => {
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId('app-presentation-row-doom')).toBeTruthy());
+
+    choose('doom', 'new-window');
+    await waitFor(() => expect(persistedMap()).toEqual({ doom: 'new-window' }));
+    choose('terminal', 'new-window');
+    await waitFor(() =>
+      expect(persistedMap()).toEqual({ doom: 'new-window', terminal: 'new-window' }),
+    );
+
+    const reset = screen.getByTestId('app-presentation-section-reset');
+    await waitFor(() => expect(reset).not.toBeDisabled());
+    fireEvent.click(reset);
+
+    await waitFor(() =>
+      expect(persistedMap()).toEqual({ doom: 'same-window', terminal: 'same-window' }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('app-presentation-feedback-doom')).toHaveTextContent(
+        'Doom now opens in the main window.',
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('app-presentation-feedback-terminal')).toHaveTextContent(
+        'Terminal now opens in the main window.',
+      ),
+    );
+    await waitFor(() => expect(reset).toBeDisabled());
+    expect(screen.getByTestId('app-presentation-reset-doom')).toBeDisabled();
+    expect(screen.getByTestId('app-presentation-reset-terminal')).toBeDisabled();
+    // Multi-window app untouched.
+    expect(persistedMap()).not.toHaveProperty('factory-app');
+    expect(screen.getByTestId('app-presentation-reset-factory-app')).toBeDisabled();
+    // No pane-level status region; no dialog for a non-Terminal reset set.
+    expect(screen.queryByTestId('app-presentation-status')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('routes the Terminal row through the live-host confirm without acknowledgement; Cancel leaves Terminal non-default while other rows reset', async () => {
+    liveSessions = [{ status: 'running' }];
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId('app-presentation-row-doom')).toBeTruthy());
+
+    // Doom commits with no dialog (non-Terminal).
+    choose('doom', 'new-window');
+    await waitFor(() => expect(persistedMap()).toEqual({ doom: 'new-window' }));
+
+    // Terminal with a live host: confirm, then Confirm applies new-window.
+    choose('terminal', 'new-window');
+    fireEvent.click(await screen.findByTestId('app-presentation-change-confirm'));
+    await waitFor(() =>
+      expect(persistedMap()).toEqual({ doom: 'new-window', terminal: 'new-window' }),
+    );
+
+    const reset = screen.getByTestId('app-presentation-section-reset');
+    await waitFor(() => expect(reset).not.toBeDisabled());
+    fireEvent.click(reset);
+
+    // Doom resets immediately; the Terminal change waits behind the confirm.
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toBe(screen.getByTestId('app-presentation-change-dialog'));
+    expect(screen.getByTestId('app-presentation-change-title')).toHaveTextContent(
+      APP_PRESENTATION_CHANGE_TITLE,
+    );
+    expect(screen.getByTestId('app-presentation-change-consequence')).toHaveTextContent(
+      APP_PRESENTATION_CHANGE_CONSEQUENCE,
+    );
+    // No acknowledgement checkbox; Confirm enabled immediately.
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByTestId('app-presentation-change-confirm')).not.toBeDisabled();
+    expect(getAppPresentation('terminal')).toBe('new-window');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('app-presentation-feedback-doom')).toHaveTextContent(
+        'Doom now opens in the main window.',
+      ),
+    );
+    expect(persistedMap()).toEqual({ doom: 'same-window', terminal: 'new-window' });
+
+    // Cancel mutates nothing: Terminal stays non-default, the other row stays reset.
+    fireEvent.click(screen.getByTestId('app-presentation-change-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(getAppPresentation('terminal')).toBe('new-window');
+    expect(persistedMap()).toEqual({ doom: 'same-window', terminal: 'new-window' });
+    expect(screen.getByTestId('app-presentation-feedback-doom')).toHaveTextContent(
+      'Doom now opens in the main window.',
+    );
+    expect(screen.getByTestId('app-presentation-reset-terminal')).not.toBeDisabled();
+
+    // Re-activate and Confirm: Terminal returns to the main window.
+    fireEvent.click(reset);
+    fireEvent.click(await screen.findByTestId('app-presentation-change-confirm'));
+    await waitFor(() =>
+      expect(persistedMap()).toEqual({ doom: 'same-window', terminal: 'same-window' }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('app-presentation-feedback-terminal')).toHaveTextContent(
+        'Terminal now opens in the main window.',
+      ),
+    );
+    await waitFor(() => expect(reset).toBeDisabled());
+  });
+});

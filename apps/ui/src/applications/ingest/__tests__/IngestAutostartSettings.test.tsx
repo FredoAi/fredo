@@ -86,6 +86,7 @@ const DETAIL_UNAVAILABLE = 'The login item is available on Windows only for now.
 const APPLYING = 'Applying…';
 const ERROR_PREFIX = 'Could not update background capture:';
 const A11Y_LABEL = 'Start background capture when I sign in';
+const RESET_LABEL = 'Reset Start background capture when I sign in to default';
 const TOGGLE_HELP =
   'Fredo starts without a window when you sign in and stays in the notification area until you quit it.';
 
@@ -98,6 +99,7 @@ const LOADING_ID = 'settings-ingest-loading';
 const REGION_ID = 'settings-ingest-status';
 const UNAVAILABLE_ID = 'settings-ingest-unavailable';
 const ERROR_ID = 'settings-ingest-autostart-error';
+const RESET_ID = 'settings-ingest-autostart-reset';
 const CAPTURE_STATUS_ID = 'settings-ingest-capture-status';
 const CAPTURE_DETAIL_ID = 'settings-ingest-capture-detail';
 
@@ -647,5 +649,92 @@ describe('#3497 ST-2 — Settings → Background capture (shared section languag
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// ── #3526 ST-3 — login-entry reset (R-1.4 / R-1.7) ──────────────────────────
+
+describe('#3526 ST-3 — login-entry reset', () => {
+  it('renders ONE SettingsResetButton in the login-entry row reset slot, disabled at the off default', async () => {
+    wire({ get: OFF_VIEW, health: HEALTHY });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByText(CAPTURE_RUNNING);
+    await screen.findByText(DETAIL_OFF);
+
+    const reset = screen.getByTestId(RESET_ID);
+    expect(reset.tagName).toBe('BUTTON');
+    expect(reset).toHaveAttribute('aria-label', RESET_LABEL);
+    expect(reset).toBeDisabled();
+    // No section-level reset: the login-entry reset is the ONLY reset control.
+    expect(document.querySelectorAll('[data-testid$="-reset"]')).toHaveLength(1);
+  });
+
+  it('resets the login entry to off through ingest_autostart_set, announces the just-set sentence and disables again', async () => {
+    wire({ get: ON_VIEW, set: OFF_VIEW, health: HEALTHY });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByText(DETAIL_ON);
+
+    const reset = screen.getByTestId(RESET_ID);
+    expect(reset).toBeEnabled();
+    fireEvent.click(reset);
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('ingest_autostart_set', { enabled: false }),
+    );
+    expect(await screen.findByText(DETAIL_OFF_JUST_SET)).toBeInTheDocument();
+    expect(toggleInput()).not.toBeChecked();
+    expect(region().textContent).toContain(DETAIL_OFF_JUST_SET);
+    await waitFor(() => expect(screen.getByTestId(RESET_ID)).toBeDisabled());
+    // The reset opens no confirmation dialog and shows no acknowledgement checkbox.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('settings-reset-dialog')).toBeNull();
+    expect(screen.queryByTestId('settings-destructive-ack')).toBeNull();
+  });
+
+  it('is disabled while the platform is unavailable', async () => {
+    wire({ get: UNAVAILABLE_VIEW, health: HEALTHY });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByTestId(UNAVAILABLE_ID);
+    expect(screen.getByTestId(RESET_ID)).toBeDisabled();
+  });
+
+  it('is disabled while an applying write is in flight', async () => {
+    let resolveSet: ((value: unknown) => void) | null = null;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'ingest_autostart_get') return Promise.resolve(OFF_VIEW);
+      if (command === 'ingest_autostart_set') {
+        return new Promise((resolve) => {
+          resolveSet = resolve;
+        });
+      }
+      return Promise.resolve(HEALTHY);
+    });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByText(DETAIL_OFF);
+
+    fireEvent.click(toggleInput());
+    expect(await screen.findByText(APPLYING)).toBeInTheDocument();
+    expect(screen.getByTestId(RESET_ID)).toBeDisabled();
+
+    resolveSet?.(ON_VIEW);
+    expect(await screen.findByText(DETAIL_ON_JUST_SET)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId(RESET_ID)).toBeEnabled());
+  });
+
+  it('surfaces a backend rejection on the row error line and the status region, reverting the reset', async () => {
+    wire({ get: ON_VIEW, set: new Error('reg.exe failed (access denied)'), health: HEALTHY });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByText(DETAIL_ON);
+
+    fireEvent.click(screen.getByTestId(RESET_ID));
+
+    const errLine = await screen.findByTestId(ERROR_ID);
+    expect(errLine).toHaveTextContent(`${ERROR_PREFIX} reg.exe failed (access denied)`);
+    expect(errLine).toHaveAttribute('role', 'alert');
+    expect(region().textContent).toContain(`${ERROR_PREFIX} reg.exe failed (access denied)`);
+    // The optimistic off flip is reverted: still on, reset enabled again.
+    expect(toggleInput()).toBeChecked();
+    await waitFor(() => expect(screen.getByTestId(RESET_ID)).toBeEnabled());
+    expect(timing()).toHaveTextContent(DETAIL_ON);
   });
 });

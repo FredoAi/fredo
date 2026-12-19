@@ -1009,6 +1009,82 @@ describe('#3488 ST-1 — SettingsDestructiveConfirm (R-2.1, R-2.2, R-2.3, R-2.4)
   });
 });
 
+// ── Acknowledgement-row target floor (#3526 retry round 2, ST-6) ─────────────
+
+/**
+ * A11Y-TARGET-SIZE (Spec #3526 retry round 2, ST-6) — the acknowledgement
+ * `Checkbox.Root` label row is the scored clickable target (the 20×20
+ * `Checkbox.Control` is context only). The live round-1 census measured the
+ * `layout-delete-ack` row at 1886 × 20 (single-line 14 px label line box, zero
+ * padding). Both ack rows — `SettingsDestructiveConfirm` and the identical
+ * sibling row in `SettingsResetButton`'s confirm dialog — carry a 24 px
+ * `minH` floor on the `Checkbox.Root`; the Control is not resized.
+ */
+describe('#3526 retry round 2 — acknowledgement label-row 24 px target floor (A11Y-TARGET-SIZE)', () => {
+  function ackRowRoot(ackTestId: string): HTMLElement {
+    const ack = screen.getByTestId(ackTestId);
+    // Chakra v3 renders `Checkbox.Root` as the `<label>` wrapping the sr-only
+    // hidden input; the root carries the style props (the slot class name is
+    // not emitted in jsdom's recipe-less render).
+    const root =
+      ack.closest('.chakra-checkbox__root') ?? ack.closest('label') ?? ack.parentElement;
+    if (!(root instanceof HTMLElement)) {
+      throw new Error(`no checkbox root ancestor for ${ackTestId}`);
+    }
+    return root;
+  }
+
+  function ackControl(root: HTMLElement): HTMLElement {
+    const control =
+      root.querySelector('.chakra-checkbox__control') ?? root.querySelector('[data-part="control"]');
+    if (!(control instanceof HTMLElement)) {
+      throw new Error(`no checkbox control inside ack row: ${root.outerHTML}`);
+    }
+    return control;
+  }
+
+  it('applies the 24 px min-height floor to the SettingsDestructiveConfirm ack row (Control stays 20×20)', async () => {
+    const user = userEvent.setup();
+    renderWithChakra(
+      <DestructiveHarness
+        acknowledgeLabel="I understand all data will be deleted."
+        stayOpenOnConfirm
+      />,
+    );
+
+    await user.click(screen.getByTestId('open-destructive-confirm'));
+    await screen.findByTestId('settings-destructive-ack');
+    const root = ackRowRoot('settings-destructive-ack');
+    expect(root).toHaveStyle({ minHeight: '24px' });
+
+    // Non-goal guard: the visible 20×20 Checkbox.Control is not resized.
+    const control = ackControl(root);
+    expect(control.style.minHeight).toBe('');
+    expect(control.style.minWidth).toBe('');
+  });
+
+  it('applies the same 24 px floor to the sibling SettingsResetButton confirm ack row', async () => {
+    const user = userEvent.setup();
+    renderWithChakra(
+      <SettingsResetButton
+        label="Reset section"
+        onReset={vi.fn()}
+        confirmLabel="Reset section"
+        confirmMessage="This restores the defaults."
+        acknowledgeLabel="I understand this cannot be undone."
+      />,
+    );
+
+    await user.click(screen.getByTestId('settings-reset-button'));
+    await screen.findByTestId('settings-reset-ack');
+    const root = ackRowRoot('settings-reset-ack');
+    expect(root).toHaveStyle({ minHeight: '24px' });
+
+    const control = ackControl(root);
+    expect(control.style.minHeight).toBe('');
+  });
+});
+
 // ── A11Y-REDUCED-MOTION static pin (ST-2 product-unit pin) ───────────────────
 
 describe('#3471 ST-2 — reduced-motion suppression pin (A11Y-REDUCED-MOTION)', () => {

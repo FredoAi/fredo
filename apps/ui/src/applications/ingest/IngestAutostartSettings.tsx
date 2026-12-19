@@ -111,6 +111,7 @@ import { chakra, HStack, Icon, Separator, Skeleton, Switch, Text, VStack } from 
 import { LuCircleCheck, LuInfo, LuTriangleAlert } from 'react-icons/lu';
 import { STREAM_HEALTH_CHECK_INTERVAL_MS } from '../../shared/hooks/streamHealth';
 import {
+  SettingsResetButton,
   SettingsSectionGroup,
   SettingsSectionHeader,
   SettingsSettingRow,
@@ -143,6 +144,8 @@ const TOGGLE_LABEL = 'Start background capture when I sign in';
 const TOGGLE_HELP =
   'Fredo starts without a window when you sign in and stays in the notification area until you quit it.';
 const TOGGLE_A11Y_LABEL = 'Start background capture when I sign in';
+/** The login-entry reset's accessible name (binding copy — R-1.4). */
+const RESET_LABEL = 'Reset Start background capture when I sign in to default';
 
 // CAPTURE zone — claims about capture liveness only.
 const CAPTURE_RUNNING = 'Capture: Running';
@@ -417,6 +420,15 @@ export const IngestAutostartSettings: React.FC = () => {
               }
               error={writeError ?? undefined}
               errorTestId="settings-ingest-autostart-error"
+              reset={
+                <SettingsResetButton
+                  variant="icon"
+                  label={RESET_LABEL}
+                  testId="settings-ingest-autostart-reset"
+                  disabled={loading || unavailable || applying || !effectiveOn}
+                  onReset={() => void handleToggle(false)}
+                />
+              }
             >
               <Switch.Root
                 checked={checked}
