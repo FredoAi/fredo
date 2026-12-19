@@ -1,9 +1,22 @@
-//! The addon-folder discovery scan (Spec #3503, ST-1).
+//! The addon-folder discovery scan (Spec #3503, ST-1) and the ONE published-app
+//! resolution (Spec #3503, ST-2).
 //!
 //! `scan_addon_apps` is the ONE implementation shared by the listing
 //! ([`super::commands_install::installed_apps_list`]) and the settings status
 //! ([`super::commands_addon_folder::installed_apps_addon_folder_get`]), so the
 //! two can never disagree about what the folder contains.
+//!
+//! # The ONE resolution (ST-2)
+//!
+//! [`resolve_published_app`] is the SINGLE resolution the window path
+//! ([`super::window::resolve_open_target`]), the `fredoapp` scheme handler
+//! ([`super::scheme::serve_request`]) and the installed-tier dispatcher
+//! ([`super::dispatch::installed_app_invoke`]) all use, so the folder source
+//! travels the SAME open and the SAME authority path as a zip install with no
+//! addon-specific branch (R-2.3 / R-4.2). It consults exactly TWO roots — the
+//! `<app_data_dir>/installed-apps/` registry and the configured addon folder —
+//! and the registry WINS for a shared id (the SAME precedence the listing
+//! applies, R-3.5).
 //!
 //! # What it reads — and what it deliberately does NOT
 //!
@@ -132,6 +145,137 @@ pub fn registry_id_names(data_dir: &Path) -> BTreeSet<String> {
         }
     }
     ids
+}
+
+/// Which published source provides an application (Spec #3503, §API Contracts D).
+///
+/// The two sources are the `<app_data_dir>/installed-apps/` registry (a zip
+/// package) and a direct subfolder of the configured addon folder. Present so the
+/// window path, the scheme handler and the dispatcher can decide the source from
+/// ONE resolution rather than each re-deriving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PublishedAppSource {
+    /// A package copied into `<app_data_dir>/installed-apps/<id>/`.
+    Installed,
+    /// An app read from a direct subfolder of the configured addon folder.
+    AddonFolder,
+}
+
+/// ONE published application, resolved to its source (Spec #3503).
+///
+/// "Published" is the union of the two sources the user can open and run: a
+/// registry package and an addon-folder app. The struct is the SINGLE shape the
+/// window path and the scheme handler both consume, so the boundary is single
+/// rather than doubled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedPublishedApp {
+    /// The application's identity — the manifest id.
+    pub id: String,
+    /// The declared display name. For a folder-sourced app this is the manifest's
+    /// `displayName`; for a registry app the registry arm's own record IS the
+    /// authority for the title/name, read at its existing call site, so this
+    /// carries the id as a harmless placeholder.
+    pub display_name: String,
+    /// Which source provides this application.
+    pub source: PublishedAppSource,
+    /// The application's own folder: `<install_root>/<id>` for a registry app,
+    /// `<addon-folder>/<folder-name>` for a folder-sourced app. For a folder app
+    /// this IS the serve root (R-2.3); for a registry app the serve root is its
+    /// `files/` subdirectory.
+    pub app_dir: PathBuf,
+    /// A folder-sourced app's validated declaration (its `fredo-app.json`). `None`
+    /// for a registry app, whose canonical declaration is `<id>/manifest.json`,
+    /// read at its own call site.
+    pub folder_manifest: Option<AppManifest>,
+}
+
+/// Resolve ONE published application to its source (Spec #3503, §API Contracts D).
+///
+/// # The ONE resolution
+///
+/// This is the SINGLE resolution the window path
+/// ([`super::window::resolve_open_target`]), the scheme handler
+/// ([`super::scheme::serve_request`]) and the dispatcher
+/// ([`super::dispatch::installed_app_invoke`]) all use, so a folder-sourced app
+/// travels the SAME open and the SAME authority path as a zip install with no
+/// addon-specific branch (R-4.2).
+///
+/// # The two roots (exactly two, never a parent walk)
+///
+/// `<app_data_dir>/installed-apps/` (the registry, by directory NAME only) and the
+/// configured addon folder (via [`scan_addon_apps`]). The registry WINS for a
+/// shared id — the SAME precedence the listing applies (R-3.5), so the listing
+/// and the open can never disagree.
+///
+/// # Refusals
+///
+/// A built-in id never resolves ([`InstalledAppRefusalCode::IdIsInstalledApp`]),
+/// and an id that names no package in either root is
+/// [`InstalledAppRefusalCode::IdNotInstalled`].
+pub fn resolve_published_app(
+    data_dir: &Path,
+    id: &str,
+) -> InstalledAppResult<ResolvedPublishedApp> {
+    // A built-in id is a built-in application, never a published one (R-3.2,
+    // resolve-time half). Refused before either root is read, so a folder that
+    // declared a reserved id (already `id_reserved` at discovery) can never
+    // resolve under it here.
+    if manifest::is_reserved_app_id(id) {
+        return Err(InstalledAppError::new(
+            InstalledAppRefusalCode::IdIsInstalledApp,
+            format!("{id} is an application Fredo ships with, not a published application"),
+        ));
+    }
+
+    // Root 1 — the registry. A directory IS a registry entry (the shipped rule),
+    // and it WINS over a folder app declaring the same id (R-3.5).
+    let root = store::install_root(data_dir);
+    let app_dir = store::app_dir(&root, id);
+    if app_dir.is_dir() {
+        return Ok(ResolvedPublishedApp {
+            id: id.to_string(),
+            display_name: id.to_string(),
+            source: PublishedAppSource::Installed,
+            app_dir,
+            folder_manifest: None,
+        });
+    }
+
+    // Root 2 — the addon folder. `scan_addon_apps` already applied the R-3.3
+    // duplicate-id resolution INSIDE the folder, so `resolved` holds the winner
+    // per id.
+    let scan = scan_addon_apps(data_dir);
+    if let Some(app) = scan.resolved.into_iter().find(|app| app.id == id) {
+        let folder = scan
+            .folder
+            .as_ref()
+            .map(|root| root.join(&app.folder))
+            .unwrap_or_default();
+        return Ok(ResolvedPublishedApp {
+            id: app.id.clone(),
+            display_name: app.display_name.clone(),
+            source: PublishedAppSource::AddonFolder,
+            app_dir: folder,
+            folder_manifest: Some(app.manifest),
+        });
+    }
+
+    Err(InstalledAppError::new(
+        InstalledAppRefusalCode::IdNotInstalled,
+        format!("no published application with id {id}"),
+    ))
+}
+
+/// Read a folder-sourced app's declaration (`<dir>/fredo-app.json`).
+///
+/// The SHIPPED parser only — there is deliberately no second parser — so a folder
+/// app's declaration is validated exactly as the install path validates a
+/// package's.
+pub fn read_folder_manifest(dir: &Path) -> InstalledAppResult<AppManifest> {
+    let path = dir.join(PACKAGE_MANIFEST_FILENAME);
+    let bytes = std::fs::read(&path)
+        .map_err(|error| InstalledAppError::io(&format!("reading {}", path.display()), &error))?;
+    manifest::parse_manifest(&bytes)
 }
 
 /// Scan the configured addon folder (Spec #3503).
@@ -527,5 +671,108 @@ mod tests {
         assert_eq!(result.state, AddonFolderState::Missing);
         assert!(result.folders.is_empty());
         assert!(result.invalid.is_empty());
+    }
+
+    // ── The ONE resolution (ST-2) ────────────────────────────────────────────
+
+    /// A registry directory resolves as `Installed`; the serve root's parent is
+    /// its own `<install_root>/<id>`.
+    #[test]
+    fn a_registry_directory_resolves_as_installed() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let registry_dir = store::app_dir(&store::install_root(data.path()), "qa3503-reg");
+        std::fs::create_dir_all(&registry_dir).expect("registry dir");
+
+        let resolved = resolve_published_app(data.path(), "qa3503-reg").expect("resolves");
+        assert_eq!(resolved.source, PublishedAppSource::Installed);
+        assert_eq!(resolved.id, "qa3503-reg");
+        assert_eq!(resolved.app_dir, registry_dir);
+        assert!(resolved.folder_manifest.is_none(), "a registry app has no folder manifest");
+    }
+
+    /// A folder app resolves as `AddonFolder`, carrying its validated declaration
+    /// and the app's own folder as the app dir (the R-2.3 serve root).
+    #[test]
+    fn a_folder_app_resolves_as_addon_folder_with_its_manifest() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        write_app(&root, "probe-folder", "qa3503-probe");
+        set_folder(data.path(), &root);
+
+        let resolved = resolve_published_app(data.path(), "qa3503-probe").expect("resolves");
+        assert_eq!(resolved.source, PublishedAppSource::AddonFolder);
+        assert_eq!(resolved.id, "qa3503-probe");
+        assert_eq!(resolved.display_name, "QA3503 qa3503-probe");
+        assert_eq!(resolved.app_dir, root.join("probe-folder"));
+        let manifest = resolved.folder_manifest.expect("a folder app carries its declaration");
+        assert_eq!(manifest.id, "qa3503-probe");
+    }
+
+    /// R-3.5 / §API Contracts D — the registry WINS for a shared id, so the
+    /// listing and the open can never disagree.
+    #[test]
+    fn the_registry_wins_for_a_shared_id() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        write_app(&root, "shadowed-by-installed", "qa3503-shared");
+        set_folder(data.path(), &root);
+        // The SAME id also has a registry directory.
+        std::fs::create_dir_all(store::app_dir(&store::install_root(data.path()), "qa3503-shared"))
+            .expect("registry dir");
+
+        let resolved = resolve_published_app(data.path(), "qa3503-shared").expect("resolves");
+        assert_eq!(
+            resolved.source,
+            PublishedAppSource::Installed,
+            "the registry wins for a shared id (R-3.5)"
+        );
+    }
+
+    /// R-3.2 (resolve-time half) — a built-in id never resolves, even when a
+    /// folder alongside it declares a normal id.
+    #[test]
+    fn a_reserved_id_never_resolves() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        write_app(&root, "reserved-id", "terminal");
+        write_app(&root, "valid", "qa3503-valid");
+        set_folder(data.path(), &root);
+
+        for built_in in manifest::RESERVED_APP_IDS {
+            let error = resolve_published_app(data.path(), built_in).expect_err("refused");
+            assert_eq!(error.code, InstalledAppRefusalCode::IdIsInstalledApp);
+        }
+        // Non-vacuity: a normal id in the same folder DOES resolve.
+        assert_eq!(
+            resolve_published_app(data.path(), "qa3503-valid").expect("resolves").source,
+            PublishedAppSource::AddonFolder
+        );
+    }
+
+    /// An id that names nothing in either root is `id_not_installed`.
+    #[test]
+    fn an_absent_id_is_id_not_installed() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let error = resolve_published_app(data.path(), "qa3503-absent").expect_err("nothing");
+        assert_eq!(error.code, InstalledAppRefusalCode::IdNotInstalled);
+        assert!(error.detail.contains("qa3503-absent"));
+    }
+
+    /// `read_folder_manifest` validates through the SHIPPED parser (no second
+    /// parser): a malformed declaration is refused with the parser's own code.
+    #[test]
+    fn read_folder_manifest_validates_through_the_shipped_parser() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let dir = data.path().join("app");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), manifest_json("qa3503-valid"))
+            .expect("manifest");
+        assert_eq!(read_folder_manifest(&dir).expect("valid").id, "qa3503-valid");
+
+        std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), b"{ not json").expect("write");
+        assert!(read_folder_manifest(&dir).is_err(), "a malformed declaration is refused");
     }
 }
