@@ -264,3 +264,34 @@
       (RE-CUT by #3495 amendment 4 — the round's ST-4 re-pin removes the inherited
       `terminalOrderSurface` AC6 red, so the full run is GREEN with a ZERO red count and the former
       inherited-red attribution clause is dropped. No bar narrowed: the red count must still be ZERO.)
+
+## #3526 extension — Slice A reset / confirmation smoke quick paths
+
+> Rows S-34 .. S-36. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the pinned tip
+> `c83d638ca6c270ec24ef5c839d4a1c2f24d51289` (S-33 was the last row read then; re-read before
+> promoting). Full matrix: `3526-slice-a-resets.md` S3526-1..S3526-21 and the QA Plan in
+> `.opencode/tmp/3526/triage.md` `## QA Expert`. **Verification policy: live** —
+> rendered-webview receipts, screenshots attached to the posted `## Tests Runs`; no `telemetry_spans`
+> leg (this slice ships no OTLP producer).
+
+- [ ] S-34: **Slice A reset quick path.** Open Settings → Layout, Apps, Background capture, SQL
+      Studio and Terminal; read the reset controls and activate one per surface.
+  **Expected:** `layout-section-reset`, `app-presentation-section-reset`,
+      `settings-ingest-autostart-reset`, `db-settings-section-reset` and `terminal-section-reset`
+      render (Layout/Apps/SQL Studio/Terminal as `Reset section to defaults` text resets, Background
+      capture as the icon reset in the login-entry row); no reset opens a confirmation dialog;
+      screenshot succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+
+- [ ] S-35: **Delete-layout acknowledgement quick path.** With a saved layout open Settings →
+      Layout; activate `layout-delete-<id>`; read the dialog; Cancel; reopen; tick
+      `layout-delete-ack`; Confirm.
+  **Expected:** `layout-delete-dialog` is `role="alertdialog"` with `layout-delete-ack` and
+      `layout-delete-confirm` disabled until the checkbox is ticked; initial focus is
+      `layout-delete-cancel`; Cancel leaves the layout in place; Confirm removes it; screenshot
+      succeeds; console clean.
+
+- [ ] S-36: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `test:run`,
+      `contrast:gate` and `composition:gate` via `run-exitcode.ps1`.
+  **Expected:** all exit 0; the updated `LayoutSettings.test.tsx` / `AppPresentationSettings.test.tsx`
+      / `IngestAutostartSettings` / `DatabaseClientSettings` / `TerminalSettings` suites are green
+      with counts quoted; zero colour literals in the six Slice A files; no Rust change.
