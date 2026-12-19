@@ -1194,6 +1194,10 @@ fn audit_installed_window_build(sources: &[(String, String)]) -> Vec<String> {
 ///
 /// The control is the mutation row: an addon module that READS A RECORD reddens
 /// the named assertion, and so does an addon module that resolves no addon root.
+///
+/// CONFIRMED (Spec #3503 wave-C, tip `7b55506`): ST-1/ST-2 landed the addon seam
+/// (`addon_folder.rs`, `addon_source.rs`), so the addon clause below is asserted
+/// over the LANDED modules — not merely armed.
 #[test]
 fn the_addon_arm_resolves_through_the_addon_root_alone_and_reads_no_record() {
     let real = installed_apps_product_sources();
@@ -1207,6 +1211,18 @@ fn the_addon_arm_resolves_through_the_addon_root_alone_and_reads_no_record() {
             .any(|(name, source)| name == "window.rs" && reads_an_install_record(source)),
         "the open resolution must read an install record, or the instrument is dead"
     );
+
+    // The addon arm's OWN modules are in the feeder, so the addon clause is
+    // asserted over the LANDED seam rather than skipped (G-435/G-520): ST-1/ST-2
+    // landed `addon_folder.rs` and `addon_source.rs`, the two modules the plan's
+    // API Contracts B/D name. Without this, deleting them would leave the addon
+    // clause vacuously green — the exact reading this guard exists to refuse.
+    for module in ["addon_folder.rs", "addon_source.rs"] {
+        assert!(
+            real.iter().any(|(name, _)| name == module),
+            "the addon arm's module {module} must be in the feeder, or the addon clause is vacuous"
+        );
+    }
 
     assert_eq!(
         audit_folder_source_boundary(&real),
