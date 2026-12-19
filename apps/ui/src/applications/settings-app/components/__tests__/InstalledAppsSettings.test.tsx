@@ -25,6 +25,7 @@ import type {
   CapabilityId,
   InstalledAppCapabilityStatus,
   InstalledAppEntry,
+  InstalledAppSecurityReport,
 } from '@/shared/installed-apps/types';
 
 const storeMock = vi.hoisted(() => ({
@@ -59,6 +60,7 @@ const addonMock = vi.hoisted(() => ({
 }));
 
 const clientMock = vi.hoisted(() => ({
+  checkSecurity: vi.fn(),
   install: vi.fn(),
   installDevelopment: vi.fn(),
   grant: vi.fn(),
@@ -88,6 +90,7 @@ vi.mock('@/shared/installed-apps/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/shared/installed-apps/client')>();
   return {
     ...actual,
+    checkInstalledAppSecurity: (...args: unknown[]) => clientMock.checkSecurity(...args),
     installPackage: (...args: unknown[]) => clientMock.install(...args),
     installDevelopmentPackage: (...args: unknown[]) => clientMock.installDevelopment(...args),
     grantCapabilityConsent: (...args: unknown[]) => clientMock.grant(...args),
@@ -155,6 +158,17 @@ import {
   THIRD_PARTY_WARNING_BODY,
   THIRD_PARTY_WARNING_TITLE,
 } from '@/shared/installed-apps/ThirdPartyWarningDialog';
+import {
+  SECURITY_REPORT_COULD_NOT_COMPLETE_LINE,
+  SECURITY_REPORT_DECLINED_SENTENCE,
+  SECURITY_REPORT_DECLINE_LABEL,
+  SECURITY_REPORT_INSTALL_LABEL,
+  SECURITY_REPORT_LEGEND,
+  SECURITY_REPORT_NO_FINDINGS_LINE,
+  SECURITY_REPORT_REASON_COPY,
+  SECURITY_REPORT_RESULT_WORDS,
+  SECURITY_REPORT_TITLE,
+} from '@/shared/installed-apps/SecurityCheckReportDialog';
 import { CAPABILITY_CONSENT_COPY, CAPABILITY_DECLARED_COPY } from '@/shared/installed-apps/capabilityRefusals';
 import { installedAppFailureReason } from '@/shared/installed-apps/failureReasons';
 import { INSTALL_REFUSAL_COPY } from '@/shared/installed-apps/refusals';
@@ -176,6 +190,29 @@ const ENTRY: InstalledAppEntry = {
   capabilities: noCapabilities('dev.example.tools'),
   mode: 'released',
 };
+
+/** Spec #3531 — the resolved archive path the check report carries. */
+const REPORT_ARCHIVE_PATH = 'C:\\packages\\example-tools-1.2.0.zip';
+
+/** A wire-shaped security report; `pass` with zero findings unless overridden. */
+function securityReport(
+  overrides: Partial<InstalledAppSecurityReport> = {},
+): InstalledAppSecurityReport {
+  return {
+    archivePath: REPORT_ARCHIVE_PATH,
+    appId: ENTRY.id,
+    displayName: ENTRY.displayName,
+    version: ENTRY.version,
+    result: 'pass',
+    findings: [],
+    ...overrides,
+  };
+}
+
+/** A `{ kind: 'report', report }` check outcome. */
+function reportOutcome(overrides: Partial<InstalledAppSecurityReport> = {}) {
+  return { kind: 'report' as const, report: securityReport(overrides) };
+}
 
 const CAP_QUERY = 'high-risk.database-query';
 const CAP_RESET = 'high-risk.database-reset';
@@ -254,6 +291,7 @@ beforeEach(() => {
   // Spec #3503 ST-4 — the default addon read is NOT settled: tests that do not
   // drive the block see only the Skeleton and no condition word (G-475c).
   addonMock.read = { status: null, loading: true, error: null };
+  clientMock.checkSecurity = vi.fn();
   clientMock.install = vi.fn();
   clientMock.installDevelopment = vi.fn();
   clientMock.grant = vi.fn();
@@ -467,14 +505,17 @@ describe('#3147 ST-6 — InstalledAppsSettings states', () => {
 
 describe('#3147 ST-6 — install verdicts (R-3.5 recovery)', () => {
   it('refusal: renders data-refusal-code + the copy sentence and re-enables the button', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.install = vi.fn(async () => {
       throw { code: 'no_manifest', detail: 'no fredo-app.json at the archive root' };
     });
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
-    // Spec #3463: the warning gate runs first; acknowledge continues the flow.
+    // Spec #3463/#3531: warning → check → report; the install runs only on the
+    // report dialog's explicit install action.
     fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
 
     const refusal = await screen.findByTestId('installed-apps-refusal');
     expect(refusal).toHaveAttribute('data-refusal-code', 'no_manifest');
@@ -489,11 +530,13 @@ describe('#3147 ST-6 — install verdicts (R-3.5 recovery)', () => {
   });
 
   it('success: records the entry and renders the polite success strip', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.install = vi.fn(async () => ENTRY);
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
     fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
 
     const success = await screen.findByTestId('installed-apps-install-success');
     expect(success).toHaveAttribute('role', 'status');
@@ -1585,14 +1628,28 @@ describe('#3241 — the development load control', () => {
       displayName: 'Example WIP',
       mode: 'development',
     };
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.installDevelopment = vi.fn(async () => developmentEntry);
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
-    // Spec #3463: the development control opens the warning gate first.
+    // Spec #3463/#3531: the development control opens the warning gate, then the
+    // check, then the report dialog; the install runs only on the report's install.
     fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
+    // The SAME check ran (no archivePath — the picker opens once), and no install
+    // wrapper is called before the user's install choice in the report dialog.
+    await screen.findByTestId('security-report-dialog');
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+    expect(clientMock.checkSecurity.mock.calls[0]).toEqual([]);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    expect(clientMock.install).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('security-report-install'));
+
     await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
+    // R-3.2: the install uses the report's resolved archivePath — no second picker.
+    expect(clientMock.installDevelopment).toHaveBeenCalledWith(REPORT_ARCHIVE_PATH);
     // The ordinary install is NOT the one that ran.
     expect(clientMock.install).not.toHaveBeenCalled();
     expect(storeMock.record).toHaveBeenCalledWith(developmentEntry);
@@ -1607,14 +1664,16 @@ describe('#3241 — the development load control', () => {
   });
 
   it('controls stay live after a refusal (R-3.5 applied to the new control)', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.installDevelopment = vi.fn(async () => {
-      throw { code: 'io_error', detail: 'the picker was dismissed' };
+      throw { code: 'io_error', detail: 'disk full' };
     });
     renderWithChakra(<InstalledAppsSettings />);
 
     const button = screen.getByTestId('installed-apps-install-development-button');
     fireEvent.click(button);
     fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
 
     const refusal = await screen.findByTestId('installed-apps-refusal');
     expect(refusal).toHaveAttribute('data-refusal-code', 'io_error');
@@ -1632,6 +1691,7 @@ describe('#3241 — the development load control', () => {
 
   it('disables BOTH install controls while either load is in flight (one verdict slot)', async () => {
     let release: (() => void) | undefined;
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.installDevelopment = vi.fn(
       () =>
         new Promise<InstalledAppEntry>((resolve) => {
@@ -1642,6 +1702,7 @@ describe('#3241 — the development load control', () => {
 
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
     fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
 
     await waitFor(() => {
       expect(screen.getByTestId('installed-apps-install-development-button')).toBeDisabled();
@@ -1659,6 +1720,7 @@ describe('#3241 — the development load control', () => {
 
 describe('#3463 — the Settings install flow is gated on the warning dialog', () => {
   it('F-3: activating the install control opens the dialog and calls NO install wrapper before acknowledge', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.install = vi.fn(async () => ENTRY);
     renderWithChakra(<InstalledAppsSettings />);
 
@@ -1675,16 +1737,36 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
     );
     expect(screen.getByTestId('third-party-warning-decline')).toBeInTheDocument();
     expect(screen.getByTestId('third-party-warning-acknowledge')).toBeInTheDocument();
+    // Nothing is picked, checked or installed before the explicit acknowledge.
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(0);
     expect(clientMock.install).toHaveBeenCalledTimes(0);
     expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
     expect(screen.queryByTestId('installed-apps-install-success')).toBeNull();
     expect(screen.queryByTestId('installed-apps-refusal')).toBeNull();
 
     fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
 
-    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    // R-1.1: the check runs (no archivePath — the picker opens once) BEFORE any
+    // install command, and its report opens the dialog; still no install call.
+    const reportDialog = await screen.findByTestId('security-report-dialog');
+    expect(reportDialog).toBeInTheDocument();
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+    expect(clientMock.checkSecurity.mock.calls[0]).toEqual([]);
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
     expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
     await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+
+    // R-3.2: only the report dialog's install action calls the install wrapper,
+    // with the report's resolved archivePath (no second picker).
+    fireEvent.click(screen.getByTestId('security-report-install'));
+    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    expect(clientMock.install).toHaveBeenCalledWith(REPORT_ARCHIVE_PATH);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    expect(clientMock.checkSecurity.mock.invocationCallOrder[0]).toBeLessThan(
+      clientMock.install.mock.invocationCallOrder[0],
+    );
+    await waitFor(() => expect(screen.queryByTestId('security-report-dialog')).toBeNull());
   });
 
   it('F-3: activating the development-load control opens the dialog and calls NO install wrapper before acknowledge', async () => {
@@ -1694,19 +1776,32 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
       displayName: 'Example WIP',
       mode: 'development',
     };
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.installDevelopment = vi.fn(async () => developmentEntry);
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
 
     expect(await screen.findByTestId('third-party-warning-dialog')).toBeInTheDocument();
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(0);
     expect(clientMock.install).toHaveBeenCalledTimes(0);
     expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
 
     fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
 
+    // R-5.6: the development path runs the SAME check and report dialog.
+    await screen.findByTestId('security-report-dialog');
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+    expect(clientMock.checkSecurity.mock.calls[0]).toEqual([]);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+
+    fireEvent.click(screen.getByTestId('security-report-install'));
     await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
+    expect(clientMock.installDevelopment).toHaveBeenCalledWith(REPORT_ARCHIVE_PATH);
     expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.checkSecurity.mock.invocationCallOrder[0]).toBeLessThan(
+      clientMock.installDevelopment.mock.invocationCallOrder[0],
+    );
   });
 
   it('F-7/F-9: decline installs nothing and renders the role=alert decline strip', async () => {
@@ -1754,6 +1849,7 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
 
   it('decline strip lifecycle: cleared when either install control reopens the gate, and on acknowledge', async () => {
     const developmentEntry: InstalledAppEntry = { ...ENTRY, mode: 'development' };
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.installDevelopment = vi.fn(async () => developmentEntry);
     renderWithChakra(<InstalledAppsSettings />);
 
@@ -1770,12 +1866,20 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
     await screen.findByTestId('third-party-warning-dialog');
     expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(0);
     expect(clientMock.install).toHaveBeenCalledTimes(0);
     expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
 
-    // Acknowledge closes the dialog and runs that kind's flow; no strip appears.
+    // Acknowledge closes the dialog, runs the check and opens the report; no
+    // strip appears, and the install runs only on the report's install action.
     fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    await screen.findByTestId('security-report-dialog');
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('security-report-install'));
     await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
+    expect(clientMock.installDevelopment).toHaveBeenCalledWith(REPORT_ARCHIVE_PATH);
     expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
   });
 
@@ -1807,6 +1911,7 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
    * still occurs.
    */
   it('F-31 / E-4: two synchronous activations of acknowledge start at most one install flow', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.install = vi.fn(async () => ENTRY);
     renderWithChakra(
       <React.StrictMode>
@@ -1823,23 +1928,31 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
       acknowledge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
 
-    expect(clientMock.install).toHaveBeenCalledTimes(1);
+    // The latch guards the CHECK step: one check (one picker), and the report
+    // dialog opens — no install command is called until the user's install action.
+    await waitFor(() => expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1));
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
     expect(clientMock.installDevelopment).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+    expect(await screen.findByTestId('security-report-dialog')).toBeInTheDocument();
   });
 
   it('F-31: a refused install releases the latch so a later activation starts a fresh flow', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
     clientMock.install = vi
       .fn()
       .mockRejectedValueOnce({ code: 'io_error', detail: 'disk full' })
       .mockResolvedValueOnce(ENTRY);
     renderWithChakra(<InstalledAppsSettings />);
 
-    // Single activation calls the wrapper exactly once (control leg).
+    // Single activation runs the check once and the report's install wrapper
+    // exactly once (control leg).
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
     await screen.findByTestId('third-party-warning-dialog');
     fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
     await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
     expect(clientMock.installDevelopment).not.toHaveBeenCalled();
 
     // The refusal still renders in its slot and the controls stay live.
@@ -1852,15 +1965,259 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
       expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
     });
 
-    // Latch released: a fresh activation reopens the dialog and acknowledge
-    // calls the wrapper again (count increments).
+    // Latch released: a fresh activation reopens the dialog, runs a fresh check
+    // and the second install choice calls the wrapper again (count increments).
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
     await screen.findByTestId('third-party-warning-dialog');
     fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    fireEvent.click(await screen.findByTestId('security-report-install'));
     await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(2));
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(2);
     expect(clientMock.installDevelopment).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
     expect(await screen.findByTestId('installed-apps-install-success')).toBeInTheDocument();
+  });
+});
+
+// ── Spec #3531 — the Settings pane check → report → decision flow ─────────────
+
+describe('#3531 — the advisory security-check report flow', () => {
+  it('R-1.4: a cancelled check closes the flow silently — no report, no strip, no install, controls live', async () => {
+    clientMock.checkSecurity = vi.fn(async () => ({ kind: 'cancelled' as const }));
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+
+    await waitFor(() => expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
+      expect(screen.getByTestId('installed-apps-install-development-button')).not.toBeDisabled();
+    });
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-security-declined')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-refusal')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+  });
+
+  it('R-4.2 / R-5.2: a check rejection renders the existing refusal, opens no report and invokes no install (no_manifest)', async () => {
+    clientMock.checkSecurity = vi.fn(async () => {
+      throw { code: 'no_manifest', detail: 'no fredo-app.json at the archive root' };
+    });
+    clientMock.install = vi.fn(async () => ENTRY);
+    clientMock.installDevelopment = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+
+    const refusal = await screen.findByTestId('installed-apps-refusal');
+    expect(refusal).toHaveAttribute('data-refusal-code', 'no_manifest');
+    expect(screen.getByTestId('installed-apps-refusal-reason')).toHaveTextContent(
+      INSTALL_REFUSAL_COPY.no_manifest,
+    );
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
+    });
+  });
+
+  it('R-4.2 / R-5.2: a check transport failure is the existing io_error refusal, no report, no install', async () => {
+    clientMock.checkSecurity = vi.fn(async () => {
+      throw { code: 'io_error', detail: 'the backend did not answer' };
+    });
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+
+    const refusal = await screen.findByTestId('installed-apps-refusal');
+    expect(refusal).toHaveAttribute('data-refusal-code', 'io_error');
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-development-button')).not.toBeDisabled();
+    });
+  });
+
+  it('R-3.3 / R-5.9: declining the report installs nothing and renders the report-decline strip, not the warning strip', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    const reportDialog = await screen.findByTestId('security-report-dialog');
+    expect(reportDialog).toHaveAttribute('role', 'dialog');
+    expect(reportDialog).toHaveAttribute('aria-modal', 'true');
+
+    fireEvent.click(screen.getByTestId('security-report-decline'));
+
+    const strip = await screen.findByTestId('installed-apps-security-declined');
+    expect(strip).toHaveAttribute('role', 'alert');
+    expect(strip).toHaveTextContent(SECURITY_REPORT_DECLINED_SENTENCE);
+    expect(strip).toHaveTextContent(
+      'Nothing was installed — you chose not to install this package.',
+    );
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
+      expect(screen.getByTestId('installed-apps-install-development-button')).not.toBeDisabled();
+    });
+  });
+
+  it('R-3.3: Escape on the report dialog routes to the decline path (same strip, no install)', async () => {
+    const user = userEvent.setup();
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    await screen.findByTestId('security-report-dialog');
+    await waitFor(() => expect(screen.getByTestId('security-report-decline')).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+
+    const strip = await screen.findByTestId('installed-apps-security-declined');
+    expect(strip).toHaveAttribute('role', 'alert');
+    expect(strip).toHaveTextContent(SECURITY_REPORT_DECLINED_SENTENCE);
+    await waitFor(() => expect(screen.queryByTestId('security-report-dialog')).toBeNull());
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+  });
+
+  it('R-2.3 / R-3.1 / R-4.1 / R-4.3: a could-not-complete report is honest and never blocks — install still runs on the user choice', async () => {
+    clientMock.checkSecurity = vi.fn(async () =>
+      reportOutcome({
+        result: 'could_not_complete',
+        reason: 'companion_not_ready',
+      }),
+    );
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    const dialog = await screen.findByTestId('security-report-dialog');
+
+    const resultWord = screen.getByTestId('security-report-result');
+    expect(resultWord).toHaveTextContent(SECURITY_REPORT_RESULT_WORDS.could_not_complete);
+    expect(resultWord).toHaveAttribute('data-result', 'could_not_complete');
+    expect(resultWord.textContent).not.toBe('Pass');
+    expect(screen.getByTestId('security-report-could-not-complete')).toHaveAttribute(
+      'data-reason',
+      'companion_not_ready',
+    );
+    expect(dialog).toHaveTextContent(SECURITY_REPORT_COULD_NOT_COMPLETE_LINE);
+    expect(dialog).toHaveTextContent(SECURITY_REPORT_REASON_COPY.companion_not_ready);
+    expect(screen.getByTestId('security-report-legend')).toHaveTextContent(SECURITY_REPORT_LEGEND);
+    expect(screen.queryByTestId('security-report-finding')).toBeNull();
+
+    // Advisory, never a gate: both actions are present and enabled.
+    const installAction = screen.getByTestId('security-report-install');
+    const declineAction = screen.getByTestId('security-report-decline');
+    expect(installAction).toHaveTextContent(SECURITY_REPORT_INSTALL_LABEL);
+    expect(declineAction).toHaveTextContent(SECURITY_REPORT_DECLINE_LABEL);
+    expect(installAction).not.toBeDisabled();
+    expect(declineAction).not.toBeDisabled();
+
+    // R-3.5 / R-4.3: the user may still install; the normal command runs.
+    fireEvent.click(installAction);
+    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    expect(clientMock.install).toHaveBeenCalledWith(REPORT_ARCHIVE_PATH);
+    expect(await screen.findByTestId('installed-apps-install-success')).toHaveTextContent(
+      `${ENTRY.displayName} is installed.`,
+    );
+    await waitFor(() => expect(screen.queryByTestId('security-report-dialog')).toBeNull());
+  });
+
+  it('R-2.1 / R-2.4: a pass with zero findings shows the Pass word, the no-findings line and the legend', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome({ result: 'pass', findings: [] }));
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    await screen.findByTestId('security-report-dialog');
+
+    expect(screen.getByTestId('security-report-title')).toHaveTextContent(SECURITY_REPORT_TITLE);
+    expect(screen.getByTestId('security-report-package')).toHaveTextContent(
+      `${ENTRY.displayName} ${ENTRY.version}`,
+    );
+    expect(screen.getByTestId('security-report-result').textContent).toBe(
+      SECURITY_REPORT_RESULT_WORDS.pass,
+    );
+    expect(screen.getByTestId('security-report-findings-empty')).toHaveTextContent(
+      SECURITY_REPORT_NO_FINDINGS_LINE,
+    );
+    expect(screen.queryByTestId('security-report-finding')).toBeNull();
+    expect(screen.getByTestId('security-report-legend')).toHaveTextContent(SECURITY_REPORT_LEGEND);
+  });
+
+  it('R-1.5 / R-5.8: while the check is in flight both install controls are busy and a second activation starts no second check', async () => {
+    let release: ((outcome: ReturnType<typeof reportOutcome>) => void) | undefined;
+    clientMock.checkSecurity = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof reportOutcome>>((resolve) => {
+          release = resolve;
+        }),
+    );
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    const acknowledge = await screen.findByTestId('third-party-warning-acknowledge');
+
+    await act(async () => {
+      acknowledge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      acknowledge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+
+    // Both install controls are disabled and the active one is loading.
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).toBeDisabled();
+      expect(screen.getByTestId('installed-apps-install-development-button')).toBeDisabled();
+    });
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      release?.(reportOutcome());
+    });
+
+    await screen.findByTestId('security-report-dialog');
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
+      expect(screen.getByTestId('installed-apps-install-development-button')).not.toBeDisabled();
+    });
+  });
+
+  it('R-5.5 / R-5.9: a new install flow clears the report-decline strip and opens the warning first', async () => {
+    clientMock.checkSecurity = vi.fn(async () => reportOutcome());
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
+    await screen.findByTestId('security-report-dialog');
+    fireEvent.click(screen.getByTestId('security-report-decline'));
+    await screen.findByTestId('installed-apps-security-declined');
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    expect(screen.queryByTestId('installed-apps-security-declined')).toBeNull();
+    expect(screen.queryByTestId('security-report-dialog')).toBeNull();
+    // Only the warning shows first; no check ran yet for the new flow.
+    expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
   });
 });
 

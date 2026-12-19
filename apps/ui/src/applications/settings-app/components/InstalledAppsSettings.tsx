@@ -34,10 +34,11 @@
  *    empty folder changes ONLY this block.
  * 4. The **pane-level verdict slot** (a direct pane child between the addon
  *    group and the installed group): install success (`role="status"` polite),
- *    an install refusal, a declined warning (`role="alert"`), or a refused
- *    management action (`installed-apps-action-refusal`, `role="alert"`). ONE
- *    member at a time; a failed LIST read is NOT mirrored here — it renders the
- *    shared `SettingsErrorState` inside the installed group.
+ *    an install refusal, a declined warning (`role="alert"`), a declined security
+ *    report (`installed-apps-security-declined`, `role="alert"` — Spec #3531), or
+ *    a refused management action (`installed-apps-action-refusal`, `role="alert"`).
+ *    ONE member at a time; a failed LIST read is NOT mirrored here — it renders
+ *    the shared `SettingsErrorState` inside the installed group.
  * 5. The **installed group** (`installed-apps-group-installed`): the shared
  *    `SettingsErrorState` (`installed-apps-list-error` + Retry), the shared
  *    `SettingsLoadingSkeleton` (`installed-apps-loading`), the shared
@@ -55,8 +56,8 @@
  * 7. The **v1 limitations block** (`installed-apps-limitations`) — a direct pane
  *    child, always visible, never dismissible, not focusable.
  * 8. The removal confirmation (`RemoveInstalledAppDialog`, a thin adapter over
- *    the shared `SettingsDestructiveConfirm` alertdialog) and the #3463 warning
- *    gate.
+ *    the shared `SettingsDestructiveConfirm` alertdialog), the #3463 warning
+ *    gate and — Spec #3531 — the advisory security-check report dialog.
  *
  * The class badge (`AppSourceClassBadge`) is deliberately NOT painted on this
  * pane's rows: a single class is on screen here, and the section states it once,
@@ -72,13 +73,22 @@
  * spinning (`finally` clears the in-flight flag whichever way the call went) —
  * R-3.5.
  *
- * # The third-party insecurity gate (#3463)
+ * # The third-party insecurity gate (#3463) and the advisory security check (#3531)
  *
  * Both install controls (`install` and `development`) open the shared
  * `ThirdPartyWarningDialog` FIRST; no native picker opens and no install command
- * is called until the user explicitly acknowledges. Acknowledge continues the
- * shipped flow; decline / Escape / backdrop installs nothing and renders the
- * visible `installed-apps-install-declined` `role="alert"` strip.
+ * is called until the user explicitly acknowledges. Acknowledge runs the
+ * companion security check (`installed_app_security_check`, no `archivePath` —
+ * the command opens the native picker once) and, on a report, opens the shared
+ * `SecurityCheckReportDialog` (`pass` / `not_pass` / `could_not_complete`). Only
+ * the user's install action in that dialog calls `installPackage` /
+ * `installDevelopmentPackage` with the report's resolved `archivePath` (no second
+ * picker); the result never blocks an install. A dismissed picker
+ * (`{ kind: 'cancelled' }`) closes the flow silently; a rejected check shows the
+ * existing `InstalledAppRefusal` and opens no report. Declining the report
+ * installs nothing and renders the `installed-apps-security-declined` strip
+ * (`SECURITY_REPORT_DECLINED_SENTENCE`); declining the warning keeps the
+ * shipped `installed-apps-install-declined` strip byte-identical.
  *
  * # A state change is CONFIRMED, not optimistic (#3144, UI/UX §4; G-475)
  *
@@ -128,6 +138,11 @@ import {
   THIRD_PARTY_INSTALL_DECLINED_SENTENCE,
 } from '../../../shared/installed-apps/ThirdPartyWarningDialog';
 import {
+  SecurityCheckReportDialog,
+  SECURITY_REPORT_DECLINED_SENTENCE,
+} from '../../../shared/installed-apps/SecurityCheckReportDialog';
+import {
+  checkInstalledAppSecurity,
   clearAddonFolder,
   disableInstalledApp,
   enableInstalledApp,
@@ -165,6 +180,7 @@ import type {
   InstalledAppError,
   InstalledAppLifecycleState,
   InstalledAppRefusalCode,
+  InstalledAppSecurityReport,
 } from '../../../shared/installed-apps/types';
 import { RemoveInstalledAppDialog } from './RemoveInstalledAppDialog';
 import {
@@ -1130,12 +1146,21 @@ export const InstalledAppsSettings: React.FC = () => {
   // warning dialog first; nothing is picked or invoked until explicit acknowledge.
   const [pendingInstall, setPendingInstall] = useState<PendingInstallKind | null>(null);
   const [installDeclined, setInstallDeclined] = useState(false);
+  // Spec #3531 — the advisory companion security-check report. The dialog is
+  // open iff `securityReport !== null`; `reportKind` remembers which install
+  // control opened the flow so the user's install action calls that wrapper;
+  // `securityDeclined` renders the report-decline strip (distinct from the
+  // warning-decline strip — copy honesty, G-475).
+  const [securityReport, setSecurityReport] = useState<InstalledAppSecurityReport | null>(null);
+  const [reportKind, setReportKind] = useState<PendingInstallKind | null>(null);
+  const [securityDeclined, setSecurityDeclined] = useState(false);
   // Spec #3463 FIX-2 (E-4): a SYNCHRONOUS re-entrancy latch for the install
   // flow. React state (`installing`) is not observable until the next render,
   // so two activations of the acknowledge control inside one task (a
   // double-click) would both read `installing === false` and start two pickers.
   // The ref is set before the first `await` and released in `finally`, on both
   // success and refusal/throw so a refused install leaves the controls live.
+  // Spec #3531: it guards the CHECK step as well as the install step.
   const installInFlightRef = useRef(false);
 
   const installButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1156,8 +1181,12 @@ export const InstalledAppsSettings: React.FC = () => {
   const handleInstallRequest = useCallback(
     (kind: PendingInstallKind) => {
       if (installing || installInFlightRef.current) return;
-      // Starting a flow clears both the decline strip and the previous verdict.
+      // Starting a flow clears both decline strips, any open report and the
+      // previous verdict.
       setInstallDeclined(false);
+      setSecurityDeclined(false);
+      setSecurityReport(null);
+      setReportKind(null);
       setVerdict(null);
       setPendingInstall(kind);
     },
@@ -1165,39 +1194,77 @@ export const InstalledAppsSettings: React.FC = () => {
   );
 
   /**
-   * Run the shipped install flow for one kind (Spec #3463: invoked only after
-   * the warning dialog was explicitly acknowledged). The picker opens only now;
-   * the verdict slot is emptied so the next attempt's result is the only verdict.
+   * Run the shipped install command for one kind (Spec #3463: invoked only after
+   * the warning dialog was explicitly acknowledged; Spec #3531: from the report
+   * dialog's explicit install action, with the report's resolved `archivePath`
+   * so no second picker opens). The synchronous latch lives here so EVERY caller
+   * gets it, and it is set before any state update or await: a second activation
+   * in the same task reads the ref and returns without starting a second
+   * flow/picker.
    */
-  const runInstall = useCallback(async (kind: PendingInstallKind) => {
-    // The synchronous latch lives here so EVERY caller gets it, and it is set
-    // before any state update or await: a second activation in the same task
-    // reads the ref and returns without starting a second flow/picker.
-    if (installInFlightRef.current) return;
-    installInFlightRef.current = true;
-    setInstalling(true);
-    setVerdict(null);
-    try {
-      const entry =
-        kind === 'development' ? await installDevelopmentPackage() : await installPackage();
-      recordInstalledApp(entry);
-      setVerdict({ kind: 'success', entry });
-    } catch (rejection) {
-      setVerdict({ kind: 'refusal', error: installedAppErrorFrom(rejection) });
-    } finally {
-      // R-3.5: a refusal is data on screen, never a wedged install surface.
-      installInFlightRef.current = false;
-      setInstalling(false);
-    }
-  }, []);
+  const runInstall = useCallback(
+    async (kind: PendingInstallKind, archivePath?: string) => {
+      if (installInFlightRef.current) return;
+      installInFlightRef.current = true;
+      setInstalling(true);
+      setVerdict(null);
+      try {
+        const entry =
+          kind === 'development'
+            ? await installDevelopmentPackage(archivePath)
+            : await installPackage(archivePath);
+        recordInstalledApp(entry);
+        setVerdict({ kind: 'success', entry });
+      } catch (rejection) {
+        setVerdict({ kind: 'refusal', error: installedAppErrorFrom(rejection) });
+      } finally {
+        // R-3.5: a refusal is data on screen, never a wedged install surface.
+        installInFlightRef.current = false;
+        setInstalling(false);
+      }
+    },
+    [],
+  );
 
+  /**
+   * Spec #3531 — acknowledge runs the advisory companion security check FIRST
+   * (no `archivePath`, so the command opens the native picker once), before any
+   * install command. `cancelled` closes the flow silently; a rejection renders
+   * the existing refusal and opens no report; a report opens the report dialog.
+   */
   const handleWarningAcknowledge = useCallback(() => {
     const kind = pendingInstall;
     if (kind === null || installing || installInFlightRef.current) return;
+    // Synchronous latch: guards the CHECK step (a double acknowledge starts one
+    // check/picker, never two) and is released when the step settles.
+    installInFlightRef.current = true;
     setPendingInstall(null);
     setInstallDeclined(false);
-    void runInstall(kind);
-  }, [installing, pendingInstall, runInstall]);
+    setVerdict(null);
+    setReportKind(kind);
+    setInstalling(true);
+    void (async () => {
+      try {
+        const outcome = await checkInstalledAppSecurity();
+        if (outcome.kind === 'cancelled') {
+          // R-1.4: a dismissed picker closes the flow silently — no report, no
+          // decline strip, no install; the controls return live.
+          setReportKind(null);
+          return;
+        }
+        // R-1.2: the report opens the dialog; no install command runs yet.
+        setSecurityReport(outcome.report);
+      } catch (rejection) {
+        // R-4.2: the check's frozen refusal renders in the existing refusal slot;
+        // no report dialog, no install call.
+        setReportKind(null);
+        setVerdict({ kind: 'refusal', error: installedAppErrorFrom(rejection) });
+      } finally {
+        installInFlightRef.current = false;
+        setInstalling(false);
+      }
+    })();
+  }, [installing, pendingInstall]);
 
   const handleWarningDecline = useCallback(() => {
     if (pendingInstall === null || installInFlightRef.current) return;
@@ -1205,6 +1272,28 @@ export const InstalledAppsSettings: React.FC = () => {
     setInstalling(false);
     setInstallDeclined(true);
   }, [pendingInstall]);
+
+  /**
+   * Spec #3531 — the report dialog's explicit install choice. Runs the install
+   * wrapper for the kind that opened the flow with the report's resolved
+   * `archivePath` (no second picker), then closes the dialog when it settles.
+   */
+  const handleReportInstall = useCallback(async () => {
+    const kind = reportKind;
+    const report = securityReport;
+    if (kind === null || report === null || installInFlightRef.current) return;
+    await runInstall(kind, report.archivePath);
+    setSecurityReport(null);
+    setReportKind(null);
+  }, [reportKind, securityReport, runInstall]);
+
+  /** Spec #3531 — decline / Escape / backdrop on the report: no install, new strip. */
+  const handleReportDecline = useCallback(() => {
+    if (securityReport === null || installInFlightRef.current) return;
+    setSecurityReport(null);
+    setReportKind(null);
+    setSecurityDeclined(true);
+  }, [securityReport]);
 
   // ── #3144 — the three management actions ──────────────────────────────────
 
@@ -1307,8 +1396,9 @@ export const InstalledAppsSettings: React.FC = () => {
   // loading / empty / list-load-failed.
   const showConsent = !showSkeletons && status.entries.length > 0;
 
-  // ONE verdict member at a time (R-3.4): declined → install refusal → install
-  // success → refused management action. Each is a direct pane child.
+  // ONE verdict member at a time (R-3.4; Spec #3531 R-5.9): declined warning →
+  // declined report → install refusal → install success → refused management
+  // action. Each is a direct pane child.
   const verdictSlot =
     installDeclined ? (
       <Box
@@ -1333,6 +1423,32 @@ export const InstalledAppsSettings: React.FC = () => {
           />
           <Text fontSize="sm" color="fg.default" lineHeight="short">
             {THIRD_PARTY_INSTALL_DECLINED_SENTENCE}
+          </Text>
+        </HStack>
+      </Box>
+    ) : securityDeclined ? (
+      <Box
+        data-testid="installed-apps-security-declined"
+        role="alert"
+        bg={tint('var(--status-warning)', 10)}
+        borderWidth="1px"
+        borderStyle="solid"
+        borderColor="border.default"
+        borderRadius="md"
+        px={3}
+        py={2.5}
+      >
+        <HStack align="flex-start" gap={2}>
+          <Icon
+            as={LuShieldAlert}
+            boxSize="4"
+            color="var(--status-warning)"
+            aria-hidden="true"
+            flexShrink={0}
+            mt="0.5"
+          />
+          <Text fontSize="sm" color="fg.default" lineHeight="short">
+            {SECURITY_REPORT_DECLINED_SENTENCE}
           </Text>
         </HStack>
       </Box>
@@ -1771,6 +1887,18 @@ export const InstalledAppsSettings: React.FC = () => {
         busy={false}
         onAcknowledge={handleWarningAcknowledge}
         onDecline={handleWarningDecline}
+      />
+
+      {/* Spec #3531 — the advisory companion security-check report dialog. Open
+          iff a report resolved from the check; `busy` is true only while the
+          chosen install command is in flight (the check-in-flight busy state is
+          on the two install controls above). */}
+      <SecurityCheckReportDialog
+        open={securityReport !== null}
+        report={securityReport}
+        busy={installing}
+        onInstall={() => void handleReportInstall()}
+        onDecline={handleReportDecline}
       />
     </VStack>
   );
