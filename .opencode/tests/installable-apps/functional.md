@@ -2563,8 +2563,8 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
 |---|---|---|---|
 | `qa3503-addon-valid/` | valid, id `qa3503-addon-valid` | a static page | F-13.7, F-13.8, F-13.24 |
 | `qa3503-addon-second/` | valid, id `qa3503-addon-second` | a static page | F-13.24, F-13.25 |
-| `qa3503-addon-probe/` | valid + `capabilities.data.tables{notes}`; `main.js` runs its probe plan on mount and writes `ADDON-PROBE …` lines as visible text | `ADDON-PROBE app=<id> …` per leg, including `manifest=…`, `control=…`, `link=…`, `crossId=…`, `declared=…`, `undeclared=…`, `highRisk=…` | F-13.11, F-13.20 |
-| `qa3503-addon-poll/` | valid; re-fetches `./poll.txt` every 2 s | `ADDON-POLL n=<n> fetch=<ok\|refused>` | F-13.27 |
+| `qa3503-addon-probe/` | valid + `capabilities.data.tables{notes}`; `main.js` loads one `script-src 'self'` sub-resource per leg (`probe-control.js` is the mandatory control) and writes `ADDON-PROBE …` lines as visible text | `ADDON-PROBE app=<id> …` per leg (`manifest`, `control`, `link`, `crossId`, `declared`, `undeclared`, `highRisk`); the READING is the HOST serve line's `status` | F-13.11, F-13.20 |
+| `qa3503-addon-poll/` | valid; `main.js` loads `./poll-control.js?n=<tick>` every 2 s | `ADDON-POLL n=<n> load=<ok\|refused>` plus one HOST serve line per tick | F-13.27 |
 | `broken-no-manifest/` | **none** | — | F-13.9 (`no_manifest`) |
 | `broken-entry/` | valid; `entry.document` names a file that is not shipped | — | F-13.9 (`entry_missing`) |
 | `reserved-path/` | valid + a committed `__fredo/` directory | — | F-13.9 (`reserved_path`) |
@@ -2679,33 +2679,77 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE:** fixing a broken folder drops its row and raises `appCount` by one, with no restart.
 
 - [ ] **F-13.11 (R-2.3a) [live + static]** — open `qa3503-addon-probe`; read the child's `ADDON-PROBE …` lines
-  (native accessibility read) + a native capture, and the host serve log for the same requests.
-  - **RE-CUT IN THIS PASS.** The escape leg was first written as a live `fetch` of a traversal. That is **not
-    drivable**: the WHATWG URL parser normalizes `..`/`%2e%2e` out of a path BEFORE the request leaves the
-    document, so no live fetch can deliver a traversal, and a post-normalization miss routes by first path
-    segment instead. The traversal half therefore binds the SANITISER (static), and the live half binds the
-    two legs that are drivable.
-  - **EXPECT (live):** (1) `ADDON-PROBE manifest=refused:…` — a folder app's own `fredo-app.json` is refused
-    (its declaration has no serve route); (2) `ADDON-PROBE control=served:200:ADDON-CONTROL-OK` — the control
-    fetch of `./probe.txt` IS served. **REDDENS IF:** the manifest line shows a SERVED body plus its bytes, or
-    the control line refuses (the instrument then reads, not the product — a FAILED DRIVE, never a PASS).
+  (native accessibility read) + a native capture, AND the host's `installed-app serve` lines for the SAME
+  requests (`telemetry-query.ps1` over `telemetry_logs`, target `fredo`).
+  - **RE-CUT IN ROUND 3 (Fix Plan F-2).** The live legs used to call `fetch()`, but the shipped child policy
+    `INSTALLED_APP_CSP` (`scheme.rs:97`) reads `…; connect-src ipc: http://ipc.localhost; …` with **no
+    `'self'`**, so EVERY fetch — the mandatory control included — read `refused:Failed to fetch`: a FAILED
+    DRIVE, never a product reading. The probe now loads a `script-src 'self'` sub-resource per leg (the
+    transport the product's own bootstrap uses for `entry.module`, `bootstrap.js:440-451`) and the READ moves
+    to the HOST, which emits one serve line per handled request carrying `status` (`serve_line`,
+    `scheme.rs:1109-1130`, called at `:1185`). **The CSP is NOT widened** — that would be a product
+    security-posture change, a PO amendment with its own rows.
+  - **PRECONDITION (record it):** the declaration FILE exists in the live copy —
+    `Get-Item .opencode/tmp/3503/addon-root/qa3503-addon-probe/fredo-app.json`. Without it a 404 is
+    indistinguishable from a missing file (G-430).
+  - **EXPECT (live) — a two-sided pair on the HOST channel:**
+    (1) **the red leg:** the serve line for `…/qa3503-addon-probe/fredo-app.json` reads **`status=404`** while
+    that file EXISTS — `serve_addon_app` refuses a folder app's declaration explicitly (`scheme.rs:957-962`),
+    and the detail rides the response BODY (`not_found` sets no `reason`, `:808-815`) — and the declaration's
+    bytes appear in NO response;
+    (2) **the MANDATORY control, same shape, opposite status:** the serve line for
+    `…/qa3503-addon-probe/probe-control.js` reads **`status=200`** with `bytes>0`, AND the child's line reads
+    `control=loaded:ADDON-CONTROL-OK` (the marker the served script set — it EXECUTED).
+    **REDDENS IF:** the declaration's serve line reads `200` (or its bytes appear), the control's serve line is
+    absent or not `200`, or the control's script did not execute — the instrument then reads, not the product:
+    a FAILED DRIVE, never a PASS. **The child's own `manifest` line CANNOT discriminate:** every response
+    carries `X-Content-Type-Options: nosniff` (`scheme.rs:1139`), so a SERVED declaration (typed
+    `application/json`, `:326`) and a REFUSED one BOTH fail to execute — identical in the two worlds (G-520).
+    It is CORROBORATION only.
   - **EXPECT (static):** the addon arm routes every request through the same sanitiser — quote `route` /
     `sanitize_relative` (`scheme.rs:189-296`) and their shipped pins, and assert that a path which WOULD
     resolve to `ADDON-ESCAPE.txt` (the sentinel EXISTS at the addon root, one level above the app folder)
     yields `Escapes` rather than being joined and served. The sentinel's existence is what makes the pin
-    discriminating. **REDDENS IF:** the sanitiser is absent or bypassed on the addon arm.
+    discriminating. **REDDENS IF:** the sanitiser is absent or bypassed on the addon arm. *(The escape leg was
+    FIRST written as a live `fetch` of a traversal; that is undrivable regardless of the CSP because the
+    WHATWG URL parser normalizes `..`/`%2e%2e` out of a path BEFORE any request leaves the document, so the
+    traversal half binds the SANITISER and the live half binds the two legs above.)*
+  - **REDUCED-DRIVE FALLBACK (pre-authorised, G-300):** if no two-sided host reading can be produced on this
+    host, record the live half **`UNVERIFIED` with that named blocker** — **never a PASS by plausible
+    reading**; the clause is then carried only by the two committed `scheme.rs` pins that DO run
+    (`the_folder_apps_declaration_is_not_servable_but_its_files_are`,
+    `a_traversal_out_of_the_folder_apps_root_is_refused`). AC2 stays FAIL on a `live` policy if the live half
+    is not driven — the fallback is the honest record, not a pass.
   - **EDGE:** the `crossId` line (a SIBLING app's id path) is a READING only — plan Discussion 1 owns whether
-    `/<other-id>/…` must be refused; do not fail this row on it in either direction.
+    `/<other-id>/…` must be refused; do not fail this row on it in either direction. `probe.txt` is RETAINED
+    (`./probe.txt` is still a served file): its serve line (a plain-file `200`) is an independent
+    corroboration if the round wants one, but it drives NO leg.
 
-- [ ] **F-13.12 (R-2.3b) [live]** — create a symlink inside the probe app's folder (in the live copy) pointing
-  at `ADDON-ESCAPE.txt`, re-open or re-read the probe, and read its `link` line.
-  - **EXPECT:** `ADDON-PROBE link=refused:…` while the SAME document's control line still reads `served` — the
-    pair is the discrimination. **REDDENS IF:** the line reads `followed:200:ADDON-ESCAPE-SEEN` (the symlink
-    was followed), or either line is missing.
-  - **PRECONDITION:** record `Get-Item link.txt` showing a reparse point — without it the leg's `refused` is a
-    404 and proves nothing (G-430).
-  - **EDGE / LEVER:** `New-Item -ItemType SymbolicLink` needs Developer Mode or elevation — if unavailable,
-    record this leg `UNVERIFIED` with that reason and the control's reading (G-300), never a PASS.
+- [ ] **F-13.12 (R-2.3b) [live]** — create a symlink inside the probe app's folder (in the ROUND's live copy)
+  pointing at `ADDON-ESCAPE.txt`, re-open or re-read the probe, and read its `link` line **plus that request's
+  HOST serve line**.
+  - **EXPECT:** the child's line reads `link=error` (the element cannot execute in EITHER world — nosniff),
+    while the HOST serve line for `…/qa3503-addon-probe/link.txt` reads **`status=404`** — a NON-regular file
+    is never served (`serve_addon_app`, `scheme.rs:977-983`) — **versus `200`** were it followed; and the SAME
+    document's `control` serve line still reads `200` — the pair is the discrimination. **REDDENS IF:** the
+    `link.txt` serve line reads `200`, or `ADDON-ESCAPE-SEEN` appears in any response, or either line is
+    missing.
+  - **PRECONDITION:** record `Get-Item <the link>` showing a reparse point AND that the sentinel exists at the
+    addon root. Without the reparse point the leg's 404 is a plain "no file at this path" and proves nothing
+    (G-430).
+  - **LEVER / DISPOSITION (settled in round 3 — round 2's F-3):** `New-Item .opencode/tmp/3503/<path>
+    -ItemType SymbolicLink` is refused by the **OS**, not the sandbox — `NewItemSymbolicLinkElevationRequired`
+    (*"Administrator privilege required"*) on a host without Developer Mode — and the committed pin that
+    carries the predicate (`scheme.rs`, `a_symlink_in_the_folder_app_is_never_followed`) **self-skips** on
+    such a host, so it is not a receipt here. **Record this leg `UNVERIFIED` with that reason (its
+    pre-authorised form) — never a PASS by plausible reading.** **Both substitutes are REFUSED BY NAME:** a
+    **directory junction** can only target a DIRECTORY, so it cannot stand at the row's `link.txt` path (whose
+    datum is a FILE link to `ADDON-ESCAPE.txt`); and even as a directory it is refused by `is_file()` for
+    *being a directory*, not for being a reparse point — the same reading in both worlds (G-520). A **hard
+    link** (`New-Item -ItemType HardLink`) is elevation-free but is a REGULAR file by construction, so it
+    would legitimately read `200` and redden a CORRECT product. The only route to a live reading is Developer
+    Mode/elevation — a host/operator setting, not a fix. Do not spend a future round's drive on either
+    substitute.
 
 - [ ] **F-13.13 (R-3.1a) [live]** — open the launcher with the addon root configured; read every badge and
   accessible name.
@@ -2828,22 +2872,34 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **EDGE:** an id that MOVED to the other folder still resolves — record the shipped outcome, do not fail it
     either way (the clause is determinism).
 
-- [ ] **F-13.27 (R-5.2b) [live]** — re-cut (FIX-4 / round 1's F-3) to the two halves the round HOLDS:
-  (i) with `qa3503-addon-poll` OPEN, CHANGE the configured folder so its id no longer resolves (F-13.26's
-  close seam); then (ii) `installed_app_open{appId:"qa3503-addon-poll"}`.
-  - **EXPECT:** (i) the open window's `installed-<id>` label is GONE (`tauri_manage_window list`) with no crash
-    and no orphan; (ii) the open returns the typed `id_not_installed`; a surviving sibling app keeps resolving
-    in the same round (the control). **REDDENS IF:** the window survives the change, or the open resolves for
-    the vanished id.
-  - **UNVERIFIED HALF (named, NEVER a PASS — G-300):** the POLL-FLIP leg (`ADDON-POLL … fetch=ok` → `refused`
-    as bytes vanish under a RUNNING child) needs an OUT-OF-BAND removal of the open app's folder, which the
-    round does not hold (`Rename-Item` is genuinely absent). Record it `UNVERIFIED` with that reason. The lever
-    that makes it drivable, if a future round wants it: `Remove-Item .opencode/tmp/3503/<path> -Recurse` /
-    `Set-Content .opencode/tmp/3503/<path> …` — the `.opencode/` PATH FIRST (the sandbox matches the typed
-    STRING); probe once before declaring it absent. Note also that `qa3503-addon-poll`'s child text is NOT
-    reachable by `tauri_webview_*` (an `installed-` child) — the committed `window-a11y.ps1` reader is its
-    instrument.
-  - **EDGE:** read BOTH channels (child line + host log) so one instrument cannot carry the row (G-500).
+- [ ] **F-13.27 (R-5.2b) [live]** — THREE legs, all drivable: (i) with `qa3503-addon-poll` OPEN, CHANGE the
+  configured folder so its id no longer resolves (F-13.26's close seam); (ii) then
+  `installed_app_open{appId:"qa3503-addon-poll"}`; (iii) the POLL-FLIP — with the window still OPEN, remove
+  the app's folder in the round's LIVE COPY out of band.
+  - **EXPECT (i):** the open window's `installed-<id>` label is GONE (`tauri_manage_window list`) with no crash
+    and no orphan.
+  - **EXPECT (ii):** the open returns the typed `id_not_installed`; a surviving sibling app keeps resolving in
+    the same round (the control).
+  - **EXPECT (iii) — the poll flip, on BOTH channels (G-500):** the child's line stops reading
+    `ADDON-POLL n=<n> load=ok` and reads `load=refused` from the first tick after the removal, and NEVER
+    returns to `ok`; the HOST gains a `status=404` serve line for the polled path after `status=200` lines for
+    every earlier tick. The monotonic `n` in the child line and the `?n=<tick>` in the serve line's `url` are
+    what make a STALE SERVE visible (a repeated `n`, or a `200` after the removal). The window is NOT closed
+    by the removal — nothing told Fredo — so confirm it is still listed.
+    **REDDENS IF:** the child keeps reading `ok` (a stale buffer served from missing bytes), a `200` serve line
+    appears for a tick after the removal, or the child/host dies.
+  - **INDUCTION / LEVER (settled in round 3 — Fix F-2 + round 2's F-3):** the polled file is a
+    `script-src 'self'` sub-resource now — the shipped child CSP's `connect-src` admits only IPC, so the old
+    `fetch('./poll.txt')` was blocked from its FIRST tick and could never read `ok` (see the README's poll
+    protocol). The out-of-band removal is
+    `Remove-Item .opencode/tmp/3503/addon-root/qa3503-addon-poll -Recurse` — the `.opencode/` PATH FIRST (the
+    sandbox matches the typed STRING); restore afterwards with `Copy-Item` from the committed tree.
+    **If that verb is refused on the round's tree, record leg (iii) `UNVERIFIED` with the verbatim refusal
+    (its pre-authorised form) — never a PASS.** `Rename-Item` remains genuinely absent; do not re-cut the row
+    to avoid a lever the round HOLDS.
+  - **EDGE:** `qa3503-addon-poll`'s child text is NOT reachable by `tauri_webview_*` (an `installed-` child) —
+    the committed `window-a11y.ps1` reader is its instrument, and the serve lines come from
+    `telemetry-query.ps1`. Read BOTH channels so one instrument cannot carry the row.
 
 - [ ] **F-13.28 (N-3) [static + live]** — read `lib.rs`'s `builder.setup(|app| { … })` closure; with an addon
   folder configured and ≥1 valid addon app and NONE opened, list windows and grep the current boot's log for
