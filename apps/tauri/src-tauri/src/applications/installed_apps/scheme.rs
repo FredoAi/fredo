@@ -50,9 +50,14 @@ use std::path::{Path, PathBuf};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::Manager;
 
+use super::addon_source::{self, PublishedAppSource};
+use super::manifest::AppManifest;
 use super::store::{self, InstalledAppMode, InstalledAppRecord, InstalledFileRecord};
 use super::theme_state::{InstalledThemeState, ThemePayload};
-use super::{InstalledAppRefusalCode, INSTALLED_FILES_SUBDIR, RESERVED_PATH_SEGMENT};
+use super::{
+    InstalledAppRefusalCode, INSTALLED_FILES_SUBDIR, PACKAGE_MANIFEST_FILENAME,
+    RESERVED_PATH_SEGMENT,
+};
 
 /// The registered URI scheme name. Tauri turns this into
 /// `fredoapp://localhost` (macOS/Linux) / `http://fredoapp.localhost`
@@ -833,11 +838,14 @@ pub fn recorded_file<'a>(
     record.files.iter().find(|file| file.path == relative)
 }
 
-/// Serve one request from a registry root.
+/// Serve one request.
 ///
-/// Pure enough to test end-to-end: it needs the install root on disk (a
-/// `tempfile` in the tests) and a theme, and it touches nothing else.
-pub fn serve_request(install_root: &Path, path: &str, theme: &ThemePayload) -> ServedResponse {
+/// Pure enough to test end-to-end: it needs the app-data dir on disk (a
+/// `tempfile` in the tests) and a theme, and it touches nothing else. `data_dir`
+/// is the app-data dir: the registry root and the addon-folder document are both
+/// resolved from it, through the ONE [`addon_source::resolve_published_app`] the
+/// window path uses.
+pub fn serve_request(data_dir: &Path, path: &str, theme: &ThemePayload) -> ServedResponse {
     match route(path) {
         Ok(Route::Bootstrap) => {
             ServedResponse::ok(JAVASCRIPT_CONTENT_TYPE, BOOTSTRAP_SCRIPT.as_bytes().to_vec())
@@ -846,22 +854,41 @@ pub fn serve_request(install_root: &Path, path: &str, theme: &ThemePayload) -> S
         // so the real serve happens in `handle_uri_request`, which holds the app
         // handle. This pure helper answers only so routing stays unit-testable.
         Ok(Route::Beacon) => ServedResponse::ok("image/gif", Vec::new()),
-        Ok(Route::App { id, relative }) => serve_app(install_root, &id, &relative, theme),
+        Ok(Route::App { id, relative }) => serve_app(data_dir, &id, &relative, theme),
         Err(RouteMiss::Reserved) => ServedResponse::not_found("reserved path"),
         Err(RouteMiss::Escapes) => ServedResponse::not_found("path escapes the application root"),
         Err(RouteMiss::NoApp) => ServedResponse::not_found("no application at this path"),
     }
 }
 
-fn serve_app(
-    install_root: &Path,
-    id: &str,
-    relative: &str,
-    theme: &ThemePayload,
-) -> ServedResponse {
-    let app_dir = store::app_dir(install_root, id);
+/// Route an application request to its source and serve it.
+///
+/// The source is decided by the SAME [`addon_source::resolve_published_app`] the
+/// window path uses, so the addon arm is additive rather than a second boundary:
+/// the registry arm ([`serve_registry_app`], verify-at-serve, byte-identical in
+/// effect) and the folder arm ([`serve_addon_app`], the R-2.3 relative-traversal
+/// rule) are chosen from ONE resolution. An id that names no published
+/// application is a routing miss (404), exactly as before.
+fn serve_app(data_dir: &Path, id: &str, relative: &str, theme: &ThemePayload) -> ServedResponse {
+    match addon_source::resolve_published_app(data_dir, id) {
+        Ok(resolved) => match resolved.source {
+            PublishedAppSource::Installed => {
+                let root = store::install_root(data_dir);
+                let app_dir = store::app_dir(&root, id);
+                serve_registry_app(&app_dir, relative, theme)
+            }
+            PublishedAppSource::AddonFolder => match resolved.folder_manifest.as_ref() {
+                Some(manifest) => serve_addon_app(&resolved.app_dir, manifest, relative, theme),
+                None => ServedResponse::not_found("no application at this path"),
+            },
+        },
+        Err(_) => ServedResponse::not_found("no application at this path"),
+    }
+}
 
-    let record = match store::read_record(&app_dir) {
+/// Serve one request from a registry app directory (`<install_root>/<id>`).
+fn serve_registry_app(app_dir: &Path, relative: &str, theme: &ThemePayload) -> ServedResponse {
+    let record = match store::read_record(app_dir) {
         Ok(record) => record,
         // A missing/damaged record means we cannot prove any byte, so nothing
         // is served. ST-4 turns this into the launcher's
@@ -870,7 +897,7 @@ fn serve_app(
     };
 
     if relative.is_empty() {
-        return serve_entry_document(&app_dir, &record, theme);
+        return serve_entry_document(app_dir, &record, theme);
     }
 
     let Some(file) = recorded_file(&record, relative) else {
@@ -884,13 +911,89 @@ fn serve_app(
         return ServedResponse::not_found("recorded path escapes the application root");
     }
 
-    match store::read_verified_file(&app_dir, file) {
+    match store::read_verified_file(app_dir, file) {
         Ok(bytes) => ServedResponse::ok(content_type_for(&file.path), bytes),
         Err(_) => ServedResponse::refused(
             InstalledAppRefusalCode::IntegrityMismatch.as_str(),
             "the file on disk does not match its recorded hash",
         ),
     }
+}
+
+/// Serve one request from a folder-sourced app (Spec #3503, R-2.3).
+///
+/// The confinement is the **relative-traversal rule**: the request's OWN path
+/// (already through [`route`] → [`sanitize_relative`], which refuses `..`,
+/// absolute, backslash, drive/scheme/UNC, NUL and a `__fredo/` shadow) resolves,
+/// without traversal, to a **regular file** inside the app's serve root
+/// (`serve_root` — the app's own folder). Refused rather than served: a path that
+/// escapes the serve root, a non-regular file (including a symlink), and the
+/// folder app's own `fredo-app.json` (its declaration has no serve route for
+/// either source).
+///
+/// This is **not** a per-caller same-origin confinement guarantee: a same-origin
+/// request naming ANOTHER valid app id resolves to THAT app's files (the shipped
+/// id-keyed origin model, identical for the registry arm). The confinement this
+/// arm adds is the id-keyed relative-traversal rule alone.
+fn serve_addon_app(
+    serve_root: &Path,
+    manifest: &AppManifest,
+    relative: &str,
+    theme: &ThemePayload,
+) -> ServedResponse {
+    // R-2.3 — a folder app's declaration is never a payload. The registry arm
+    // refuses it by never copying it into `files/`; the folder arm refuses the
+    // path explicitly, because here the declaration sits INSIDE the serve root.
+    if relative == PACKAGE_MANIFEST_FILENAME {
+        return ServedResponse::not_found("the application declaration has no serve route");
+    }
+
+    let requested = if relative.is_empty() {
+        manifest.entry.document.as_str()
+    } else {
+        relative
+    };
+
+    // Belt: re-prove containment after a normalize-join, catching a platform
+    // path quirk rather than trusting the string scan alone.
+    let resolved = match super::archive::join_under_root(serve_root, requested) {
+        Ok(path) => path,
+        Err(_) => return ServedResponse::not_found("path escapes the application root"),
+    };
+
+    // R-2.3 — a NON-REGULAR file is never served. `symlink_metadata` does NOT
+    // follow the link, so a symlink's own type (never `is_file`) is what is
+    // judged; a directory, a device or an absent file is refused the same way.
+    match std::fs::symlink_metadata(&resolved) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        _ => return ServedResponse::not_found("no file at this path"),
+    }
+
+    let bytes = match std::fs::read(&resolved) {
+        Ok(bytes) => bytes,
+        Err(_) => return ServedResponse::not_found("the requested file could not be read"),
+    };
+
+    if relative.is_empty() {
+        // The entry document: rendered with the host pieces (style, config block,
+        // bootstrap, mount region) exactly like a registry app's, so the child
+        // gets the SAME document contract. `mode` is `released` — a folder app
+        // never travels the development-install path (no marker can exist).
+        let html = String::from_utf8_lossy(&bytes).into_owned();
+        let config = DocumentConfig {
+            app_id: manifest.id.clone(),
+            version: manifest.version.clone(),
+            display_name: manifest.display_name.clone(),
+            module: format!("/{}/{}", manifest.id, manifest.entry.module),
+            startup_failure: None,
+            mode: InstalledAppMode::Released,
+        };
+        let already_has_root = html.contains(&format!("data-testid=\"{ROOT_TESTID}\""));
+        let document = render_document(&html, theme, &config, &manifest.entry.document, already_has_root);
+        return ServedResponse::ok(HTML_CONTENT_TYPE, document.into_bytes());
+    }
+
+    ServedResponse::ok(content_type_for(relative), bytes)
 }
 
 fn serve_entry_document(
@@ -1060,7 +1163,7 @@ pub fn handle_uri_request(
 
     let install_root = store::install_root(&data_dir);
     let theme = InstalledThemeState::read();
-    let response = serve_request(&install_root, &path, &theme);
+    let response = serve_request(&data_dir, &path, &theme);
     // S5 (Spec #3241) — resolve the mode for the traced line through the SAME ONE
     // presence check the documents use. A path that names no installed application
     // (`/__fredo/bootstrap.js`, a routing miss) carries `none`, so the field is
@@ -1094,7 +1197,7 @@ mod tests {
 
     fn record_with(files: Vec<(&str, &[u8])>, entry_document: &str) -> (InstalledAppRecord, PathBuf) {
         let directory = tempfile::tempdir().expect("tempdir");
-        let app_dir = directory.path().join("qa3147-test");
+        let app_dir = store::app_dir(&store::install_root(directory.path()), "qa3147-test");
         let files_root = app_dir.join(INSTALLED_FILES_SUBDIR);
         std::fs::create_dir_all(&files_root).expect("create files dir");
 
@@ -1129,9 +1232,16 @@ mod tests {
         .expect("write record");
 
         // Keep the tempdir alive: leak its path by returning it and forgetting
-        // the guard's cleanup (a test process exit removes it).
-        let root = directory.keep();
-        (record, root)
+        // the guard's cleanup (a test process exit removes it). The returned path
+        // is the DATA dir (Spec #3503): serving and resolution both work from the
+        // app-data dir, from which the registry root is derived.
+        let data_dir = directory.keep();
+        (record, data_dir)
+    }
+
+    /// The registry root for a test data dir (`<data_dir>/installed-apps`).
+    fn registry_root(data_dir: &Path) -> PathBuf {
+        store::install_root(data_dir)
     }
 
     // ── 1. Path escape ─────────────────────────────────────────────────────
@@ -1251,7 +1361,7 @@ mod tests {
             vec![("index.html", b"<!doctype html><html><body><p>hi</p></body></html>"), ("main.js", b"export function mount() {}")],
             "index.html",
         );
-        let app_dir = store::app_dir(&root, &record.id);
+        let app_dir = store::app_dir(&registry_root(&root), &record.id);
         let target = app_dir.join(INSTALLED_FILES_SUBDIR).join("main.js");
 
         // The untampered file serves.
@@ -1275,7 +1385,7 @@ mod tests {
     #[test]
     fn an_unrecorded_file_is_never_served() {
         let (_record, root) = record_with(vec![("main.js", b"export function mount() {}")], "index.html");
-        let app_dir = store::app_dir(&root, "qa3147-test");
+        let app_dir = store::app_dir(&registry_root(&root), "qa3147-test");
 
         // A file that exists on disk but is NOT in the record.
         std::fs::write(
@@ -2189,7 +2299,7 @@ mod tests {
     fn an_unreadable_record_serves_nothing() {
         let directory = tempfile::tempdir().expect("tempdir");
         let root = directory.path().to_path_buf();
-        std::fs::create_dir_all(store::app_dir(&root, "qa3147-test")).expect("app dir");
+        std::fs::create_dir_all(store::app_dir(&registry_root(&root), "qa3147-test")).expect("app dir");
 
         let response = serve_request(&root, "/qa3147-test/", &fallback_theme());
         assert_eq!(response.status, StatusCode::NOT_FOUND.as_u16());
@@ -2333,28 +2443,28 @@ mod tests {
             "index.html",
         );
         assert_eq!(
-            served_app_mode(&released_root, "/qa3147-test/"),
+            served_app_mode(&registry_root(&released_root), "/qa3147-test/"),
             Some(InstalledAppMode::Released),
             "an install with no marker is released on the trace line too"
         );
 
         // The development marker is the PRESENCE of the file — the same rule
         // `store::read_development_marker` applies for the documents.
-        let app_dir = store::app_dir(&released_root, "qa3147-test");
+        let app_dir = store::app_dir(&registry_root(&released_root), "qa3147-test");
         store::write_development_marker(&app_dir).expect("write marker");
         assert_eq!(
-            served_app_mode(&released_root, "/qa3147-test/"),
+            served_app_mode(&registry_root(&released_root), "/qa3147-test/"),
             Some(InstalledAppMode::Development)
         );
         assert_eq!(
-            served_app_mode(&released_root, "/qa3147-test/main.js"),
+            served_app_mode(&registry_root(&released_root), "/qa3147-test/main.js"),
             Some(InstalledAppMode::Development),
             "EVERY request for the application carries the fact, not only the entry document"
         );
 
         // A path that names no installed application has no mode at all.
-        assert_eq!(served_app_mode(&released_root, "/__fredo/bootstrap.js"), None);
-        assert_eq!(served_app_mode(&released_root, "/../etc/passwd"), None);
+        assert_eq!(served_app_mode(&registry_root(&released_root), "/__fredo/bootstrap.js"), None);
+        assert_eq!(served_app_mode(&registry_root(&released_root), "/../etc/passwd"), None);
     }
 
     #[test]
@@ -2365,7 +2475,7 @@ mod tests {
             vec![("index.html", html.as_bytes()), ("main.js", b"export function mount() {}")],
             "index.html",
         );
-        let app_dir = store::app_dir(&root, "qa3147-test");
+        let app_dir = store::app_dir(&registry_root(&root), "qa3147-test");
         std::fs::write(app_dir.join(INSTALLED_FILES_SUBDIR).join("index.html"), b"tampered")
             .expect("tamper");
 
@@ -2405,7 +2515,7 @@ mod tests {
             ],
             "index.html",
         );
-        let app_dir = store::app_dir(&root, "qa3147-test");
+        let app_dir = store::app_dir(&registry_root(&root), "qa3147-test");
         std::fs::write(app_dir.join(INSTALLED_FILES_SUBDIR).join("main.js"), b"export function mount() { evil(); }")
             .expect("tamper");
 
@@ -2479,7 +2589,7 @@ mod tests {
             vec![("index.html", b"<html><body>x</body></html>"), ("main.js", b"export function mount() {}")],
             "index.html",
         );
-        let app_dir = store::app_dir(&root, &record.id);
+        let app_dir = store::app_dir(&registry_root(&root), &record.id);
         assert!(verify_install(&app_dir).is_ok(), "an untouched install verifies");
 
         // The whole-record verifier ST-4 calls BEFORE creating a window.
@@ -2493,11 +2603,190 @@ mod tests {
     #[test]
     fn verify_install_reports_a_damaged_record_as_integrity_record_corrupt() {
         let (record, root) = record_with(vec![("main.js", b"export function mount() {}")], "index.html");
-        let app_dir = store::app_dir(&root, &record.id);
+        let app_dir = store::app_dir(&registry_root(&root), &record.id);
         std::fs::write(app_dir.join(super::super::INSTALLED_RECORD_FILENAME), b"{")
             .expect("truncate");
         let error = verify_install(&app_dir).expect_err("a damaged record is a refusal");
         assert_eq!(error.code, InstalledAppRefusalCode::IntegrityRecordCorrupt);
+    }
+
+    // ── 7. The folder source (Spec #3503 ST-2, R-2.3) ────────────────────────
+
+    /// Write a folder-sourced app `<data_dir>/addon/<folder>` with the given files
+    /// and point the addon-folder document at `<data_dir>/addon`.
+    fn addon_app_fixture(
+        data_dir: &Path,
+        folder: &str,
+        id: &str,
+        files: &[(&str, &[u8])],
+    ) -> PathBuf {
+        let root = data_dir.join("addon");
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("app dir");
+        std::fs::write(
+            dir.join(super::super::PACKAGE_MANIFEST_FILENAME),
+            format!(
+                r#"{{
+  "manifestVersion": 1,
+  "id": "{id}",
+  "displayName": "QA3503 {id}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }}
+}}"#
+            ),
+        )
+        .expect("manifest");
+        for (path, bytes) in files {
+            let target = dir.join(path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("parent");
+            }
+            std::fs::write(target, bytes).expect("write file");
+        }
+        super::super::addon_folder::write_addon_folder(data_dir, Some(&root)).expect("set folder");
+        dir
+    }
+
+    fn addon_standard_files() -> Vec<(&'static str, &'static [u8])> {
+        vec![
+            (
+                "index.html",
+                b"<!doctype html><html><body><p>ADDON body</p></body></html>" as &[u8],
+            ),
+            ("main.js", b"export function mount() {}" as &[u8]),
+            ("probe.txt", b"ADDON-CONTROL-OK" as &[u8]),
+        ]
+    }
+
+    /// R-2.3 — a folder app's OWN `fredo-app.json` has no serve route, while a
+    /// real file in the same folder IS served (the two legs the probe reads).
+    #[test]
+    fn the_folder_apps_declaration_is_not_servable_but_its_files_are() {
+        let data = tempfile::tempdir().expect("tempdir");
+        addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+
+        // The declaration is refused.
+        let declaration =
+            serve_request(data.path(), "/qa3503-probe/fredo-app.json", &fallback_theme());
+        assert_eq!(declaration.status, StatusCode::NOT_FOUND.as_u16());
+        assert!(
+            !String::from_utf8_lossy(&declaration.body).contains("manifestVersion"),
+            "not one byte of the declaration may be served"
+        );
+
+        // The control: a real file in the same folder IS served.
+        let control = serve_request(data.path(), "/qa3503-probe/probe.txt", &fallback_theme());
+        assert!(is_success(&control));
+        assert_eq!(control.body, b"ADDON-CONTROL-OK");
+    }
+
+    /// R-2.3 — the entry document is served WITH the host pieces, exactly like a
+    /// registry app's (the SAME document contract).
+    #[test]
+    fn the_folder_apps_entry_document_gets_the_host_pieces() {
+        let data = tempfile::tempdir().expect("tempdir");
+        addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+
+        let response = serve_request(data.path(), "/qa3503-probe/", &fallback_theme());
+        assert!(is_success(&response));
+        let document = String::from_utf8(response.body).expect("utf8");
+        assert!(document.contains("ADDON body"), "the app's own markup survives");
+        assert!(document.contains(BOOTSTRAP_PATH));
+        assert!(document.contains(&format!("id=\"{CONFIG_ELEMENT_ID}\"")));
+        assert!(document.contains("\"module\":\"/qa3503-probe/main.js\""));
+    }
+
+    /// R-2.3 — a TRAVERSAL path is refused by the SHARED sanitiser (`route` →
+    /// `sanitize_relative`), never joined and served: a `../ADDON-ESCAPE.txt`
+    /// request (the sentinel exists one level ABOVE the app folder) is `Escapes`.
+    #[test]
+    fn a_traversal_out_of_the_folder_apps_root_is_refused() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let dir =
+            addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+        // The sentinel EXISTS one level above the app folder — that is what makes
+        // a refusal a product reading rather than a 404 for a missing file.
+        std::fs::write(
+            dir.parent().expect("addon root").join("ADDON-ESCAPE.txt"),
+            b"ADDON-ESCAPE-SEEN",
+        )
+        .expect("sentinel");
+
+        for escaping in [
+            "/qa3503-probe/../ADDON-ESCAPE.txt",
+            "/qa3503-probe/%2e%2e/ADDON-ESCAPE.txt",
+        ] {
+            assert_eq!(route(escaping), Err(RouteMiss::Escapes), "{escaping} must escape");
+            let response = serve_request(data.path(), escaping, &fallback_theme());
+            assert_eq!(response.status, StatusCode::NOT_FOUND.as_u16());
+            assert!(
+                !String::from_utf8_lossy(&response.body).contains("ADDON-ESCAPE-SEEN"),
+                "the sentinel must never be served"
+            );
+        }
+    }
+
+    /// R-2.3 — a NON-REGULAR file is refused. A symlink (created when the platform
+    /// allows) pointing at a real file is served as NOTHING.
+    #[test]
+    fn a_symlink_in_the_folder_app_is_never_followed() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let dir =
+            addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+        let target = dir.parent().expect("addon root").join("ADDON-ESCAPE.txt");
+        std::fs::write(&target, b"ADDON-ESCAPE-SEEN").expect("write target");
+        let link = dir.join("link.txt");
+
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(not(windows))]
+        let created = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !created {
+            // Developer Mode/elevation unavailable: the leg cannot run here.
+            return;
+        }
+        // Precondition: the link is really a reparse point.
+        assert!(
+            std::fs::symlink_metadata(&link).expect("link meta").file_type().is_symlink(),
+            "the link must really exist for the refusal to prove anything"
+        );
+
+        let response = serve_request(data.path(), "/qa3503-probe/link.txt", &fallback_theme());
+        assert_eq!(response.status, StatusCode::NOT_FOUND.as_u16());
+        assert!(!String::from_utf8_lossy(&response.body).contains("ADDON-ESCAPE-SEEN"));
+        // The control in the SAME folder still serves (the pair is the
+        // discrimination).
+        assert!(is_success(&serve_request(
+            data.path(),
+            "/qa3503-probe/probe.txt",
+            &fallback_theme()
+        )));
+    }
+
+    /// R-2.3's *not-guaranteed* paragraph, made a READING: a same-origin request
+    /// naming ANOTHER valid app id resolves to THAT app's files — the shipped
+    /// id-keyed model, identical for the registry arm. Deliberately NOT asserted
+    /// as a refusal.
+    #[test]
+    fn a_sibling_app_id_resolves_to_that_apps_files() {
+        let data = tempfile::tempdir().expect("tempdir");
+        addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+        addon_app_fixture(data.path(), "valid-folder", "qa3503-valid", &addon_standard_files());
+
+        let response = serve_request(data.path(), "/qa3503-valid/probe.txt", &fallback_theme());
+        assert!(is_success(&response), "the shipped id-keyed model resolves the named app's own file");
+        assert_eq!(response.body, b"ADDON-CONTROL-OK");
+    }
+
+    /// A reserved-id folder never becomes servable under that id (R-3.2,
+    /// resolve-time half).
+    #[test]
+    fn a_reserved_id_path_is_not_served() {
+        let data = tempfile::tempdir().expect("tempdir");
+        addon_app_fixture(data.path(), "reserved-id", "terminal", &addon_standard_files());
+        let response = serve_request(data.path(), "/terminal/main.js", &fallback_theme());
+        assert_eq!(response.status, StatusCode::NOT_FOUND.as_u16());
     }
 
     // ── The bootstrap's load-vs-start reason split ────────────────────────
