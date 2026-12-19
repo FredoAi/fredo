@@ -1,17 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  Box,
-  Button,
-  Dialog,
-  HStack,
-  Heading,
-  Icon,
-  RadioCard,
-  Skeleton,
-  Text,
-  VStack,
-} from '@chakra-ui/react';
-import { LuAppWindow, LuCircleAlert, LuCircleCheck, LuExternalLink, LuInfo } from 'react-icons/lu';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { HStack, Icon, RadioCard, VStack, chakra } from '@chakra-ui/react';
+import { LuAppWindow, LuExternalLink, LuInfo } from 'react-icons/lu';
 import type { IconType } from 'react-icons';
 import { dedupeByApplicationId, getApplications } from '../../applicationRegistry';
 import {
@@ -30,13 +19,32 @@ import { useWindowActions } from '../../../shared/window-system/useWindowActions
 import { adapterBridge } from '../../../shared/utils/adapterBridge';
 import { getWindowSnapshot } from '../../../shared/window-system/windowStore';
 import { tint } from '../../../shared/utils/colorTint';
+import {
+  SettingsDestructiveConfirm,
+  SettingsResetButton,
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+  SettingsSettingRow,
+} from './SettingsSectionPrimitives';
+import { SettingsEmptyState, SettingsLoadingSkeleton } from './SettingsSectionStates';
 
 /**
- * Settings → Apps (Spec #2955 ST-3) — the ONE place a user chooses, per app,
+ * Settings → Apps (Spec #2955 ST-3; rebuilt onto the shared #3471 Settings
+ * section language by Spec #3498 ST-1) — the ONE place a user chooses, per app,
  * whether it opens inside the main Fredo window ("Main window" /
  * `same-window`) or in its own separate OS window ("Own window" /
  * `new-window`). This subsumes #2947's Terminal-only presentation control:
  * Terminal is now just one row here, so there are never two competing controls.
+ *
+ * Structure (Spec #3498 ST-1): `SettingsSectionHeader variant="heading"` renders
+ * the content-mode `<h2>` + description; one `SettingsSectionGroup`
+ * (`apps-group-presentation`) holds one `SettingsSettingRow`
+ * (`app-presentation-row-<id>`) per showable app; loading and empty states use
+ * the shared `SettingsLoadingSkeleton` / `SettingsEmptyState`; the per-row reset
+ * uses `SettingsResetButton`; the Terminal live-host confirm uses
+ * `SettingsDestructiveConfirm`. Success/failure feedback renders in the row's
+ * shared `feedback` (`role="status"`) / `error` (`role="alert"`) slots — the
+ * retired pane-level `app-presentation-status` region is gone.
  *
  * Write-through, no Save footer: selecting a mode moves the module-scoped
  * presentation store synchronously (`setAppPresentation`, optimistic) and then
@@ -46,14 +54,48 @@ import { tint } from '../../../shared/utils/colorTint';
  * Terminal is special only in that a live host (in-window workspace or a live
  * backend session) must be confirmed before its sessions end: the shipped
  * `hasLiveTerminalHost()` probe moved here from `TerminalSettings.tsx`. Cancel
- * mutates nothing; Confirm applies the mode + teardown. Every other app has no
- * confirm (its teardown is cheap).
+ * mutates nothing; Confirm applies the mode + teardown. The confirm's focus
+ * return targets the pending mode's `RadioCard.ItemHiddenInput`
+ * (`app-presentation-mode-terminal-<pending.mode>`), whose `:focus-visible`
+ * paints the recipe-layer ring. Every other app has no confirm (its teardown is
+ * cheap).
  *
  * Re-render hygiene (#523): the registry slice is a `useMemo(..., [])` (the
  * registry is immutable after startup) and the store is read through
  * `useSyncExternalStore` — never `useEffect` + `setState`, never an array
  * `.length` dependency.
  */
+
+export const APPS_SECTION_TITLE = 'Apps';
+export const APPS_SECTION_DESCRIPTION = 'Choose where each app opens. Changes apply immediately.';
+export const APPS_GROUP_TITLE = 'Window presentation';
+export const APPS_GROUP_DESCRIPTION =
+  "Choose the main Fredo window or the app's own window where the app supports it.";
+export const APPS_GROUP_TEST_ID = 'apps-group-presentation';
+export const APPS_EMPTY_HEADLINE = 'No apps can be configured yet.';
+export const APPS_EMPTY_NEXT_ACTION =
+  'Apps appear here once Fredo has loaded them. Reopen Settings if this stays empty.';
+export const APPS_LOADING_LABEL = 'Loading app window settings';
+export const APP_PRESENTATION_SAVE_ERROR = "Couldn't save that choice. Try again.";
+export const MULTI_WINDOW_NOTE =
+  "This app opens multiple independent views, so it can't share one window. It always opens in the main Fredo window.";
+export const APP_PRESENTATION_CHANGE_TITLE = 'Change where Terminal opens?';
+export const APP_PRESENTATION_CHANGE_CONSEQUENCE =
+  'Changing this ends your live terminal sessions. They stay resumable — you can reopen them from the previous-sessions list.';
+export const APP_PRESENTATION_CHANGE_CONFIRM_LABEL = 'Change and end sessions';
+export const APP_PRESENTATION_CHANGE_CANCEL_LABEL = 'Cancel';
+
+/** The success sentence for the row of the last resolved commit. */
+export function appPresentationSuccessSentence(name: string, mode: AppPresentation): string {
+  return mode === 'new-window'
+    ? `${name} now opens in its own window.`
+    : `${name} now opens in the main window.`;
+}
+
+/** The accessible name of one row's reset-to-default control. */
+export function appPresentationResetLabel(name: string): string {
+  return `Reset ${name} to default`;
+}
 
 /** The Terminal feature id — the one row that owns a live-session confirm. */
 const TERMINAL_APP_ID = 'terminal';
@@ -88,6 +130,10 @@ async function hasLiveTerminalHost(): Promise<boolean> {
  * One presentation choice — icon + title + indicator (never colour alone). A
  * disabled option (the factory app's "Own window") reads as intentionally
  * unavailable, not broken: dashed border, muted, `not-allowed` cursor.
+ *
+ * Spec #3498 ST-1: the old bespoke `_focusWithin` raw-accent outline is removed
+ * — the theme's `radioCard` slot recipe paints the focus ring on the card when
+ * its hidden input is `:focus-visible` (`accent.focusRing`).
  */
 const ModeOption: React.FC<{
   appId: string;
@@ -105,17 +151,18 @@ const ModeOption: React.FC<{
     <RadioCard.ItemControl
       borderWidth="1px"
       borderRadius="md"
+      minH="32px"
       borderStyle={disabled ? 'dashed' : 'solid'}
-      borderColor={selected ? 'var(--accent-primary)' : 'border.default'}
+      borderColor={selected ? 'accent.border' : 'border.default'}
       bg={selected ? tint('var(--accent-primary)', 8) : 'bg.surface'}
       cursor={disabled ? 'not-allowed' : 'pointer'}
       transition="background 0.15s ease, border-color 0.15s ease"
-      _hover={disabled ? undefined : { borderColor: 'var(--accent-primary)' }}
-      _focusWithin={{ outline: '2px solid var(--accent-primary)', outlineOffset: '2px' }}
+      _motionReduce={{ transition: 'none' }}
+      _hover={disabled ? undefined : { borderColor: 'accent.border' }}
     >
       <HStack gap={2}>
-        <Icon as={icon} boxSize="16px" color="fg.muted" />
-        <RadioCard.ItemText fontWeight="600" color={disabled ? 'fg.muted' : 'fg.default'}>
+        <Icon as={icon} boxSize="16px" color="fg.muted" aria-hidden="true" />
+        <RadioCard.ItemText fontWeight="600" color={disabled ? 'fg.subtle' : 'fg.default'}>
           {title}
         </RadioCard.ItemText>
       </HStack>
@@ -133,13 +180,17 @@ interface AppRowProps {
   description: string;
   icon: IconType;
   mode: AppPresentation;
+  persisted: AppPresentation;
   disabled: boolean;
+  feedback?: string;
+  error?: string;
   onSelect: (appId: string, mode: AppPresentation) => void;
 }
 
 /**
- * One app's control strip: identity left, a two-up Main/Own toggle right.
- * Primitive props + `React.memo` so N rows stay cheap; no fresh-object churn.
+ * One app's shared `SettingsSettingRow`: identity (icon + name span) and its
+ * declared description left, the retained two-up Main/Own radio control and the
+ * per-row reset-to-default right. Feedback/error land in the row's shared slots.
  *
  * R-1c (Spec #3244): the row ALSO renders the app's declared `description` — the
  * built-in tier's own declaration (required on `FredoApplicationClass`), so the
@@ -151,88 +202,106 @@ const AppRow = React.memo(function AppRow({
   description,
   icon,
   mode,
+  persisted,
   disabled,
+  feedback,
+  error,
   onSelect,
 }: AppRowProps) {
+  // R-2.4: reset is discoverable when the persisted mode differs from the
+  // default and the app is not multi-window; disabled otherwise.
+  const resetDisabled = disabled || persisted === DEFAULT_APP_PRESENTATION;
+
   return (
-    <Box
-      data-testid={`app-presentation-row-${appId}`}
-      px={5}
-      py={3}
-      borderBottom="1px solid"
-      borderColor="border.subtle"
-      _last={{ borderBottom: 'none' }}
-    >
-      <HStack align="center" justify="space-between" gap={4}>
+    <SettingsSettingRow
+      testId={`app-presentation-row-${appId}`}
+      label={
         <HStack gap={3} minW={0} align="flex-start">
-          <Icon as={icon} boxSize="18px" color="fg.muted" flexShrink={0} mt="2px" />
-          <VStack align="flex-start" gap={0} minW={0}>
-            <Text
-              id={`app-presentation-row-${appId}-label`}
-              fontWeight="600"
-              color="fg.default"
-              truncate
-              maxW="100%"
-            >
-              {name}
-            </Text>
-            <Text
-              data-testid={`app-presentation-description-${appId}`}
-              fontSize="xs"
-              color="fg.muted"
-              lineClamp={2}
-            >
-              {description}
-            </Text>
-          </VStack>
+          <Icon
+            as={icon}
+            boxSize="18px"
+            color="fg.muted"
+            aria-hidden="true"
+            flexShrink={0}
+            mt="2px"
+          />
+          <chakra.span id={`app-presentation-row-${appId}-label`}>{name}</chakra.span>
         </HStack>
-        <RadioCard.Root
-          value={mode}
-          onValueChange={(details) => onSelect(appId, normalizeAppPresentation(details.value))}
-          orientation="horizontal"
-          gap={2}
-          aria-labelledby={`app-presentation-row-${appId}-label`}
-          data-testid={`app-presentation-mode-${appId}`}
-        >
-          <HStack gap={2}>
-            <ModeOption
-              appId={appId}
-              value="same-window"
-              title="Main window"
-              icon={LuAppWindow}
-              selected={mode === 'same-window'}
-            />
-            <ModeOption
-              appId={appId}
-              value="new-window"
-              title="Own window"
-              icon={LuExternalLink}
-              selected={mode === 'new-window'}
-              disabled={disabled}
-            />
-          </HStack>
-        </RadioCard.Root>
-      </HStack>
-      {disabled && (
-        <HStack
-          data-testid={`app-presentation-multi-window-note-${appId}`}
-          gap={2}
-          mt={2}
-          bg={tint('var(--status-info)', 10)}
-          borderWidth="1px"
-          borderColor={tint('var(--status-info)', 30)}
-          borderRadius="md"
-          px={3}
-          py={2}
-        >
-          <Icon as={LuInfo} color="var(--status-info)" boxSize="14px" flexShrink={0} />
-          <Text fontSize="xs" color="fg.muted">
-            This app opens multiple independent views, so it can&apos;t share one window. It always
-            opens in the main Fredo window.
-          </Text>
+      }
+      description={
+        <>
+          <chakra.span data-testid={`app-presentation-description-${appId}`}>
+            {description}
+          </chakra.span>
+          {disabled ? (
+            <chakra.span
+              display="block"
+              data-testid={`app-presentation-multi-window-note-${appId}`}
+              mt={2}
+              bg={tint('var(--status-info)', 10)}
+              borderWidth="1px"
+              borderStyle="solid"
+              borderColor={tint('var(--status-info)', 30)}
+              borderRadius="md"
+              px={3}
+              py={2}
+            >
+              <chakra.span display="flex" alignItems="flex-start" gap={2}>
+                <Icon
+                  as={LuInfo}
+                  color="status.info"
+                  boxSize="14px"
+                  aria-hidden="true"
+                  flexShrink={0}
+                  mt="2px"
+                />
+                <chakra.span>{MULTI_WINDOW_NOTE}</chakra.span>
+              </chakra.span>
+            </chakra.span>
+          ) : null}
+        </>
+      }
+      feedback={feedback}
+      error={error}
+      feedbackTestId={`app-presentation-feedback-${appId}`}
+      errorTestId={`app-presentation-error-${appId}`}
+      reset={
+        <SettingsResetButton
+          variant="icon"
+          testId={`app-presentation-reset-${appId}`}
+          label={appPresentationResetLabel(name)}
+          disabled={resetDisabled}
+          onReset={() => onSelect(appId, DEFAULT_APP_PRESENTATION)}
+        />
+      }
+    >
+      <RadioCard.Root
+        value={mode}
+        onValueChange={(details) => onSelect(appId, normalizeAppPresentation(details.value))}
+        orientation="horizontal"
+        gap={2}
+        aria-labelledby={`app-presentation-row-${appId}-label`}
+        data-testid={`app-presentation-mode-${appId}`}
+      >
+        <HStack gap={2}>
+          <ModeOption
+            appId={appId}
+            value="same-window"
+            title="Main window"
+            icon={LuAppWindow}
+            selected={mode === 'same-window'}
+          />
+          <ModeOption
+            appId={appId}
+            value="new-window"
+            title="Own window"
+            icon={LuExternalLink}
+            selected={mode === 'new-window'}
+            disabled={disabled}
+          />
         </HStack>
-      )}
-    </Box>
+      </RadioCard.Root>
+    </SettingsSettingRow>
   );
 });
 
@@ -249,9 +318,18 @@ export const AppPresentationSettings: React.FC = () => {
   );
   const { closeWindow } = useWindowActions();
 
-  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
+  // Row feedback/error is keyed by the app of the last commit (R-2.6): the row's
+  // shared `feedback` (`role="status"`) or `error` (`role="alert"`) slot.
+  const [status, setStatus] = useState<{
+    kind: 'ok' | 'error';
+    appId: string;
+    message: string;
+  } | null>(null);
   // Non-null = the Terminal confirm dialog is open for that pending mode.
   const [pending, setPending] = useState<{ appId: string; mode: AppPresentation } | null>(null);
+  // Focus-return target of the Terminal confirm: the pending mode's hidden radio
+  // input (`app-presentation-mode-terminal-<pending.mode>`).
+  const pendingTriggerRef = useRef<HTMLElement | null>(null);
 
   // Hydrate once on mount — no state write, so no effect loop.
   useEffect(() => {
@@ -275,14 +353,12 @@ export const AppPresentationSettings: React.FC = () => {
           const name = apps.find((f) => f.id === appId)?.name ?? appId;
           setStatus({
             kind: 'ok',
-            message:
-              mode === 'new-window'
-                ? `${name} now opens in its own window.`
-                : `${name} now opens in the main window.`,
+            appId,
+            message: appPresentationSuccessSentence(name, mode),
           });
         })
         .catch(() => {
-          setStatus({ kind: 'error', message: "Couldn't save that choice. Try again." });
+          setStatus({ kind: 'error', appId, message: APP_PRESENTATION_SAVE_ERROR });
         });
     },
     [apps, closeWindow],
@@ -300,7 +376,10 @@ export const AppPresentationSettings: React.FC = () => {
       if (appId === TERMINAL_APP_ID) {
         void hasLiveTerminalHost().then((live) => {
           if (live) {
-            // R-5.3 — confirm before ending live sessions; nothing mutated yet.
+            // R-2.3 — confirm before ending live sessions; nothing mutated yet.
+            pendingTriggerRef.current = document.querySelector<HTMLElement>(
+              `[data-testid="app-presentation-mode-${appId}-${mode}"]`,
+            );
             setPending({ appId, mode });
             return;
           }
@@ -321,134 +400,81 @@ export const AppPresentationSettings: React.FC = () => {
   }, [pending, commit]);
 
   return (
-    <VStack data-testid="app-presentation-settings" align="stretch" gap={0} p={0}>
-      <VStack align="stretch" gap={1} px={5} pt={5} pb={3}>
-        <Heading as="h2" size="md" fontFamily="heading" color="fg.default">
-          Apps
-        </Heading>
-        <Text fontSize="sm" color="fg.muted">
-          Choose where each app opens. Changes apply immediately.
-        </Text>
-      </VStack>
-
-      {/* ONE live region for the whole section (always mounted). */}
-      <Box
-        role="status"
-        aria-live="polite"
-        data-testid="app-presentation-status"
-        px={5}
-        pb={2}
-        minH="20px"
-      >
-        {status && (
-          <HStack
-            gap={2}
-            color={status.kind === 'ok' ? 'var(--status-success)' : 'var(--status-error)'}
-          >
-            <Icon
-              as={status.kind === 'ok' ? LuCircleCheck : LuCircleAlert}
-              boxSize="14px"
-              flexShrink={0}
-            />
-            <Text fontSize="xs">{status.message}</Text>
-          </HStack>
-        )}
-      </Box>
+    <VStack data-testid="app-presentation-settings" align="stretch" gap={6} minW={0} w="100%">
+      <SettingsSectionHeader
+        variant="heading"
+        title={APPS_SECTION_TITLE}
+        description={APPS_SECTION_DESCRIPTION}
+      />
 
       {!hydrated ? (
-        <VStack data-testid="app-presentation-loading" align="stretch" gap={0}>
-          {[0, 1, 2].map((row) => (
-            <HStack
-              key={row}
-              px={5}
-              py={3}
-              gap={4}
-              borderBottom="1px solid"
-              borderColor="border.subtle"
-            >
-              <Skeleton boxSize="18px" borderRadius="full" />
-              <Skeleton height="14px" width="120px" />
-              <Skeleton height="40px" width="240px" borderRadius="md" ml="auto" />
-            </HStack>
-          ))}
-        </VStack>
+        <SettingsLoadingSkeleton
+          rows={3}
+          label={APPS_LOADING_LABEL}
+          testId="app-presentation-loading"
+        />
       ) : apps.length === 0 ? (
-        <Text px={5} py={3} fontSize="sm" color="fg.muted">
-          No apps can be configured yet.
-        </Text>
+        <SettingsEmptyState
+          testId="app-presentation-empty"
+          title={APPS_EMPTY_HEADLINE}
+          description={APPS_EMPTY_NEXT_ACTION}
+        />
       ) : (
-        apps.map((feature) => {
-          const disabled = feature.isMultiWindow === true;
-          // Factory apps always resolve to the main-window default (belt-and-
-          // suspenders with the store's own factory normalization).
-          const persisted = disabled
-            ? DEFAULT_APP_PRESENTATION
-            : (map[feature.id] ?? DEFAULT_APP_PRESENTATION);
-          const mode =
-            pending && pending.appId === feature.id ? pending.mode : persisted;
-          return (
-            <AppRow
-              key={feature.id}
-              appId={feature.id}
-              name={feature.name}
-              description={feature.description}
-              icon={feature.icon}
-              mode={mode}
-              disabled={disabled}
-              onSelect={handleSelect}
-            />
-          );
-        })
+        <SettingsSectionGroup
+          title={APPS_GROUP_TITLE}
+          description={APPS_GROUP_DESCRIPTION}
+          testId={APPS_GROUP_TEST_ID}
+        >
+          {apps.map((feature) => {
+            const disabled = feature.isMultiWindow === true;
+            // Factory apps always resolve to the main-window default (belt-and-
+            // suspenders with the store's own factory normalization).
+            const persisted = disabled
+              ? DEFAULT_APP_PRESENTATION
+              : (map[feature.id] ?? DEFAULT_APP_PRESENTATION);
+            const mode = pending && pending.appId === feature.id ? pending.mode : persisted;
+            const feedback =
+              status !== null && status.kind === 'ok' && status.appId === feature.id
+                ? status.message
+                : undefined;
+            const error =
+              status !== null && status.kind === 'error' && status.appId === feature.id
+                ? status.message
+                : undefined;
+            return (
+              <AppRow
+                key={feature.id}
+                appId={feature.id}
+                name={feature.name}
+                description={feature.description}
+                icon={feature.icon}
+                mode={mode}
+                persisted={persisted}
+                disabled={disabled}
+                feedback={feedback}
+                error={error}
+                onSelect={handleSelect}
+              />
+            );
+          })}
+        </SettingsSectionGroup>
       )}
 
-      <Dialog.Root
+      <SettingsDestructiveConfirm
         open={pending !== null}
-        onOpenChange={(details) => {
-          if (!details.open) handleCancel();
-        }}
-      >
-        <Dialog.Backdrop bg="var(--overlay-bg)" />
-        <Dialog.Positioner>
-          <Dialog.Content
-            maxW="md"
-            background="var(--card-bg)"
-            borderColor="var(--border-color)"
-            borderWidth="1px"
-            borderRadius="lg"
-          >
-            <Dialog.Header>
-              <Dialog.Title color="fg.default">Change where Terminal opens?</Dialog.Title>
-            </Dialog.Header>
-            <Dialog.Body>
-              <Text fontSize="sm" color="fg.muted">
-                Changing this ends your live terminal sessions. They stay resumable — you can
-                reopen them from the previous-sessions list.
-              </Text>
-            </Dialog.Body>
-            <Dialog.Footer gap={2}>
-              <Button
-                variant="ghost"
-                size="sm"
-                color="var(--text-secondary)"
-                onClick={handleCancel}
-                data-testid="app-presentation-change-cancel"
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                background="var(--accent-primary)"
-                color="var(--accent-contrast)"
-                _hover={{ opacity: 0.9 }}
-                onClick={handleConfirm}
-                data-testid="app-presentation-change-confirm"
-              >
-                Change and end sessions
-              </Button>
-            </Dialog.Footer>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Dialog.Root>
+        title={APP_PRESENTATION_CHANGE_TITLE}
+        consequence={APP_PRESENTATION_CHANGE_CONSEQUENCE}
+        confirmLabel={APP_PRESENTATION_CHANGE_CONFIRM_LABEL}
+        cancelLabel={APP_PRESENTATION_CHANGE_CANCEL_LABEL}
+        onConfirm={handleConfirm}
+        onCancel={handleCancel}
+        triggerRef={pendingTriggerRef}
+        testId="app-presentation-change-dialog"
+        titleTestId="app-presentation-change-title"
+        consequenceTestId="app-presentation-change-consequence"
+        cancelTestId="app-presentation-change-cancel"
+        confirmTestId="app-presentation-change-confirm"
+      />
     </VStack>
   );
 };

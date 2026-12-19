@@ -115,14 +115,26 @@ import {
   HIGH_RISK_CLASS_TAG,
   INSTALL_BUTTON_LABEL,
   INSTALL_DEVELOPMENT_BUTTON_LABEL,
+  INSTALL_ROW_CONTROLS_TEST_ID,
+  INSTALL_ROW_LABEL,
+  INSTALL_ROW_TEST_ID,
   LIMITATIONS_HEADING,
   LIMITATIONS_SENTENCE,
   MANAGEMENT_REFUSAL_COPY_OVERRIDES,
   NO_DESCRIPTION_MARKER,
   ORDINARY_CLASS_TAG,
+  RETRY_BUTTON_LABEL,
   REVOKE_BUTTON_TEXT,
   STATE_LEGEND_LINE,
   STATE_WORDS,
+  THIRD_PARTY_GROUP_ADD_TEST_ID,
+  THIRD_PARTY_GROUP_ADD_TITLE,
+  THIRD_PARTY_GROUP_INSTALLED_TEST_ID,
+  THIRD_PARTY_GROUP_INSTALLED_TITLE,
+  THIRD_PARTY_LIST_ERROR_MESSAGE,
+  THIRD_PARTY_LIST_ERROR_NEXT_STEP,
+  THIRD_PARTY_SECTION_DESCRIPTION,
+  THIRD_PARTY_SECTION_TITLE,
   UNKNOWN_CAPABILITY_LINE,
   UNSIGNED_PACKAGE_NOTE,
   allowConsentLabel,
@@ -134,8 +146,10 @@ import {
 import {
   REMOVE_CANCEL_LABEL,
   REMOVE_CONFIRM_LABEL,
+  removalDialogTitle,
   removalDisclosureSentence,
 } from '../RemoveInstalledAppDialog';
+import * as RemoveInstalledAppDialogModule from '../RemoveInstalledAppDialog';
 import {
   THIRD_PARTY_INSTALL_DECLINED_SENTENCE,
   THIRD_PARTY_WARNING_BODY,
@@ -274,23 +288,88 @@ describe('#3147 ST-6 — InstalledAppsSettings anatomy', () => {
     renderWithChakra(<InstalledAppsSettings />);
     expect(storeMock.refresh).toHaveBeenCalledTimes(1);
   });
+
+  it('#3498 ST-2 — renders on the shared section language: one shared header, the four groups, the install row, and the limitations as a direct pane child', () => {
+    storeMock.status = { entries: [declaredEntry()], loading: false, settled: true, error: null };
+    renderWithChakra(<InstalledAppsSettings />);
+
+    const pane = screen.getByTestId('installed-apps-pane');
+
+    // The content-mode h2 through SettingsSectionHeader — never a carrier-local Heading.
+    const title = screen.getByTestId('settings-section-title');
+    expect(title.tagName).toBe('H2');
+    expect(title).toHaveTextContent(THIRD_PARTY_SECTION_TITLE);
+    expect(THIRD_PARTY_SECTION_TITLE).toBe('Third-party apps');
+    expect(screen.getByTestId('settings-section-description')).toHaveTextContent(
+      THIRD_PARTY_SECTION_DESCRIPTION,
+    );
+    // Exactly one h2; the retired label never resurfaces.
+    expect(within(pane).getAllByRole('heading', { level: 2 })).toHaveLength(1);
+    expect(pane.textContent ?? '').not.toContain('Installed applications');
+
+    // Group 1 — the add group with one SettingsSettingRow holding both anchors on the controls.
+    const addGroup = screen.getByTestId(THIRD_PARTY_GROUP_ADD_TEST_ID);
+    expect(addGroup).toHaveTextContent(THIRD_PARTY_GROUP_ADD_TITLE);
+    const addHeading = within(addGroup).getByRole('heading', { level: 3 });
+    expect(addHeading).toHaveTextContent(THIRD_PARTY_GROUP_ADD_TITLE);
+    const installRow = within(addGroup).getByTestId(INSTALL_ROW_TEST_ID);
+    expect(installRow).toHaveTextContent(INSTALL_ROW_LABEL);
+    expect(installRow).toHaveTextContent(UNSIGNED_PACKAGE_NOTE);
+    const installControls = within(installRow).getByTestId(INSTALL_ROW_CONTROLS_TEST_ID);
+    expect(
+      within(installControls).getByTestId('installed-apps-install-button'),
+    ).toBeInTheDocument();
+    expect(
+      within(installControls).getByTestId('installed-apps-install-development-button'),
+    ).toBeInTheDocument();
+
+    // Group 2 — the addon-folder group with its h3 hook.
+    const addonGroup = screen.getByTestId('settings-addon-folder-block');
+    expect(within(addonGroup).getByTestId('settings-addon-folder-heading').tagName).toBe('H3');
+
+    // Group 3 — the installed group with its h3 heading.
+    const installedGroup = screen.getByTestId(THIRD_PARTY_GROUP_INSTALLED_TEST_ID);
+    const installedHeading = within(installedGroup).getByRole('heading', { level: 3 });
+    expect(installedHeading).toHaveTextContent(THIRD_PARTY_GROUP_INSTALLED_TITLE);
+
+    // Group 4 — the grants group with its heading hook.
+    const consentGroup = screen.getByTestId('installed-apps-consent-section');
+    const consentHeading = within(consentGroup).getByTestId('installed-apps-consent-heading');
+    expect(consentHeading.tagName).toBe('H3');
+    expect(consentHeading).toHaveTextContent(CONSENT_SECTION_HEADING);
+
+    // The four groups and the limitations block are direct pane children (the
+    // limitations block sits OUTSIDE every group).
+    expect(addGroup.parentElement).toBe(pane);
+    expect(addonGroup.parentElement).toBe(pane);
+    expect(installedGroup.parentElement).toBe(pane);
+    expect(consentGroup.parentElement).toBe(pane);
+    expect(screen.getByTestId('installed-apps-limitations').parentElement).toBe(pane);
+  });
 });
 
 describe('#3147 ST-6 — InstalledAppsSettings states', () => {
-  it('loading: renders three skeleton rows, no list and no empty state', () => {
+  it('loading: renders the shared skeleton (3 rows, role=status, aria-busy), no list and no empty state', () => {
     storeMock.status = { entries: [], loading: true, settled: false, error: null };
     renderWithChakra(<InstalledAppsSettings />);
 
-    expect(screen.getByTestId('installed-apps-loading')).toBeInTheDocument();
+    const loading = screen.getByTestId('installed-apps-loading');
+    expect(loading).toHaveAttribute('role', 'status');
+    expect(loading).toHaveAttribute('aria-busy', 'true');
+    expect(loading).toHaveAttribute('aria-label', 'Loading third-party apps');
+    // SettingsLoadingSkeleton rows={3}: one aria-hidden row per skeleton pair.
+    expect(loading.querySelectorAll('[aria-hidden="true"]')).toHaveLength(3);
     expect(screen.queryByTestId('installed-apps-list')).toBeNull();
     expect(screen.queryByTestId('installed-apps-empty')).toBeNull();
   });
 
-  it('empty: renders the empty state (role=status) and does NOT render the list', () => {
+  it('empty: renders the shared static empty block (NO role=status) and does NOT render the list', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     const empty = screen.getByTestId('installed-apps-empty');
-    expect(empty).toHaveAttribute('role', 'status');
+    // SettingsEmptyState is a static inset block, not a live region (#3498 ST-2).
+    expect(empty).not.toHaveAttribute('role', 'status');
+    expect(empty.getAttribute('role')).toBeNull();
     expect(empty).toHaveTextContent(EMPTY_HEADLINE);
     expect(empty).toHaveTextContent(EMPTY_NEXT_ACTION);
     expect(empty.getAttribute('tabindex')).toBeNull();
@@ -354,7 +433,7 @@ describe('#3147 ST-6 — InstalledAppsSettings states', () => {
     expect(container.textContent ?? '').not.toMatch(/undefined|NaN/);
   });
 
-  it('list-load-failed: renders the refusal with io_error, never the empty state', () => {
+  it('list-load-failed: renders the shared SettingsErrorState with the frozen code + Retry, never the empty state or the verdict slot', () => {
     storeMock.status = {
       entries: [],
       loading: false,
@@ -363,15 +442,26 @@ describe('#3147 ST-6 — InstalledAppsSettings states', () => {
     };
     renderWithChakra(<InstalledAppsSettings />);
 
-    const refusal = screen.getByTestId('installed-apps-refusal');
-    expect(refusal).toHaveAttribute('role', 'alert');
-    expect(refusal).toHaveAttribute('data-refusal-code', 'io_error');
-    expect(screen.getByTestId('installed-apps-refusal-reason')).toHaveTextContent(
-      INSTALL_REFUSAL_COPY.io_error,
-    );
-    // A failed read is a verdict, NOT the empty state.
+    const errorState = screen.getByTestId('installed-apps-list-error');
+    expect(errorState).toHaveAttribute('role', 'alert');
+    expect(errorState).toHaveAttribute('aria-live', 'assertive');
+    expect(errorState).toHaveAttribute('data-refusal-code', 'io_error');
+    expect(errorState).toHaveTextContent(THIRD_PARTY_LIST_ERROR_MESSAGE);
+    expect(errorState).toHaveTextContent(THIRD_PARTY_LIST_ERROR_NEXT_STEP);
+    expect(errorState).toHaveTextContent('the registry could not be read');
+    // A failed read is a verdict, NOT the empty state — and it is NOT mirrored
+    // into the pane-level verdict slot (never the retired installed-apps-refusal).
     expect(screen.queryByTestId('installed-apps-empty')).toBeNull();
     expect(screen.queryByTestId('installed-apps-list')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-refusal')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-refusal-reason')).toBeNull();
+
+    // Retry re-runs the list read.
+    const retry = screen.getByTestId('installed-apps-list-error-retry');
+    expect(retry).toHaveTextContent(RETRY_BUTTON_LABEL);
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+    fireEvent.click(retry);
+    expect(storeMock.refresh).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -466,6 +556,13 @@ describe('#3146 — consent section presence (S0 / S6 / S7)', () => {
     // a list with no section beside it would read as "none of these ask for
     // anything", a false claim.
     expect(screen.getByTestId('installed-apps-list')).toBeInTheDocument();
+    // #3498 ST-2 — the shared error state renders above the stale snapshot;
+    // the empty state never renders while the error stands.
+    expect(screen.getByTestId('installed-apps-list-error')).toHaveAttribute(
+      'data-refusal-code',
+      'io_error',
+    );
+    expect(screen.queryByTestId('installed-apps-empty')).toBeNull();
     expect(screen.getByTestId('installed-apps-consent-section')).toBeInTheDocument();
     expect(screen.getByTestId('installed-apps-consent-row')).toHaveAttribute(
       'data-app-id',
@@ -478,11 +575,25 @@ describe('#3146 — consent section presence (S0 / S6 / S7)', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     const section = screen.getByTestId('installed-apps-consent-section');
-    expect(section.tagName).toBe('SECTION');
-    expect(section).toHaveAttribute('aria-labelledby', 'installed-apps-consent-heading');
+    // #3498 ST-2 — the grants group is a SettingsSectionGroup: the heading hook
+    // is the group's h3 headingTestId; the element id + aria-labelledby form is
+    // retired (the shared group exposes no heading element id).
+    expect(section.tagName).not.toBe('SECTION');
+    expect(section).not.toHaveAttribute('aria-labelledby');
+    expect(document.getElementById('installed-apps-consent-heading')).toBeNull();
+    const heading = screen.getByTestId('installed-apps-consent-heading');
+    expect(heading.tagName).toBe('H3');
+    expect(heading).toHaveTextContent(CONSENT_SECTION_HEADING);
     expect(section).toHaveTextContent(CONSENT_SECTION_HEADING);
     expect(section).toHaveTextContent(CONSENT_SECTION_INTRO);
     expect(section).toHaveTextContent(CONSENT_SCOPE_LINE);
+    // CONSENT_SCOPE_LINE is the first child of the group body: it precedes the
+    // first consent row in document order.
+    const scopeLine = screen.getByText(CONSENT_SCOPE_LINE);
+    const firstRow = screen.getByTestId('installed-apps-consent-row');
+    expect(
+      scopeLine.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     const entryRow = screen.getByTestId('installed-apps-entry');
     expect(entryRow).not.toContainElement(section);
@@ -996,18 +1107,28 @@ describe('#3144 — the management controls and their accessible names (NFR-a11y
 });
 
 describe('#3144 — the removable dialog (AC-3)', () => {
-  it('opens with the disclosure BEFORE any confirm; Cancel is the safe exit and removes nothing', async () => {
+  it('opens through SettingsDestructiveConfirm as an alertdialog with the disclosure BEFORE any confirm; Cancel is the safe exit, removes nothing, and returns focus', async () => {
     const target = lifecycleEntry({ id: 'gone', displayName: 'Gone App' });
     storeMock.status = { entries: [target], loading: false, settled: true, error: null };
     renderWithChakra(<InstalledAppsSettings />);
 
     expect(screen.queryByTestId('installed-apps-remove-dialog')).toBeNull();
-    fireEvent.click(screen.getByTestId('installed-apps-remove'));
+    const removeButton = screen.getByTestId('installed-apps-remove');
+    fireEvent.click(removeButton);
 
     const dialog = await screen.findByTestId('installed-apps-remove-dialog');
-    expect(dialog).toHaveAttribute('role', 'dialog');
+    // #3498 ST-3 — role=alertdialog via the shared destructive-confirm primitive.
+    expect(dialog).toHaveAttribute('role', 'alertdialog');
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(dialog).toHaveAttribute('aria-labelledby', 'installed-apps-remove-dialog-heading');
+    // The primitive generates the title id; the retired element id is gone.
+    expect(dialog).not.toHaveAttribute('aria-labelledby', 'installed-apps-remove-dialog-heading');
+    expect(document.getElementById('installed-apps-remove-dialog-heading')).toBeNull();
+    expect(RemoveInstalledAppDialogModule).not.toHaveProperty('REMOVE_DIALOG_HEADING_ID');
+    const title = screen.getByTestId('installed-apps-remove-title');
+    expect(title).toHaveTextContent(removalDialogTitle('Gone App'));
+    expect(title).toHaveTextContent('Remove Gone App?');
+    expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+
     const disclosure = screen.getByTestId('installed-apps-remove-disclosure');
     expect(disclosure).toHaveTextContent(removalDisclosureSentence(target));
     // The disclosure states the data is KEPT, and nothing happens yet.
@@ -1019,6 +1140,8 @@ describe('#3144 — the removable dialog (AC-3)', () => {
     expect(screen.getByTestId('installed-apps-remove-cancel')).toHaveTextContent(
       REMOVE_CANCEL_LABEL,
     );
+    // Initial focus is Cancel — never the destructive default.
+    await waitFor(() => expect(screen.getByTestId('installed-apps-remove-cancel')).toHaveFocus());
 
     fireEvent.click(screen.getByTestId('installed-apps-remove-cancel'));
     await waitFor(() =>
@@ -1026,11 +1149,41 @@ describe('#3144 — the removable dialog (AC-3)', () => {
     );
     expect(clientMock.remove).not.toHaveBeenCalled();
     expect(storeMock.forget).not.toHaveBeenCalled();
+    // Focus returns to the Remove control that opened the dialog (triggerRef).
+    await waitFor(() => expect(removeButton).toHaveFocus());
+  });
+
+  it('Escape cancels through the primitive and returns focus to the Remove trigger, removing nothing', async () => {
+    const user = userEvent.setup();
+    const target = lifecycleEntry({ id: 'gone', displayName: 'Gone App' });
+    storeMock.status = { entries: [target], loading: false, settled: true, error: null };
+    renderWithChakra(<InstalledAppsSettings />);
+
+    const removeButton = screen.getByTestId('installed-apps-remove');
+    fireEvent.click(removeButton);
+    await screen.findByTestId('installed-apps-remove-dialog');
+    await waitFor(() => expect(screen.getByTestId('installed-apps-remove-cancel')).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('installed-apps-remove-dialog')).toBeNull(),
+    );
+    expect(clientMock.remove).not.toHaveBeenCalled();
+    expect(storeMock.forget).not.toHaveBeenCalled();
+    await waitFor(() => expect(removeButton).toHaveFocus());
   });
 
   it('confirm runs the removal and drops the row from the store', async () => {
     const target = lifecycleEntry({ id: 'gone', displayName: 'Gone App' });
     storeMock.status = { entries: [target], loading: false, settled: true, error: null };
+    // Mirror the real store: a successful removal forgets the row.
+    storeMock.forget = vi.fn((id: string) => {
+      storeMock.status = {
+        ...storeMock.status,
+        entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+      };
+    });
     clientMock.remove = vi.fn(async () => ({
       appId: 'gone',
       removed: true,
@@ -1041,10 +1194,129 @@ describe('#3144 — the removable dialog (AC-3)', () => {
 
     fireEvent.click(screen.getByTestId('installed-apps-remove'));
     await screen.findByTestId('installed-apps-remove-dialog');
-    fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+    });
 
     await waitFor(() => expect(clientMock.remove).toHaveBeenCalledWith('gone'));
     await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('gone'));
+    // Shipped post-removal rAF hand-off: the last row's removal lands on the
+    // install control (the row's own trigger is gone from the list).
+    await waitFor(() => expect(screen.getByTestId('installed-apps-install-button')).toHaveFocus());
+  });
+
+  it('confirm hands focus to the next row toggle after a successful removal', async () => {
+    const first = lifecycleEntry({ id: 'a', displayName: 'A' });
+    const second = lifecycleEntry({ id: 'b', displayName: 'B' });
+    storeMock.status = { entries: [first, second], loading: false, settled: true, error: null };
+    storeMock.forget = vi.fn((id: string) => {
+      storeMock.status = {
+        ...storeMock.status,
+        entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+      };
+    });
+    clientMock.remove = vi.fn(async () => ({
+      appId: 'a',
+      removed: true,
+      dataKept: true,
+      dataTables: [],
+    }));
+    renderWithChakra(<InstalledAppsSettings />);
+
+    const rows = screen.getAllByTestId('installed-apps-entry');
+    fireEvent.click(within(rows[0]).getByTestId('installed-apps-remove'));
+    await screen.findByTestId('installed-apps-remove-dialog');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+    });
+
+    await waitFor(() => expect(clientMock.remove).toHaveBeenCalledWith('a'));
+    await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('a'));
+    const nextToggle = within(rows[1]).getByTestId('installed-apps-disable');
+    await waitFor(() => expect(nextToggle).toHaveFocus());
+  });
+
+  it('SEAM PIN (R-2.2b) — with the parent rAF suppressed, a first-of-two removal settles on the next row toggle, never the section h2', async () => {
+    // Spec #3498 ST-2/ST-3 (round 2). The parent's rAF hand-off is stubbed to a
+    // no-op so the shared primitive's close return is the ONLY writer: it reads
+    // `triggerRef.current`, which the carrier re-points to the connected next
+    // control BEFORE closing. Reverting that re-point leaves the ref on the
+    // removed row's detached Remove control, so the close effect falls back to
+    // the pane `<h2>` (`settings-section-title`) and this pin reddens.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      const first = lifecycleEntry({ id: 'a', displayName: 'A' });
+      const second = lifecycleEntry({ id: 'b', displayName: 'B', state: 'disabled' });
+      storeMock.status = { entries: [first, second], loading: false, settled: true, error: null };
+      storeMock.forget = vi.fn((id: string) => {
+        storeMock.status = {
+          ...storeMock.status,
+          entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+        };
+      });
+      clientMock.remove = vi.fn(async () => ({
+        appId: 'a',
+        removed: true,
+        dataKept: true,
+        dataTables: [],
+      }));
+      renderWithChakra(<InstalledAppsSettings />);
+
+      const rows = screen.getAllByTestId('installed-apps-entry');
+      fireEvent.click(within(rows[0]).getByTestId('installed-apps-remove'));
+      await screen.findByTestId('installed-apps-remove-dialog');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+      });
+
+      await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('a'));
+      const nextToggle = within(rows[1]).getByTestId('installed-apps-enable');
+      await waitFor(() => expect(nextToggle).toHaveFocus());
+      expect(document.activeElement).toBe(nextToggle);
+      expect(document.activeElement).not.toBe(screen.getByTestId('settings-section-title'));
+      expect(document.activeElement?.tagName).not.toBe('H2');
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
+  it('SEAM PIN (R-2.2b, last row) — with the parent rAF suppressed, a last-row removal settles on installed-apps-install-button, never the section h2', async () => {
+    // Spec #3498 ST-2/ST-3 (round 2). Same discriminating seam as the sibling
+    // pin: the close effect alone must land on the connected fallback target
+    // (the install control) — never the pane `<h2>`.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      const target = lifecycleEntry({ id: 'only', displayName: 'Only App' });
+      storeMock.status = { entries: [target], loading: false, settled: true, error: null };
+      storeMock.forget = vi.fn((id: string) => {
+        storeMock.status = {
+          ...storeMock.status,
+          entries: storeMock.status.entries.filter((entry) => entry.id !== id),
+        };
+      });
+      clientMock.remove = vi.fn(async () => ({
+        appId: 'only',
+        removed: true,
+        dataKept: true,
+        dataTables: [],
+      }));
+      renderWithChakra(<InstalledAppsSettings />);
+
+      fireEvent.click(screen.getByTestId('installed-apps-remove'));
+      await screen.findByTestId('installed-apps-remove-dialog');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('installed-apps-remove-confirm'));
+      });
+
+      await waitFor(() => expect(storeMock.forget).toHaveBeenCalledWith('only'));
+      const installButton = screen.getByTestId('installed-apps-install-button');
+      await waitFor(() => expect(installButton).toHaveFocus());
+      expect(document.activeElement).toBe(installButton);
+      expect(document.activeElement).not.toBe(screen.getByTestId('settings-section-title'));
+      expect(document.activeElement?.tagName).not.toBe('H2');
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 
   it('a removal refusal closes the dialog and reports in the ONE pane slot', async () => {
@@ -1090,6 +1362,11 @@ describe('#3144 — the removal disclosure sentence', () => {
     expect(removalDisclosureSentence(noTables)).toBe(
       'Removing No Tables removes it from Fredo and from the launcher. Nothing of its own is removed. Its stored data is kept.',
     );
+  });
+
+  it('names the application in the dialog title (removalDialogTitle retained verbatim)', () => {
+    expect(removalDialogTitle('Gone App')).toBe('Remove Gone App?');
+    expect(removalDialogTitle('With Tables')).toBe('Remove With Tables?');
   });
 });
 

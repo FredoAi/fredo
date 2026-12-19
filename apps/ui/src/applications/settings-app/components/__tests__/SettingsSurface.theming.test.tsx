@@ -45,6 +45,11 @@
  * the shared section language (G-403), so the token-literal guard covers every
  * file the #3497 slice touches. This is the ST-4 half of REQ-5.2; the carriers'
  * own suites pin their structure, this guard pins their token discipline.
+ *
+ * #3498 ST-2/ST-3: the two Applications-group carriers (Apps, Third-party apps)
+ * and the removal confirmation adapter join `AUDITED_FILES` in the same landing
+ * that rewrites them onto the shared section language (G-403), so the
+ * token-literal guard covers every file the #3498 slice touches.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -92,6 +97,12 @@ const AUDITED_FILES = [
   'src/applications/home/components/settings/TelemetrySettings.tsx',
   'src/applications/ingest/IngestAutostartSettings.tsx',
   'src/applications/settings-app/components/PostgresSettings.tsx',
+  // #3498 ST-2/ST-3 — the two Applications-group carriers and the removal
+  // confirmation adapter join the audit in the same landing that rewrites them
+  // onto the shared section language (G-403). One line per carrier.
+  'src/applications/settings-app/components/AppPresentationSettings.tsx',
+  'src/applications/settings-app/components/InstalledAppsSettings.tsx',
+  'src/applications/settings-app/components/RemoveInstalledAppDialog.tsx',
 ] as const;
 
 /**

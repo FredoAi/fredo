@@ -149,6 +149,7 @@ const EXPECTED_SETTING_LABELS: Readonly<Record<string, ReadonlyArray<readonly [s
   apps: [
     ['Main window', undefined],
     ['Own window', undefined],
+    ['Reset to default', undefined],
   ],
   'installed-apps': [
     ['Install application package', 'installed-apps-install-button'],
@@ -228,6 +229,29 @@ describe('#3470 ST-1 — Settings catalogue contract (Q-4, Q-25)', () => {
         entry.settingLabels.map((settingLabel) => [settingLabel.label, settingLabel.anchorTestId] as const),
       ).toEqual(EXPECTED_SETTING_LABELS[entry.id]);
     }
+  });
+
+  it('indexes the Apps "Reset to default" label with the reset / reset to default keywords (R-4.2)', () => {
+    const apps = SETTINGS_SECTIONS.find((entry) => entry.id === 'apps');
+    expect(apps).toBeDefined();
+    expect(apps?.keywords).toContain('reset');
+    expect(apps?.keywords).toContain('reset to default');
+    // The new label is appended after the two retained labels and carries no anchor.
+    expect(
+      apps?.settingLabels.map((settingLabel) => [settingLabel.label, settingLabel.anchorTestId] as const),
+    ).toEqual([
+      ['Main window', undefined],
+      ['Own window', undefined],
+      ['Reset to default', undefined],
+    ]);
+    // The keyword makes the apps section reachable by the reset vocabulary.
+    expect(searchSettings('reset').matches.find((match) => match.sectionId === 'apps')).toEqual({
+      sectionId: 'apps',
+      matchedSettingLabels: ['Reset to default'],
+    });
+    expect(
+      searchSettings('reset to default').matches.find((match) => match.sectionId === 'apps'),
+    ).toEqual({ sectionId: 'apps', matchedSettingLabels: ['Reset to default'] });
   });
 });
 

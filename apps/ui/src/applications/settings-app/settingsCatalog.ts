@@ -273,8 +273,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionEntry[] = [
     order: 0,
     heading: 'content',
     testId: 'settings-nav-apps',
-    keywords: ['app', 'apps', 'window', 'presentation', 'main window', 'own window', 'per-app'],
-    settingLabels: [{ label: 'Main window' }, { label: 'Own window' }],
+    keywords: [
+      'app', 'apps', 'window', 'presentation', 'main window', 'own window', 'per-app',
+      'reset', 'reset to default',
+    ],
+    settingLabels: [{ label: 'Main window' }, { label: 'Own window' }, { label: 'Reset to default' }],
   },
   {
     id: 'installed-apps',
