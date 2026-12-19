@@ -14,13 +14,23 @@
 //! The handler owns five things, and only these:
 //!
 //! 1. **Routing** — the app's entry document, its files, and the two reserved
-//!    host paths (`__fredo/bootstrap.js` and `__fredo/beacon`). Nothing outside
-//!    `<id>/files/` is reachable; `record.json` and `manifest.json` live outside
-//!    `files/` and have no route at all.
-//! 2. **Integrity at serve time** (AC-4.4 / R-4.4, CWE-367) — each requested
-//!    file is read **once**, that same buffer is hashed, the hash is compared to
-//!    the install record, and **that buffer** is served. There is deliberately
-//!    no "verify this path, then open this path" step.
+//!    host paths (`__fredo/bootstrap.js` and `__fredo/beacon`). Each request is
+//!    resolved to its **source** by [`super::addon_source::resolve_published_app`]
+//!    (a registry package or an addon-folder app), and that source chooses the
+//!    **serve root**: `<id>/files/` for a registry app, the app's own folder
+//!    inside the addon folder for a folder-sourced one. The registry arm serves
+//!    only **recorded** files — the install record is its whitelist, and
+//!    `record.json`/`manifest.json` live outside `files/` with no route at all —
+//!    while the folder arm applies the relative-traversal rule (R-2.3): a file is
+//!    served only when the request's own path resolves, with no traversal, to a
+//!    regular file inside its serve root, so a folder app's own `fredo-app.json`
+//!    (like any symlink or escaping path) has no route either.
+//! 2. **Integrity at serve time — the registry arm** (AC-4.4 / R-4.4, CWE-367) —
+//!    each requested file is read **once**, that same buffer is hashed, the hash
+//!    is compared to the install record, and **that buffer** is served. There is
+//!    deliberately no "verify this path, then open this path" step. A
+//!    folder-sourced app has no `record.json`, so its arm makes no hash claim: it
+//!    is confined by the relative-traversal rule above instead.
 //! 3. **The child document's policy** — the exact [`INSTALLED_APP_CSP`] string
 //!    below. `tauri.conf.json`'s `app.security.csp` is injected only for Tauri's
 //!    own asset protocol (`manager/mod.rs:423-445` → `protocol/tauri.rs:217`),
@@ -40,9 +50,12 @@
 //!
 //! # What this module must never do
 //!
-//! Serve the host bundle, list a directory, resolve a path outside
-//! `<id>/files`, serve an **unrecorded** file, or let a package shadow
-//! `__fredo/` (ST-2 already refuses that at install).
+//! Serve the host bundle, list a directory, resolve a path outside the resolved
+//! application's own **serve root** (`<id>/files/` for a registry app, the app's
+//! own folder for a folder-sourced one), serve an **unrecorded** file for a
+//! registry app, serve a **non-regular** file (a symlink) or a folder app's own
+//! `fredo-app.json` for a folder-sourced app, or let a package shadow `__fredo/`
+//! (ST-2 already refuses that at install).
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
