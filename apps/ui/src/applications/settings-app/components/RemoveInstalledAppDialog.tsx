@@ -1,6 +1,7 @@
 /**
  * RemoveInstalledAppDialog — the removal confirmation (Spec #3144, AC-3;
- * UI/UX §3).
+ * UI/UX §3; **Spec #3498 ST-3** — a thin adapter over the shared
+ * `SettingsDestructiveConfirm` primitive).
  *
  * The window between "the user asked to remove" and "the application is gone".
  * It exists for exactly ONE reason: to state, BEFORE any confirmation, what will
@@ -21,25 +22,26 @@
  *   - otherwise:              "… Nothing of its own is removed. Its stored data
  *     is kept."
  *
- * # Focus contract
+ * # Focus contract (Spec #3498 ST-3)
  *
- * Confirm is NEVER the initial focus (a destructive default). Cancel takes
- * initial focus, Escape cancels, and the parent restores focus to the row's
- * Remove control on close (the trigger is removed from the DOM on success, so
- * `restoreFocus` is disabled here and the parent owns it).
+ * Confirm is NEVER the initial focus (a destructive default). The shared
+ * `SettingsDestructiveConfirm` primitive owns the `role="alertdialog"` modal,
+ * initial focus on Cancel, Escape/Cancel calling `onCancel` without performing
+ * anything, and focus return to the opening Remove control (`triggerRef`) — or
+ * the section `h2` when the trigger is disconnected (a successful removal drops
+ * the row, and the parent's shipped rAF hand-off moves focus to the next row's
+ * toggle, else `installed-apps-install-button`). The primitive generates the
+ * dialog's title id; the retired `REMOVE_DIALOG_HEADING_ID` /
+ * `installed-apps-remove-dialog-heading` element id is gone.
  *
- * Token-only presentation: `bg.surface` / `border.default` / `fg.default` /
- * `fg.muted`, the destructive confirm on the shipped `status.errorTint` +
- * `fg.default` pair — no hex, no rgba, no new contrast pair.
+ * Token-only presentation comes from the shared primitive — no hex, no rgba,
+ * no new contrast pair.
  */
 
-import React, { useEffect, useRef } from 'react';
-import { Button, Dialog, Text } from '@chakra-ui/react';
+import React, { useRef } from 'react';
 
 import type { InstalledAppEntry } from '../../../shared/installed-apps/types';
-
-/** The dialog's heading element id — the `aria-labelledby` target (not a testid). */
-export const REMOVE_DIALOG_HEADING_ID = 'installed-apps-remove-dialog-heading';
+import { SettingsDestructiveConfirm } from './SettingsSectionPrimitives';
 
 /** The confirm button's visible label (also its accessible name). */
 export const REMOVE_CONFIRM_LABEL = 'Remove application';
@@ -67,7 +69,7 @@ export function removalDisclosureSentence(entry: InstalledAppEntry): string {
 }
 
 export interface RemoveInstalledAppDialogProps {
-  /** The application being removed; `null` renders nothing. */
+  /** The application being removed; `null` renders nothing (open = entry !== null). */
   entry: InstalledAppEntry | null;
   /** True while the removal command is in flight (Confirm shows its loading state). */
   busy: boolean;
@@ -75,101 +77,42 @@ export interface RemoveInstalledAppDialogProps {
   onCancel: () => void;
   /** The user confirmed — the parent runs the removal. */
   onConfirm: () => void;
+  /** The Remove control that opened the dialog; the shared primitive returns focus to it. */
+  triggerRef?: React.RefObject<HTMLElement | null>;
 }
 
+/**
+ * Thin adapter over `SettingsDestructiveConfirm`: the primitive stays mounted
+ * across the open → closed transition so its focus-return effect can hand focus
+ * back to `triggerRef` (returning `null` on `entry === null` would unmount it
+ * before the effect sees the close).
+ */
 export const RemoveInstalledAppDialog: React.FC<RemoveInstalledAppDialogProps> = ({
   entry,
   busy,
   onCancel,
   onConfirm,
+  triggerRef,
 }) => {
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-
-  // Deterministic focus contract: Cancel wins even after Ark's mount focus.
-  useEffect(() => {
-    if (!entry) return;
-    const frame = window.requestAnimationFrame(() => cancelRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
-  }, [entry]);
-
-  if (!entry) return null;
+  const fallbackTriggerRef = useRef<HTMLElement | null>(null);
+  const open = entry !== null;
 
   return (
-    <Dialog.Root
-      open
-      role="dialog"
-      ids={{ title: REMOVE_DIALOG_HEADING_ID }}
-      closeOnInteractOutside={false}
-      restoreFocus={false}
-      trapFocus
-      initialFocusEl={() => cancelRef.current}
-      onOpenChange={(details) => {
-        if (!details.open && !busy) onCancel();
-      }}
-    >
-      <Dialog.Backdrop bg="overlay.scrim" />
-      <Dialog.Positioner>
-        <Dialog.Content
-          data-testid="installed-apps-remove-dialog"
-          aria-modal="true"
-          aria-labelledby={REMOVE_DIALOG_HEADING_ID}
-          bg="bg.surface"
-          borderWidth="1px"
-          borderColor="border.default"
-          borderRadius="md"
-          maxW="lg"
-        >
-          <Dialog.Header>
-            <Dialog.Title
-              id={REMOVE_DIALOG_HEADING_ID}
-              as="h2"
-              color="fg.default"
-              fontSize="md"
-              fontWeight="600"
-            >
-              {removalDialogTitle(entry.displayName)}
-            </Dialog.Title>
-          </Dialog.Header>
-
-          <Dialog.Body>
-            <Text
-              data-testid="installed-apps-remove-disclosure"
-              fontSize="sm"
-              color="fg.default"
-              lineHeight="short"
-            >
-              {removalDisclosureSentence(entry)}
-            </Text>
-          </Dialog.Body>
-
-          <Dialog.Footer gap={2}>
-            <Button
-              ref={cancelRef}
-              data-testid="installed-apps-remove-cancel"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={onCancel}
-            >
-              {REMOVE_CANCEL_LABEL}
-            </Button>
-            <Button
-              data-testid="installed-apps-remove-confirm"
-              size="sm"
-              bg="status.errorTint"
-              color="fg.default"
-              borderWidth="1px"
-              borderStyle="solid"
-              borderColor="status.errorStrong"
-              loading={busy}
-              disabled={busy}
-              onClick={onConfirm}
-            >
-              {REMOVE_CONFIRM_LABEL}
-            </Button>
-          </Dialog.Footer>
-        </Dialog.Content>
-      </Dialog.Positioner>
-    </Dialog.Root>
+    <SettingsDestructiveConfirm
+      open={open}
+      title={entry !== null ? removalDialogTitle(entry.displayName) : ''}
+      consequence={entry !== null ? removalDisclosureSentence(entry) : ''}
+      confirmLabel={REMOVE_CONFIRM_LABEL}
+      cancelLabel={REMOVE_CANCEL_LABEL}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+      triggerRef={triggerRef ?? fallbackTriggerRef}
+      busy={busy}
+      testId="installed-apps-remove-dialog"
+      titleTestId="installed-apps-remove-title"
+      consequenceTestId="installed-apps-remove-disclosure"
+      cancelTestId="installed-apps-remove-cancel"
+      confirmTestId="installed-apps-remove-confirm"
+    />
   );
 };

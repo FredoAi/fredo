@@ -16,31 +16,47 @@
  * (it has no install tree and no lifecycle record — it states its removal route
  * in words instead).
  *
- * # Anatomy, in DOM order (§3.1, plus #3146's consent section, #3144's state and
+ * # Anatomy, in DOM order (Spec #3498 ST-2 — the shared section design language,
+ * carrying #3146's consent group, #3144's state + removal confirmation and
  * #3503's addon-folder block)
  *
- * 1. Header + the one-line trust-tier statement.
- * 2. The install action row — the pane's FIRST control.
- * 3. The unsigned-package note, immediately under the button.
- * 4. The **addon-folder block** (`settings-addon-folder-block`) — the second way
- *    in: the path row, the Choose/Change + Clear controls, the plain condition
- *    report, the discovered-app / shadow / invalid / conflict rows, and the
- *    action-result strip. It is rendered UNCONDITIONALLY, so an unset, missing,
- *    unreadable or empty folder changes ONLY this block.
- * 5. The verdict slot — install success (`role="status"` polite), an install
- *    refusal, a failed LIST fetch, and (new) a refused MANAGEMENT action
- *    (`installed-apps-action-refusal`, `role="alert"`). The instal-verdict pair
- *    still has exactly one member with content; the action-refusal is its own
- *    slot beneath it.
- * 6. The list (`role="list"`) with one `installed-apps-entry` per application —
- *    identity, state word, failure reason and the row's own controls — then the
- *    inventory legend (`installed-apps-state-legend`), rendered iff the list is
- *    non-empty. The list is NOT rendered when empty (the shipped absence rule).
- * 7. The grants section (`What each application can reach`) — one row per
- *    application, one line per **declared** capability, tagged `ordinary` /
- *    `high-risk`. Never inside an entry row: the management controls live in the
- *    row, the consent controls live here, and they never mix.
- * 8. The v1 limitations block — always visible, never dismissible, not focusable.
+ * 1. The shared `SettingsSectionHeader` (`variant="heading"`): the content-mode
+ *    `<h2>Third-party apps</h2>` + the section description.
+ * 2. The **add group** (`installed-apps-group-add`) — one shared
+ *    `SettingsSettingRow` (`installed-apps-install-row`) whose control slot
+ *    (`installed-apps-install-controls`) holds the two install controls; the
+ *    unsigned-package note is the row description.
+ * 3. The **addon-folder block** (`settings-addon-folder-block`, a shared
+ *    `SettingsSectionGroup`) — the second way in: the path row, the
+ *    Choose/Change + Clear controls, the plain condition report, the
+ *    discovered-app / shadow / invalid / conflict rows, and the action-result
+ *    strip. It is rendered UNCONDITIONALLY, so an unset, missing, unreadable or
+ *    empty folder changes ONLY this block.
+ * 4. The **pane-level verdict slot** (a direct pane child between the addon
+ *    group and the installed group): install success (`role="status"` polite),
+ *    an install refusal, a declined warning (`role="alert"`), or a refused
+ *    management action (`installed-apps-action-refusal`, `role="alert"`). ONE
+ *    member at a time; a failed LIST read is NOT mirrored here — it renders the
+ *    shared `SettingsErrorState` inside the installed group.
+ * 5. The **installed group** (`installed-apps-group-installed`): the shared
+ *    `SettingsErrorState` (`installed-apps-list-error` + Retry), the shared
+ *    `SettingsLoadingSkeleton` (`installed-apps-loading`), the shared
+ *    `SettingsEmptyState` (`installed-apps-empty`, no `role="status"`), or the
+ *    list (`role="list"`) with one `installed-apps-entry` per application —
+ *    each a `role="listitem"` wrapper around a shared `SettingsSettingRow` —
+ *    then the inventory legend (`installed-apps-state-legend`), rendered iff the
+ *    list is non-empty. The list is NOT rendered when empty.
+ * 6. The **grants group** (`installed-apps-consent-section`, a shared
+ *    `SettingsSectionGroup` whose `headingTestId` is
+ *    `installed-apps-consent-heading`) — one row per application, one line per
+ *    **declared** capability, tagged `ordinary` / `high-risk`. Never inside an
+ *    entry row: the management controls live in the row, the consent controls
+ *    live here, and they never mix.
+ * 7. The **v1 limitations block** (`installed-apps-limitations`) — a direct pane
+ *    child, always visible, never dismissible, not focusable.
+ * 8. The removal confirmation (`RemoveInstalledAppDialog`, a thin adapter over
+ *    the shared `SettingsDestructiveConfirm` alertdialog) and the #3463 warning
+ *    gate.
  *
  * The class badge (`AppSourceClassBadge`) is deliberately NOT painted on this
  * pane's rows: a single class is on screen here, and the section states it once,
@@ -86,7 +102,6 @@ import {
   Box,
   Button,
   chakra,
-  Heading,
   HStack,
   Icon,
   Skeleton,
@@ -152,6 +167,16 @@ import type {
   InstalledAppRefusalCode,
 } from '../../../shared/installed-apps/types';
 import { RemoveInstalledAppDialog } from './RemoveInstalledAppDialog';
+import {
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+  SettingsSettingRow,
+} from './SettingsSectionPrimitives';
+import {
+  SettingsEmptyState,
+  SettingsErrorState,
+  SettingsLoadingSkeleton,
+} from './SettingsSectionStates';
 
 /** The install button's visible label — the accessible name, verbatim (three ASCII dots). */
 export const INSTALL_BUTTON_LABEL = 'Install application package...';
@@ -168,6 +193,46 @@ export const INSTALL_DEVELOPMENT_BUTTON_LABEL = 'Load development build...';
 /** The unsigned-package note (UI/UX §8(i)) — verbatim, always visible. */
 export const UNSIGNED_PACKAGE_NOTE =
   "Fredo doesn't verify who built a package. Install only packages you trust.";
+
+// ── Spec #3498 ST-2 — the shared section-language copy (Binding Names Block) ──
+
+/** The section heading (the content-mode `<h2>`; the catalogue label is the same). */
+export const THIRD_PARTY_SECTION_TITLE = 'Third-party apps';
+
+/** The section description — names both add routes and the own-window behaviour. */
+export const THIRD_PARTY_SECTION_DESCRIPTION =
+  'Third-party apps you added yourself — a package you installed, or an app folder in your addon folder. Each opens in its own window, separate from Fredo.';
+
+/** The add group's heading. */
+export const THIRD_PARTY_GROUP_ADD_TITLE = 'Add a third-party app';
+
+/** The add group's testid. */
+export const THIRD_PARTY_GROUP_ADD_TEST_ID = 'installed-apps-group-add';
+
+/** The installed group's heading. */
+export const THIRD_PARTY_GROUP_INSTALLED_TITLE = 'Installed third-party apps';
+
+/** The installed group's testid. */
+export const THIRD_PARTY_GROUP_INSTALLED_TEST_ID = 'installed-apps-group-installed';
+
+/** The install row's label (the two install controls live in its control slot). */
+export const INSTALL_ROW_LABEL = 'Add from a package';
+
+/** The install row's testid. */
+export const INSTALL_ROW_TEST_ID = 'installed-apps-install-row';
+
+/** The install row's control-slot testid (the two install Buttons). */
+export const INSTALL_ROW_CONTROLS_TEST_ID = 'installed-apps-install-controls';
+
+/** The list-load-failed state's message (SettingsErrorState). */
+export const THIRD_PARTY_LIST_ERROR_MESSAGE = 'Third-party apps could not be listed.';
+
+/** The list-load-failed state's next step — true because a failed read writes nothing. */
+export const THIRD_PARTY_LIST_ERROR_NEXT_STEP =
+  'Your installed apps are unchanged. Retry the list to try again.';
+
+/** The list-load-failed Retry button's label. */
+export const RETRY_BUTTON_LABEL = 'Retry';
 
 /** The empty state's headline (UI/UX §5; Spec #3503 re-cut: the class + both routes in). */
 export const EMPTY_HEADLINE = 'No third-party apps yet.';
@@ -522,12 +587,18 @@ interface InstalledAppRowProps {
   /** The pane-wide management action is in flight for THIS app. */
   busy: boolean;
   onToggle: (entry: InstalledAppEntry) => void;
-  onRemove: (entry: InstalledAppEntry) => void;
+  onRemove: (entry: InstalledAppEntry, trigger: HTMLElement | null) => void;
   /** Registers the row's state-toggle control for post-removal focus hand-off. */
   registerToggle: (id: string, node: HTMLButtonElement | null) => void;
 }
 
-/** One row: identity, state, failure reason and the row's own management controls. */
+/**
+ * One row: the `role="listitem"` wrapper (Spec #3498 ST-2 keeps the shipped
+ * `installed-apps-entry` wrapper and its data attributes) around one shared
+ * `SettingsSettingRow` body — identity, state, failure reason and the row's own
+ * management controls. The description pieces are phrasing-only `chakra.span`
+ * nodes so nothing block-level nests inside the primitive's `<Text>`.
+ */
 const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
   entry,
   busy,
@@ -541,8 +612,103 @@ const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
   // still carries `data-app-state`/`data-app-mode` (the shipped row shape); what
   // is origin-keyed is which controls and chips are PAINTED.
   const isAddonSourced = entry.origin === 'addon-folder';
+
+  const label = (
+    <HStack gap={2} align="center" minW={0}>
+      <Icon as={LuPackageOpen} boxSize="18px" color="fg.muted" aria-hidden="true" flexShrink={0} />
+      {/* The ONE ellipsizing child (the shipped AppRow convention — G-274). */}
+      <Text as="span" fontWeight={600} color="fg.default" lineClamp={1} minW={0}>
+        {entry.displayName}
+      </Text>
+      {/* A folder-sourced row paints NO lifecycle chip: there is no lifecycle
+          record to report, and the state word would be a claim about a record
+          that does not exist. */}
+      {isAddonSourced ? null : <StateChip state={entry.state} />}
+      {/* The mode marker (Spec #3241) — an ADJACENT SIBLING of the state chip,
+          never a replacement for it and never inside it. A shipped assertion
+          pins the `-state` hook's cardinality at exactly 1 per row, so the
+          badge must not share its slot; the `-no-description` slot below stays
+          byte-identical too. A folder-sourced row paints neither (Spec #3503). */}
+      {isAddonSourced ? null : (
+        <InstalledAppModeBadge mode={entry.mode} testId="installed-apps-entry-mode" size="row" />
+      )}
+    </HStack>
+  );
+
+  const description = (
+    <>
+      <chakra.span display="block" fontFamily="mono" fontSize="xs" color="fg.muted" lineClamp={1}>
+        {entry.id} @ {entry.version}
+        {entry.enginesFredo ? ` · Fredo ${entry.enginesFredo}` : ''}
+      </chakra.span>
+      {/* The description slot. A present, non-blank description renders as
+          itself; an absent (or blank) one renders the typed muted marker —
+          NEVER nothing (Spec #3244 AC-1 / UI/UX §1b), and never `undefined`
+          or `null` in the DOM (G-413). */}
+      {entry.description !== undefined && entry.description.trim() !== '' ? (
+        <chakra.span display="block" fontSize="xs" color="fg.muted" lineClamp={2} mt={0.5}>
+          {entry.description}
+        </chakra.span>
+      ) : (
+        <chakra.span
+          display="block"
+          data-testid="installed-apps-entry-no-description"
+          role="status"
+          fontSize="xs"
+          color="fg.muted"
+          lineClamp={2}
+          mt={0.5}
+        >
+          {NO_DESCRIPTION_MARKER}
+        </chakra.span>
+      )}
+      {/* Present iff failing; the code is the machine witness, the sentence is
+          the inventory's own copy (never an install-time claim — Adjudication 10.4). */}
+      {entry.state === 'failing' ? (
+        <chakra.span
+          display="flex"
+          data-testid="installed-apps-entry-failure"
+          data-failure-code={entry.failureCode ?? ''}
+          mt={1}
+          gap={1.5}
+          alignItems="flex-start"
+        >
+          <Icon
+            as={LuCircleAlert}
+            boxSize="3.5"
+            color="status.errorStrong"
+            aria-hidden="true"
+            flexShrink={0}
+            mt="0.5"
+          />
+          <Text as="span" fontSize="xs" color="fg.default">
+            {installedAppFailureReason(entry.failureCode)}
+          </Text>
+        </chakra.span>
+      ) : null}
+      {isDisabled && !isAddonSourced ? (
+        <chakra.span display="block" fontSize="xs" color="fg.muted" mt={0.5}>
+          {DISABLED_HELPER_LINE}
+        </chakra.span>
+      ) : null}
+      {/* A folder-sourced row states its removal ROUTE in words instead of
+          offering controls with no subject (Spec #3503, §C/Item D). */}
+      {isAddonSourced ? (
+        <chakra.span
+          display="block"
+          data-testid="installed-apps-entry-addon-guidance"
+          fontSize="xs"
+          color="fg.muted"
+          mt={0.5}
+        >
+          {ADDON_ROW_REMOVAL_GUIDANCE}
+        </chakra.span>
+      ) : null}
+    </>
+  );
+
   return (
-    <HStack
+    <Box
       role="listitem"
       data-testid="installed-apps-entry"
       data-app-id={entry.id}
@@ -550,127 +716,43 @@ const InstalledAppRow: React.FC<InstalledAppRowProps> = ({
       // The mode is a SEPARATE fact from the lifecycle state (INV-4): always
       // present, never folded into `data-app-state` or `STATE_WORDS`.
       data-app-mode={entry.mode}
-      px={5}
-      py={3}
-      gap={3}
-      align="flex-start"
       borderBottom="1px solid"
       borderColor="border.subtle"
+      minW={0}
     >
-      <Icon
-        as={LuPackageOpen}
-        boxSize="18px"
-        color="fg.muted"
-        aria-hidden="true"
-        flexShrink={0}
-        mt="0.5"
-      />
-      <Box minW={0} flex="1">
-        <HStack gap={2} align="flex-start">
-          {/* The ONE ellipsizing child (the shipped AppRow convention — G-274). */}
-          <Text fontWeight={600} color="fg.default" lineClamp={1} minW={0}>
-            {entry.displayName}
-          </Text>
-          {/* A folder-sourced row paints NO lifecycle chip: there is no lifecycle
-              record to report, and the state word would be a claim about a record
-              that does not exist. */}
-          {isAddonSourced ? null : <StateChip state={entry.state} />}
-          {/* The mode marker (Spec #3241) — an ADJACENT SIBLING of the state chip,
-              never a replacement for it and never inside it. A shipped assertion
-              pins the `-state` hook's cardinality at exactly 1 per row, so the
-              badge must not share its slot; the `-no-description` slot below stays
-              byte-identical too. A folder-sourced row paints neither (Spec #3503). */}
-          {isAddonSourced ? null : (
-            <InstalledAppModeBadge mode={entry.mode} testId="installed-apps-entry-mode" size="row" />
-          )}
-        </HStack>
-        <Text fontFamily="mono" fontSize="xs" color="fg.muted" lineClamp={1}>
-          {entry.id} @ {entry.version}
-          {entry.enginesFredo ? ` · Fredo ${entry.enginesFredo}` : ''}
-        </Text>
-        {/* The description slot. A present, non-blank description renders as
-            itself; an absent (or blank) one renders the typed muted marker —
-            NEVER nothing (Spec #3244 AC-1 / UI/UX §1b), and never `undefined`
-            or `null` in the DOM (G-413). */}
-        {entry.description !== undefined && entry.description.trim() !== '' ? (
-          <Text fontSize="xs" color="fg.muted" lineClamp={2} mt={0.5}>
-            {entry.description}
-          </Text>
-        ) : (
-          <Text
-            data-testid="installed-apps-entry-no-description"
-            role="status"
-            fontSize="xs"
-            color="fg.muted"
-            lineClamp={2}
-            mt={0.5}
-          >
-            {NO_DESCRIPTION_MARKER}
-          </Text>
+      <SettingsSettingRow label={label} description={description}>
+        {isAddonSourced ? null : (
+          <>
+            {/* ONE control in ONE DOM slot — its testid and label swap on state, so a
+                toggle never reflows the row and focus is never lost. Only THIS control
+                acknowledges (loading + disabled); no other control is touched. */}
+            <Button
+              ref={(node) => registerToggle(entry.id, node)}
+              size="sm"
+              minH="32px"
+              borderRadius="md"
+              data-testid={isDisabled ? 'installed-apps-enable' : 'installed-apps-disable'}
+              aria-label={isDisabled ? turnOnLabel(entry.displayName) : turnOffLabel(entry.displayName)}
+              loading={busy}
+              disabled={busy}
+              onClick={() => onToggle(entry)}
+            >
+              {isDisabled ? 'Turn on' : 'Turn off'}
+            </Button>
+            <Button
+              size="sm"
+              minH="32px"
+              borderRadius="md"
+              data-testid="installed-apps-remove"
+              aria-label={removeLabel(entry.displayName)}
+              onClick={(event) => onRemove(entry, event.currentTarget)}
+            >
+              Remove
+            </Button>
+          </>
         )}
-        {/* Present iff failing; the code is the machine witness, the sentence is
-            the inventory's own copy (never an install-time claim — Adjudication 10.4). */}
-        {entry.state === 'failing' ? (
-          <HStack
-            data-testid="installed-apps-entry-failure"
-            data-failure-code={entry.failureCode ?? ''}
-            mt={1}
-            gap={1.5}
-            align="flex-start"
-          >
-            <Icon
-              as={LuCircleAlert}
-              boxSize="3.5"
-              color="status.errorStrong"
-              aria-hidden="true"
-              flexShrink={0}
-              mt="0.5"
-            />
-            <Text fontSize="xs" color="fg.default">
-              {installedAppFailureReason(entry.failureCode)}
-            </Text>
-          </HStack>
-        ) : null}
-        {isDisabled && !isAddonSourced ? (
-          <Text fontSize="xs" color="fg.muted" mt={0.5}>
-            {DISABLED_HELPER_LINE}
-          </Text>
-        ) : null}
-        {/* A folder-sourced row states its removal ROUTE in words instead of
-            offering controls with no subject (Spec #3503, §C/Item D). */}
-        {isAddonSourced ? (
-          <Text data-testid="installed-apps-entry-addon-guidance" fontSize="xs" color="fg.muted" mt={0.5}>
-            {ADDON_ROW_REMOVAL_GUIDANCE}
-          </Text>
-        ) : null}
-      </Box>
-      {isAddonSourced ? null : (
-        <HStack gap={2} flexShrink={0} alignSelf="flex-start">
-          {/* ONE control in ONE DOM slot — its testid and label swap on state, so a
-              toggle never reflows the row and focus is never lost. Only THIS control
-              acknowledges (loading + disabled); no other control is touched. */}
-          <Button
-            ref={(node) => registerToggle(entry.id, node)}
-            size="sm"
-            data-testid={isDisabled ? 'installed-apps-enable' : 'installed-apps-disable'}
-            aria-label={isDisabled ? turnOnLabel(entry.displayName) : turnOffLabel(entry.displayName)}
-            loading={busy}
-            disabled={busy}
-            onClick={() => onToggle(entry)}
-          >
-            {isDisabled ? 'Turn on' : 'Turn off'}
-          </Button>
-          <Button
-            size="sm"
-            data-testid="installed-apps-remove"
-            aria-label={removeLabel(entry.displayName)}
-            onClick={() => onRemove(entry)}
-          >
-            Remove
-          </Button>
-        </HStack>
-      )}
-    </HStack>
+      </SettingsSettingRow>
+    </Box>
   );
 };
 
@@ -790,17 +872,17 @@ const AddonFolderBlock: React.FC = () => {
       : null;
 
   return (
-    <Box px={5} pb={4} data-testid="settings-addon-folder-block">
-      <Heading as="h3" size="sm" fontFamily="heading" color="fg.default">
-        {ADDON_FOLDER_HEADING}
-      </Heading>
-
+    <SettingsSectionGroup
+      title={ADDON_FOLDER_HEADING}
+      testId="settings-addon-folder-block"
+      headingTestId="settings-addon-folder-heading"
+    >
       {/* 2 — the path row (or the not-yet-settled line). The path is a DATUM and
           is never clamped: a truncated path cannot be checked against the folder
           the user picked (G-274). */}
       {unsettled ? (
         <Box data-testid="settings-addon-folder-loading" mt={2}>
-          <Skeleton height="14px" width="220px" />
+          <Skeleton height="14px" width="220px" _motionReduce={{ animation: 'none' }} />
         </Box>
       ) : (
         <Box data-testid="settings-addon-folder-path" mt={2}>
@@ -843,6 +925,7 @@ const AddonFolderBlock: React.FC = () => {
           minH="44px"
           minW="44px"
           px={4}
+          borderRadius="md"
           loading={busy}
           disabled={busy}
           onClick={() => void handleChoose()}
@@ -859,6 +942,7 @@ const AddonFolderBlock: React.FC = () => {
             minH="44px"
             minW="44px"
             px={4}
+            borderRadius="md"
             loading={busy}
             disabled={busy}
             onClick={() => void handleClear()}
@@ -1021,7 +1105,7 @@ const AddonFolderBlock: React.FC = () => {
           />
         </Box>
       ) : null}
-    </Box>
+    </SettingsSectionGroup>
   );
 };
 
@@ -1055,6 +1139,7 @@ export const InstalledAppsSettings: React.FC = () => {
   const installInFlightRef = useRef(false);
 
   const installButtonRef = useRef<HTMLButtonElement | null>(null);
+  const removalTriggerRef = useRef<HTMLElement | null>(null);
   const toggleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const registerToggle = useCallback((id: string, node: HTMLButtonElement | null) => {
     if (node) toggleRefs.current.set(id, node);
@@ -1146,10 +1231,16 @@ export const InstalledAppsSettings: React.FC = () => {
     [manageBusyId],
   );
 
-  const handleRemoveRequest = useCallback((entry: InstalledAppEntry) => {
-    setActionRefusal(null);
-    setRemovalTarget(entry);
-  }, []);
+  const handleRemoveRequest = useCallback(
+    (entry: InstalledAppEntry, trigger: HTMLElement | null) => {
+      // Spec #3498 ST-3 — the clicked Remove control is the dialog's trigger:
+      // Cancel/Escape returns focus to it (the shared primitive's finalFocusEl).
+      removalTriggerRef.current = trigger;
+      setActionRefusal(null);
+      setRemovalTarget(entry);
+    },
+    [],
+  );
 
   const handleRemoveCancel = useCallback(() => {
     if (manageBusyId !== null) return;
@@ -1185,12 +1276,15 @@ export const InstalledAppsSettings: React.FC = () => {
     }
   }, [manageBusyId, removalTarget, status.entries]);
 
-  // A local refusal/success wins over a list-read failure: the user's last action
-  // is the more specific fact. A list failure is a verdict of its own otherwise.
-  const refusal: InstalledAppError | null =
-    verdict?.kind === 'refusal' ? verdict.error : status.error;
+  // Spec #3498 ST-2 — the verdict slot carries ONLY verdict-driven outcomes: an
+  // install refusal, an install success, a declined warning, or a refused
+  // management action. A failed list read is NOT mirrored here (it renders the
+  // shared SettingsErrorState in the installed group).
+  const installRefusal: InstalledAppError | null =
+    verdict?.kind === 'refusal' ? verdict.error : null;
 
   const showSkeletons = status.loading && !status.settled;
+  const listError = !showSkeletons && status.error !== null;
   const showEmpty = !showSkeletons && status.error === null && status.entries.length === 0;
   const showList = !showSkeletons && status.entries.length > 0;
 
@@ -1199,6 +1293,72 @@ export const InstalledAppsSettings: React.FC = () => {
   // row, a row whose app declares nothing renders `grants-empty`). Absent in
   // loading / empty / list-load-failed.
   const showConsent = !showSkeletons && status.entries.length > 0;
+
+  // ONE verdict member at a time (R-3.4): declined → install refusal → install
+  // success → refused management action. Each is a direct pane child.
+  const verdictSlot =
+    installDeclined ? (
+      <Box
+        data-testid="installed-apps-install-declined"
+        role="alert"
+        bg={tint('var(--status-warning)', 10)}
+        borderWidth="1px"
+        borderStyle="solid"
+        borderColor="border.default"
+        borderRadius="md"
+        px={3}
+        py={2.5}
+      >
+        <HStack align="flex-start" gap={2}>
+          <Icon
+            as={LuShieldAlert}
+            boxSize="4"
+            color="var(--status-warning)"
+            aria-hidden="true"
+            flexShrink={0}
+            mt="0.5"
+          />
+          <Text fontSize="sm" color="fg.default" lineHeight="short">
+            {THIRD_PARTY_INSTALL_DECLINED_SENTENCE}
+          </Text>
+        </HStack>
+      </Box>
+    ) : installRefusal !== null ? (
+      <InstalledAppRefusal
+        code={installRefusal.code}
+        detail={installRefusal.detail}
+        field={installRefusal.field}
+      />
+    ) : verdict?.kind === 'success' ? (
+      <HStack
+        data-testid="installed-apps-install-success"
+        role="status"
+        aria-live="polite"
+        gap={2}
+        px={3}
+        py={2.5}
+        bg={tint('var(--status-success)', 10)}
+        borderWidth="1px"
+        borderStyle="solid"
+        borderColor="border.default"
+        borderRadius="md"
+      >
+        <Icon as={LuCircleCheck} boxSize="4" color="var(--status-success)" aria-hidden="true" />
+        <Text fontSize="sm" color="fg.default">
+          {verdict.entry.mode === 'development'
+            ? installDevelopmentSuccessSentence(verdict.entry.displayName)
+            : installSuccessSentence(verdict.entry.displayName)}
+        </Text>
+      </HStack>
+    ) : actionRefusal !== null ? (
+      <InstalledAppRefusal
+        code={actionRefusal.code}
+        detail={actionRefusal.detail}
+        field={actionRefusal.field}
+        testId="installed-apps-action-refusal"
+        reasonText={managementRefusalCopy(actionRefusal.code)}
+      />
+    ) : null;
 
   const consentStatusFor = useCallback(
     (entry: InstalledAppEntry): InstalledAppCapabilityStatus =>
@@ -1239,252 +1399,168 @@ export const InstalledAppsSettings: React.FC = () => {
   );
 
   return (
-    <VStack data-testid="installed-apps-pane" align="stretch" gap={0}>
-      {/* 1 — header + the trust-tier statement (Spec #3503: the class, and BOTH
-          routes into it, are named here). */}
-      <VStack align="stretch" gap={1} px={5} pt={5} pb={3}>
-        <Heading as="h2" size="md" fontFamily="heading" color="fg.default">
-          Third-party apps
-        </Heading>
-        <Text fontSize="sm" color="fg.muted">
-          Third-party apps you added yourself — a package you installed, or an app folder in your
-          addon folder. Each opens in its own window, separate from Fredo.
-        </Text>
-      </VStack>
+    <VStack data-testid="installed-apps-pane" align="stretch" gap={6} minW={0} w="100%">
+      {/* 1 — header + the trust-tier statement through the shared section header
+          (content-mode h2; Spec #3498 ST-2). The label is always Third-party apps. */}
+      <SettingsSectionHeader
+        variant="heading"
+        title={THIRD_PARTY_SECTION_TITLE}
+        description={THIRD_PARTY_SECTION_DESCRIPTION}
+      />
 
-      {/* 2 + 3 — the install action and the note that belongs beside it */}
-      <VStack align="stretch" gap={1.5} px={5} pb={3}>
-        <HStack>
-          <Button
-            ref={installButtonRef}
-            data-testid="installed-apps-install-button"
-            size="sm"
-            loading={installing}
-            disabled={installing}
-            onClick={() => handleInstallRequest('install')}
-            background="var(--accent-primary)"
-            color="var(--accent-contrast)"
-            _hover={{ opacity: 0.9 }}
-          >
-            <Icon as={LuPackagePlus} aria-hidden="true" boxSize="4" />
-            {INSTALL_BUTTON_LABEL}
-          </Button>
-          {/* The shipped way to load a work-in-progress build (Spec #3241). A TEXT
-              button whose visible label IS its accessible name — never icon-only.
-              Neutral `outline` chrome: loading a development build is an ordinary
-              author action, and amber chrome would pre-empt the marking by implying
-              the action itself is risky (it has exactly a normal install's reach). */}
-          <Button
-            data-testid="installed-apps-install-development-button"
-            size="sm"
-            variant="outline"
-            loading={installing}
-            disabled={installing}
-            onClick={() => handleInstallRequest('development')}
-          >
-            {INSTALL_DEVELOPMENT_BUTTON_LABEL}
-          </Button>
-        </HStack>
-        <Text fontSize="xs" color="fg.muted">
-          {UNSIGNED_PACKAGE_NOTE}
-        </Text>
-      </VStack>
+      {/* 2 — the add group: one shared row whose control slot holds the two
+          install buttons (the catalogue anchors stay on the controls). */}
+      <SettingsSectionGroup
+        title={THIRD_PARTY_GROUP_ADD_TITLE}
+        testId={THIRD_PARTY_GROUP_ADD_TEST_ID}
+      >
+        <SettingsSettingRow
+          testId={INSTALL_ROW_TEST_ID}
+          label={INSTALL_ROW_LABEL}
+          description={UNSIGNED_PACKAGE_NOTE}
+          controlTestId={INSTALL_ROW_CONTROLS_TEST_ID}
+        >
+          <HStack gap={2}>
+            <Button
+              ref={installButtonRef}
+              data-testid="installed-apps-install-button"
+              size="sm"
+              minH="32px"
+              borderRadius="md"
+              loading={installing}
+              disabled={installing}
+              onClick={() => handleInstallRequest('install')}
+              bg="accent.solid"
+              color="fg.onAccent"
+              _hover={{ opacity: 0.9 }}
+            >
+              <Icon as={LuPackagePlus} aria-hidden="true" boxSize="4" />
+              {INSTALL_BUTTON_LABEL}
+            </Button>
+            {/* The shipped way to load a work-in-progress build (Spec #3241). A TEXT
+                button whose visible label IS its accessible name — never icon-only.
+                Neutral `outline` chrome: loading a development build is an ordinary
+                author action, and amber chrome would pre-empt the marking by implying
+                the action itself is risky (it has exactly a normal install's reach). */}
+            <Button
+              data-testid="installed-apps-install-development-button"
+              size="sm"
+              variant="outline"
+              minH="32px"
+              borderRadius="md"
+              loading={installing}
+              disabled={installing}
+              onClick={() => handleInstallRequest('development')}
+            >
+              {INSTALL_DEVELOPMENT_BUTTON_LABEL}
+            </Button>
+          </HStack>
+        </SettingsSettingRow>
+      </SettingsSectionGroup>
 
-      {/* 2b — the addon-folder block (Spec #3503, AC1/AC2). Rendered
+      {/* 3 — the addon-folder block (Spec #3503, AC1/AC2). Rendered
           UNCONDITIONALLY: the two ways to add a third-party app read as one
           chunk, and a folder's condition changes ONLY this block — the pane's
           list, empty and consent regions are untouched by it. */}
       <AddonFolderBlock />
 
-      {/* 4 — the verdict slot. The install verdict pair is always in the DOM region
-          and exactly ONE member has content, so the region never reflows the list.
-          A failed list read and a refused management action each render here too. */}
-      <Box px={5} pb={2}>
-        <Box>
-          {refusal ? (
-            <InstalledAppRefusal code={refusal.code} detail={refusal.detail} field={refusal.field} />
-          ) : null}
-        </Box>
-        <Box>
-          {refusal === null && verdict?.kind === 'success' ? (
-            <HStack
-              data-testid="installed-apps-install-success"
-              role="status"
-              aria-live="polite"
-              gap={2}
-              px={3}
-              py={2.5}
-              bg={tint('var(--status-success)', 10)}
-              borderWidth="1px"
-              borderStyle="solid"
-              borderColor="border.default"
-              borderRadius="md"
-            >
-              <Icon as={LuCircleCheck} boxSize="4" color="var(--status-success)" aria-hidden="true" />
-              <Text fontSize="sm" color="fg.default">
-                {verdict.entry.mode === 'development'
-                  ? installDevelopmentSuccessSentence(verdict.entry.displayName)
-                  : installSuccessSentence(verdict.entry.displayName)}
-              </Text>
-            </HStack>
-          ) : null}
-        </Box>
-        {/* The ONE management-refusal slot (Adjudication 10.7) — a refused
-            disable/enable/remove. Never wedges a control (all stay live). */}
-        <Box>
-          {actionRefusal ? (
-            <InstalledAppRefusal
-              code={actionRefusal.code}
-              detail={actionRefusal.detail}
-              field={actionRefusal.field}
-              testId="installed-apps-action-refusal"
-              reasonText={managementRefusalCopy(actionRefusal.code)}
-            />
-          ) : null}
-        </Box>
-        {/* Spec #3463 — the visible decline verdict (role=alert). Not a refusal
-            code: a decline is the user's choice, never a failed command. */}
-        <Box>
-          {installDeclined ? (
-            <Box
-              data-testid="installed-apps-install-declined"
-              role="alert"
-              bg={tint('var(--status-warning)', 10)}
-              borderWidth="1px"
-              borderStyle="solid"
-              borderColor="border.default"
-              borderRadius="md"
-              px={3}
-              py={2.5}
-            >
-              <HStack align="flex-start" gap={2}>
-                <Icon
-                  as={LuShieldAlert}
-                  boxSize="4"
-                  color="var(--status-warning)"
-                  aria-hidden="true"
-                  flexShrink={0}
-                  mt="0.5"
-                />
-                <Text fontSize="sm" color="fg.default" lineHeight="short">
-                  {THIRD_PARTY_INSTALL_DECLINED_SENTENCE}
-                </Text>
-              </HStack>
-            </Box>
-          ) : null}
-        </Box>
-      </Box>
+      {/* 4 — the verdict slot. ONE member at a time; a failed list read is NOT
+          mirrored here. Direct pane child, outside every group. */}
+      {verdictSlot}
 
-      {/* 5 — loading / list (+ legend) / empty */}
-      {showSkeletons ? (
-        <VStack data-testid="installed-apps-loading" align="stretch" gap={0}>
-          {[0, 1, 2].map((row) => (
-            <HStack
-              key={row}
-              px={5}
-              py={3}
-              gap={4}
-              borderBottom="1px solid"
-              borderColor="border.subtle"
-            >
-              <Skeleton boxSize="18px" borderRadius="full" />
-              <Skeleton height="14px" width="160px" />
-              <Skeleton height="12px" width="200px" ml="auto" />
-            </HStack>
-          ))}
-        </VStack>
-      ) : showList ? (
-        <>
-          <VStack role="list" data-testid="installed-apps-list" align="stretch" gap={0}>
-            {status.entries.map((entry) => (
-              <InstalledAppRow
-                key={entry.id}
-                entry={entry}
-                busy={manageBusyId === entry.id}
-                onToggle={(target) => void handleToggle(target)}
-                onRemove={handleRemoveRequest}
-                registerToggle={registerToggle}
-              />
-            ))}
-          </VStack>
-          {/* The inventory legend — ONE muted line, iff the list is non-empty (Adjudication §8). */}
-          <Text
-            data-testid="installed-apps-state-legend"
-            px={5}
-            pt={3}
-            fontSize="xs"
-            color="fg.muted"
-          >
-            {STATE_LEGEND_LINE}
-          </Text>
-        </>
-      ) : showEmpty ? (
-        <Box
-          data-testid="installed-apps-empty"
-          role="status"
-          px={5}
-          py={8}
-          display="flex"
-          flexDirection="column"
-          alignItems="center"
-          justifyContent="center"
-          gap={2}
-        >
-          <Icon as={LuPackageOpen} boxSize="28px" color="var(--text-secondary)" aria-hidden="true" />
-          <Text fontSize="13px" color="fg.muted">
-            {EMPTY_HEADLINE}
-          </Text>
-          <Text fontSize="xs" color="fg.muted">
-            {EMPTY_NEXT_ACTION}
-          </Text>
-        </Box>
-      ) : null}
+      {/* 5 — the installed group: list error, loading / list (+ legend) / empty. */}
+      <SettingsSectionGroup
+        title={THIRD_PARTY_GROUP_INSTALLED_TITLE}
+        testId={THIRD_PARTY_GROUP_INSTALLED_TEST_ID}
+      >
+        {/* A failed list read renders the shared SettingsErrorState above the
+            list/empty region; the empty state never renders while the error
+            stands, and a stale non-empty snapshot stays listed beside it. */}
+        {listError ? (
+          <SettingsErrorState
+            testId="installed-apps-list-error"
+            role="alert"
+            dataAttributes={{ 'data-refusal-code': status.error!.code }}
+            message={THIRD_PARTY_LIST_ERROR_MESSAGE}
+            nextStep={THIRD_PARTY_LIST_ERROR_NEXT_STEP}
+            detail={status.error!.detail}
+            action={
+              <Button
+                data-testid="installed-apps-list-error-retry"
+                type="button"
+                size="sm"
+                variant="outline"
+                minH="32px"
+                borderRadius="md"
+                onClick={() => void refreshInstalledApps()}
+              >
+                {RETRY_BUTTON_LABEL}
+              </Button>
+            }
+          />
+        ) : null}
+
+        {showSkeletons ? (
+          <SettingsLoadingSkeleton
+            rows={3}
+            label="Loading third-party apps"
+            testId="installed-apps-loading"
+          />
+        ) : showList ? (
+          <>
+            <VStack role="list" data-testid="installed-apps-list" align="stretch" gap={0}>
+              {status.entries.map((entry) => (
+                <InstalledAppRow
+                  key={entry.id}
+                  entry={entry}
+                  busy={manageBusyId === entry.id}
+                  onToggle={(target) => void handleToggle(target)}
+                  onRemove={handleRemoveRequest}
+                  registerToggle={registerToggle}
+                />
+              ))}
+            </VStack>
+            {/* The inventory legend — ONE muted line, iff the list is non-empty (Adjudication §8). */}
+            <Text data-testid="installed-apps-state-legend" fontSize="xs" color="fg.muted">
+              {STATE_LEGEND_LINE}
+            </Text>
+          </>
+        ) : showEmpty ? (
+          <SettingsEmptyState
+            testId="installed-apps-empty"
+            title={EMPTY_HEADLINE}
+            description={EMPTY_NEXT_ACTION}
+          />
+        ) : null}
+      </SettingsSectionGroup>
 
       {/* 6 — the grants section (Spec #3146, widened by #3144). Its OWN section:
           one row per application, one line per DECLARED capability. Never inside
           an entry row — the management controls live in the row, the consent
           controls live here. */}
       {showConsent ? (
-        <Box
-          as="section"
-          data-testid="installed-apps-consent-section"
-          aria-labelledby="installed-apps-consent-heading"
-          borderTop="1px solid"
-          borderColor="border.subtle"
-          px={5}
-          pt={4}
-          pb={3}
+        <SettingsSectionGroup
+          testId="installed-apps-consent-section"
+          title={CONSENT_SECTION_HEADING}
+          description={CONSENT_SECTION_INTRO}
+          headingTestId="installed-apps-consent-heading"
         >
-          <Heading
-            as="h3"
-            id="installed-apps-consent-heading"
-            size="sm"
-            fontFamily="heading"
-            color="fg.default"
-          >
-            {CONSENT_SECTION_HEADING}
-          </Heading>
-          <Text fontSize="xs" color="fg.muted" mt={1}>
-            {CONSENT_SECTION_INTRO}
-          </Text>
-          <Text fontSize="xs" color="fg.muted" mt={0.5}>
+          <Text fontSize="xs" color="fg.muted">
             {CONSENT_SCOPE_LINE}
           </Text>
 
           {/* S5 — a refused consent command. `role="alert"` because the user did
               not cause it; the shipped install-vocabulary sentence + mono field. */}
           {consentError ? (
-            <Box mt={3}>
-              <InstalledAppRefusal
-                code={consentError.code}
-                detail={consentError.detail}
-                field={consentError.field}
-                testId="installed-apps-consent-refusal"
-              />
-            </Box>
+            <InstalledAppRefusal
+              code={consentError.code}
+              detail={consentError.detail}
+              field={consentError.field}
+              testId="installed-apps-consent-refusal"
+            />
           ) : null}
 
-          <VStack role="list" align="stretch" gap={0} mt={3}>
+          <VStack role="list" align="stretch" gap={0}>
             {status.entries.map((entry) => {
               const entryStatus = consentStatusFor(entry);
               return (
@@ -1604,6 +1680,9 @@ export const InstalledAppsSettings: React.FC = () => {
                           {isHighRisk && copy ? (
                             <Button
                               size="xs"
+                              minH="24px"
+                              minW="24px"
+                              borderRadius="md"
                               alignSelf="flex-start"
                               flexShrink={0}
                               data-testid={
@@ -1633,14 +1712,13 @@ export const InstalledAppsSettings: React.FC = () => {
               );
             })}
           </VStack>
-        </Box>
+        </SettingsSectionGroup>
       ) : null}
 
-      {/* 7 — the v1 limitations. Always visible, never dismissible, not focusable. */}
+      {/* 7 — the v1 limitations. Always visible, never dismissible, not focusable.
+          Direct pane child; the shell owns padding. */}
       <Box
         data-testid="installed-apps-limitations"
-        mx={5}
-        my={4}
         px={3}
         py={2.5}
         bg="bg.subtle"
@@ -1657,12 +1735,15 @@ export const InstalledAppsSettings: React.FC = () => {
         </Text>
       </Box>
 
-      {/* AC-3 — the removal confirmation. Rendered only while a target is set. */}
+      {/* AC-3 — the removal confirmation. Rendered only while a target is set
+          (`open={entry !== null}` inside the adapter); the clicked Remove control
+          is the trigger whose focus is returned on Cancel/Escape. */}
       <RemoveInstalledAppDialog
         entry={removalTarget}
         busy={manageBusyId !== null}
         onCancel={handleRemoveCancel}
         onConfirm={() => void handleRemoveConfirm()}
+        triggerRef={removalTriggerRef}
       />
 
       {/* Spec #3463 — the third-party insecurity warning gate. Both install

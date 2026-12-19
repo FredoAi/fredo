@@ -20,8 +20,12 @@
  */
 
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ChakraProvider, createSystem, defaultBaseConfig } from '@chakra-ui/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { system } from '@/app/theme/system';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import type { AddonFolderStatus, InstalledAppEntry } from '@/shared/installed-apps/types';
@@ -50,6 +54,7 @@ import {
   ADDON_FOLDER_CLEAR_LABEL,
   ADDON_FOLDER_CLEARED_LINE,
   ADDON_FOLDER_EMPTY_LINE,
+  ADDON_FOLDER_HEADING,
   ADDON_FOLDER_MISSING_LINE,
   ADDON_FOLDER_UNREADABLE_LINE,
   ADDON_FOLDER_UNSET_HELP,
@@ -64,6 +69,43 @@ import {
 } from '../InstalledAppsSettings';
 import { resetInstalledAppsStoreForTests } from '@/shared/installed-apps/store';
 import { folderRefusalCopy } from '@/shared/installed-apps/refusals';
+
+/**
+ * The carrier's own source — the owning unit pin for the two #3498 style-only
+ * additions (#3503 block carry): the loading skeleton's reduced-motion
+ * suppression is a static `_motionReduce={{ animation: 'none' }}` (the same
+ * instrument `SettingsSectionStates.test.tsx` uses for its skeleton rows).
+ */
+const INSTALLED_APPS_SOURCE = readFileSync(
+  resolve(process.cwd(), 'src/applications/settings-app/components/InstalledAppsSettings.tsx'),
+  'utf8',
+);
+
+/**
+ * Radius-pin instrument (Spec #3498 ST-2 — the addon block's `borderRadius="md"`
+ * style-only addition, mirroring the #3487/#3495 radius-pin pattern).
+ *
+ * `renderWithChakra`'s bare system carries no radii tokens, so `borderRadius="md"`
+ * would compute as the raw token name. This token-only system LIFTS the radii
+ * tokens from the app system (`system.token('radii.md')` / `radii.sm`, layers
+ * disabled so no recipe is emitted): a `borderRadius="md"` control emits the same
+ * `var(--chakra-radii-md)` reference the product `Provider` emits, resolved to
+ * `0.375rem` (6 px) — never the stock `var(--chakra-radii-l2)` (4 px).
+ */
+const radiusPinSystem = createSystem({
+  ...defaultBaseConfig,
+  disableLayers: true,
+  preflight: false,
+  globalCss: {},
+  theme: {
+    tokens: {
+      radii: {
+        md: { value: system.token('radii.md') as string },
+        sm: { value: system.token('radii.sm') as string },
+      },
+    },
+  },
+});
 
 /** A settled addon status; `unset` carries NO `path` key (G-413). */
 function addonStatus(over: Partial<AddonFolderStatus> = {}): AddonFolderStatus {
@@ -123,6 +165,29 @@ describe('#3503 ST-4 — the addon-folder block: the first read claims nothing (
     // …and the shipped surfaces are untouched by the pending read.
     expect(screen.getByTestId('installed-apps-install-button')).toHaveTextContent(INSTALL_BUTTON_LABEL);
     expect(screen.getByTestId('installed-apps-pane')).toBeInTheDocument();
+  });
+});
+
+describe('#3498 ST-2 — the addon-folder block carried onto the shared section language', () => {
+  it('is a SettingsSectionGroup: the block testid plus the h3 heading hook ADDON_FOLDER_HEADING, rendered unconditionally', async () => {
+    // Unsettled read — the block still renders (never conditional).
+    clientMock.getAddon = vi.fn(() => new Promise<AddonFolderStatus>(() => {}));
+    renderWithChakra(<InstalledAppsSettings />);
+
+    const block = await screen.findByTestId('settings-addon-folder-block');
+    const heading = within(block).getByTestId('settings-addon-folder-heading');
+    expect(heading.tagName).toBe('H3');
+    expect(heading).toHaveTextContent(ADDON_FOLDER_HEADING);
+    // The loading skeleton is inside the same group.
+    expect(within(block).getByTestId('settings-addon-folder-loading')).toBeInTheDocument();
+  });
+
+  it('the loading skeleton carries the reduced-motion suppression (_motionReduce animation none)', () => {
+    // The ONLY `animation: 'none'` suppression in the carrier is the addon
+    // loading skeleton (the two #3498 style-only additions: this one and the
+    // buttons' borderRadius="md", pinned on the rendered controls below).
+    const suppression = /_motionReduce=\{\{ animation: 'none' \}\}/g;
+    expect(INSTALLED_APPS_SOURCE.match(suppression) ?? []).toHaveLength(1);
   });
 });
 
@@ -364,6 +429,23 @@ describe('#3503 ST-4 — focus and target size (the three A11Y rows)', () => {
       const style = window.getComputedStyle(control);
       expect(style.minHeight, id).toBe('44px');
       expect(style.minWidth, id).toBe('44px');
+    }
+  });
+
+  it('#3498 ST-2 — both controls carry borderRadius="md" (the md radii token, never the stock l2)', async () => {
+    clientMock.getAddon = vi.fn(async () => addonStatus({ state: 'ok', path: '/addons/apps' }));
+    render(
+      <ChakraProvider value={radiusPinSystem}>
+        <InstalledAppsSettings />
+      </ChakraProvider>,
+    );
+
+    for (const id of ['settings-addon-folder-choose', 'settings-addon-folder-clear']) {
+      const control = await screen.findByTestId(id);
+      const radius = window.getComputedStyle(control).borderRadius;
+      expect(radius, id).toBe('var(--chakra-radii-md)');
+      expect(radius, id).not.toContain('l2');
+      expect(radius, id).not.toBe('4px');
     }
   });
 });
