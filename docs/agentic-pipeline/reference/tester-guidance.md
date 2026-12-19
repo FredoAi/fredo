@@ -329,6 +329,12 @@ The long form of the receipt rules the playbook states in one line each.
   as a pass can hide a pin that never executed. Quote the executed count, treat a zero as vacuous,
   and treat a scan over zero matched items as a failed instrument. A claim that a capability was
   *exercised* is satisfied by a resolution, never by a mention.
+- **A verdict's count label names the unit and is read from the runner's own summary line (G-524).** The
+  test runner's `Test Files` line and a JSON reporter's suite count (files plus describe blocks) are two
+  different populations; quoting the suite count as a file count misstates the label even when the
+  executed test total agrees (the Auditor reproduced `Test Files 365 passed (365)` and 5609/5609 tests
+  against a verdict that wrote `1796/1796 test files`). Quote the summary line's own words and number,
+  and put the unit beside any count you restate.
 - **A preserved set is reported by its ENCODED ASSERTION (G-530).** For a field table, dispatch table
   or registry, the ground is the totality assertion run on the tested head with its executed count —
   not a constant re-read from the source, because the rule can lose a member while the constant still

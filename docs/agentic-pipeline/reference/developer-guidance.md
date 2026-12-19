@@ -199,3 +199,19 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   and leave the assertions unchanged rather than loosening or retrying (#3488: `ui-validate` red on an
   Escape-dismiss `waitFor` timeout while the suite passed locally 5378/5378 on the same head; the
   test-only CI fix awaited the Cancel focus before the Escape key).
+- **G-657 (a confirmation primitive's close-focus restore outruns a deferred hand-off).** When you pass
+  a row's own control to a shared confirm dialog as the focus-restore trigger and the confirmed action
+  removes that row, the control you handed over is gone by the time the dialog closes. The dialog reads
+  its trigger reference at close and falls back to a page heading when the reference is disconnected,
+  so the next-frame focus call you scheduled loses to the close restore. Before you close the dialog on
+  the success path, assign the reference the connected successor — the same control the next-frame call
+  targets, else the install control — and leave cancel and refusal untouched so the original trigger
+  still gets focus. Keep the next-frame call only as a safety net; the shared primitive stays out of
+  scope.
+- **G-658 (a settled pin over a deferred hand-off sees the runner's ordering, not the live one).** A
+  test that waits for a next-frame focus call and then asserts the active element is measuring the test
+  runner's schedule: the awaited state flush runs the passive close effect first and the frame callback
+  second, so the pin observes the callback as the last writer and stays green on the buggy tree. In the
+  live webview the close restore can land after the frame. For the pin, stub the scheduler so the
+  callback never runs and let the passive effect be the only writer, then assert the settled element;
+  prove it reddens when the re-point is reverted and quote that red beside the green.

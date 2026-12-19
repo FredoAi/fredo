@@ -895,3 +895,5 @@ acknowledge action that opens an OS dialog or commits once names a double-activa
 synchronous activations with no re-render between, asserting the side effect ran once) and a
 release-after-refusal leg (a refused action leaves the control live for a fresh flow); single-
 activation tests alone do not prove idempotence.
+
+**A seam pin over a deferred hand-off suppresses the scheduler (G-658).** When a row's clause is a settled focus or state moved by a next-frame or timer callback, the committed pin for it states that the deferred callback is stubbed out so the passive effect under test is the sole writer, then asserts the settled value — never a pin that lets the callback run after the runner's state flush, which observes the runner's order and stays green on the defect tree. The row names the suppression and the mutation that reddens the pin (revert the fix), and when a live row and a seam pin disagree the pin's ordering is the suspect.
