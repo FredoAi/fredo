@@ -293,7 +293,7 @@ pub const DETAIL_ACTION_NOT_GRANTABLE: &str =
     "This action is not one an installed application may invoke, so Fredo refused it.";
 /// `consent_required`
 pub const DETAIL_CONSENT_REQUIRED: &str = "You have not allowed this capability for this \
-     application yet. Allow it in Settings > Installed applications, then try again.";
+     application yet. Allow it in Settings > Third-party apps, then try again.";
 /// `caller_unknown`
 pub const DETAIL_CALLER_UNKNOWN: &str =
     "Fredo could not establish which application made this call, so it refused it.";

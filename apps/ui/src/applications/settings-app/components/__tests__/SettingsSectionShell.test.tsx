@@ -129,7 +129,7 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
     renderWithChakra(
       <SettingsSectionShell
         sectionId="installed-apps"
-        label="Installed applications"
+        label="Third-party apps"
         heading="content"
         focusRequest={{
           sectionId: 'installed-apps',
@@ -137,7 +137,7 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
           token: 1,
         }}
       >
-        <h2 id="installed-apps-heading">Installed applications</h2>
+        <h2 id="installed-apps-heading">Third-party apps</h2>
         <button type="button" data-testid="installed-apps-install-button">
           Install application package
         </button>
@@ -150,7 +150,7 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
     expect(scrollSpy).toHaveBeenCalledWith({ block: 'center' });
     expect(scrollSpy.mock.instances[0]).toBe(anchor);
 
-    const shippedHeading = screen.getByRole('heading', { level: 2, name: 'Installed applications' });
+    const shippedHeading = screen.getByRole('heading', { level: 2, name: 'Third-party apps' });
     expect(shippedHeading).not.toHaveFocus();
     expect(shippedHeading).not.toHaveAttribute('tabindex');
   });
@@ -213,7 +213,7 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
     renderWithChakra(
       <SettingsSectionShell
         sectionId="installed-apps"
-        label="Installed applications"
+        label="Third-party apps"
         heading="content"
         focusRequest={{
           sectionId: 'installed-apps',
@@ -221,11 +221,11 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
           token: 1,
         }}
       >
-        <h2 id="installed-apps-heading">Installed applications</h2>
+        <h2 id="installed-apps-heading">Third-party apps</h2>
       </SettingsSectionShell>,
     );
 
-    const shippedHeading = screen.getByRole('heading', { level: 2, name: 'Installed applications' });
+    const shippedHeading = screen.getByRole('heading', { level: 2, name: 'Third-party apps' });
     expect(shippedHeading).toHaveFocus();
     expect(shippedHeading).toHaveAttribute('tabindex', '-1');
     expect(scrollSpy).not.toHaveBeenCalled();

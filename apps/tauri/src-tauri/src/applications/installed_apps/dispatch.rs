@@ -1134,7 +1134,7 @@ mod tests {
             refusal.capability.as_deref(),
             Some("high-risk.database-reset")
         );
-        assert!(refusal.detail.contains("Settings > Installed applications"));
+        assert!(refusal.detail.contains("Settings > Third-party apps"));
 
         // Revoking the one grant re-imposes the gate on the query leg only.
         inputs.grants.consented.clear();

@@ -196,7 +196,7 @@ describe('#3146 — CAPABILITY_REFUSAL_COPY (six codes, separate vocabulary)', (
       code: 'consent_required',
       appId: 'qa3146-app-a',
       action: 'db_query_execute',
-      detail: 'allow it in Settings \u2192 Installed applications',
+      detail: 'allow it in Settings \u2192 Third-party apps',
       capability: 'high-risk.database-query',
     } satisfies CapabilityRefusal;
     expect(Object.keys(JSON.parse(JSON.stringify(present)))).toHaveLength(5);
