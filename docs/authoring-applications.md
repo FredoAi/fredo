@@ -2,7 +2,7 @@
 
 This guide is for a developer who wants to build an application that installs into Fredo and runs in
 its own window. It states what your application may rely on, what it may not, what each capability
-grants, how to declare your own data, and what an installed application cannot do.
+grants, how to declare your own data, and what a third-party app cannot do.
 
 It describes the **authoring kit**: two generated packages — a theme package and an authoring
 surface — plus this document. The kit is made of committed, generated files you can copy and run.
@@ -127,8 +127,8 @@ measured it replaces the artifact you measured. <!-- claim:C-07 -->
 S5 assumes a **running Fredo** — the build you targeted with `engines.fredo`. There is no
 command-line install; the install path exists only inside the app. <!-- claim:C-65 -->
 
-Open **Settings → Installed applications**, choose **Install application package…**, and pick
-`out/my-app.zip`. A valid package shows the success strip, appears on the launcher's **Installed
+Open **Settings → Third-party apps**, choose **Install application package…**, and pick
+`out/my-app.zip`. A valid package shows the success strip, appears on the launcher's **Third-party
 apps** shelf, and opens in its own window with your UI painted inside it. This is the same install
 path any user takes; there is no author-only install. <!-- claim:C-08 -->
 
@@ -187,7 +187,7 @@ declares one.
 | Key | Rule |
 |---|---|
 | `manifestVersion` | `1`, `2` or `3` — this build accepts all three; `2` adds the `capabilities.orderActions` declaration block and `3` adds its optional `hostAction` routing key (section 3.1) |
-| `id` | lowercase letters, digits and hyphens — **no dots**; at most 96 characters; the id becomes part of your window's label; not one of Fredo's built-in application ids |
+| `id` | lowercase letters, digits and hyphens — **no dots**; at most 96 characters; the id becomes part of your window's label; not one of Fredo's in-build application ids |
 | `displayName` | 1–64 characters |
 | `version` | SemVer 2.0.0, with no `v` prefix |
 | `engines.fredo` | a SemVer **range** string such as `">=0.1.0"`; `"*"` and an empty string are refused |
@@ -257,6 +257,41 @@ the table and the class legend) are the whole colour contract. Names may be **ad
 build stamps, which is the same string a packaged release carries. Declare the range you have tested
 against. <!-- claim:C-21 -->
 
+### 1.6 The addon folder — the second way in
+
+Your application can also be **read from a folder** instead of installed as a package (Spec #3503):
+the user points Fredo at an **addon folder** in Settings, and every app folder directly inside it is
+read in place — no archive, no copy into Fredo's install root, and nothing for you to build. The
+rules that matter to you as an author:
+
+- **Your identity is the `id` in your `fredo-app.json`.** A folder app is discovered and listed under
+  the `id` its manifest declares, exactly as a package is; the folder's own name is not the identity.
+- **Only the addon folder's DIRECT subfolders are read.** Fredo reads each one's `fredo-app.json` and
+  checks that its two entry files exist — it never recurses into a sub-subfolder looking for more
+  apps, never follows a symlinked subfolder, and never reads outside the configured folder. Put each
+  app in its own folder directly inside the addon folder.
+- **A reserved id is refused, and the app is not listed.** A folder declaring one of Fredo's seven
+  in-build application ids (section 1.1) is refused with `id_reserved` and left out of the list, so a
+  folder app can never shadow or override an app Fredo ships with.
+- **A folder app is third-party on exactly the same terms as a package.** It is served only from its
+  own folder inside the addon folder, it must declare what it needs and is refused the rest until the
+  user allows it, its window reaches exactly one command, and opening it presents the same
+  third-party insecurity warning and recorded acknowledgement a package does. **Reading from a folder
+  grants it no more reach than an installed package.**
+
+**The trust premise, stated plainly.** A folder you choose is **user-managed**: the app's bytes are
+yours and the user is their author, so there is **no whole-file hash pin for them — and none is
+claimed**. The per-file SHA-256 record that applies to the package source does not apply here. What
+does apply is stated as what Fredo does: confinement to the app's own folder (the relative-traversal
+rule — a request is served only when its **own** path resolves, with no traversal, to a regular file
+inside that app's own folder, and the app's own `fredo-app.json` is never served), single-root
+resolution (app folders are read from the configured folder only), and a declaration that is re-read
+and re-validated at every surface and **fails closed to zero reach** when it cannot be read. A folder
+app also cannot rewrite its own declaration, because the third-party tier holds **no file-writing
+capability**. This is **not** per-caller isolation and none is claimed: the serve handler is
+id-keyed, so a same-origin request naming *another* app id resolves to *that* app's own files — the
+same shared-origin model a package has.
+
 ---
 
 ## 2. What your application may not rely on
@@ -268,11 +303,11 @@ published, and none will be kept stable for a package. An application that impor
 | Not published | What it is | What happens if you import it |
 |---|---|---|
 | `FredoApplicationClass` and its field names | the base class Fredo's own in-window applications extend | the module is not served, so the import rejects and the host renders its failure panel instead of your UI |
-| `registerApplication()` | the seam that registers a built-in application with the host | same: not served, the import rejects, no application UI |
+| `registerApplication()` | the seam that registers an in-build application with the host | same: not served, the import rejects, no application UI |
 | `@/shared/*` imports (the row store and stream internals) | Fredo's frontend module aliases | same: the alias does not resolve in your package, the import rejects |
 | the ingest classifier's row shapes | the internal typed rows Fredo derives from agent telemetry | not a package surface; nothing in the installed-application tier exposes it |
 | the `application_data_*` command signatures and the caller-supplied `applicationId` | the internal command surface | you do not call commands at all; you call the actions in section 1.3 and the host derives your identity from your window |
-| the keyboard and navigation surface | the host window's own interaction surface | an installed application cannot join it (section 6) |
+| the keyboard and navigation surface | the host window's own interaction surface | a third-party app cannot join it (section 6) |
 
 These are enforced by the load path, not by a warning: each of the three import shapes above is a
 package that fails to load. <!-- claim:C-23 -->
@@ -281,7 +316,7 @@ package that fails to load. <!-- claim:C-23 -->
 
 ## 3. Capabilities — what you can declare, and what each grants
 
-An installed application declares **capabilities**, never backend commands. Capabilities live in the
+A third-party app declares **capabilities**, never backend commands. Capabilities live in the
 optional `capabilities` object of `fredo-app.json`: <!-- claim:C-62 -->
 
 ```json
@@ -331,7 +366,7 @@ today gives your package a write surface: the actions available to you are the e
 `data.tables` writes rows into your own declared tables, not files. Your declaration is trusted at all
 only because Fredo writes it — `<id>/manifest.json` is produced by the host during the install, not by
 your package — and the files you ship are recorded separately, as per-file SHA-256 digests. So if a
-future Fredo adds a capability that lets an installed application **write files** — a general file or
+future Fredo adds a capability that lets a third-party app **write files** — a general file or
 asset capability, a writable resource directory, a per-app cache path — that capability must, in the
 same change, integrity-pin the canonical `<id>/manifest.json`: cover it in the install record's digest
 set and verify that digest **before** the manifest is read. Without that pin the declaration would be
@@ -341,7 +376,7 @@ reach would rest on your own word.
 
 ### 3.1 Order actions — what Fredo may carry out in your application
 
-An installed application may declare the **order actions** its own UI exposes, so the user can ask
+A third-party app may declare the **order actions** its own UI exposes, so the user can ask
 Fredo's companion to carry something out in the app the user is in. The declaration is
 `capabilities.orderActions`, legal from `manifestVersion: 2`; at `manifestVersion: 3` each row may also
 name the host action it relays to. Declaring an action grants nothing by itself — a capability-bearing
@@ -525,7 +560,7 @@ re-pointed within the major, so a package built against an earlier minor keeps w
 <!-- claim:C-31 -->
 
 **`source` is refused.** A table declaration may not carry a `source` key. A source projection reads
-Fredo's canonical tables — the user's own sessions and tool activity — and an installed application
+Fredo's canonical tables — the user's own sessions and tool activity — and a third-party app
 may never declare one. The refusal names the exact path, for example
 `capabilities.data.tables[0].source`. <!-- claim:C-32 -->
 
@@ -661,10 +696,10 @@ None of these is part of the contract; do not paint from them.
 
 ## 6. Accepted limitations
 
-These are deliberate limits of an installed application. They are not defects, and they will not be
+These are deliberate limits of a third-party app. They are not defects, and they will not be
 removed within major `1`. <!-- claim:C-47 -->
 
-- **Own window only.** An installed application opens in its own native window and never inside the
+- **Own window only.** A third-party app opens in its own window and never inside the
   main window. <!-- claim:C-48 -->
 - **Cold start on first open.** Closing the window destroys the document; re-opening fetches and
   evaluates your module again, so the first-open cost is paid on every open. <!-- claim:C-49 -->
@@ -704,7 +739,7 @@ and a `field` naming the exact dotted manifest path when one field is at fault. 
 | `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
 | `unsupported_manifest_version` | `manifestVersion` | use a supported version — `1`, `2` or `3` |
 | `id_invalid` | `id` | use lowercase letters, digits and hyphens — no dots — at most 96 characters |
-| `id_reserved` | `id` | choose an id outside Fredo's seven built-in application ids (section 1.1) |
+| `id_reserved` | `id` | choose an id outside Fredo's seven in-build application ids (section 1.1) |
 | `version_invalid` | `version` | use SemVer 2.0.0 with no `v` prefix |
 | `engines_range_invalid` | `engines.fredo` | write a SemVer range such as `">=0.1.0"`; `"*"` and an empty string are refused |
 | `host_incompatible` | `engines.fredo` | widen the range so it includes the running Fredo version (the detail names both the declared range and the running version) |
@@ -741,8 +776,8 @@ declares none, and the Settings pane shows a "No description" marker on its row.
 
 ## Where to go next
 
-- `docs/ARCHITECTURE.md` — the installed-application tier: the `fredoapp` origin, the install path,
-  the window, and what an installed application does not do.
+- `docs/ARCHITECTURE.md` — the third-party tier: the `fredoapp` origin, the install path,
+  the window, and what a third-party app does not do.
 - `docs/SECURITY.md` — the four containment mechanisms and their limits.
 - The kit's `fredo-theme/tokens.json` and `fredo-authoring/schema/fredo-app.schema.json` — the
   generated artifacts behind this document. <!-- claim:C-60 -->
