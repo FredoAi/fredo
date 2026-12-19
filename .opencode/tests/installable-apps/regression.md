@@ -179,7 +179,7 @@ code. "No change" without a quoted artifact is not evidence._
 
 - [ ] **R-4.1** — the Settings sidebar still renders its static sections and the feature sections
   built from the registry: the **9** surviving static sections — Companion, Appearance, Telemetry,
-  Apps, Background capture, Database, Layout, Installed applications, Credits — with **no**
+  Apps, Background capture, Database, Layout, Third-party apps, Credits — with **no**
   `Fredo Setup` item (retired by #3468), plus the `Applications` group for `hasSettings` apps.
   - EXPECT: every pre-spec nav item still present with its existing `data-testid`
     (`settings-nav-apps`, `settings-nav-ingest`, `settings-nav-postgres`, `settings-nav-layout`)

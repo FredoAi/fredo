@@ -516,12 +516,12 @@ const digestB = existsFile(packB) ? sha256(packB) : null;
 // ---------------------------------------------------------------------------
 // S5-install — a recorded receipt from the live install (never fabricated here).
 // The receipt is a small key=value file the tester/operator writes after driving
-// Settings → Installed applications → Install application package… and opening
+// Settings → Third-party apps → Install application package… and opening
 // the window: `installed=true`, `window=installed-<id>`, `painted=true`.
 // ---------------------------------------------------------------------------
 const receiptPath = args.receipt ?? path.join(args.work, 'install-receipt.txt');
 const receiptCmd =
-  'Settings > Installed applications > Install application package... > out/my-app.zip > open the window';
+  'Settings > Third-party apps > Install application package... > out/my-app.zip > open the window';
 if (existsFile(receiptPath)) {
   assertInside(ROOTS.work, receiptPath, 'install receipt');
   const text = fs.readFileSync(receiptPath, 'utf8');

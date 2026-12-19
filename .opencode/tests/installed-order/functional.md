@@ -436,7 +436,7 @@
 
 - [ ] **F-24 [live] (R-4c — THE SECOND LIVE RECEIPT this spec cannot ship without) — a REAL refusal in a THIRD-PARTY installed app, carrying the EXISTING code, with the app UNCHANGED; and a consent revoked between two calls refuses the second.**
   **Fixture:** `qa3433-notes`, open, declaring `high-risk.database-query` (so the `notes.query` step is
-  consent-gated). Consent state read from Settings → Installed apps (the shipped consent section used
+  consent-gated). Consent state read from Settings → Third-party apps (the shipped consent section used
   by `installable-apps` F-7.18), and the document line's `mount=` recorded before anything.
   **Leg 1 (the refusal):** drive the `notes.query` step **as an unconsented consent-gated read step**.
   It is a `read`, so its run renders **NO dialog** (`order-run` F-RUN-2 pins that: the `read` arm
@@ -544,7 +544,7 @@
      `orphans: []`, **`installedFailures: []`**; `getInstalledApps().length === 1`;
      `isInstalledAppsSettled() === true`.
   4. **Then the `accepted:true` leg, on a real product path:** `installed_app_open {appId:'qa3433-notes'}`
-     (in-page — M-IPC-ARGS-DROP), then open **Settings → Installed apps** (the shipped store refresh,
+     (in-page — M-IPC-ARGS-DROP), then open **Settings → Third-party apps** (the shipped store refresh,
      `InstalledAppsSettings.tsx:554` → `refreshInstalledApps()`), which bumps the store version so the
      population hook re-reads **with the window open**. Assert that enumeration's ingress is
      **`accepted:true` with non-zero `payloadBytes`**, and that coverage stays `observed / 6`.

@@ -43,7 +43,7 @@ rows `UNVERIFIED (blocked by S-5)` rather than driving them against a broken cyc
 
 - [ ] **S-11.1 — the pane renders the three states as words.** On the 5-app boot (A1 `working`,
   A2 `failing` via `qa3144-damaged-record`, A3 `disabled`, A4 `working`+grant, A5 `working`), open
-  Settings → Installed applications.
+  Settings → Third-party apps.
   - EXPECT: five `[data-testid="installed-apps-entry"]` rows; A1/A4/A5 show `Working`, A2 shows
     `Failing`, A3 shows `Turned off`; each row carries a matching `data-app-state`. No console error.
   - EDGE: a blank pane with a damaged app present is the pre-change abort — report it as the smoke-level
@@ -106,7 +106,7 @@ the dependent rows `UNVERIFIED (blocked by S-11.x)` rather than driving them aga
     title that carries `Development` as a **suffix** is a FAIL — the constant is a prefix.
 
 - [ ] **S-12.2 — both list surfaces carry the mode on `main`, in one snapshot.** With S-12.1's dev
-  build plus one normally-installed app present, open Settings → Installed applications, then the
+  build plus one normally-installed app present, open Settings → Third-party apps, then the
   launcher.
   - EXPECT: the dev row and the dev entry both carry `data-app-mode="development"` with a `-mode` node
     reading exactly `Development`; the released row and entry both carry `data-app-mode="released"`
@@ -144,7 +144,7 @@ driving them against a broken load.
 > `fixtures/addon/` tree).
 
 - [ ] **S-13.1 — the pane renders the addon region and the registry, console clean.** On `main`, open Settings →
-  Installed applications and read the pane.
+  Third-party apps and read the pane.
   - EXPECT: `settings-addon-folder-choose`, `settings-addon-folder-clear`, `settings-addon-folder-path` and
     `settings-addon-folder-state` all render; the registry list still renders; no `Error:`/`Uncaught`/
     `Maximum update depth exceeded` in `tauri_read_logs(source="console", lines=50)` before or after.

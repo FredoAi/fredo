@@ -120,7 +120,7 @@
 ## R-8 (live) — the nine static sections and the `postgres` Apply are unchanged
 
 - [ ] **R-8 (live).** Walk the nine static sections (Companion, Appearance, Telemetry, Apps,
-      Background capture, Database, Layout, Installed applications, Credits) and operate one
+      Background capture, Database, Layout, Third-party apps, Credits) and operate one
       harmless control each; read the `postgres` section's controls.
   - **Expected:** each mounts its retained component; `postgres` keeps exactly one
     `settings-postgres-apply` Apply button; the static section component files named in

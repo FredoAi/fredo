@@ -6,7 +6,7 @@
 
 - [ ] S-1: App window renders — `tauri_webview_dom_snapshot(type="structure")` returns a non-empty `<body>`.
 - [ ] S-2: No console errors — `tauri_read_logs(source="console", lines=50)` shows no `Error:`/`Uncaught`/`Maximum update depth exceeded`.
-- [ ] S-3: Settings surface reachable — the gear (`[aria-label="Settings"]`) opens the dialog; the sidebar nav renders the 9 surviving static sections (Companion / Appearance / Telemetry / Apps / Background capture / Database / Layout / Installed applications / Credits) and no `Fredo Setup` item (`plugin-setup` retired by #3468).
+- [ ] S-3: Settings surface reachable — the gear (`[aria-label="Settings"]`) opens the dialog; the sidebar nav renders the 9 surviving static sections (Companion / Appearance / Telemetry / Apps / Background capture / Database / Layout / Third-party apps / Credits) and no `Fredo Setup` item (`plugin-setup` retired by #3468).
 - [ ] S-4: Companion section accessible — Settings → Companion renders the visibility toggle + auto-return input + Teleport tip (or the not-ready wizard); no orphan section.
 - [ ] S-5: Screenshot captured — `tauri_webview_screenshot(format="jpeg", quality=80, filePath=".opencode/tmp/2864/e2e/smoke.jpeg")` succeeds.
 - [ ] S-6: Theme re-tint quick path — switch dark↔light with the dialog open; the chrome + Companion panel re-tint with no stale color; screenshot succeeds; console clean.
@@ -48,7 +48,7 @@
       `#fredo-launcher-grid[role="grid"]`, click `[role="button"][aria-label="Settings"]`; assert a
       `div[role="group"][aria-label="Settings"]` feature window with `header.fredo-window__header`
       title "Settings" renders its nav — the 9 surviving static sections (Companion / Appearance /
-      Telemetry / Apps / Background capture / Database / Layout / Installed applications / Credits),
+      Telemetry / Apps / Background capture / Database / Layout / Third-party apps / Credits),
       no `Fredo Setup` item;
       `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update
       depth exceeded`.

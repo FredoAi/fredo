@@ -54,7 +54,7 @@
 - [ ] F-4: Open Settings and inspect the sidebar nav and panes.
   **Expected:** NO `plugin-setup` nav item and NO `Fredo Setup` label; NO section mounts
       `SetupWizard`/`<SetupWizard/>`; the 9 surviving static sections render instead (Companion,
-      Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed applications,
+      Appearance, Telemetry, Apps, Background capture, Database, Layout, Third-party apps,
       Credits).
   - **Edge:** light + dark; nav starts on Companion then switches; Settings opens with a feature
     window already open.

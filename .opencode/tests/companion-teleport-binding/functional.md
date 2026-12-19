@@ -375,8 +375,8 @@
       registry only** (`<app_data_dir>/installed-apps/<id>/`);
       (4) **the product's own per-webview store write, in the submitting window** — open the Settings
       app in `main` (default `same-window` presentation, `isMultiWindow = false`,
-      `SettingsFeature.tsx:26`, `appPresentationStore.ts:46,122-125`), then its `Installed
-      applications` nav item (`settings-nav-installed-apps` — the former `Fredo Setup` nav item is
+      `SettingsFeature.tsx:26`, `appPresentationStore.ts:46,122-125`), then its `Third-party
+      apps` nav item (`settings-nav-installed-apps` — the former `Fredo Setup` nav item is
       retired by #3468), which mounts `InstalledAppsSettings` and runs
       `refreshInstalledApps()` (`InstalledAppsSettings.tsx:554`). Confirm the pane lists the app —
       `[data-testid="installed-apps-pane"]` plus `[data-testid="installed-apps-entry"][data-app-id="<id>"]`

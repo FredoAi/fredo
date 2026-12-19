@@ -9,8 +9,8 @@
 
 - [ ] **R-1 (modal shell / navigation — SUPERSEDED by R-10; the modal shell is retired):** The dialog still opens from the gear
       (`[aria-label="Settings"]`), renders the sidebar nav — the 9 surviving static sections
-      (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed
-      applications, Credits; no `Fredo Setup`, retired by #3468) + discovered feature sections —
+      (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout, Third-party
+      apps, Credits; no `Fredo Setup`, retired by #3468) + discovered feature sections —
       960×620 geometry, the close button, and the
       section-switch remount (the save provider is retired by #3487 — see R-3; the section
       content remounts per switch). The chrome recolor
@@ -19,7 +19,7 @@
 - [ ] **R-2 (section content unchanged):** Appearance (`ThemingSettings` + `BackgroundSettings` — the
       `DockPositionSettings` control is REMOVED by #2954, see the #2954 note below),
       Telemetry (`TelemetrySettings`), and the other surviving static sections (Apps / Background
-      capture / Database / Layout / Installed applications / Credits — the `Fredo Setup` section
+      capture / Database / Layout / Third-party apps / Credits — the `Fredo Setup` section
       was retired by #3468) content is functionally unchanged by the chrome recolor. Reference
       `.opencode/tests/theming/` F-1..F-10, app feature settings sections.
 - [ ] **R-3 (Save-footer retirement — INVERTED by #3487: the unified save footer is RETIRED; re-cut
@@ -79,7 +79,7 @@
 
 - [ ] **R-7 (dialog shell / nav unchanged — SUPERSEDED by R-10; the modal shell is retired):** the gear still opens the 960×620 dialog; sidebar nav
       order/labels — the 9 surviving static sections (Companion, Appearance, Telemetry, Apps,
-      Background capture, Database, Layout, Installed applications, Credits; no `Fredo Setup`,
+      Background capture, Database, Layout, Third-party apps, Credits; no `Fredo Setup`,
       retired by #3468) — unchanged; the
       section-switch remount intact (the save provider is retired by #3487 — see R-3); no orphan nav
       item. Reference R-1 + functional F-19.
@@ -122,7 +122,7 @@
 - [ ] **R-11 (section content unchanged by the container swap):** Companion
       (`CompanionSettingsPanel`), Appearance (`ThemingSettings`), Telemetry (`TelemetrySettings`),
       the other surviving static sections (Apps / Background capture / Database / Layout /
-      Installed applications / Credits — the `Fredo Setup` section was retired by #3468), and every
+      Third-party apps / Credits — the `Fredo Setup` section was retired by #3468), and every
       discovered `f.hasSettings && f.renderSettings` section render functionally unchanged in the
       new window. Reference functional F-29/F-30; cross-ref `.opencode/tests/theming/`.
 
@@ -264,7 +264,7 @@
 - [ ] **R-23 (legacy discovery preserved — Q-22 / Q-23 / Q-24 / F-70..F-72):** Discovery still runs
       through `dedupeByApplicationId(getApplications()).filter(f => f.hasSettings && typeof f.renderSettings === 'function')`;
       the discovered rows render under Applications' `Application settings` sub-list after Apps
-      and Installed applications; `theming` (`hasSettings = false`) stays an in-section mount inside
+      and Third-party apps; `theming` (`hasSettings = false`) stays an in-section mount inside
       Appearance and never becomes a nav row; `installed-apps` stays a static section; with zero
       discovered contributors (seam only, G-138) the sub-list label and discovered rows are absent.
       A discovered feature shown as top-level/without `renderSettings()`, or a theming nav row, is
@@ -309,8 +309,8 @@
       `docs/ENGINEERING_RULES.md`, `docs/ARCHITECTURE.md`, `docs/FAQ.md` change under `docs/`; the
       retained statements stay true (retired `ProfileSettingsModal.tsx`/`SettingsPanel.tsx`
       warning and wiring instruction; FAQ three-chords keyboard model; `hasSettings` +
-      `renderSettings()` description; Layout and Credits entries; Settings -> Installed
-      applications answer); no doc describes a declarative `SettingsContribution` contract as
+      `renderSettings()` description; Layout and Credits entries; Settings -> Third-party
+      apps answer); no doc describes a declarative `SettingsContribution` contract as
       shipped (#3489); and — INVERTED by #3487 — the product doc MUST now describe the retired
       save footer and immediate apply: `docs/ARCHITECTURE.md` `:611` (the `settings/` line names
       `settingsService` + `useSettingsWrite`, not `SettingsSaveContext`), `:612` and `:876`
@@ -337,11 +337,13 @@
       and read the committed `settingsCatalog.ts`.
   - **Expected:** every pre-existing `it()` title present and green (five `SETTINGS_GROUPS`, nine
     `SETTINGS_SECTIONS` with the exact `(id, group, order, heading, testId)` table including
-    credits `settingLabels: []`, nav labels, icons, every `searchSettings` case); the module still
+    credits `settingLabels: []`, nav labels, icons, every `searchSettings` case — the `installed-apps`
+    label/heading is `Third-party apps` by #3503's re-cut, its id/order/testid unchanged); the module still
     imports no React; the new exports (`SettingsAnchorProps`, `settingsAnchorAttributes`) are
     additive only.
-  - **Fails if:** an existing catalogue row or search assertion changes, a nav id/label/testid is
-    renamed, the module gains a React import, or the suite is deleted or weakened.
+  - **Fails if:** an existing catalogue row or search assertion changes, a nav id or testid is
+    renamed (a nav LABEL moves only by a named spec's re-cut — the `installed-apps` label is
+    `Third-party apps` by #3503), the module gains a React import, or the suite is deleted or weakened.
 - [x] **R-30 (settings write/read service preserved):** Re-run `settingsService.test.ts` and read
       `apps/ui/src/applications/settings/index.tsx`.
   - **Expected:** all seven `get` pins green unchanged; `get` remains DB-authoritative with the
