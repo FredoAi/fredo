@@ -97,3 +97,15 @@
 - **R-15 PASS.** `docs/FAQ.md` retained — `git diff origin/main HEAD --stat -- docs/FAQ.md` empty.
 - **R-16 PASS.** Retained doc sentences present (F-55): `SECURITY.md:245`, `:231`, `:253`; `ARCHITECTURE.md:1594`; authoring §1.6.
 - **R-17 PASS.** After the last close / quit: `-Action Processes -ExeLike 'qa3504'` → `PROCESSES=0`, `-Action Listeners -ExeLike 'qa3504'` → `LISTENERS=0`.
+
+---
+
+## Testing round 2 (spec/3504 @ 92a563d286f98f1a6793d449bfd0ea3ef4632ca2) — regression sweep of the fixed surface
+
+> The rework touched ONLY `InstalledAppsSettings.tsx` (+3 lines: Spinner import, `_motionReduce`, `spinner=`) and `InstalledAppsSettings.test.tsx` (+67 lines: the pin); `git diff f82d8ac 92a563d2 --stat` = 9 files (those two + 7 suite/fixture files) — **no Rust source changed**, so the round-1 Rust rows (F-16, F-32..F-36) carry on byte-identical source (disclosed).
+
+- **R-1 .. R-13 PASS (carried).** No product source outside `InstalledAppsSettings.tsx` changed; `INSTALLED_APP_CSP`, `capabilities/installed-app-commands.json`, `COMMAND_MANIFEST`, `permissions/app/default.toml`, `DISPATCH_TABLE`, `tauri.conf.json` and the docs are byte-identical to the round-1 tested tree (diff check above). Live re-checks: the non-declaring control still reads `state=absent keys=none global=absent` with `PROCESSES=0` (S-9); the declaring app still runs its backend end to end (S-8).
+- **R-14 PASS (re-driven).** `InstalledAppsSettings.tsx` still computes `capabilityNote = allowed ? copy.grantedNote : copy.blockedNote` and `statusLine = capabilityNote ?? (allowed ? CONSENT_ENABLED_LINE : CONSENT_BLOCKED_LINE)` in the status-line slot carrying `data-testid="installed-apps-consent-status"` + `data-status-source`; the same-slot control swap re-observed live (Revoke ↔ Allow) in dark and light-default.
+- **R-14a PASS (re-driven).** `qa3504-note-control` (`high-risk.database-query`): `data-status-source="shared"`, before Allow `The application's requests for this are refused until you allow it.`, after Allow `The application can use this from its next request. No restart needed.` — byte-identical; the `high-risk.local-backend` rows beside it keep `data-status-source="capability"`.
+- **R-15 / R-16 PASS (carried).** `docs/FAQ.md` unmodified and the retained sentences present (unchanged tree).
+- **R-17 PASS (re-driven).** After the round's last close: `PROCESSES=0`, `LISTENERS=0` for `qa3504`.
