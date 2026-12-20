@@ -517,6 +517,24 @@ The long form of the receipt rules the playbook states in one line each.
   observable into an irreducible blocker without saying what changed (#3243 round 4: the arm was
   declared blocked while the pasted probe showed two installed voices and round 2's own verdict
   recorded `speechSynthesis.speaking` true with those exact options — the audit ruled it a row FAIL).
+- **"No lever exists" is an absence claim about the shipped surface (G-660, G-535).** Before a
+  blocker asserts that no command, setting or UI path can produce the state, walk the shipped
+  command surface for a lever: the shipped commands, their default permission entries, and the
+  capability grants to the window that can invoke them. A shipped command is an induction lever,
+  and "the environment has no lever" is a claim about the shipped surface that is read there
+  (G-408's discipline), not about the env. When a probe refutes the premise (the state is not
+  what the plan assumed), the honest disposition is a failed drive / plan defect reported with
+  the drivable alternative — never a named blocker (#3531: the not-ready arm was blocked as
+  "no UI/store lever empties it" while the shipped stop-engine command, granted to `main`,
+  produces the not-ready state; the audit ruled it a failed drive and restarted).
+- **A stop lever can be undone by a mount-time auto-launch before the check (G-662, G-648).** When a
+  recipe stops or disables a subsystem and then navigates a surface whose readiness hook fires a
+  one-shot auto-launch, the panel mount restarts the subsystem and the check runs against a healthy
+  one (a live timed-out result instead of the not-ready one). Order the recipe so the auto-launching
+  surface is mounted while the subsystem is healthy first, navigate away, THEN apply the stop lever
+  and run the flow; re-read the status immediately before the check, and treat a healthy-after-stop
+  reading as the recipe re-arming the subsystem, not a product defect (#3531 round 2: QA-6 lost a
+  boot to the Settings default-section auto-launch).
 - **An AC is narrowed only on PROVEN unreachability (G-583).** "I could not drive it" is not "a user
   cannot reach it". Enumerate the feature's shipped entry points (every emitter, listener and handler
   of the hand-off, and each resolution path the row's action admits) and try the row's action through
