@@ -72,3 +72,28 @@
 - `.opencode/tests/webview-security-boundary/regression.md` — the scheme handler's confinement and the child policy.
 - `.opencode/tests/settings/regression.md` and `.opencode/tests/settings-save/regression.md` — the Third-party apps pane's consent section.
 - `.opencode/tests/theming/regression.md` and `.opencode/tests/a11y-row-discipline/regression.md` — the global `:focus-visible` rule and the Button recipe focus ring.
+
+---
+
+## Testing round 1 (spec/3504 @ f82d8ac99d82baa326b2ca84e3d245cdd0975f93) — results
+
+> The overlapping prior suites' full runs were not re-executed this round; the surfaces #3504 touches are covered by the rows below (the prior suites' pins that the plan names are executed inside `cargo test --lib` and `pnpm --filter @fredo/ui test:run`, both recorded in the verdict).
+
+- **R-1 PASS.** `INSTALLED_APP_CSP` quoted from `scheme.rs:98` — 8 directives, byte-identical to the pre-change literal; `installed_app_csp_for(None)` pin green (`the_csp_is_the_baseline_plus_one_exact_port`).
+- **R-2 PASS.** `tauri.conf.json` unmodified (`git diff origin/main HEAD --stat -- apps/tauri/src-tauri/tauri.conf.json` empty); `app.security.csp` / `devCsp` / `withGlobalTauri:false` quoted.
+- **R-3 PASS.** `capabilities/installed-app-commands.json` quoted (one permission `allow-installed-app-invoke`, `windows: ["installed-*"]`, no `core:*`, no `webviews`); `exactly_one_capability_reaches_the_installed_tier` green.
+- **R-4 PASS.** `COMMAND_MANIFEST` and `permissions/app/default.toml`: 0 hits for `local_backend` / `installed_app_backend`; `the_local_backend_adds_no_command_no_capability_no_permission` + `every_registered_command_is_in_the_manifest` green.
+- **R-5 PASS.** `DISPATCH_TABLE` 8-row ordered set (`dispatch.rs:91-100`); dispatch-table ordered-exact-set test green; banned-action list unchanged; `spawn_terminal_session` unchanged.
+- **R-6 PASS.** `CapabilityRefusalCode::ALL` six (`authority.rs:205`, `len==6`); `InstalledAppRefusalCode` 22; `LocalBackendRefusalCode` four (separate vocabulary reported only in the `backend` document).
+- **R-7 PASS.** The #3463 gate: installs used the literal `third-party-insecure-v1`; opens used `acknowledge: true`; the `acknowledgement_required` path is pinned by the existing tests (suite run green).
+- **R-8 PASS.** `installed_app_security_check` untouched; `validate_archive_for_install` shared; existing tests green.
+- **R-9 PASS.** `installed_apps_addon_folder_set` on the staged `<out>/addon-root` reports 2 valid apps (`conflicts:[]`, `invalidFolders:[]`); the declaration file is never served (per-route refusal pinned in `scheme.rs` tests); the folder app's window still reaches one command.
+- **R-10 PASS.** The guard pins stay green (`exactly_one_capability_reaches_the_installed_tier`, `every_other_capability_matches_no_installed_label`, `audit_folder_source_boundary`, `audit_installed_window_build`, `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`, the overlay-class controls).
+- **R-11 PASS.** A legacy record with `manifestSha256` removed still lists (`installed_apps_list` shows displayName `QA3504 Backend`) and reads its manifest; the local-backend start refuses `manifest_not_pinned` (F-19).
+- **R-12 PASS.** Non-declaring controls read the baseline (F-3); the installed tier reaches one command.
+- **R-13 PASS.** In-build surfaces unaffected: the main document carries no `__fredo-config`/`backend` block (S-1 DOM); `permissions/app/default.toml` gains nothing (R-4).
+- **R-14 PASS.** `InstalledAppsSettings.tsx` not replaced; the new row is data-driven (`CAPABILITY_IDS` + `CAPABILITY_CONSENT_COPY`); existing testids reused; the status-line fallback is `capabilityNote ?? (allowed ? CONSENT_ENABLED_LINE : CONSENT_BLOCKED_LINE)` with `data-testid="installed-apps-consent-status"` + `data-status-source` always present.
+- **R-14a PASS.** No-note control `qa3504-note-control` (`high-risk.database-query`): `data-status-source="shared"`, before Allow `The application's requests for this are refused until you allow it.`, after Allow `The application can use this from its next request. No restart needed.` — byte-identical; no capability note leaks onto another row (the `high-risk.local-backend` row kept `data-status-source="capability"` beside it).
+- **R-15 PASS.** `docs/FAQ.md` retained — `git diff origin/main HEAD --stat -- docs/FAQ.md` empty.
+- **R-16 PASS.** Retained doc sentences present (F-55): `SECURITY.md:245`, `:231`, `:253`; `ARCHITECTURE.md:1594`; authoring §1.6.
+- **R-17 PASS.** After the last close / quit: `-Action Processes -ExeLike 'qa3504'` → `PROCESSES=0`, `-Action Listeners -ExeLike 'qa3504'` → `LISTENERS=0`.

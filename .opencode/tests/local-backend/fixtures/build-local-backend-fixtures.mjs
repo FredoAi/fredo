@@ -207,17 +207,28 @@ function manifestFor(fixture) {
  * ========================================================================== */
 
 function documentHtml(displayName) {
+  // The fixture emits its OWN root (`data-testid="installed-app-root"`) as the body's
+  // first (only) block, with the mirror `<pre id="qa3504">` as the root's first child.
+  // The host's `already_has_root` check (scheme.rs:1214 / :1301) then finds
+  // `data-testid="installed-app-root"` in the entry document and injects NO root of its
+  // own (the injected root would otherwise be appended at the end of <body>, after the
+  // mirror), and the bootstrap's post-mount `root.focus()` (bootstrap.js:507-531) focuses
+  // the fixture's own root at the top of the page: no scroll, mirror on-screen, the child
+  // capture non-blank. `moduleJs` keeps writing into `document.getElementById('qa3504')`.
+  const label = String(displayName)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
   return (
     '<!doctype html>\n' +
     '<html lang="en">\n' +
     '  <head>\n' +
     '    <meta charset="utf-8" />\n' +
-    '    <title>' + String(displayName) + '</title>\n' +
+    '    <title>' + label + '</title>\n' +
     '  </head>\n' +
     '  <body>\n' +
-    '    <h1>' + String(displayName) + '</h1>\n' +
-    '    <p>Self-driving fixture: every outcome below is rendered text, so a host-side UIA read scores it.</p>\n' +
-    '    <pre id="qa3504">QA3504 starting</pre>\n' +
+    '    <div data-testid="installed-app-root" role="region" aria-label="' + label + '" tabindex="-1"><pre id="qa3504">QA3504 starting</pre></div>\n' +
     '  </body>\n' +
     '</html>\n'
   );

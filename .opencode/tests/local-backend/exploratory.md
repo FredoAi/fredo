@@ -20,3 +20,24 @@
 - [ ] **E-14: the token in the host log.** Grep `<env-root>/logs/dev-env-stdout.log` for the token value after a full open/close cycle; the token must not appear (any occurrence is an F-18 defect).
 - [ ] **E-15: a declaring app after the dev env restarts.** `dev-env.ps1 -Action Down` then `-Action Up` on the same env id/slot; the previously installed `qa3504-backend` is still installed and listed; opening it (with the grant still in the consent store) starts a backend on a NEW port with a NEW token (no stale state from the previous boot).
 - [ ] **E-16: the fixture's own negative control.** Deliberately break one mirror expectation (for example, point the fixture's probe at `/nope`) in a copy under `.opencode/tmp/3504/` and open it; a working mirror must print a `FAIL` line. If the mirror prints no `FAIL`, the mirror is lying and every `PASS` line is suspect.
+
+---
+
+## Testing round 1 (spec/3504 @ f82d8ac99d82baa326b2ca84e3d245cdd0975f93) — results
+
+- **E-1 (partly driven) — no cross-stop observed.** With `qa3504-backend` (package) and `qa3504-addon-backend` (folder) both running (ports 53828 / 53812), closing / disabling / removing the package app left the addon backend running on 53812 (its listener persisted across the package app's close, manifest-pin and tamper legs); each app kept its own port and token. No cross-stop or shared port.
+- **E-2 — not driven.** The port race between the host's bind and re-bind is a recorded residual in the plan (the fixtures do not exercise it).
+- **E-3 — not driven.** No double-revoke / in-flight consent leg was driven this round.
+- **E-4 — not driven.** No close-during-start leg was driven.
+- **E-5 PASS — the fixture's data dir.** `installed-apps-backend-data/qa3504-backend/qa3504-backend-marker.txt` reads `QA3504-DATA-WRITE port=53364 package_dir=C:\Code\fredo\.opencode\tmp\envs\spec3504\data\installed-apps\qa3504-backend\files data_dir=C:\Code\fredo\.opencode\tmp\envs\spec3504\data\installed-apps-backend-data\qa3504-backend` — inside the data dir, `package_dir=` the package's `files/` root; no write outside.
+- **E-6 PASS — folder declaration mutated between grant and open.** Grant → mutate `fredo-app.json` → open → `integrity_mismatch`; revoke → pin entry dropped; re-grant → the pin becomes the MUTATED bytes (`18bc0119…`), never the old digest; open starts the backend (port 53812).
+- **E-7 — not driven.** No damaged consent-store leg was driven.
+- **E-8 — not driven live.** The `read_local_backend` ladder (non-object → `manifest_invalid_field` at `capabilities.localBackend`, unknown key → `manifest_unknown_field`, missing entry → `manifest_invalid_field` at `capabilities.localBackend.entry`) is asserted by the unit pins (suite green).
+- **E-9 PASS — declaring package with `capabilities.highRisk` absent.** `qa3504-backend`'s manifest carries `capabilities: {version: 1, localBackend: {entry: "backend/server.exe"}}` with NO `highRisk` key; its Settings row still rendered the `Extra permission` tag, the consequence, the Allow control and the capability status note (the capability is high-risk by presence) — F-41.
+- **E-10 PASS — disabled/removed edges.** Disabled open refuses `id_not_installed`; enable starts nothing; remove while open closes the window and stops the backend (F-25, F-26).
+- **E-11 (partly driven).** Two consecutive re-opens on the running app kept `PROCESSES=1`, `LISTENERS=1`, the same PID (2428) and port (53364), one `QA3504 Backend` window (F-22); the 10-call storm was not driven.
+- **E-12 PASS — the note's DOM and live region.** In `consent_required` and `failed` the note reads `role=status aria-live=polite`, `data-backend-state`, `data-backend-code` (`entry_missing` / `manifest_not_pinned` / `start_failed`), the mono code child `codeText=<code>`, and the exact sentence; the UIA tree shows no button/link and no close control in the note (non-interactive, non-dismissible).
+- **E-13 — not driven.** No theme switch with the note on screen was driven.
+- **E-14 PASS — no token in the host log.** `Select-String … -Pattern 'token'` over `dev-env-stdout.log` → 0 hits after full open/close cycles.
+- **E-15 PASS — a declaring app after the dev env restarted.** Governed `Down` then `Up -EnvId spec3504 -EnvSlot 1 -RequireIsolation` (PIDs changed 29000/1768/24876 → 5804/5628/9008; log replaced — no old-boot timestamps; data survived — consent/pin/addon-folder/install dirs intact); the folder app `qa3504-addon-backend` was still listed and opening it started a backend on a NEW port 54451 (pid 17496, ppid 5628) with no stale state.
+- **E-16 — not driven.** No mirror negative control exists in the 3504 fixture set; the mirror lines are scored against the probe/UIA readings instead.
