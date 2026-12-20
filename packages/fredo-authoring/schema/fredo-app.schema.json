@@ -2,7 +2,7 @@
   "$defs": {
     "capabilities": {
       "additionalProperties": false,
-      "description": "The declared backend reach. ABSENT means zero reach — never \"everything except a deny list\". An installed application reaches nothing else: there is no backend command of its own to declare.",
+      "description": "The declared backend reach. ABSENT means zero reach — never \"everything except a deny list\". An installed application reaches nothing else: its declared local backend is host-started and adds no command of its own to declare.",
       "properties": {
         "data": {
           "additionalProperties": false,
@@ -32,6 +32,20 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "localBackend": {
+          "additionalProperties": false,
+          "properties": {
+            "entry": {
+              "description": "Relative POSIX path to the application's local backend entry inside the package (must end with '.exe' on Windows; no absolute/drive/UNC form, backslash, '..' or empty segment, NUL, shell metacharacter or `__fredo` segment; no script extension). Presence of capabilities.localBackend declares the high-risk.local-backend capability — its ONE declaration route: listing that id in capabilities.highRisk is refused. Legal at manifestVersion 4 and later: an earlier manifest carrying this key is refused as an unknown field.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "entry"
+          ],
+          "type": "object"
         },
         "orderActions": {
           "description": "The order actions this package DECLARES — the reach an assistant may be offered, each with its risk attached. Legal at manifestVersion 2 and later: a version-1 manifest carrying this key is refused as an unknown field. An empty list and an absent key both mean the package declares no action; a declaration acts only through the host's act leg, never on its own.",
@@ -361,7 +375,7 @@
       }
     }
   ],
-  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs, order_actions.rs and dispatch.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. `manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` (the declared order surface); a version-1 manifest carrying it is refused as an unknown field, and every version-1 package keeps installing. `manifestVersion: 3` adds exactly one ROW key inside that block, `capabilities.orderActions[i].hostAction` — the host action the declared action relays to; a version-2 row carrying it is refused as an unknown field, and a version-3 row may omit it (the action is then app-local). NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself; (7) the uniqueness of an action id within the package and of an argument name within a row, and the blank/whitespace-only forms of those names. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
+  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs, order_actions.rs and dispatch.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. `manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` (the declared order surface); a version-1 manifest carrying it is refused as an unknown field, and every version-1 package keeps installing. `manifestVersion: 3` adds exactly one ROW key inside that block, `capabilities.orderActions[i].hostAction` — the host action the declared action relays to; a version-2 row carrying it is refused as an unknown field, and a version-3 row may omit it (the action is then app-local). `manifestVersion: 4` adds exactly one capability key, `capabilities.localBackend` — the package-relative entry of the application's local backend; a version-1 to version-3 manifest carrying it is refused as an unknown field. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself; (7) the uniqueness of an action id within the package and of an argument name within a row, and the blank/whitespace-only forms of those names. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
   "properties": {
     "capabilities": {
       "$ref": "#/$defs/capabilities"
@@ -401,11 +415,12 @@
       "type": "string"
     },
     "manifestVersion": {
-      "description": "The manifest schemas this build reads, newest last. Version 2 adds exactly one capability key — capabilities.orderActions — and version 3 adds exactly one ROW key inside it, capabilities.orderActions[i].hostAction (the declared action's routing target; a version-2 row carrying it is an unknown field). Both keep capabilities.version at 1 (the capability contract is additive within a major).",
+      "description": "The manifest schemas this build reads, newest last. Version 2 adds exactly one capability key — capabilities.orderActions — and version 3 adds exactly one ROW key inside it, capabilities.orderActions[i].hostAction (the declared action's routing target; a version-2 row carrying it is an unknown field). Version 4 adds exactly one capability key, capabilities.localBackend (the application's local backend; a version-1 to version-3 manifest carrying it is an unknown field). All keep capabilities.version at 1 (the capability contract is additive within a major).",
       "enum": [
         1,
         2,
-        3
+        3,
+        4
       ],
       "type": "integer"
     },
@@ -423,7 +438,7 @@
     "engines",
     "entry"
   ],
-  "title": "Fredo application manifest (manifestVersion 1 or 2 or 3)",
+  "title": "Fredo application manifest (manifestVersion 1 or 2 or 3 or 4)",
   "type": "object",
   "x-fredo-data-caps": {
     "limitsAreInclusive": true,
