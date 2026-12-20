@@ -10,19 +10,29 @@
 //!
 //! # The property, stated once
 //!
-//! #3147 shipped *"an installed window matches NO capability"*. #3146 supersedes
-//! that invariant — supersedes, never deletes — with a tighter one:
+//! #3147 shipped *"an installed window matches NO capability"*. #3146 superseded
+//! that invariant — supersedes, never deletes — with a tighter one; **Spec #3502
+//! ST-3 re-cuts the installed tier's boundary again** (the `installed-<id>`
+//! window is now Fredo's own bundle at the host route, framing the third-party
+//! `fredoapp` document):
 //!
 //! > An installed window matches **exactly one** capability, which grants
-//! > **exactly one** command, with **no** `core:*` permission; every other
-//! > capability still matches no installed label.
+//! > **exactly the ordered eight-entry named companion-host permission set**
+//! > (`INSTALLED_CAPABILITY_PERMISSIONS`) — three `core:event` entries plus five
+//! > named `allow-*` command grants — with **no** `core:*` outside the named
+//! > three-entry event allowlist; every other capability still matches no
+//! > installed label.
 //!
-//! The second clause is what makes "exactly one command" true at the ACL: with
+//! The second clause is what makes the boundary true at the ACL: with
 //! `build.rs` registering the app manifest, a command reaches a window only
 //! through a capability that names a permission granting it, so a command absent
 //! from the installed capability cannot be invoked by an installed document. A
-//! second capability matching `installed-*` — or a second permission in the one
-//! that does — is a widening, and these guards redden on it.
+//! second capability matching `installed-*` — or a permission outside the named
+//! set in the one that does — is a widening, and these guards redden on it.
+//!
+//! The framed third-party document shares the window's named companion-host
+//! capability set, including `core:event:allow-emit`; everything outside the
+//! named set stays ACL-refused (accepted boundary, Spec #3502 Finding 2).
 //!
 //! # Instrument discipline
 //!
@@ -68,25 +78,91 @@ const INSTALLED_PROBE: &str = "installed-qa3146-app-a";
 /// The ONE capability that may reach the installed tier.
 const INSTALLED_CAPABILITY_FILE: &str = "installed-app-commands.json";
 const INSTALLED_CAPABILITY_IDENTIFIER: &str = "installed-app-commands";
+/// The installed tier's ONE dispatcher grant — the LAST entry of the ordered
+/// named companion-host set below. Kept by name for the dispatcher assertions
+/// and the overlay-class control C7 (`allow-installed-app-invoke`).
 const INSTALLED_CAPABILITY_PERMISSION: &str = "allow-installed-app-invoke";
 
-/// The shipped bytes of `capabilities/installed-app-commands.json` — the
-/// installed tier's ENTIRE authority surface, pinned verbatim (Spec #3504,
-/// ST-6; R-4.1).
+/// The ordered EIGHT-entry named companion-host permission set — the installed
+/// tier's ENTIRE authority surface (Spec #3502, ST-3; R-3.1).
 ///
-/// The local backend is HOST-INITIATED and adds no command, no permission and
-/// no capability, so this file gains nothing: its bytes must stay equal to
-/// this literal. A whole-file byte pin never spells a value another capsule
-/// changed (G-621) — this capsule does not change the file.
-const INSTALLED_CAPABILITY_FILE_LITERAL: &str = r#"{
+/// AUTHORITATIVE (G-590): `INSTALLED_CAPABILITY_CORE_PERMISSIONS` is derived
+/// from this array, and the guard compares the shipped capability's permission
+/// list against it as a SEQUENCE — a same-set reorder is a failure (G-494).
+/// Each entry names its production caller in the `installed-<id>` host window
+/// (G-593):
+///
+/// - `core:event:allow-listen` / `core:event:allow-unlisten` — the companion's
+///   `companion-teleport`, `companion-presence`, `companion-binding:changed` /
+///   `:lost` and `llm-skill-call` subscriptions, and their paired cleanups;
+/// - `core:event:allow-emit` — `companion-presence` (the destination window)
+///   and `companion-teleport` (the Ctrl+right-click gesture);
+/// - `allow-companion-binding-get` — the companion mount seed
+///   (`companion_binding_get`);
+/// - `allow-companion-binding-teleport` — `companion_binding_teleport`;
+/// - `allow-installed-apps-list` — `installed_apps_list` (the companion's
+///   installed-apps refresh and the host route's display-name resolution);
+/// - `allow-llm-chat-with-status` — the companion turn
+///   (`llm_chat_with_status`);
+/// - `allow-installed-app-invoke` — the framed document's one declared-action
+///   route (`installed_app_invoke`).
+///
+/// Deliberately ABSENT (no production caller, G-593): `allow-llm-chat-with-skills`,
+/// `allow-llm-chat`, `allow-companion-overlay-ready`, STT and order-action grants.
+pub const INSTALLED_CAPABILITY_PERMISSIONS: [&str; 8] = [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "allow-companion-binding-get",
+    "allow-companion-binding-teleport",
+    "allow-installed-apps-list",
+    "allow-llm-chat-with-status",
+    "allow-installed-app-invoke",
+];
+
+/// The three `core:event` entries of the named set — the ONLY `core:*`
+/// permissions the installed tier may carry (Spec #3502, ST-3; R-3.1).
+///
+/// DERIVED from the authoritative array above (G-590): its three leading
+/// `core:event` entries, in the same order. The guard asserts that this
+/// allowlist is exactly every `core:*` entry of the authoritative array.
+pub const INSTALLED_CAPABILITY_CORE_PERMISSIONS: [&str; 3] = [
+    INSTALLED_CAPABILITY_PERMISSIONS[0],
+    INSTALLED_CAPABILITY_PERMISSIONS[1],
+    INSTALLED_CAPABILITY_PERMISSIONS[2],
+];
+
+/// The shipped bytes of `capabilities/installed-app-commands.json` — the
+/// installed tier's ENTIRE authority surface, pinned verbatim (Spec #3502,
+/// ST-3; re-cut from the #3504 literal, which pinned the single-command file).
+///
+/// The file is now the ordered eight-entry named companion-host set. A
+/// whole-file byte pin never spells a value another capsule changed (G-621) —
+/// this literal is re-cut in the same change that edits the file.
+pub const INSTALLED_CAPABILITY_FILE_LITERAL: &str = r#"{
   "$schema": "https://schema.tauri.app/config/2/capability.json",
   "identifier": "installed-app-commands",
-  "description": "Spec #3146: the installed tier's ENTIRE authority surface. Exactly one command (`installed_app_invoke`), granted by exactly one permission (`allow-installed-app-invoke`), to exactly the installed window-label family (`installed-*`) — and no `core:*` permission, so an installed document cannot create a window, listen for events or drag. Every other capability still matches no installed label, so any other registered command stays ACL-refused to an installed window; the dispatcher then decides declared reach, consent and data ownership from the IPC webview's own window label. This file supersedes (does not delete) the #3147 invariant that zero capabilities reach `installed-*`: isolation is now cardinality plus exact-set. runtime::capability_guard pins all of it.",
+  "description": "Spec #3502: the installed tier's named companion-host authority surface. The installed-<id> window loads Fredo's own bundle at the host route (index.html?view=installed-app&id=<id>) and frames the third-party app's own fredoapp document in a full-viewport cross-origin iframe; this capability targets exactly the installed window-label family (installed-*) and grants exactly the ordered eight-entry named companion-host permission set: the three core:event entries (allow-listen, allow-unlisten, allow-emit) plus allow-companion-binding-get, allow-companion-binding-teleport, allow-installed-apps-list, allow-llm-chat-with-status and allow-installed-app-invoke, each justified by a production caller in the companion host path. The framed third-party document shares the window's named companion-host capability set, including core:event:allow-emit; every command outside that named set, and every core:* outside the three named event entries, stays ACL-refused. Every other capability still matches no installed label. This file supersedes (does not delete) the #3146 single-command isolation: the boundary is now cardinality plus the ordered named set, and runtime::capability_guard pins all of it.",
   "platforms": ["linux", "macOS", "windows"],
   "windows": ["installed-*"],
-  "permissions": ["allow-installed-app-invoke"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "allow-companion-binding-get",
+    "allow-companion-binding-teleport",
+    "allow-installed-apps-list",
+    "allow-llm-chat-with-status",
+    "allow-installed-app-invoke"
+  ]
 }
 "#;
+
+/// The ONE `frame-src` directive both host CSPs (`app.security.csp` and
+/// `app.security.devCsp`) carry (Spec #3502, ST-3; R-3.4): the host bundle may
+/// frame ONLY the `fredoapp` origin — the Windows host-source and the
+/// custom-scheme source. No wildcard, no `'self'`, no second origin.
+pub const INSTALLED_HOST_FRAME_SRC: &str = "frame-src http://fredoapp.localhost fredoapp:";
 
 /// The five capability files the shipped tree carries (Spec #3504, R-4.1):
 /// the local backend adds no capability file.
@@ -314,23 +390,36 @@ fn audit_capability_set(files: &[(String, Value)]) -> Vec<String> {
                 ));
             }
 
+            if installed.get("remote").is_some() {
+                violations.push(format!(
+                    "{INSTALLED_CAPABILITY_FILE}: a remote entry is a second reach surface"
+                ));
+            }
+
             let permissions: Vec<&str> = installed
                 .get("permissions")
                 .and_then(Value::as_array)
                 .map(|values| values.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            if permissions != vec![INSTALLED_CAPABILITY_PERMISSION] {
+            // Spec #3502 ST-3 (R-3.1) — REPLACEMENT for the single-permission
+            // exact-set clause: the ordered named companion-host permission set.
+            if permissions != INSTALLED_CAPABILITY_PERMISSIONS.to_vec() {
                 violations.push(format!(
-                    "{INSTALLED_CAPABILITY_FILE}: exactly one permission \
-                     ({INSTALLED_CAPABILITY_PERMISSION}) may reach the installed tier, \
+                    "{INSTALLED_CAPABILITY_FILE}: permissions must be exactly the named \
+                     companion-host permission set {INSTALLED_CAPABILITY_PERMISSIONS:?}, \
                      found {permissions:?}"
                 ));
             }
+            // REPLACEMENT for the "no core:*" clause: a core:* entry is allowed
+            // ONLY within the named companion-host event allowlist.
             for permission in &permissions {
-                if permission.starts_with("core:") {
+                if permission.starts_with("core:")
+                    && !INSTALLED_CAPABILITY_CORE_PERMISSIONS.contains(permission)
+                {
                     violations.push(format!(
-                        "{INSTALLED_CAPABILITY_FILE}: the installed tier carries the core:* permission \
-                         {permission}"
+                        "{INSTALLED_CAPABILITY_FILE}: the installed tier carries {permission} — \
+                         a core:* outside the named companion-host event allowlist \
+                         {INSTALLED_CAPABILITY_CORE_PERMISSIONS:?}"
                     ));
                 }
             }
@@ -523,8 +612,15 @@ fn the_matcher_is_not_vacuous_in_either_direction() {
     assert!(pattern_matches("app-*", "app-"));
 }
 
-/// F-2.5 / F-2.6 (inverted) / F-7.4 — exactly ONE capability reaches the installed
-/// tier, it grants exactly one command, and it carries no `core:*`.
+/// R-3.1 / F-24 — exactly ONE capability reaches the installed tier, and it
+/// grants exactly the ordered named companion-host permission set, with
+/// `core:*` ONLY within the named `core:event` allowlist.
+///
+/// Spec #3502 ST-3 re-cut (REPLACEMENT assertions, never silent deletions):
+/// the single-permission exact-set pin is replaced by the ordered 8-entry
+/// named-set pin; the "no `core:*`" clause is replaced by the "`core:*` only
+/// within the named 3-entry event allowlist" clause; the byte literal is
+/// re-cut to the shipped file.
 #[test]
 fn exactly_one_capability_reaches_the_installed_tier() {
     let matching = matching_files(INSTALLED_PROBE);
@@ -560,6 +656,10 @@ fn exactly_one_capability_reaches_the_installed_tier() {
         installed.get("webviews").is_none(),
         "the installed capability scopes by window LABEL only — a `webviews` entry would be a second reach surface"
     );
+    assert!(
+        installed.get("remote").is_none(),
+        "the installed capability declares no `remote` reach — the companion host reaches no remote origin"
+    );
 
     let permissions: Vec<&str> = installed
         .get("permissions")
@@ -572,22 +672,58 @@ fn exactly_one_capability_reaches_the_installed_tier() {
                 .expect("every permission entry is a string")
         })
         .collect();
+    // R-3.1 — REPLACEMENT for the single-permission exact-set pin: the ordered
+    // named companion-host permission set, compared as a SEQUENCE (G-494).
     assert_eq!(
         permissions,
-        vec![INSTALLED_CAPABILITY_PERMISSION],
-        "exactly one permission, exactly the dispatcher's"
+        INSTALLED_CAPABILITY_PERMISSIONS.to_vec(),
+        "the installed tier grants exactly the ordered eight-entry named companion-host \
+         permission set"
     );
-    assert!(
-        permissions.iter().all(|permission| !permission.starts_with("core:")),
-        "the installed tier carries NO core:* permission (no window creation, no event listen, no drag)"
+    assert_eq!(
+        INSTALLED_CAPABILITY_PERMISSIONS.len(),
+        8,
+        "the authoritative named set is the eight entries the plan names"
     );
 
-    // The one permission is the autogenerated grant for the one command, and that
-    // command is registered, listed and granted.
+    // R-3.1 — REPLACEMENT for the "no core:*" clause: every `core:*` entry lies
+    // within the named three-entry `core:event` allowlist, and the allowlist is
+    // exactly the `core:*` entries of the authoritative array (G-590).
+    for permission in &permissions {
+        if permission.starts_with("core:") {
+            assert!(
+                INSTALLED_CAPABILITY_CORE_PERMISSIONS.contains(permission),
+                "{permission} is a core:* outside the named companion-host event allowlist \
+                 {INSTALLED_CAPABILITY_CORE_PERMISSIONS:?}"
+            );
+        }
+    }
+    let core_entries: Vec<&str> = INSTALLED_CAPABILITY_PERMISSIONS
+        .iter()
+        .copied()
+        .filter(|permission| permission.starts_with("core:"))
+        .collect();
+    assert_eq!(
+        core_entries,
+        INSTALLED_CAPABILITY_CORE_PERMISSIONS.to_vec(),
+        "the core allowlist is DERIVED from the authoritative named set: its three leading \
+         core:event entries, in order"
+    );
+    assert!(
+        permissions.iter().any(|permission| *permission == "core:event:allow-emit"),
+        "core:event:allow-emit is a named entry of the companion-host set — the presence/teleport transport"
+    );
+
+    // The dispatcher's grant is a named entry of the set, and its command is
+    // registered, listed and granted.
     assert_eq!(
         INSTALLED_CAPABILITY_PERMISSION,
         "allow-installed-app-invoke",
         "the permission naming rule is `allow-<command with - for _>`"
+    );
+    assert!(
+        permissions.contains(&INSTALLED_CAPABILITY_PERMISSION),
+        "the named set carries the dispatcher's one grant (allow-installed-app-invoke)"
     );
     assert!(
         COMMAND_MANIFEST.contains(&"installed_app_invoke"),
@@ -598,40 +734,53 @@ fn exactly_one_capability_reaches_the_installed_tier() {
         lib.contains("installed_app_invoke"),
         "the dispatcher must be registered in lib.rs's generate_handler![]"
     );
-    let built_in_grants = include_str!("../../permissions/app/default.toml");
-    assert!(
-        built_in_grants.contains("\"allow-installed-app-invoke\""),
-        "the shipped guard requires every REGISTERED command to be granted in \
-         permissions/app/default.toml; losing the grant denies the command everywhere"
-    );
 
-    // ... and NOTHING else. A second permission with that shape would be a second
-    // command reachable from an installed window.
-    let granted_commands: Vec<&str> = permissions
+    // Every named `allow-*` grant is granted in permissions/app/default.toml —
+    // losing a grant denies that command everywhere.
+    let built_in_grants = include_str!("../../permissions/app/default.toml");
+    let named_allow_grants: Vec<&str> = permissions
         .iter()
-        .map(|permission| {
-            permission
-                .strip_prefix("allow-")
-                .expect("every grant is an allow-<command>")
-        })
+        .copied()
+        .filter(|permission| permission.starts_with("allow-"))
         .collect();
     assert_eq!(
-        granted_commands,
-        vec!["installed-app-invoke"],
-        "an installed window reaches exactly one command"
+        named_allow_grants,
+        vec![
+            "allow-companion-binding-get",
+            "allow-companion-binding-teleport",
+            "allow-installed-apps-list",
+            "allow-llm-chat-with-status",
+            "allow-installed-app-invoke",
+        ],
+        "the non-core permissions are exactly the named companion-host command grants, in order"
     );
+    for permission in &named_allow_grants {
+        let quoted = format!("\"{permission}\"");
+        assert!(
+            built_in_grants.contains(&quoted),
+            "{permission} must be granted in permissions/app/default.toml: a named grant without \
+             its shipped grant denies the command everywhere"
+        );
+    }
+    for permission in &permissions {
+        assert!(
+            permission.starts_with("core:") || permission.starts_with("allow-"),
+            "{permission} is neither a core:* entry nor an allow-* command grant — a permission \
+             outside the two named shapes is a widening"
+        );
+    }
 
-    // Spec #3504, ST-6 (R-4.1) — the file is BYTE-IDENTICAL to the shipped
-    // literal: the local backend is host-internal and adds no command, no
-    // permission and no capability, so this file gains nothing.
+    // Spec #3502 ST-3 — the file is BYTE-IDENTICAL to the re-cut shipped literal
+    // (the replacement for the #3504 byte pin; the file is edited by this slice,
+    // so the literal is re-cut in the same change).
     let path = capabilities_dir().join(INSTALLED_CAPABILITY_FILE);
     let bytes = fs::read(&path)
         .unwrap_or_else(|error| panic!("{} is unreadable: {error}", path.display()));
     assert_eq!(
         bytes,
         INSTALLED_CAPABILITY_FILE_LITERAL.as_bytes(),
-        "{INSTALLED_CAPABILITY_FILE} must stay byte-identical to the shipped literal \
-         (Spec #3504: the local backend adds no command, no permission and no capability)"
+        "{INSTALLED_CAPABILITY_FILE} must be byte-identical to the re-cut shipped literal \
+         (Spec #3502: the ordered eight-entry named companion-host permission set)"
     );
 }
 
@@ -703,12 +852,14 @@ fn the_built_in_capability_still_targets_the_whole_built_in_class() {
     );
 }
 
-/// Spec #3350 ST-8 — the ACL no-widening check WITH its reddening control.
+/// R-3.2 / F-26 — the ACL no-widening check WITH its reddening controls.
 ///
 /// A guard merely green on the shipped tree is not evidence (G-520), so each
 /// widening is applied to a fixture copy of the committed set and must produce
-/// its NAMED violation. The mutations are the three shapes REQ-8 names: a second
-/// permission, a `*` window pattern, and a `core:*` grant.
+/// its NAMED violation. The controls are the four shapes R-3.2 names: an
+/// undeclared `allow-*` grant (two shapes), a `*` window pattern, a `core:*`
+/// outside the named companion-host event allowlist, and a second capability
+/// matching `installed-*`.
 #[test]
 fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
     let real = capability_files();
@@ -718,21 +869,25 @@ fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
         "the shipped capability set is exactly the committed shape"
     );
 
-    // (a) A SECOND permission reaches the installed tier — `core:default` is the
-    // shape a Tauri permission set would widen with first.
-    let second_permission = mutated_installed_capability_set(&real, |capability| {
-        capability["permissions"]
-            .as_array_mut()
-            .expect("permissions is an array")
-            .push(Value::from("core:default"));
-    });
-    let violations = audit_capability_set(&second_permission);
-    assert!(
-        violations
-            .iter()
-            .any(|violation| violation.contains("exactly one permission")),
-        "a second permission must be a named violation, got {violations:?}"
-    );
+    // (a) An UNDECLARED `allow-*` grant reaches the installed tier — two shapes:
+    // a lifecycle command grant and an STT grant. Neither is a member of the
+    // named companion-host set, so each must be the NAMED violation.
+    for undeclared in ["allow-installed-app-remove", "allow-stt-start"] {
+        let widened = mutated_installed_capability_set(&real, |capability| {
+            capability["permissions"]
+                .as_array_mut()
+                .expect("permissions is an array")
+                .push(Value::from(undeclared));
+        });
+        let violations = audit_capability_set(&widened);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("the named companion-host permission set")),
+            "an undeclared {undeclared} grant must redden the named companion-host permission \
+             set, got {violations:?}"
+        );
+    }
 
     // (b) A `*` window pattern widens the installed tier to EVERY window.
     let wildcard_window = mutated_installed_capability_set(&real, |capability| {
@@ -746,7 +901,7 @@ fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
         "a `*` window pattern must be a named violation, got {violations:?}"
     );
 
-    // (c) A `core:*` grant on the installed capability.
+    // (c) A `core:*` OUTSIDE the named companion-host event allowlist.
     let core_grant = mutated_installed_capability_set(&real, |capability| {
         capability["permissions"]
             .as_array_mut()
@@ -757,8 +912,34 @@ fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
     assert!(
         violations
             .iter()
-            .any(|violation| violation.contains("core:* permission")),
-        "a core:* grant must be a named violation, got {violations:?}"
+            .any(|violation| violation
+                .contains("core:* outside the named companion-host event allowlist")),
+        "a core:* outside the named event allowlist must be the named violation, got {violations:?}"
+    );
+
+    // (d) A SECOND capability matching `installed-*`.
+    let installed = real
+        .iter()
+        .find(|(name, _)| name.as_str() == INSTALLED_CAPABILITY_FILE)
+        .expect("the installed-tier capability exists")
+        .1
+        .clone();
+    let mut second_capability = real.clone();
+    second_capability.push(("installed-app-commands-copy.json".to_string(), installed));
+    let violations = audit_capability_set(&second_capability);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly one capability may match an installed label")),
+        "a second capability matching installed-* must be a named violation, got {violations:?}"
+    );
+
+    // The shipped set is untouched by the controls and still green in the same
+    // run (the restore control, G-447).
+    assert_eq!(
+        audit_capability_set(&real),
+        Vec::<String>::new(),
+        "the shipped capability set is untouched by the controls and still green"
     );
 }
 
@@ -1029,22 +1210,24 @@ fn control_c8_an_out_of_class_window_pattern_reddens_g_o6() {
     );
 }
 
-/// C9 — the shipped three installed-tier widenings, re-proven UNCHANGED against
-/// the extended audit (a second permission, a `*` window, a `core:*` grant).
+/// C9 — the shipped installed-tier widenings, re-proven against the re-cut
+/// audit (Spec #3502 ST-3: against the named companion-host set, an undeclared
+/// `allow-*` grant, a `*` window and a `core:*` outside the named event
+/// allowlist each still redden G-O8).
 #[test]
 fn control_c9_the_installed_tier_widenings_still_redden_g_o8() {
     let real = capability_files();
 
-    let second_permission = mutated_installed_capability_set(&real, |capability| {
+    let undeclared_grant = mutated_installed_capability_set(&real, |capability| {
         capability["permissions"]
             .as_array_mut()
             .expect("permissions is an array")
-            .push(Value::from("allow-companion-binding-get"));
+            .push(Value::from("allow-installed-app-remove"));
     });
-    let violations = audit_capability_set(&second_permission);
+    let violations = audit_capability_set(&undeclared_grant);
     assert!(
-        has_violation(&violations, "exactly one permission"),
-        "a second installed permission must redden G-O8, got {violations:?}"
+        has_violation(&violations, "the named companion-host permission set"),
+        "an undeclared allow-* grant must redden G-O8, got {violations:?}"
     );
 
     let wildcard = mutated_installed_capability_set(&real, |capability| {
@@ -1064,8 +1247,11 @@ fn control_c9_the_installed_tier_widenings_still_redden_g_o8() {
     });
     let violations = audit_capability_set(&core_grant);
     assert!(
-        has_violation(&violations, "core:* permission"),
-        "a core:* installed grant must redden G-O8, got {violations:?}"
+        has_violation(
+            &violations,
+            "core:* outside the named companion-host event allowlist"
+        ),
+        "a core:* outside the named event allowlist must redden G-O8, got {violations:?}"
     );
 }
 
@@ -1077,9 +1263,11 @@ fn control_c9_the_installed_tier_widenings_still_redden_g_o8() {
 // user-chosen addon folder (no archive, no copy, no `record.json`). AC4 requires
 // the guardrails to assert that this second source travels the SAME authority
 // path as a zip install — the boundary is single, not doubled. These assertions
-// are ADDITIVE: the shipped #3146/#3383 pins above are untouched, and
-// `capabilities/installed-app-commands.json` is never edited by this capsule
-// (it stays BYTE-IDENTICAL; a diff on it is a defect in its own right).
+// are ADDITIVE: the folder-source assertions below are unchanged. (Spec #3502
+// ST-3 re-cut `capabilities/installed-app-commands.json` to the ordered
+// eight-entry named companion-host permission set, so the file is no longer the
+// #3146 single-command shape and its byte pin is re-cut above; the folder-source
+// assertions themselves are untouched.)
 
 /// The addon-root vocabulary the folder source resolves through — the tokens the
 /// plan's §B/§D name for the addon arm (`addon_folder.rs`'s config, `addon_source.rs`'s
@@ -1222,28 +1410,51 @@ fn audit_folder_source_boundary(sources: &[(String, String)]) -> Vec<String> {
     violations
 }
 
-/// The installed-window build audit (R-4.5(ii)): one NAMED violation per
-/// departure from "a folder-sourced app's window is built at `WebviewUrl::External`
-/// like any installed one".
+/// The installed-window build audit (Spec #3502 ST-3 re-cut of R-4.5(ii)): the
+/// installed tier mints its window in exactly ONE place, and that place is the
+/// Fredo-bundle HOST ROUTE — `WebviewUrl::App(installed_app_host_route(..))`
+/// (R-3.1).
 ///
-/// The property is the ONE-BUILDER invariant: the installed tier mints its
-/// windows in exactly ONE place, and that place is built at an EXTERNAL URL
-/// (`window.rs`'s `WebviewUrl::External`, the origin-separation guard at
-/// `window.rs:7-19`). A folder-sourced app therefore cannot arrive on a second,
-/// internal-URL path without reddening this — which is what makes "like any
-/// installed one" a mechanical claim rather than a promise.
+/// The property is the ONE-BUILDER invariant: the installed tier builds its
+/// window in exactly ONE `WebviewWindowBuilder::new(` site, that site is the
+/// host route (`WebviewUrl::App(installed_app_host_route(..))`), no installed
+/// source builds a window at `WebviewUrl::External`, and the route helper's
+/// format literal `index.html?view={INSTALLED_APP_HOST_VIEW}&id=` is present.
+/// A folder-sourced app therefore arrives on the SAME host-route build as any
+/// installed one — which is what makes "like any installed one" a mechanical
+/// claim rather than a promise.
+///
+/// Spec #3502 ST-3 REPLACEMENT: the pre-change pin required the one site to be
+/// `WebviewUrl::External`; the host-route pin replaces it (the inverted control
+/// in the test reddens when the build is reverted to `WebviewUrl::External`).
 fn audit_installed_window_build(sources: &[(String, String)]) -> Vec<String> {
     let mut violations = Vec::new();
     let mut builder_sites = 0usize;
     let mut external_urls = 0usize;
+    let mut app_urls = 0usize;
+    let mut host_route_urls = 0usize;
+    let mut route_literals = 0usize;
     for (name, source) in sources {
         builder_sites += source.matches("WebviewWindowBuilder::new(").count();
         external_urls += source.matches("WebviewUrl::External(").count();
-        if source.contains("WebviewUrl::App(") {
-            violations.push(format!(
-                "{name}: builds a window at WebviewUrl::App — the HOST-origin variant, off limits \
-                 for the installed tier (it would defeat the origin separation AC-2 preserves)"
-            ));
+        app_urls += source.matches("WebviewUrl::App(").count();
+        host_route_urls += source.matches("WebviewUrl::App(installed_app_host_route(").count();
+        if source.contains("index.html?view={INSTALLED_APP_HOST_VIEW}&id=") {
+            route_literals += 1;
+        }
+        // Every `WebviewUrl::App(` build must carry the host-route helper as its
+        // argument — a bare literal or another helper is a second route.
+        let mut rest = source.as_str();
+        while let Some(index) = rest.find("WebviewUrl::App(") {
+            let after = &rest[index + "WebviewUrl::App(".len()..];
+            if !after.starts_with("installed_app_host_route(") {
+                violations.push(format!(
+                    "{name}: builds a window at WebviewUrl::App with an argument that is not the \
+                     host route installed_app_host_route(..) — the installed window is the ONE \
+                     host-route build (R-3.1)"
+                ));
+            }
+            rest = after;
         }
     }
     if builder_sites != 1 {
@@ -1252,10 +1463,27 @@ fn audit_installed_window_build(sources: &[(String, String)]) -> Vec<String> {
              {builder_sites}"
         ));
     }
-    if external_urls != 1 {
+    if external_urls != 0 {
         violations.push(format!(
-            "the ONE installed window-build site must be built at WebviewUrl::External, found \
-             {external_urls}"
+            "the installed tier must build NO WebviewUrl::External window, found {external_urls}"
+        ));
+    }
+    if app_urls != 1 {
+        violations.push(format!(
+            "the ONE installed window-build site must be built at \
+             WebviewUrl::App(installed_app_host_route(..)), found {app_urls} WebviewUrl::App( sites"
+        ));
+    }
+    if host_route_urls != 1 {
+        violations.push(format!(
+            "the ONE WebviewUrl::App( build must carry installed_app_host_route(..), found \
+             {host_route_urls}"
+        ));
+    }
+    if route_literals != 1 {
+        violations.push(format!(
+            "the host route helper's format literal `index.html?view={{INSTALLED_APP_HOST_VIEW}}&id=` \
+             must be present exactly once, found {route_literals}"
         ));
     }
     violations
@@ -1352,51 +1580,96 @@ fn the_addon_arm_resolves_through_the_addon_root_alone_and_reads_no_record() {
     );
 }
 
-/// R-4.5(ii) / ST-6 — a folder-sourced app's window is built at
-/// `WebviewUrl::External` like any installed one.
+/// R-4.5(ii) / Spec #3502 ST-3 — a folder-sourced app's window is built at the
+/// Fredo-bundle HOST ROUTE like any installed one (the REPLACEMENT assertion for
+/// the removed `WebviewUrl::External` window-build pin).
 ///
-/// The control is the mutation row: an internal-URL (host-origin) window build
-/// reddens the named assertion.
+/// The control is the INVERTED mutation row: replacing the host-route build with
+/// `WebviewUrl::External(` reddens the named assertion (the pre-change world),
+/// and an internal `WebviewUrl::App(` argument that is not the host-route helper
+/// reddens too.
 #[test]
-fn a_folder_sourced_apps_window_is_built_at_an_external_url_like_any_installed_one() {
+fn a_folder_sourced_apps_window_is_built_at_the_host_route_like_any_installed_one() {
     let real = installed_apps_product_sources();
     assert!(
         real.iter().any(|(name, source)| name == "window.rs"
             && source.contains("WebviewWindowBuilder::new(")),
         "the installed-apps product source (window.rs) is unreadable"
     );
+    assert!(
+        real.iter().any(|(name, source)| name == "window.rs"
+            && source.contains("WebviewUrl::App(installed_app_host_route(")),
+        "the installed-apps product source must carry the ONE host-route build \
+         (WebviewUrl::App(installed_app_host_route(..)))"
+    );
 
     assert_eq!(
         audit_installed_window_build(&real),
         Vec::<String>::new(),
-        "every installed window (folder-sourced included) is built at WebviewUrl::External"
+        "every installed window (folder-sourced included) is built at the host route \
+         WebviewUrl::App(installed_app_host_route(..))"
     );
 
-    // CONTROL: a window built at the HOST-origin (internal) URL reddens. The
-    // mutation is applied to a fixture COPY — the shipped source is never touched
-    // (G-447).
-    let internal_url: Vec<(String, String)> = real
+    // CONTROL (a) — the INVERTED mutation: the build reverted to
+    // `WebviewUrl::External(` reddens. The mutation is applied to a fixture COPY
+    // — the shipped source is never touched (G-447).
+    let external_url: Vec<(String, String)> = real
         .iter()
         .map(|(name, source)| {
             if name == "window.rs" {
                 (
                     name.clone(),
-                    source.replace("WebviewUrl::External(", "WebviewUrl::App("),
+                    source.replace(
+                        "WebviewUrl::App(installed_app_host_route(",
+                        "WebviewUrl::External(",
+                    ),
                 )
             } else {
                 (name.clone(), source.clone())
             }
         })
         .collect();
-    let violations = audit_installed_window_build(&internal_url);
+    let violations = audit_installed_window_build(&external_url);
     assert!(
-        violations.iter().any(|violation| violation
-            .contains("WebviewUrl::App")
-            || violation.contains("must be built at WebviewUrl::External")),
-        "an internal-URL window build must redden, got {violations:?}"
+        violations
+            .iter()
+            .any(|violation| violation.contains("must build NO WebviewUrl::External")),
+        "a reverted WebviewUrl::External( window build must redden, got {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("must be built at WebviewUrl::App")),
+        "a reverted build leaves zero host-route WebviewUrl::App( sites, got {violations:?}"
     );
 
-    // The shipped source is untouched by the control (G-447).
+    // CONTROL (b) — a `WebviewUrl::App(` whose argument is NOT the host-route
+    // helper reddens the argument check (a second route, not the ONE host route).
+    let other_app_url: Vec<(String, String)> = real
+        .iter()
+        .map(|(name, source)| {
+            if name == "window.rs" {
+                (
+                    name.clone(),
+                    source.replace(
+                        "WebviewUrl::App(installed_app_host_route(",
+                        "WebviewUrl::App(installed_app_document_url(",
+                    ),
+                )
+            } else {
+                (name.clone(), source.clone())
+            }
+        })
+        .collect();
+    let violations = audit_installed_window_build(&other_app_url);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("argument that is not the host route")),
+        "a WebviewUrl::App( build carrying another argument must redden, got {violations:?}"
+    );
+
+    // The shipped source is untouched by the controls (G-447).
     assert_eq!(audit_installed_window_build(&real), Vec::<String>::new());
 }
 
@@ -1851,6 +2124,265 @@ fn the_csp_is_the_baseline_plus_one_exact_port() {
     assert!(
         !audit_installed_csp_with_port(&wrong_port, port).is_empty(),
         "a policy naming a different port must redden"
+    );
+}
+
+// ── Spec #3502 ST-3 — the host CSP `frame-src` audit and its controls ────────
+
+/// The production host CSP's baseline directives, in order, WITHOUT `frame-src`
+/// — the production `app.security.csp` policy is this sequence plus the ONE
+/// appended `INSTALLED_HOST_FRAME_SRC` (R-3.4).
+const HOST_CSP_BASELINE_PRODUCTION: [&str; 6] = [
+    "default-src 'self'",
+    "script-src 'self' blob: 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "connect-src 'self' ipc: http://ipc.localhost",
+    "worker-src blob:",
+];
+
+/// The dev host CSP's baseline directives, in order, WITHOUT `frame-src` — the
+/// dev `app.security.devCsp` policy is this sequence plus the ONE appended
+/// `INSTALLED_HOST_FRAME_SRC`. `script-src` is the ONE directive the two host
+/// policies differ on (`'unsafe-inline'` for Vite HMR).
+const HOST_CSP_BASELINE_DEV: [&str; 6] = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "connect-src 'self' ipc: http://ipc.localhost",
+    "worker-src blob:",
+];
+
+fn split_csp_directives(csp: &str) -> Vec<&str> {
+    csp.split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .collect()
+}
+
+fn is_frame_src_directive(directive: &str) -> bool {
+    directive
+        .split_whitespace()
+        .next()
+        .map(|name| name.eq_ignore_ascii_case("frame-src"))
+        .unwrap_or(false)
+}
+
+/// R-3.4 / F-28 — the host CSP `frame-src` audit: one NAMED violation per
+/// departure from "the policy is the baseline with exactly ONE
+/// `frame-src http://fredoapp.localhost fredoapp:` appended", empty when the
+/// policy carries exactly that.
+///
+/// # Why this is a separate, PURE predicate
+///
+/// The property is the same one the committed test asserts on the real
+/// `tauri.conf.json`, but a guard merely green on the shipped tree is not
+/// evidence (G-520): taking the policy string as an argument lets the controls
+/// apply each widening to a mutated fixture and assert the violation it
+/// produces, without ever writing the shipped file (G-447).
+pub fn audit_host_frame_src(csp: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let directives = split_csp_directives(csp);
+
+    let frame_directives: Vec<&str> = directives
+        .iter()
+        .copied()
+        .filter(|directive| is_frame_src_directive(directive))
+        .collect();
+
+    if frame_directives.is_empty() {
+        violations.push(format!(
+            "the host CSP is missing its frame-src directive: exactly one \
+             `{INSTALLED_HOST_FRAME_SRC}` is required (R-3.4)"
+        ));
+    } else if frame_directives.len() > 1 {
+        violations.push(format!(
+            "the host CSP carries {} frame-src directives; exactly ONE \
+             `{INSTALLED_HOST_FRAME_SRC}` is allowed (R-3.4)",
+            frame_directives.len()
+        ));
+    }
+
+    for directive in &frame_directives {
+        if *directive == INSTALLED_HOST_FRAME_SRC {
+            continue;
+        }
+        let sources: Vec<&str> = directive.split_whitespace().skip(1).collect();
+        if sources.iter().any(|source| source.contains('*')) {
+            violations.push(format!(
+                "the host CSP's frame-src carries a wildcard source (`{directive}`): the host may \
+                 frame ONLY the fredoapp origin (R-3.4)"
+            ));
+        } else if sources.iter().any(|source| *source == "'self'") {
+            violations.push(format!(
+                "the host CSP's frame-src carries 'self' (`{directive}`): the host may frame ONLY \
+                 the fredoapp origin (R-3.4)"
+            ));
+        } else if sources.len() != 2 {
+            violations.push(format!(
+                "the host CSP's frame-src names a second origin (`{directive}`): the host may \
+                 frame ONLY the fredoapp origin (R-3.4)"
+            ));
+        } else {
+            violations.push(format!(
+                "the host CSP's frame-src must be exactly `{INSTALLED_HOST_FRAME_SRC}`, found \
+                 `{directive}` (R-3.4)"
+            ));
+        }
+    }
+
+    // The rest of the policy stays the baseline: the baseline sequence plus the
+    // ONE appended `frame-src` (production or dev form).
+    let mut expected_production = HOST_CSP_BASELINE_PRODUCTION.to_vec();
+    expected_production.push(INSTALLED_HOST_FRAME_SRC);
+    let mut expected_dev = HOST_CSP_BASELINE_DEV.to_vec();
+    expected_dev.push(INSTALLED_HOST_FRAME_SRC);
+    if directives != expected_production && directives != expected_dev {
+        violations.push(format!(
+            "the host CSP must be the baseline policy with ONLY `{INSTALLED_HOST_FRAME_SRC}` \
+             appended; every other directive stays unchanged (R-3.4), found {directives:?}"
+        ));
+    }
+
+    violations
+}
+
+/// The baseline production policy with `frame_src` appended — the fixture
+/// builder the `audit_host_frame_src` controls mutate (G-447: never the shipped
+/// policy).
+fn host_csp_with_frame_src(frame_src: &str) -> String {
+    format!("{}; {frame_src}", HOST_CSP_BASELINE_PRODUCTION.join("; "))
+}
+
+/// R-3.4 / F-28 — both host CSPs frame ONLY the `fredoapp` origin, and the
+/// installed document's own baseline policy is unchanged.
+#[test]
+fn the_host_csp_frames_only_the_fredoapp_origin() {
+    let conf: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tauri.conf.json"
+    )))
+    .expect("tauri.conf.json is valid JSON");
+
+    let csp = conf["app"]["security"]["csp"]
+        .as_str()
+        .expect("app.security.csp is a string");
+    let dev_csp = conf["app"]["security"]["devCsp"]
+        .as_str()
+        .expect("app.security.devCsp is a string");
+
+    // Both host policies carry exactly the named directive, once each.
+    assert_eq!(
+        split_csp_directives(csp)
+            .into_iter()
+            .filter(|directive| is_frame_src_directive(directive))
+            .collect::<Vec<_>>(),
+        vec![INSTALLED_HOST_FRAME_SRC],
+        "app.security.csp carries exactly one frame-src: {INSTALLED_HOST_FRAME_SRC}"
+    );
+    assert_eq!(
+        split_csp_directives(dev_csp)
+            .into_iter()
+            .filter(|directive| is_frame_src_directive(directive))
+            .collect::<Vec<_>>(),
+        vec![INSTALLED_HOST_FRAME_SRC],
+        "app.security.devCsp carries exactly one frame-src: {INSTALLED_HOST_FRAME_SRC}"
+    );
+
+    assert_eq!(
+        audit_host_frame_src(csp),
+        Vec::<String>::new(),
+        "the shipped app.security.csp is the baseline with ONLY the host frame-src appended"
+    );
+    assert_eq!(
+        audit_host_frame_src(dev_csp),
+        Vec::<String>::new(),
+        "the shipped app.security.devCsp is the baseline with ONLY the host frame-src appended"
+    );
+
+    // The installed document's OWN policy is untouched: no frame-src and no
+    // frame-ancestors (its absence is what permits the framing).
+    assert!(
+        !INSTALLED_APP_CSP.contains("frame-src"),
+        "the installed document's baseline CSP gains no frame-src"
+    );
+    assert!(
+        !INSTALLED_APP_CSP.contains("frame-ancestors"),
+        "the installed document's baseline CSP gains no frame-ancestors"
+    );
+
+    // CONTROL (non-vacuity): the control builder's valid policy is clean, so the
+    // reddening controls below isolate the mutation they apply.
+    let valid = host_csp_with_frame_src(INSTALLED_HOST_FRAME_SRC);
+    assert_eq!(
+        audit_host_frame_src(&valid),
+        Vec::<String>::new(),
+        "the baseline with the exact frame-src passes"
+    );
+
+    // CONTROL (a): a wildcard frame source.
+    let wildcard = host_csp_with_frame_src("frame-src *");
+    let violations = audit_host_frame_src(&wildcard);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("wildcard")),
+        "`frame-src *` must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): `'self'`.
+    let self_source = host_csp_with_frame_src("frame-src 'self'");
+    let violations = audit_host_frame_src(&self_source);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("'self'")),
+        "`frame-src 'self'` must redden, got {violations:?}"
+    );
+
+    // CONTROL (c): a second origin.
+    let second_origin = host_csp_with_frame_src(
+        "frame-src http://fredoapp.localhost fredoapp: https://evil.example",
+    );
+    let violations = audit_host_frame_src(&second_origin);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("second origin")),
+        "a second frame origin must redden, got {violations:?}"
+    );
+
+    // CONTROL (d): a wildcard host.
+    let wildcard_host = host_csp_with_frame_src("frame-src http://*.localhost fredoapp:");
+    let violations = audit_host_frame_src(&wildcard_host);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("wildcard")),
+        "a wildcard frame host must redden, got {violations:?}"
+    );
+
+    // CONTROL (e): a missing frame-src.
+    let missing = HOST_CSP_BASELINE_PRODUCTION.join("; ");
+    let violations = audit_host_frame_src(&missing);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("missing its frame-src")),
+        "a missing frame-src must redden, got {violations:?}"
+    );
+
+    // The shipped policies are untouched by the controls and still green.
+    assert_eq!(
+        audit_host_frame_src(csp),
+        Vec::<String>::new(),
+        "the shipped policy is untouched by the controls and still green"
+    );
+    assert_eq!(
+        audit_host_frame_src(dev_csp),
+        Vec::<String>::new(),
+        "the shipped dev policy is untouched by the controls and still green"
     );
 }
 
