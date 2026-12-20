@@ -23,6 +23,7 @@
 //! | [`security_check`] | the advisory companion security-check contract (Spec #3491 ST-2): bound report/outcome wire types, the bounded data-only package digest builder, the strict reply parser + sanitizer, and the mapping to `could_not_complete` reports |
 //! | [`commands_security`] | exactly `installed_app_security_check` (Spec #3491 ST-3): resolve the picked package, run the shared archive preflight, build the digest, run the advisory companion check and return the report (or `cancelled`) |
 //! | [`lifecycle`] | the host-owned lifecycle state file (`installed-apps-state.json`): `disabled` + the last recorded open failure, and the `disabled > failing > working` precedence (Spec #3144) |
+//! | [`local_backend`] | the host-owned local-backend manager (Spec #3504): one instance per app id, the direct package-path launch of the declared entry, the loopback ephemeral port + per-instance bearer token, the bounded readiness poll and tree-kill stop, the backend state/refusal vocabulary and the folder declaration-pin store (`installed-apps-declaration-pins.json`) — host-internal, no webview-facing command |
 //! | [`consent`] | the host-owned per-application consent store (`installed-apps-consent.json`) |
 //! | [`commands_consent`] | exactly `installed_app_consent_grant` and `installed_app_consent_revoke` |
 //! | [`scheme`] | the `fredoapp` URI-scheme handler: routing, path-escape refusal, verify-at-serve, MIME, the child document's CSP and the served document |
@@ -71,6 +72,7 @@ pub mod commands_window;
 pub mod consent;
 pub mod dispatch;
 pub mod lifecycle;
+pub mod local_backend;
 pub mod manifest;
 pub mod scheme;
 pub mod scope;
