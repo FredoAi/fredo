@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 4,
+  "id": "qa3504-addon-control",
+  "displayName": "QA3504 Addon Control",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "Spec 3504 non-declaring folder control: a valid manifestVersion 4 package with no capabilities.localBackend. See .opencode/tests/local-backend/README.md.",
+  "capabilities": {
+    "version": 1
+  }
+}
