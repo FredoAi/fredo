@@ -11,6 +11,24 @@ or `<env-root>/` (`.opencode/*`).
 > `FREDO_COMPANION_SECURITY_CHECK_TEST_REPLY` is read per call and needs a new boot (Down then
 > Up) for a different value.
 
+## Round 1 execution record — Spec #3531, tested commit `6e4e41f997b2c66081cbdc9cf4a9574d73b526ac`
+
+- **E-1** — live: picked `qa3147-no-manifest-1.0.0.zip` → `installed-apps-refusal`
+  `data-refusal-code="no_manifest"`, detail `the package has no fredo-app.json at its root; a package
+  must declare itself before anything is installed`; no report dialog; list unchanged; no `<id>/` dir.
+  Corroboration only (non-discriminating vs the pre-change install path), as disclosed.
+- **E-5** — live: with the report dialog open, a `pointerdown` on `[data-scope="dialog"][data-part="backdrop"]`
+  closed the dialog and rendered `installed-apps-security-declined` (role=alert, exact sentence); no install.
+- **E-9** — live on the fresh no-seam boot: `get_llama_server_status` read `running:true, healthy:true`
+  (`modelId gemma-4-E2B-it-qat-UD-Q4_K_XL`, backend gpu) BEFORE any user action; the check ran a real
+  companion turn and reported `Pass` with one finding (`The package content exercise an installation
+  only.` / `This package is intended to test the host scheme handler and its injection of bootstrap
+  resources, not the full application.`). The env has no model files of its own — the models resolve
+  from the machine-global `{home}/fredo-models` — so the env is NOT model-free (see F-6).
+- **E-10** — live: after Escape on the report dialog, `document.activeElement` is `<body>` (not the
+  install control): the element focused before the dialog opened was inside the unmounted warning
+  dialog, so `restoreFocus` lands on body. Recorded observation (non-blocking; no QA row covers it).
+
 ## Prompts (seed probes)
 
 - [ ] **E-1 — invalid package picked live: the check rejects with the install-path refusal.**
