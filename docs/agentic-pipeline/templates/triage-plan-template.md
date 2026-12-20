@@ -189,6 +189,14 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > in a capsule: a Product Owner `edit-issue` scope amendment before implementation, naming the one
 > primitive file, the minimal token-only change and the invariants left untouched.
 
+> **A reused shipped control's motion behaviour is a consumed-property claim, read at its recipe (G-663).**
+> A design record that says no animation is authored because "the only motion is the existing control's
+> loading indicator" has assumed the reused control is already reduced-motion-aware; the framework recipe's
+> transition and its child loading indicator's stock animation are unconditional, and a suppression on the
+> control does not reach the child element. Read the shipped recipe and state the suppression on BOTH
+> elements, plus the committed pin, as the owning capsule's deliverable in its Work bullet — the QA edge
+> case asserting the rendered behaviour must trace to that bullet, not only to a QA row (G-409, G-273).
+
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
      a block that opens with the reason reads as a PINNED section with no valid direction. Every

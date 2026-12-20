@@ -748,6 +748,25 @@ inner non-scored box as context only (#3526 round 1: a full-width acknowledgemen
 primitive outside the plan's edit set, the failing leg is fixed only after a Product Owner scope
 amendment.
 
+**Reduced-motion rows on a loading/transition control (G-663).** A row or edge case asserting the reduced-motion
+suppression of a control that carries a loading or transition state names BOTH elements — the control and the CHILD
+loading indicator it renders — and the committed pin, because the framework's button recipe declares an unconditional
+default transition and its loading indicator is a separate child spinner element with its own class and stock spin
+animation, so a suppression on the parent does not reach it. The row's OR arms (a loaded-CSSOM suppression OR a
+committed static/unit pin) both need an owning sub-task Work bullet that names the suppression on both elements and
+the pin as a deliverable (G-409, G-273); an edge case asserting a rendered a11y behaviour that no capsule owns is a
+plan defect returned at convergence. The committed pin asserts the suppression on both elements with non-vacuity
+controls (#3504 round 1: the consent row's Allow/Revoke button carried no suppression on either element and no pin;
+round 2 set both and added the pin, and the live row passed).
+
+**Fixture text extraction and mirror placement.** A row expecting a sentence text beside a named child element states
+which node's text it reads — an element's whole text content includes its child elements' text, so read the sentence
+node, not the element's whole text (#3504: a fixture's note-text helper included the mono code child while the row
+expected the sentence). A native child-window capture fixture places its mirror where the app's post-mount focus does
+not scroll it off-screen — a mirror above the host-injected root was scrolled away by the app's mount focus, leaving
+the native capture blank and the UIA read `offscreen=1` while the UIA text transport still carried every line; keep
+the mirror in view after the mount focus so the capture leg reads the surface.
+
 ## Absence and guards
 
 **Literal predicates (G-430, G-431).** A bound absence guard implements the criterion's exact token,
