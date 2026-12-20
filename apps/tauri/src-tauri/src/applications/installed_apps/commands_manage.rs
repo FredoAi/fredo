@@ -12,13 +12,16 @@
 //!
 //! - **disable / enable** record ONE boolean in the host-owned lifecycle file
 //!   (`<app_data_dir>/installed-apps-state.json`) and close the application's
-//!   window when turning it off. They never touch the package's files, its
-//!   install record, its grants or its stored data (R-2.5). A disable takes
-//!   effect on the NEXT call with no restart.
-//! - **remove** (Spec #3144, extended by Spec #3463) closes the window, removes
-//!   the install directory (rename-aside then delete — the registry is consistent
-//!   even when the bytes cannot be freed immediately), drops the application's
-//!   grants, forgets its third-party acknowledgement and its lifecycle record, and
+//!   window when turning it off (Spec #3504: a disable also STOPS the
+//!   application's local backend — no process outlives a turned-off app). They
+//!   never touch the package's files, its install record, its grants or its
+//!   stored data (R-2.5). A disable takes effect on the NEXT call with no
+//!   restart. An enable starts nothing (R-1.4).
+//! - **remove** (Spec #3144, extended by Spec #3463) stops the application's
+//!   local backend (Spec #3504, R-3.2), closes the window, removes the install
+//!   directory (rename-aside then delete — the registry is consistent even when
+//!   the bytes cannot be freed immediately), drops the application's grants,
+//!   forgets its third-party acknowledgement and its lifecycle record, and
 //!   **KEEPS its stored data** (AC-3). The acknowledgement forget is best-effort:
 //!   a store write failure or an already-gone install directory never fails the
 //!   removal. There is no `DROP TABLE` path here and no change to the registry's
@@ -135,6 +138,10 @@ pub async fn installed_app_disable(
     require_installed(&data_dir, &id)?;
 
     lifecycle::set_disabled(&data_dir, &id, true)?;
+    // Spec #3504 (R-3.2) — stop the application's local backend, then close its
+    // window. Both are idempotent; the bounded stop wait runs off the IPC
+    // thread.
+    window::stop_local_backend_off_thread(&app, &id).await?;
     // Anything the application currently has running is stopped.
     window::close_installed_window(&TauriWindowHost::new(&app), &id)?;
 
@@ -178,6 +185,11 @@ pub async fn installed_app_remove(
     // The declared tables (what the application could have stored into) — the
     // machine-checkable counterpart of the disclosure the user read.
     let data_tables = declared_tables(&data_dir, &id);
+
+    // Spec #3504 (R-3.2) — stop the application's local backend before the
+    // window closes and the install directory is removed. The bounded stop
+    // wait runs off the IPC thread.
+    window::stop_local_backend_off_thread(&app, &id).await?;
 
     // Stop it if it is running: closing the window also releases its file handles.
     window::close_installed_window(&TauriWindowHost::new(&app), &id)?;
@@ -317,6 +329,55 @@ mod tests {
         assert!(
             !body.contains("acknowledgement::forget_acknowledgement(&data_dir, &id)?;"),
             "a failed acknowledgement forget must never fail the removal"
+        );
+    }
+
+    /// Spec #3504 (ST-4) — disable and remove stop the application's local
+    /// backend BEFORE closing its window (R-3.2); enable starts and stops
+    /// nothing (R-1.4 / the plan's "installed_app_enable starts nothing").
+    #[test]
+    fn disable_and_remove_stop_the_local_backend_and_enable_starts_nothing() {
+        let source = include_str!("commands_manage.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+
+        for command in ["installed_app_disable", "installed_app_remove"] {
+            let start = product
+                .find(&format!("pub async fn {command}("))
+                .unwrap_or_else(|| panic!("{command} exists"));
+            let body = &product[start..];
+            let stop = body
+                .find("window::stop_local_backend_off_thread(&app, &id).await?;")
+                .unwrap_or_else(|| panic!("{command} stops the local backend"));
+            let close = body
+                .find("window::close_installed_window(&TauriWindowHost::new(&app), &id)?")
+                .unwrap_or_else(|| panic!("{command} closes the window"));
+            assert!(
+                stop < close,
+                "{command} must stop the local backend BEFORE closing the window \
+                 (stop at {stop}, close at {close})"
+            );
+        }
+
+        // enable starts and stops nothing: no local-backend call and no window
+        // close in its body.
+        let enable_start = product
+            .find("pub async fn installed_app_enable(")
+            .expect("installed_app_enable exists");
+        let enable_body = &product[enable_start..];
+        let enable_body = enable_body
+            .find("\npub async fn ")
+            .map(|end| &enable_body[..end])
+            .unwrap_or(enable_body);
+        assert!(
+            !enable_body.contains("local_backend"),
+            "installed_app_enable starts nothing: {enable_body}"
+        );
+        assert!(
+            !enable_body.contains("close_installed_window"),
+            "installed_app_enable leaves the window untouched: {enable_body}"
         );
     }
 }

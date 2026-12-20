@@ -54,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use super::addon_source::{self, PublishedAppSource};
+use super::local_backend::LocalBackendManager;
 use super::manifest;
 use super::scheme;
 use super::store::{self, InstalledAppRecord};
@@ -385,6 +386,47 @@ pub fn installed_app_windows(app: &AppHandle) -> Vec<WebviewWindow> {
     windows.into_iter().map(|(_, window)| window).collect()
 }
 
+/// Stop one application's local-backend instance (Spec #3504, R-3.2).
+///
+/// The manager is Tauri-managed host state (`lib.rs`'s setup). An absent
+/// manager is a no-op — a window event or a command must never fail because the
+/// host state is missing. Idempotent: stopping an application with no live
+/// instance (or a `NotRunning` document) clears the entry without a kill.
+///
+/// This is the synchronous entry: the `Destroyed` hook calls it directly on the
+/// window-event thread, and the async commands wrap it in
+/// [`stop_local_backend_off_thread`] so the bounded process-tree wait never runs
+/// on the IPC thread.
+pub fn stop_local_backend(app: &AppHandle, app_id: &str) -> bool {
+    match app.try_state::<LocalBackendManager>() {
+        Some(manager) => manager.stop(app_id),
+        None => false,
+    }
+}
+
+/// Stop one application's local backend on the blocking pool (Spec #3504,
+/// R-3.2).
+///
+/// The command paths (`installed_app_close`, `installed_app_disable`,
+/// `installed_app_remove`) are async: the bounded stop wait runs on
+/// `tauri::async_runtime::spawn_blocking`, never on the IPC thread.
+pub async fn stop_local_backend_off_thread(
+    app: &AppHandle,
+    app_id: &str,
+) -> InstalledAppResult<()> {
+    let handle = app.clone();
+    let id = app_id.to_string();
+    tauri::async_runtime::spawn_blocking(move || stop_local_backend(&handle, &id))
+        .await
+        .map_err(|error| {
+            InstalledAppError::new(
+                InstalledAppRefusalCode::IoError,
+                format!("the local-backend stop for {app_id} could not be run: {error}"),
+            )
+        })?;
+    Ok(())
+}
+
 /// Build (or focus) the singleton window for one resolved installation.
 ///
 /// The caller has already refused everything [`resolve_open_target`] refuses, so
@@ -421,12 +463,30 @@ pub fn open_installed_app_window(app: &AppHandle, target: &OpenTarget) -> Instal
         )
         .resizable(true);
 
-    builder.build().map_err(|error| {
+    let window = builder.build().map_err(|error| {
         InstalledAppError::new(
             InstalledAppRefusalCode::IoError,
             format!("the window for {} could not be created: {error}", target.id),
         )
     })?;
+
+    // Spec #3504 (R-3.2) — the window's `Destroyed` hook stops the
+    // application's local backend, so a user closing the window leaves no
+    // orphan (the same lifecycle event as `installed_app_close`). The app id is
+    // derived from the label via `INSTALLED_APP_WINDOW_LABEL_PREFIX` (the label
+    // is `installed-<id>`). The hook attaches to the window this ONE builder
+    // produced — there is no second build site.
+    let destroyed_app_id = target
+        .label
+        .strip_prefix(INSTALLED_APP_WINDOW_LABEL_PREFIX)
+        .unwrap_or(target.id.as_str())
+        .to_string();
+    let event_handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            stop_local_backend(&event_handle, &destroyed_app_id);
+        }
+    });
 
     tracing::debug!(
         target: scheme::TRACE_TARGET,
@@ -569,6 +629,7 @@ mod tests {
                 entry_module: "main.js".to_string(),
                 installed_at: "2026-01-01T00:00:00Z".to_string(),
                 aggregate_sha256: store::aggregate_digest(&records),
+                manifest_sha256: None,
                 files: records,
                 description: None,
                 display_name: display_name.map(str::to_string),
@@ -1331,5 +1392,79 @@ mod tests {
             "window.rs owns exactly the ONE new `installed_app_screen_rect` command"
         );
         assert!(product.contains("pub fn installed_app_screen_rect("));
+    }
+
+    // ── 9. The local-backend lifecycle hook (Spec #3504 ST-4) ──────────────
+
+    /// R-3.2 — the window's `Destroyed` hook stops the application's local
+    /// backend, attached to the ONE built window (never a second build site).
+    #[test]
+    fn the_destroyed_hook_stops_the_local_backend_on_the_built_window() {
+        let source = include_str!("window.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+
+        let build = product.find("builder.build()").expect("the ONE window build");
+        let hook = product
+            .find("window.on_window_event(move |event| {")
+            .expect("the Destroyed hook attaches to the built window");
+        assert!(
+            build < hook,
+            "the hook must attach AFTER the window is built (build at {build}, hook at {hook})"
+        );
+        assert!(
+            product.contains("tauri::WindowEvent::Destroyed"),
+            "the hook fires on the Destroyed window event"
+        );
+        assert!(
+            product.contains("stop_local_backend(&event_handle, &destroyed_app_id)"),
+            "the Destroyed hook stops the app's local backend"
+        );
+        assert!(
+            product.contains(".strip_prefix(INSTALLED_APP_WINDOW_LABEL_PREFIX)"),
+            "the app id is derived from the window label via the prefix constant"
+        );
+        assert_eq!(
+            product.matches("WebviewWindowBuilder::new(").count(),
+            1,
+            "the hook attaches to the ONE built window — no second build site"
+        );
+        assert_eq!(
+            product.matches("on_window_event(").count(),
+            1,
+            "exactly ONE Destroyed hook is attached"
+        );
+    }
+
+    /// R-3.2 — the stop goes through the Tauri-managed manager, and an absent
+    /// manager is a no-op (never a refusal); the async command path runs the
+    /// bounded wait on the blocking pool.
+    #[test]
+    fn stop_local_backend_reads_the_managed_manager() {
+        let source = include_str!("window.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+        assert!(
+            product.contains("app.try_state::<LocalBackendManager>()"),
+            "the stop reads the Tauri-managed local-backend manager"
+        );
+        assert!(
+            product.contains("manager.stop(app_id)"),
+            "the stop delegates to the manager's stop"
+        );
+        assert!(
+            product.contains(
+                "tauri::async_runtime::spawn_blocking(move || stop_local_backend(&handle, &id))"
+            ),
+            "the async command path runs the bounded stop on the blocking pool"
+        );
+        assert!(
+            !product.contains("tokio::spawn"),
+            "the stop never spawns on tokio directly"
+        );
     }
 }

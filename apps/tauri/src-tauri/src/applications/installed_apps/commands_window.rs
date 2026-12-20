@@ -57,7 +57,11 @@ use tauri::AppHandle;
 
 use super::acknowledgement;
 use super::addon_source::{self, PublishedAppSource};
+use super::authority::CapabilityId;
+use super::consent;
 use super::lifecycle;
+use super::local_backend::{self, LocalBackendManager};
+use super::manifest::LocalBackendDeclaration;
 use super::store;
 use super::window;
 use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
@@ -203,6 +207,37 @@ pub async fn installed_app_open(
         materialize_open_declaration(&app, &declaration)?;
     }
 
+    // Spec #3504 (R-1.1 / R-1.3 / R-3.1 / R-3.3) — the host-owned local-backend
+    // step, between the declaration materialisation and the window build. The
+    // declaration read, the pin verification, the spawn and the readiness poll
+    // are blocking work, so they run on the blocking pool. A missing consent or
+    // a failed start never refuses the open: the application opens in the
+    // no-backend state (`consent_required` / `failed`), never wedged.
+    let backend_app = app.clone();
+    let backend_data_dir = data_dir.clone();
+    let backend_id = id.clone();
+    let backend_app_dir = target.app_dir.clone();
+    let backend_source = target.source;
+    tauri::async_runtime::spawn_blocking(move || {
+        run_local_backend_step(
+            &backend_app,
+            &backend_data_dir,
+            &backend_id,
+            &backend_app_dir,
+            backend_source,
+        )
+    })
+    .await
+    .map_err(|error| {
+        InstalledAppError::new(
+            InstalledAppRefusalCode::IoError,
+            format!(
+                "the local-backend step for {} could not be run: {error}",
+                target.id
+            ),
+        )
+    })??;
+
     let result = window::open_installed_app_window(&app, &target);
     if result.is_ok() {
         // A successful open clears any recorded failure (R-5.4). Best-effort: the
@@ -282,14 +317,94 @@ fn materialize_open_declaration(
 /// was not open — that is a successful answer, not an error. Closing destroys
 /// the window and therefore the document, which is what stops the application's
 /// code (there is no `unmount` in the contract).
+///
+/// Spec #3504 (R-3.2): the application's local backend is stopped FIRST, so no
+/// backend process outlives the closed window. Both the stop and the close are
+/// idempotent; the stop's bounded wait runs off the IPC thread.
 #[tauri::command]
 pub async fn installed_app_close(app: AppHandle, app_id: String) -> InstalledAppResult<bool> {
-    window::close_installed_window(&window::TauriWindowHost::new(&app), &app_id)
+    let id = window::normalize_app_id(&app_id)?;
+    window::stop_local_backend_off_thread(&app, &id).await?;
+    window::close_installed_window(&window::TauriWindowHost::new(&app), &id)
+}
+
+/// The local-backend declaration for one open attempt (Spec #3504).
+///
+/// Read from the same declaration the open path uses — a registry package's
+/// canonical `<id>/manifest.json`, or a folder-sourced app's own
+/// `<folder>/fredo-app.json` — so both published sources share the ONE shipped
+/// reader. `None` when the application declared no `capabilities.localBackend`.
+fn open_local_backend_declaration(
+    app_dir: &Path,
+    source: PublishedAppSource,
+) -> InstalledAppResult<Option<LocalBackendDeclaration>> {
+    let manifest = match source {
+        PublishedAppSource::Installed => store::read_manifest_file(app_dir)?,
+        PublishedAppSource::AddonFolder => addon_source::read_folder_manifest(app_dir)?,
+    };
+    Ok(manifest
+        .capabilities
+        .and_then(|capabilities| capabilities.local_backend))
+}
+
+/// The host-owned local-backend step of an open attempt (Spec #3504, §5).
+///
+/// Plans with the per-application `high-risk.local-backend` consent:
+/// * `NotDeclared` — the application declared no `capabilities.localBackend`:
+///   nothing is started and no state is recorded (R-1.2 / R-5.1);
+/// * `ConsentRequired` — records the `consent_required` document and starts
+///   nothing (R-1.3);
+/// * `Launch` — `ensure_started` reuses a live instance or starts one fresh
+///   (R-3.1); a failed start records the `failed` document and the open still
+///   proceeds (R-3.3).
+///
+/// The manager is Tauri-managed host state (`lib.rs` setup). An absent manager
+/// is a no-op: the open never fails because the backend state is missing.
+fn run_local_backend_step(
+    app: &AppHandle,
+    data_dir: &Path,
+    id: &str,
+    app_dir: &Path,
+    source: PublishedAppSource,
+) -> InstalledAppResult<()> {
+    use tauri::Manager;
+
+    let declared = open_local_backend_declaration(app_dir, source)?;
+    let consented = consent::is_consented(data_dir, id, CapabilityId::HighRiskLocalBackend.as_str());
+    match local_backend::plan_local_backend(declared.is_some(), consented) {
+        local_backend::LocalBackendPlan::NotDeclared => Ok(()),
+        local_backend::LocalBackendPlan::ConsentRequired => {
+            if let Some(manager) = app.try_state::<LocalBackendManager>() {
+                manager.record_consent_required(id);
+            }
+            Ok(())
+        }
+        local_backend::LocalBackendPlan::Launch => {
+            if let (Some(manager), Some(declaration)) =
+                (app.try_state::<LocalBackendManager>(), declared)
+            {
+                let _ = manager.ensure_started(
+                    app,
+                    local_backend::LocalBackendStartRequest {
+                        app_id: id.to_string(),
+                        data_dir: data_dir.to_path_buf(),
+                        source,
+                        app_dir: app_dir.to_path_buf(),
+                        entry_relative: declaration.entry,
+                    },
+                );
+            }
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{open_acknowledgement_gate, open_declaration, InstalledAppOpenOutcome};
+    use super::{
+        open_acknowledgement_gate, open_declaration, open_local_backend_declaration,
+        InstalledAppOpenOutcome,
+    };
     use crate::applications::installed_apps::acknowledgement;
     use crate::applications::installed_apps::acknowledgement::acknowledgement_store_path;
     use crate::applications::installed_apps::addon_source::PublishedAppSource;
@@ -375,7 +490,16 @@ mod tests {
         );
     }
 
-    /// No startup hook: nothing in the product code calls either command.
+    /// No startup hook: nothing in the product code calls either command, and
+    /// the setup closure performs no installed-app work.
+    ///
+    /// Spec #3504 (ST-4): the setup closure registers exactly ONE host-internal
+    /// local-backend manager (`app.manage(LocalBackendManager::default())`) —
+    /// the manager is empty at boot, reads no registry and starts no backend.
+    /// The guard is restated over the required property (G-526): the one
+    /// registration is present exactly once, and the setup closure still calls
+    /// no installed-app command, builds no window and reads no install
+    /// directory (R-5.1 / R-5.5).
     #[test]
     fn nothing_calls_the_commands_from_startup() {
         let setup_region = setup_closure_region();
@@ -398,17 +522,60 @@ mod tests {
             "the extracted region must stop at the setup closure, not run into \
              the registration block"
         );
-        for command in ["installed_app_open", "installed_app_close"] {
+
+        // The ONE installed-app registration the setup closure performs: the
+        // host-internal local-backend manager (empty at boot; no startup work).
+        let manager_registration =
+            "applications::installed_apps::local_backend::LocalBackendManager::default()";
+        assert_eq!(
+            setup_region.matches(manager_registration).count(),
+            1,
+            "the setup closure registers exactly ONE LocalBackendManager (empty at boot)"
+        );
+        assert!(
+            setup_region.contains(&format!("app.manage({manager_registration})")),
+            "the local-backend manager is Tauri-managed host state"
+        );
+
+        // Every installed-app command is still absent from the setup closure.
+        for command in [
+            "installed_app_open",
+            "installed_app_close",
+            "installed_apps_list",
+            "installed_app_install",
+            "installed_app_install_development",
+            "installed_app_disable",
+            "installed_app_enable",
+            "installed_app_remove",
+            "installed_app_invoke",
+            "installed_app_consent_grant",
+            "installed_app_consent_revoke",
+            "installed_app_screen_rect",
+            "installed_app_security_check",
+            "installed_apps_addon_folder_get",
+            "installed_apps_addon_folder_set",
+            "installed_apps_addon_folder_clear",
+            "installed_apps_push_theme",
+        ] {
             assert!(
-                !setup_region.contains(command),
-                "{command} must never be reachable from lib.rs's setup closure (R-5.1)"
+                !setup_region.contains(&format!("{command}(")),
+                "{command} must never be called from lib.rs's setup closure (R-5.1)"
             );
         }
+
+        // ... and the setup closure performs no installed-app work: no window
+        // build/close, no backend start/stop, no registry read.
         for token in [
-            "installed_app",
             "installed-apps",
-            "installed_apps_list",
             "open_installed_app_window",
+            "close_installed_window",
+            "spawn_backend",
+            "ensure_started",
+            "stop_all_on_exit",
+            "record_consent_required",
+            "read_record(",
+            "read_manifest_file(",
+            "install_root(",
         ] {
             assert!(
                 !setup_region.contains(token),
@@ -832,5 +999,210 @@ mod tests {
             "order must be verify (at {resolve}) → gate (at {gate}) → early return \
              (at {early_return}) → declaration read (at {read}) → build (at {build})"
         );
+    }
+
+    // ── Spec #3504 (ST-4): the host-owned local-backend lifecycle hooks ──────
+
+    /// R-1.1 / R-3.3 — the local-backend step runs on the blocking pool between
+    /// the declaration materialisation and the window build.
+    #[test]
+    fn the_open_path_runs_the_local_backend_step_between_declaration_and_window() {
+        let source = include_str!("commands_window.rs");
+        let start = source
+            .find("pub async fn installed_app_open(")
+            .expect("the open command exists");
+        let body = &source[start..];
+        let body = body
+            .find("pub async fn installed_app_close(")
+            .map(|end| &body[..end])
+            .expect("the close command follows the open command");
+
+        let materialize = body
+            .find("materialize_open_declaration(&app, &declaration)")
+            .expect("the open command materialises the declaration");
+        let step = body
+            .find("run_local_backend_step(")
+            .expect("the open command runs the local-backend step");
+        let blocking = body[..step]
+            .rfind("tauri::async_runtime::spawn_blocking(move || {")
+            .expect("the local-backend step runs on the blocking pool");
+        let build = body
+            .find("window::open_installed_app_window(&app, &target)")
+            .expect("the open command builds the window");
+
+        assert!(
+            materialize < blocking && blocking < step && step < build,
+            "order must be materialize (at {materialize}) → blocking start (at {blocking}) → \
+             local backend step (at {step}) → window build (at {build})"
+        );
+        assert!(
+            !body.contains("tokio::spawn"),
+            "the local-backend step never spawns on tokio directly"
+        );
+    }
+
+    /// R-1.3 / R-3.1 / R-3.3 — the local-backend step reads the declaration,
+    /// plans with the `high-risk.local-backend` consent, records the
+    /// `consent_required` document, and launches through `ensure_started`; a
+    /// missing consent or a failed start never refuses the open (every plan arm
+    /// returns `Ok(())`).
+    #[test]
+    fn the_local_backend_step_plans_with_the_consent_and_never_refuses_the_open() {
+        let source = include_str!("commands_window.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+        let start = product
+            .find("fn run_local_backend_step(")
+            .expect("the local-backend step exists");
+        let body = &product[start..];
+
+        assert!(
+            body.contains("open_local_backend_declaration(app_dir, source)?;"),
+            "the step reads the application's declaration"
+        );
+        assert!(
+            body.contains(
+                "consent::is_consented(data_dir, id, CapabilityId::HighRiskLocalBackend.as_str())"
+            ),
+            "the step plans with the per-application high-risk.local-backend consent"
+        );
+        assert!(
+            body.contains("local_backend::plan_local_backend(declared.is_some(), consented)"),
+            "the step uses the pure start plan"
+        );
+        for arm in [
+            "local_backend::LocalBackendPlan::NotDeclared => Ok(()),",
+            "local_backend::LocalBackendPlan::ConsentRequired => {",
+            "local_backend::LocalBackendPlan::Launch => {",
+        ] {
+            assert!(body.contains(arm), "the plan arm is missing: {arm}");
+        }
+        assert!(
+            body.contains("manager.record_consent_required(id);"),
+            "the ConsentRequired arm records the consent_required document"
+        );
+        assert!(
+            body.contains("let _ = manager.ensure_started("),
+            "the Launch arm starts through the manager and discards the outcome \
+             (a failed start never refuses the open)"
+        );
+        assert!(
+            body.contains("local_backend::LocalBackendStartRequest {"),
+            "the Launch arm hands the manager the bundled start request"
+        );
+        for field in [
+            "app_id: id.to_string(),",
+            "data_dir: data_dir.to_path_buf(),",
+            "app_dir: app_dir.to_path_buf(),",
+            "entry_relative: declaration.entry,",
+        ] {
+            assert!(body.contains(field), "the start request is missing {field}");
+        }
+        assert_eq!(
+            body.matches("Ok(())").count(),
+            3,
+            "every plan arm returns Ok(()): a missing consent or a failed start never refuses the open"
+        );
+    }
+
+    /// R-3.2 — `installed_app_close` stops the application's local backend
+    /// before the window is closed.
+    #[test]
+    fn the_close_path_stops_the_local_backend_before_the_window() {
+        let source = include_str!("commands_window.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+        let start = product
+            .find("pub async fn installed_app_close(")
+            .expect("the close command exists");
+        let body = &product[start..];
+        let body = body
+            .find("\nfn open_local_backend_declaration(")
+            .map(|end| &body[..end])
+            .unwrap_or(body);
+
+        let stop = body
+            .find("window::stop_local_backend_off_thread(&app, &id).await?;")
+            .expect("the close command stops the local backend");
+        let close = body
+            .find("window::close_installed_window(&window::TauriWindowHost::new(&app), &id)")
+            .expect("the close command closes the window");
+        assert!(
+            stop < close,
+            "the local backend must be stopped BEFORE the window closes \
+             (stop at {stop}, close at {close})"
+        );
+    }
+
+    /// Spec #3504 — the open path's local-backend declaration read: `Some` for
+    /// a declaring manifest (both published sources), `None` for a
+    /// non-declaring control.
+    #[test]
+    fn the_open_local_backend_declaration_reads_the_declared_entry() {
+        let data = tempfile::tempdir().expect("tempdir");
+
+        // Registry arm: the canonical <id>/manifest.json (manifestVersion 4).
+        std::fs::write(
+            data.path().join(super::super::INSTALLED_MANIFEST_FILENAME),
+            r#"{
+  "manifestVersion": 4,
+  "id": "qa3504-app-a",
+  "displayName": "QA3504 App A",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.0.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": { "version": 1, "localBackend": { "entry": "backend/server.exe" } }
+}"#,
+        )
+        .expect("write declaring manifest");
+        let declared = open_local_backend_declaration(data.path(), PublishedAppSource::Installed)
+            .expect("a readable canonical manifest")
+            .expect("a declaring package declares its local backend");
+        assert_eq!(declared.entry, "backend/server.exe");
+
+        // Non-declaring control: a v4 manifest with no localBackend key.
+        std::fs::write(
+            data.path().join(super::super::INSTALLED_MANIFEST_FILENAME),
+            r#"{
+  "manifestVersion": 4,
+  "id": "qa3504-app-b",
+  "displayName": "QA3504 App B",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.0.0" },
+  "entry": { "document": "index.html", "module": "main.js" }
+}"#,
+        )
+        .expect("write non-declaring manifest");
+        assert_eq!(
+            open_local_backend_declaration(data.path(), PublishedAppSource::Installed)
+                .expect("a readable canonical manifest"),
+            None,
+            "a package that declares no localBackend composes no declaration"
+        );
+
+        // Folder arm: read from the app's own fredo-app.json.
+        let dir = data.path().join("folder-app");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("fredo-app.json"),
+            r#"{
+  "manifestVersion": 4,
+  "id": "qa3504-folder",
+  "displayName": "QA3504 Folder",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.0.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": { "version": 1, "localBackend": { "entry": "backend/server.exe" } }
+}"#,
+        )
+        .expect("fredo-app.json");
+        let folder = open_local_backend_declaration(&dir, PublishedAppSource::AddonFolder)
+            .expect("a readable folder declaration")
+            .expect("a declaring folder app declares its local backend");
+        assert_eq!(folder.entry, "backend/server.exe");
     }
 }
