@@ -1089,6 +1089,23 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: '8a566637ca0244f228946f9de25849f9b900e13146173e2d6484322edbb8c3f1',
   },
   {
+    // Re-cut 2026-12-20 (Spec #3504 ST-4, landed at `37a8b5a` — the host
+    // lifecycle hooks for the local backend): `95126278...1808b` ->
+    // `55ed127b...1ce9c`. ST-4 legitimately edited lib.rs with the host-internal
+    // local-backend manager registration in the setup closure
+    // (`app.manage(applications::installed_apps::local_backend::LocalBackendManager::default())`)
+    // and the `RunEvent::Exit` teardown call
+    // (`applications::installed_apps::local_backend::stop_all_on_exit(app)`).
+    // The manager is empty at boot (no registry read, no backend start), and the
+    // diff holds NO `generate_handler![]` entry, NO `#[tauri::command]` and NO
+    // capability or permission change — so no command, capability or permission
+    // moved, and the other six pins plus `command_manifest.rs` still match their
+    // baselines in the same run (in particular `installed-app-commands.json` is
+    // still BYTE-IDENTICAL). This pin is a WHOLE-FILE freeze, so it reddened on
+    // that legitimate host-state registration alone. Digest re-measured in this
+    // worktree with this file's OWN normalisation (CRLF->LF, SHA-256 over UTF-8,
+    // BOM preserved) — the test's own `digestOf()`.
+    //
     // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
     // folder's three commands): `20d6cb53...4f22f` -> `95126278...1808b`.
     // Unlike the whole-file freezes below, the SURFACE really moved this time:
@@ -1167,7 +1184,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: '9512627889615e4a19bda72d8ccbd5ed613347cb9995830733de6e039fc1808b',
+    sha256: '55ed127ba35f1ad92f56ba6a7ca91ee50d411e69e953d1c333323926c4b1ce9c',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what
