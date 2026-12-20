@@ -127,10 +127,17 @@ measured it replaces the artifact you measured. <!-- claim:C-07 -->
 S5 assumes a **running Fredo** — the build you targeted with `engines.fredo`. There is no
 command-line install; the install path exists only inside the app. <!-- claim:C-65 -->
 
-Open **Settings → Third-party apps**, choose **Install application package…**, and pick
-`out/my-app.zip`. A valid package shows the success strip, appears on the launcher's **Third-party
-apps** shelf, and opens in its own window with your UI painted inside it. This is the same install
-path any user takes; there is no author-only install. <!-- claim:C-08 -->
+Open **Settings → Third-party apps**, choose **Install application package…**, and acknowledge the
+third-party insecurity warning. Fredo then runs an advisory companion security check on the package
+you pick (`out/my-app.zip` — the native picker opens once) and shows a brief report before you
+decide: the result as a text word (`Pass` or `Not pass`, or `Could not complete` when the check could
+not run — never a pass), plain-language findings, and a legend stating this is only a small-model
+security check, not a guarantee or a full audit, and that the install decision is yours. The report
+is advisory and never blocks an install: choose **Install** to continue (the same package is
+installed, with no second picker) or **Don't install** to stop with nothing installed. A valid
+package shows the success strip, appears on the launcher's **Third-party apps** shelf, and opens in
+its own window with your UI painted inside it. This is the same install path any user takes; there
+is no author-only install. <!-- claim:C-08 -->
 
 ### S6-specifiers — confirm the package is self-contained
 

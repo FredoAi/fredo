@@ -15,19 +15,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  checkInstalledAppSecurity,
   closeInstalledApp,
   disableInstalledApp,
   enableInstalledApp,
   installPackage,
   installDevelopmentPackage,
   installedAppErrorFrom,
+  installedAppsClient,
   InstalledAppsCommandError,
   listInstalledApps,
   openInstalledApp,
   pushTheme,
   removeInstalledApp,
 } from '@/shared/installed-apps/client';
-import { INSTALL_ACKNOWLEDGEMENT_TOKEN } from '@/shared/installed-apps/types';
+import {
+  INSTALL_ACKNOWLEDGEMENT_TOKEN,
+  INSTALLED_APP_SECURITY_RESULTS,
+  INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS,
+  isInstalledAppSecurityResult,
+  isInstalledAppSecurityUnavailableReason,
+  SECURITY_REPORT_REASON_KEY_PIN,
+  type InstalledAppSecurityReport,
+} from '@/shared/installed-apps/types';
 
 const invokeMock = vi.hoisted(() => ({ current: vi.fn() }));
 
@@ -272,5 +282,122 @@ describe('#3147 ST-6 — installedAppErrorFrom narrows any caught value', () => 
   it('narrows a typed command error back to its wire shape', () => {
     const typed = new InstalledAppsCommandError({ code: 'already_installed', detail: 'dup' });
     expect(installedAppErrorFrom(typed)).toEqual({ code: 'already_installed', detail: 'dup' });
+  });
+});
+
+// ── Spec #3531 ST-4 — the security-check contract mirror and wrapper ─────────
+
+const PASS_REPORT: InstalledAppSecurityReport = {
+  archivePath: 'C:/tmp/qa3147-valid-1.0.0.zip',
+  appId: 'qa3147-valid',
+  displayName: 'QA3147 Valid',
+  version: '1.0.0',
+  result: 'pass',
+  findings: [],
+};
+
+describe('#3531 ST-4 — the security-check wire mirror', () => {
+  it('pins the closed result and reason vocabularies and their guards', () => {
+    expect(INSTALLED_APP_SECURITY_RESULTS).toEqual(['pass', 'not_pass', 'could_not_complete']);
+    expect(INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS).toEqual([
+      'companion_unavailable',
+      'companion_not_ready',
+      'timed_out',
+      'unusable_output',
+    ]);
+
+    expect(isInstalledAppSecurityResult('pass')).toBe(true);
+    expect(isInstalledAppSecurityResult('not_pass')).toBe(true);
+    expect(isInstalledAppSecurityResult('could_not_complete')).toBe(true);
+    expect(isInstalledAppSecurityResult('ok')).toBe(false);
+    expect(isInstalledAppSecurityResult(null)).toBe(false);
+
+    expect(isInstalledAppSecurityUnavailableReason('companion_unavailable')).toBe(true);
+    expect(isInstalledAppSecurityUnavailableReason('companion_not_ready')).toBe(true);
+    expect(isInstalledAppSecurityUnavailableReason('timed_out')).toBe(true);
+    expect(isInstalledAppSecurityUnavailableReason('unusable_output')).toBe(true);
+    expect(isInstalledAppSecurityUnavailableReason('bogus')).toBe(false);
+    expect(isInstalledAppSecurityUnavailableReason(undefined)).toBe(false);
+  });
+
+  it('keeps the absent-reason key pin at `reason` (G-413)', () => {
+    expect(SECURITY_REPORT_REASON_KEY_PIN).toBe('reason');
+  });
+});
+
+describe('#3531 ST-4 — checkInstalledAppSecurity wrapper', () => {
+  it('invokes installed_app_security_check with {} when archivePath is absent or blank', async () => {
+    invokeMock.current.mockResolvedValue({ kind: 'cancelled' });
+    await expect(checkInstalledAppSecurity()).resolves.toEqual({ kind: 'cancelled' });
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_security_check', {});
+
+    invokeMock.current.mockClear();
+    await checkInstalledAppSecurity('   ');
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_security_check', {});
+  });
+
+  it('forwards a named archivePath as { archivePath }', async () => {
+    invokeMock.current.mockResolvedValue({ kind: 'report', report: PASS_REPORT });
+    await expect(checkInstalledAppSecurity('C:/tmp/qa3147-valid-1.0.0.zip')).resolves.toEqual({
+      kind: 'report',
+      report: PASS_REPORT,
+    });
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_security_check', {
+      archivePath: 'C:/tmp/qa3147-valid-1.0.0.zip',
+    });
+  });
+
+  it('resolves a pass report exactly, with NO reason key carried', async () => {
+    invokeMock.current.mockResolvedValue({ kind: 'report', report: PASS_REPORT });
+    const outcome = await checkInstalledAppSecurity();
+    expect(outcome.kind).toBe('report');
+    if (outcome.kind === 'report') {
+      expect(outcome.report).toEqual(PASS_REPORT);
+      expect('reason' in outcome.report).toBe(false);
+    }
+  });
+
+  it('resolves a could-not-complete report for each of the four closed reasons', async () => {
+    for (const reason of INSTALLED_APP_SECURITY_UNAVAILABLE_REASONS) {
+      const report: InstalledAppSecurityReport = {
+        ...PASS_REPORT,
+        result: 'could_not_complete',
+        reason,
+      };
+      invokeMock.current.mockResolvedValue({ kind: 'report', report });
+      const outcome = await checkInstalledAppSecurity();
+      expect(outcome).toEqual({ kind: 'report', report });
+    }
+  });
+
+  it('rejects with a typed InstalledAppsCommandError preserving a frozen code', async () => {
+    invokeMock.current.mockRejectedValue({
+      code: 'no_manifest',
+      detail: 'no fredo-app.json at the archive root',
+    });
+    await expect(checkInstalledAppSecurity()).rejects.toBeInstanceOf(InstalledAppsCommandError);
+    await expect(checkInstalledAppSecurity()).rejects.toMatchObject({ code: 'no_manifest' });
+  });
+
+  it('maps an undefined adapter result to a typed io_error, never a crash', async () => {
+    invokeMock.current.mockResolvedValue(undefined);
+    await expect(checkInstalledAppSecurity()).rejects.toMatchObject({ code: 'io_error' });
+  });
+
+  it('handles a non-conforming reason: null boundary input without crashing (G-413)', async () => {
+    const malformed = {
+      ...PASS_REPORT,
+      result: 'could_not_complete',
+      reason: null,
+    } as unknown as InstalledAppSecurityReport;
+    invokeMock.current.mockResolvedValue({ kind: 'report', report: malformed });
+    await expect(checkInstalledAppSecurity()).resolves.toEqual({
+      kind: 'report',
+      report: malformed,
+    });
+  });
+
+  it('is exposed on the installedAppsClient object', () => {
+    expect(installedAppsClient.checkInstalledAppSecurity).toBe(checkInstalledAppSecurity);
   });
 });
