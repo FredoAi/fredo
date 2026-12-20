@@ -64,7 +64,10 @@ failing step and mark the dependent rows `UNVERIFIED (blocked by S-4)`.
 - **S-5 PASS** — `installed_apps_list` `[]` and `<env-root>/data/installed-apps/` empty before and after the check.
 - **S-6 PASS** — `.opencode/tmp/3531/e2e/baseline.jpeg` + per-AC PNGs captured (rendered shell, not blank).
 - **S-7 PASS** — `pnpm --filter @fredo/ui build` exit 0 (sdk-pin-guard OK, tsc clean, vite build 2863 modules,
-  built in 16.90s); `pnpm --filter @fredo/ui test:run` 366 files / 5705 tests passed; `cargo test --lib --locked`
-  run through `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'` (a disclosed `cargo test`
-  substitution for CI's `cargo nextest`); `cargo check --locked` through `cargo-isolated.ps1 -Verb check`. The
-  exact counts and exit codes are quoted in the round's `## Tests Runs` verdict on issue #3531.
+  built in 16.90s); `pnpm --filter @fredo/ui test:run` 366 files / 5705 tests passed; `cargo check --locked`
+  through `cargo-isolated.ps1 -Verb check` exit 0 with zero `warning:` lines; `cargo test --lib --locked`
+  through `cargo-isolated.ps1 -Verb test` (a disclosed `cargo test` substitution for CI's `cargo nextest`) —
+  the full single-threaded lib run was time-boxed (engine/grammar tests), and the plan-named groups were run
+  filtered on the same locked binary: `installed_apps` 463 passed / 0 failed / 1 ignored, `capability_guard`
+  17 passed / 0 failed, `command_manifest` 2 passed / 0 failed. Exact counts are quoted in the round's
+  `## Tests Runs` verdict on issue #3531.
