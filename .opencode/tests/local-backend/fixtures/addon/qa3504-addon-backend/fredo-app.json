@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 4,
+  "id": "qa3504-addon-backend",
+  "displayName": "QA3504 Addon Backend",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "Spec 3504 declaring folder fixture: declares capabilities.localBackend (entry backend/server.exe); the generator stages the compiled exe into the live addon root. See .opencode/tests/local-backend/README.md.",
+  "capabilities": {
+    "version": 1,
+    "localBackend": {
+      "entry": "backend/server.exe"
+    }
+  }
+}
