@@ -71,6 +71,13 @@ pub struct InstalledAppRecord {
     pub installed_at: String,
     /// One digest over the sorted `(path, sha256)` set.
     pub aggregate_sha256: String,
+    /// SHA-256 of the canonical `manifest.json` bytes (Spec #3504, R-2.5).
+    ///
+    /// ABSENT on a pre-#3504 record (a legacy record): such a record still lists
+    /// and reads its manifest as before, but [`verify_manifest_pin`] refuses it —
+    /// the local-backend start gate maps that refusal to `manifest_not_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
     /// Every recorded file, sorted by `path`.
     pub files: Vec<InstalledFileRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -618,6 +625,19 @@ pub fn read_record(app_dir: &Path) -> InstalledAppResult<InstalledAppRecord> {
 }
 
 /// Read `<id>/manifest.json` (the canonical normalized copy).
+///
+/// # Verify-then-parse (Spec #3504, R-2.5)
+///
+/// The bytes are read ONCE into one buffer. When the install record carries a
+/// `manifestSha256` pin, the digest of **that same buffer** is compared BEFORE
+/// the parse runs — a mismatch is [`InstalledAppRefusalCode::IntegrityMismatch`]
+/// and nothing is parsed (the CWE-367 verify-then-parse shape). The parse then
+/// consumes only that buffer, so a swap between verify and parse cannot happen.
+///
+/// Verify-when-present: a legacy record with no `manifestSha256` — and a
+/// directory with no readable record at all (the legacy test fixtures) — still
+/// reads its manifest as before; a missing pin only stops the local-backend
+/// start ([`verify_manifest_pin`]).
 pub fn read_manifest_file(app_dir: &Path) -> InstalledAppResult<AppManifest> {
     let path = app_dir.join(INSTALLED_MANIFEST_FILENAME);
     let bytes = std::fs::read(&path).map_err(|error| {
@@ -626,6 +646,23 @@ pub fn read_manifest_file(app_dir: &Path) -> InstalledAppResult<AppManifest> {
             format!("{} could not be read: {error}", path.display()),
         )
     })?;
+
+    if let Ok(record) = read_record(app_dir) {
+        if let Some(pinned) = record.manifest_sha256.as_deref() {
+            let actual = sha256_hex(&bytes);
+            if actual != pinned {
+                return Err(InstalledAppError::new(
+                    InstalledAppRefusalCode::IntegrityMismatch,
+                    format!(
+                        "{} changed since install: recorded manifestSha256 {pinned}, found \
+                         {actual}",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+    }
+
     manifest::parse_manifest(&bytes).map_err(|error| InstalledAppError {
         code: InstalledAppRefusalCode::IntegrityRecordCorrupt,
         detail: format!(
@@ -635,6 +672,56 @@ pub fn read_manifest_file(app_dir: &Path) -> InstalledAppResult<AppManifest> {
         ),
         field: error.field,
     })
+}
+
+/// Verify the canonical manifest against the record's `manifestSha256` pin.
+///
+/// **Requires `Some` and equality** (Spec #3504, R-2.5) — unlike
+/// [`read_manifest_file`], which verifies when present:
+///
+/// * the record carries no pin (a legacy record) ⇒
+///   [`InstalledAppRefusalCode::IntegrityRecordCorrupt`];
+/// * the record or the manifest cannot be read ⇒
+///   [`InstalledAppRefusalCode::IntegrityRecordCorrupt`] (the record) /
+///   [`InstalledAppRefusalCode::IntegrityMismatch`] (the manifest bytes);
+/// * the digest differs ⇒ [`InstalledAppRefusalCode::IntegrityMismatch`].
+///
+/// The local-backend start gate maps this typed error to its own outcome
+/// vocabulary: [`InstalledAppRefusalCode::IntegrityMismatch`] ⇒
+/// `integrity_mismatch`; every other code here ⇒ `manifest_not_pinned`.
+pub fn verify_manifest_pin(app_dir: &Path) -> InstalledAppResult<()> {
+    let record = read_record(app_dir)?;
+    let Some(pinned) = record.manifest_sha256.as_deref() else {
+        return Err(InstalledAppError::new(
+            InstalledAppRefusalCode::IntegrityRecordCorrupt,
+            format!(
+                "{} carries no manifestSha256 pin (a legacy record); the manifest is not pinned",
+                app_dir.join(INSTALLED_RECORD_FILENAME).display()
+            ),
+        ));
+    };
+
+    let path = app_dir.join(INSTALLED_MANIFEST_FILENAME);
+    let bytes = std::fs::read(&path).map_err(|error| {
+        InstalledAppError::new(
+            InstalledAppRefusalCode::IntegrityMismatch,
+            format!(
+                "{} could not be read to verify its manifestSha256 pin: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    let actual = sha256_hex(&bytes);
+    if actual != pinned {
+        return Err(InstalledAppError::new(
+            InstalledAppRefusalCode::IntegrityMismatch,
+            format!(
+                "{} changed since install: recorded manifestSha256 {pinned}, found {actual}",
+                path.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// List every installed application, sorted by id.
@@ -842,6 +929,20 @@ pub(crate) fn validate_archive_for_install(
     // ---- 3. Both entry files must exist in the archive ----
     require_entry_file(&index, &manifest.entry.document, "entry.document")?;
     require_entry_file(&index, &manifest.entry.module, "entry.module")?;
+    // Spec #3504 (R-2.3, install-time half): a declared local backend entry MUST
+    // exist as a regular file in the package — refused `entry_missing` at
+    // `capabilities.localBackend.entry` before anything is written.
+    if let Some(local_backend) = manifest
+        .capabilities
+        .as_ref()
+        .and_then(|capabilities| capabilities.local_backend.as_ref())
+    {
+        require_entry_file(
+            &index,
+            &local_backend.entry,
+            "capabilities.localBackend.entry",
+        )?;
+    }
 
     // ---- 4. Refuse a re-install before writing anything ----
     let target = app_dir(&root, &manifest.id);
@@ -1122,6 +1223,10 @@ fn write_staged_install<R: Read + std::io::Seek>(
     std::fs::write(&manifest_path, &canonical_manifest).map_err(|error| {
         InstalledAppError::io(&format!("writing {}", manifest_path.display()), &error)
     })?;
+    // Spec #3504 (R-2.5): the digest is taken over the EXACT canonical bytes just
+    // written, and recorded beside the file records — so the manifest is covered
+    // in the record's digest set and verified before it is read.
+    let manifest_sha256 = sha256_hex(&canonical_manifest);
 
     let installed_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let record = InstalledAppRecord {
@@ -1133,6 +1238,7 @@ fn write_staged_install<R: Read + std::io::Seek>(
         entry_module: manifest.entry.module.clone(),
         installed_at: installed_at.clone(),
         aggregate_sha256: aggregate_digest(&files),
+        manifest_sha256: Some(manifest_sha256),
         files,
         description: manifest.description.clone(),
         display_name: Some(manifest.display_name.clone()),
@@ -1435,6 +1541,7 @@ mod tests {
             entry_module: "main.js".into(),
             installed_at: "2026-01-01T00:00:00Z".into(),
             aggregate_sha256: aggregate_digest(&[]),
+            manifest_sha256: None,
             files: Vec::new(),
             description: None,
             display_name: None,
@@ -1705,6 +1812,216 @@ mod tests {
         assert_eq!(listed[0].id, "qa3147-verified");
     }
 
+    // ── The package manifest pin (Spec #3504, ST-1) ────────────────────────
+
+    /// A package whose manifest declares `capabilities.localBackend` with
+    /// `entry`, and whose archive carries that entry file iff `include_entry`.
+    fn local_backend_package(id: &str, entry: &str, include_entry: bool) -> Vec<u8> {
+        let manifest = format!(
+            r#"{{
+  "manifestVersion": 4,
+  "id": "{id}",
+  "displayName": "QA3504 {id}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }},
+  "capabilities": {{ "version": 1, "localBackend": {{ "entry": "{entry}" }} }}
+}}"#
+        );
+        let entry_bytes: &[u8] = b"MZ-fake-backend-bytes";
+        let mut entries: Vec<(&str, &[u8])> = vec![
+            (PACKAGE_MANIFEST_FILENAME, manifest.as_bytes()),
+            ("index.html", b"<!doctype html><html><body>hi</body></html>"),
+            ("main.js", b"export function mount(ctx) {}"),
+        ];
+        if include_entry {
+            entries.push((entry, entry_bytes));
+        }
+        build_zip(&entries)
+    }
+
+    /// R-2.5 (package half) — the install records `manifestSha256` over the exact
+    /// canonical `manifest.json` bytes it wrote; `verify_manifest_pin` accepts the
+    /// untouched install and refuses a tampered manifest `integrity_mismatch`; and
+    /// `read_manifest_file` verifies BEFORE parsing over the same buffer.
+    #[test]
+    fn the_install_records_the_canonical_manifest_digest_and_verifies_it() {
+        let data = data_dir();
+        let (_zip_dir, zip_path) =
+            staged_zip(&local_backend_package("qa3504-pin", "backend/server.exe", true));
+        install_archive(data.path(), &zip_path).expect("install");
+
+        let dir = app_dir(&install_root(data.path()), "qa3504-pin");
+        let record = read_record(&dir).expect("record");
+        let pinned = record
+            .manifest_sha256
+            .clone()
+            .expect("the record carries manifestSha256");
+        let canonical = std::fs::read(dir.join(INSTALLED_MANIFEST_FILENAME))
+            .expect("read canonical manifest");
+        assert_eq!(
+            pinned,
+            sha256_hex(&canonical),
+            "the recorded digest is the SHA-256 of the canonical manifest bytes on disk"
+        );
+        // The record wire carries the key (and the record round-trips).
+        let wire: serde_json::Value = serde_json::to_value(&record).expect("serialize record");
+        assert_eq!(
+            wire["manifestSha256"].as_str(),
+            Some(pinned.as_str()),
+            "the record wire key is camelCase manifestSha256"
+        );
+        let reparsed: InstalledAppRecord =
+            serde_json::from_value(wire).expect("record round-trips");
+        assert_eq!(reparsed, record);
+
+        assert_eq!(verify_manifest_pin(&dir), Ok(()), "the untouched install is pinned");
+        assert!(read_manifest_file(&dir).is_ok());
+
+        // Tamper one byte of the canonical manifest. The flipped byte turns the
+        // closing `}` into `|`, so the buffer is NOT valid JSON — yet the refusal
+        // is `integrity_mismatch` (never `integrity_record_corrupt`), which proves
+        // the digest is compared BEFORE the parse runs (verify-then-parse).
+        let mut tampered = canonical.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        std::fs::write(dir.join(INSTALLED_MANIFEST_FILENAME), &tampered)
+            .expect("write tampered manifest");
+        let error = verify_manifest_pin(&dir).expect_err("tampered manifest");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityMismatch);
+        let error = read_manifest_file(&dir).expect_err("tampered manifest read");
+        assert_eq!(
+            error.code,
+            InstalledAppRefusalCode::IntegrityMismatch,
+            "read_manifest_file compares the digest of the one buffer before parsing"
+        );
+
+        // Restore the byte: the control passes again.
+        std::fs::write(dir.join(INSTALLED_MANIFEST_FILENAME), &canonical)
+            .expect("restore manifest");
+        assert_eq!(verify_manifest_pin(&dir), Ok(()));
+        assert!(read_manifest_file(&dir).is_ok());
+    }
+
+    /// R-2.5 — a LEGACY record (no `manifestSha256`) still lists and reads its
+    /// manifest (no regression), but `verify_manifest_pin` refuses it (the
+    /// local-backend gate maps that to `manifest_not_pinned`).
+    #[test]
+    fn a_legacy_record_without_the_manifest_pin_lists_and_reads_but_cannot_be_pinned() {
+        let data = data_dir();
+        let (_zip_dir, zip_path) = staged_zip(&valid_package("qa3504-legacy"));
+        install_archive(data.path(), &zip_path).expect("install");
+
+        let dir = app_dir(&install_root(data.path()), "qa3504-legacy");
+        // Rewrite the record as a pre-#3504 legacy record: no manifestSha256.
+        let mut legacy = read_record(&dir).expect("record");
+        legacy.manifest_sha256 = None;
+        let record_wire = serde_json::to_value(&legacy).expect("serialize legacy record");
+        assert!(
+            !record_wire
+                .as_object()
+                .expect("object")
+                .contains_key("manifestSha256"),
+            "a None pin is an ABSENT key, never null: {record_wire}"
+        );
+        std::fs::write(
+            dir.join(INSTALLED_RECORD_FILENAME),
+            serde_json::to_vec_pretty(&legacy).expect("serialize legacy record"),
+        )
+        .expect("write legacy record");
+
+        // No regression: it still lists as a healthy entry and reads its manifest.
+        let listed = list_installed(&install_root(data.path())).expect("list");
+        assert_eq!(listed.len(), 1, "a legacy record still lists");
+        assert_eq!(listed[0].id, "qa3504-legacy");
+        assert!(
+            listed[0].failure_code.is_none(),
+            "a legacy record is not a failing entry: {:?}",
+            listed[0].failure_code
+        );
+        let manifest = read_manifest_file(&dir).expect("a legacy record still reads its manifest");
+        assert_eq!(manifest.id, "qa3504-legacy");
+
+        // Verify-when-present: no pin ⇒ a mutated manifest still reads (the legacy
+        // behaviour; only the local-backend start gate requires the pin). The
+        // mutation keeps the JSON valid so the read is the parse path.
+        let path = dir.join(INSTALLED_MANIFEST_FILENAME);
+        let original = std::fs::read(&path).expect("read manifest");
+        let mutated = String::from_utf8(original.clone())
+            .expect("utf8 manifest")
+            .replace("QA3147 Sample", "QA3147 Samp1e");
+        assert_ne!(
+            mutated.as_bytes(),
+            original.as_slice(),
+            "the mutation must land"
+        );
+        std::fs::write(&path, &mutated).expect("write mutated manifest");
+        let manifest = read_manifest_file(&dir)
+            .expect("verify-when-present: an unpinned legacy record reads its manifest as before");
+        assert_eq!(
+            manifest.display_name, "QA3147 Samp1e",
+            "the mutated (valid) manifest is what was read — no pin to verify against"
+        );
+
+        // ... but the pin is REQUIRED by verify_manifest_pin: it refuses, naming
+        // the missing pin.
+        let error = verify_manifest_pin(&dir).expect_err("no pin");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityRecordCorrupt);
+        assert!(
+            error.detail.contains("manifestSha256"),
+            "the refusal names the missing pin: {}",
+            error.detail
+        );
+    }
+
+    /// R-2.3 (install-time half) — a declared backend entry missing from the
+    /// archive is refused `entry_missing` at `capabilities.localBackend.entry`
+    /// before anything is written; the control with the entry present installs,
+    /// and the entry is copied into `files/` and recorded with its SHA-256.
+    #[test]
+    fn a_declared_backend_entry_must_exist_in_the_archive_and_is_copied_into_files() {
+        let data = data_dir();
+        let (_missing_dir, missing_zip) =
+            staged_zip(&local_backend_package("qa3504-noentry", "backend/server.exe", false));
+        let error = install_archive(data.path(), &missing_zip).expect_err("no entry");
+        assert_eq!(error.code, InstalledAppRefusalCode::EntryMissing);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.localBackend.entry"),
+            "the refusal names the declared entry's field"
+        );
+        let root = install_root(data.path());
+        assert!(
+            !app_dir(&root, "qa3504-noentry").exists(),
+            "a refused install writes no <id>/ directory"
+        );
+
+        // CONTROL: the same declaration with the entry file present installs.
+        let (_present_dir, present_zip) =
+            staged_zip(&local_backend_package("qa3504-withentry", "backend/server.exe", true));
+        install_archive(data.path(), &present_zip).expect("the declared entry installs");
+        let dir = app_dir(&root, "qa3504-withentry");
+        assert!(dir.join(INSTALLED_FILES_SUBDIR).join("backend/server.exe").is_file());
+        let record = read_record(&dir).expect("record");
+        let recorded = record
+            .files
+            .iter()
+            .find(|file| file.path == "backend/server.exe")
+            .expect("the backend entry is a recorded file");
+        assert_eq!(
+            recorded.sha256,
+            sha256_hex(b"MZ-fake-backend-bytes"),
+            "the backend entry's bytes are pinned like every other payload file"
+        );
+        // A legacy v4 non-declaring control is unaffected (no entry required).
+        let (_plain_dir, plain_zip) = staged_zip(&valid_package("qa3504-nondeclaring"));
+        install_archive(data.path(), &plain_zip).expect("a non-declaring package installs");
+        assert!(read_record(&app_dir(&root, "qa3504-nondeclaring"))
+            .expect("record")
+            .manifest_sha256
+            .is_some());
+    }
+
     // ── The development marker (Spec #3241) ────────────────────────────────
 
     #[test]
@@ -1837,6 +2154,7 @@ mod tests {
             entry_module: "main.js".into(),
             installed_at: "2026-01-01T00:00:00Z".into(),
             aggregate_sha256: aggregate_digest(&[]),
+            manifest_sha256: None,
             files: Vec::new(),
             description: None,
             display_name: Some("Projection".into()),
@@ -2350,18 +2668,40 @@ mod tests {
         std::fs::write(dir.join(INSTALLED_MANIFEST_FILENAME), b"{ not a manifest")
             .expect("corrupt manifest");
 
+        // Spec #3504 (R-2.5): the record now carries a `manifestSha256` pin, and
+        // the digest of the manifest bytes is compared BEFORE the parse — so the
+        // damaged bytes are refused `integrity_mismatch` (verify-then-parse).
         let listed = list_installed_resilient(&install_root(data.path())).expect("listing");
         assert_eq!(listed.len(), 1);
         let entry = &listed[0];
         assert_eq!(entry.state, InstalledAppState::Failing);
         assert_eq!(
             entry.failure_code,
-            Some(InstalledAppRefusalCode::IntegrityRecordCorrupt)
+            Some(InstalledAppRefusalCode::IntegrityMismatch),
+            "a manifest that differs from its pin is integrity_mismatch before any parse"
         );
         // The identity survives (it is in the record); the reach fails closed.
         assert_eq!(entry.display_name, "QA3147 Sample");
         assert_eq!(entry.version, "1.2.3");
         assert!(entry.capabilities.declared.is_empty());
+
+        // CONTROL: a legacy record with no pin has nothing to compare, so the
+        // same damage is the PARSE failure (`integrity_record_corrupt`) — the
+        // pre-#3504 behaviour, preserved for a legacy record.
+        let mut legacy = read_record(&dir).expect("record");
+        legacy.manifest_sha256 = None;
+        std::fs::write(
+            dir.join(INSTALLED_RECORD_FILENAME),
+            serde_json::to_vec_pretty(&legacy).expect("serialize legacy record"),
+        )
+        .expect("write legacy record");
+        let listed = list_installed_resilient(&install_root(data.path())).expect("listing");
+        assert_eq!(listed[0].state, InstalledAppState::Failing);
+        assert_eq!(
+            listed[0].failure_code,
+            Some(InstalledAppRefusalCode::IntegrityRecordCorrupt),
+            "a legacy unpinned record's damaged manifest is still the parse failure"
+        );
     }
 
     #[test]

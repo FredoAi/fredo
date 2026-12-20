@@ -99,6 +99,18 @@ pub const DISPATCH_TABLE: &[(&str, CapabilityId)] = &[
     ("spawn_terminal_session", CapabilityId::HighRiskProcessSpawn),
 ];
 
+/// The capability ids that are HOST-ONLY: declared and consent-gated, but with
+/// **no dispatchable action** — the host initiates the work and an installed
+/// window can never invoke it through `installed_app_invoke` (Spec #3504, R-4.1).
+///
+/// The ordered exact set is ONE member: `high-risk.local-backend` (the local
+/// backend is started by the host on open and stopped by the host; the installed
+/// tier gains no command, no permission and no dispatch row — `DISPATCH_TABLE`
+/// stays the same 8 rows). The amended `the_dispatch_table_is_an_ordered_exact_set`
+/// test requires every [`CapabilityId::ALL`] arm to be either dispatched by a
+/// `DISPATCH_TABLE` row or listed here.
+pub const HOST_ONLY_CAPABILITIES: [CapabilityId; 1] = [CapabilityId::HighRiskLocalBackend];
+
 /// The authority inputs one call is decided from. Everything here is re-read per
 /// call — nothing survives a window open, a subscribe or a previous call.
 #[derive(Debug, Default, Clone)]
@@ -842,13 +854,41 @@ mod tests {
         }
 
         // Every capability id the table uses is in the closed vocabulary, and each
-        // of the four is reached by at least one action.
+        // arm of the closed vocabulary is either dispatched by a DISPATCH_TABLE
+        // row or listed as host-only (Spec #3504: the local backend adds no
+        // command, so its id is host-only — never a second dispatch row).
+        assert_eq!(
+            HOST_ONLY_CAPABILITIES,
+            [CapabilityId::HighRiskLocalBackend],
+            "the host-only set is the ordered exact set of ONE member"
+        );
         for capability in CapabilityId::ALL {
+            let dispatched = DISPATCH_TABLE.iter().any(|(_, used)| *used == capability);
+            let host_only = HOST_ONLY_CAPABILITIES.contains(&capability);
             assert!(
-                DISPATCH_TABLE.iter().any(|(_, used)| *used == capability),
-                "{capability:?} has no dispatchable action"
+                dispatched ^ host_only,
+                "{capability:?} must be either dispatched by a DISPATCH_TABLE row or listed \
+                 host-only (dispatched={dispatched}, host_only={host_only})"
             );
         }
+        for capability in HOST_ONLY_CAPABILITIES {
+            assert!(
+                CapabilityId::ALL.contains(&capability),
+                "{capability:?} is host-only but not a member of the closed vocabulary"
+            );
+        }
+
+        // Reddening control (F-34): a synthetic SECOND host-only arm must not
+        // satisfy the pinned one-member ordered set.
+        let widened = [
+            CapabilityId::HighRiskLocalBackend,
+            CapabilityId::HighRiskProcessSpawn,
+        ];
+        assert_ne!(
+            widened.as_slice(),
+            HOST_ONLY_CAPABILITIES.as_slice(),
+            "a second host-only arm reddens the pinned one-member set"
+        );
     }
 
     /// F-7.9 — an action outside the vocabulary is `action_not_grantable` and is
