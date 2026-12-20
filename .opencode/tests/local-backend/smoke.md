@@ -37,3 +37,16 @@
 - **S-7 PASS.** `run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/local-backend/scripts/qa3504-backend-probe.ps1 -Action SelfTest"` → `SELFTEST=pass pid=20384 port=52871 local=127.0.0.1`, `EXITCODE=0`.
 - **S-8 PASS.** `qa3504-backend` installed with `acknowledgement: "third-party-insecure-v1"`, granted `high-risk.local-backend`, opened with `acknowledge: true`: mirror `QA3504-MIRROR app=qa3504-backend declares=true mount=mxw5omj9-g1xb81 QA3504-CONFIG state=running port=53364 token=present …`; `-Action Listeners -ExeLike 'qa3504-backend\files\backend\server.exe'` → `LISTENERS=1` on `127.0.0.1:53364`; close → `LISTENERS=0 PROCESSES=0`.
 - **S-9 PASS.** `qa3504-control` opened: mirror `QA3504-CONFIG state=absent … keys=none global=absent`, `QA3504-NOTE present=false …`, `PASS F-3 control-no-backend-key`; `-Action Processes -ExeLike 'qa3504-control'` → `PROCESSES=0`.
+
+---
+
+## Testing round 2 (spec/3504 @ 92a563d286f98f1a6793d449bfd0ea3ef4632ca2) — re-run results
+
+- **S-1 PASS.** `tauri_webview_dom_snapshot(type="structure", main)` → 72 indexed elements (`body.theme-classic` → `#root`); app `com.fredo.app` v0.2.5, window `main` "Fredo [spec3504]".
+- **S-2 PASS.** Console (`tauri_read_logs source=console`) after the full sweep: only `[MCP][BRIDGE]` INFO, `[vite]` DEBUG and the React DevTools INFO line — zero `Error:` / `Uncaught` / `Maximum update depth exceeded` (the round-1 boot-time transient did not recur this boot).
+- **S-3/S-4 PASS.** Launcher tile → Settings window → `settings-nav-installed-apps` → `installed-apps-pane` renders 5 consent rows (`qa3504-backend`, `qa3504-backend-hang`, `qa3504-backend-badexit`, `qa3504-note-control`, `qa3504-control`) each with `installed-apps-consent-status` + `data-status-source` where a capability is declared.
+- **S-5 PASS.** Screenshots: `e2e/r2-row-before-allow-dark.png`, `e2e/r2-row-after-allow-dark.png`, `e2e/r2-row-allowed-light.png`, `e2e/r2-child-capture.png`.
+- **S-6 PASS (bun substitution).** Generator run once: `RESULT: OK (9 packages, 2 addon folders staged …)`; `EXE mode=ok sha256=03a4d776016f793327f54880e879b263c1840684310bde45efccaae76da27e8f`; `ADDON_ROOT app=qa3504-addon-backend … entry=…\addon-root\qa3504-addon-backend\backend\server.exe`; the staged fixture `index.html` now emits its own `<div data-testid="installed-app-root" …><pre id="qa3504">QA3504 starting</pre></div>`.
+- **S-7 PASS.** Probe `-Action SelfTest` → `SELFTEST=pass pid=25028 port=56464 local=127.0.0.1`, `EXITCODE=0`.
+- **S-8 PASS.** `qa3504-backend` installed from the round-2 zip, granted, opened → mirror `QA3504-MIRROR app=qa3504-backend declares=true mount=mxw88pp2-ebyc4r QA3504-CONFIG state=running port=56650 token=present … PASS F-1 running-no-note … PASS F-6 … PASS F-7 …` (UIA `offscreen=0`; native child capture non-blank, 35034 bytes); `LISTENER pid=27224 local=127.0.0.1:56650`, `LISTENERS=1`; close → `PROCESSES=0 LISTENERS=0`.
+- **S-9 PASS.** `qa3504-control` opened → `QA3504-CONFIG state=absent … keys=none global=absent`, `QA3504-NOTE present=false …`, `PASS F-3 control-no-backend-key`, `PASS F-3 control-no-note`; `PROCESSES=0`; close → `PROCESSES=0 LISTENERS=0`.
