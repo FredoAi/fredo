@@ -136,11 +136,18 @@ QA3504-MIRROR app=<id> declares=<true|false> mount=<id>
 QA3504-CONFIG state=<running|consent_required|failed|absent> port=<p|absent> token=<present|absent>
               code=<code|absent> detail=<present|absent> keys=<sorted csv|none> global=<present|absent>
 QA3504-NOTE present=<true|false> state=<consent_required|failed|none> code=<code|none>
-            codeText=<code|none> role=<role|none> aria-live=<value|none> text=<text|none>
+            codeText=<code|none> role=<role|none> aria-live=<value|none> text=<sentence|none>
 QA3504-PROBE leg=<with-token|no-token|wrong-token> status=<n> marker=<m> [dataWrite=<bool>]
 QA3504-CANNOT-START action=<action> outcome=<rejected:code|resolved|shim-absent|…>
 PASS <row-id> <detail>   /   FAIL <row-id> <detail>
 ```
+
+**`text=` is the note's SENTENCE only** — the mirror clones the note, removes its mono code child
+(`[data-testid="installed-app-backend-note-code"]`, rendered in the `failed` state) from the clone, and
+reads the clone's `textContent.trim()`; the live node is never mutated. The code child is read
+separately as `codeText=` (the code string in `failed`, `none` otherwise). So `text=` compares
+verbatim to `BACKEND_NOTE_CONSENT_REQUIRED` in `consent_required` and to `BACKEND_NOTE_FAILED` in
+`failed` — the code is NEVER part of `text=`.
 
 A `mount=<id>` change between two reads is a **reload** (F-30 reads it). A window whose mirror has
 no `QA3504-MIRROR app=<id>` line means the fixture never ran — a FAILED DRIVE, never a PASS.
