@@ -64,6 +64,7 @@ use tauri::http::{header, Request, Response, StatusCode};
 use tauri::Manager;
 
 use super::addon_source::{self, PublishedAppSource};
+use super::local_backend::{LocalBackendDocument, LocalBackendManager};
 use super::manifest::AppManifest;
 use super::store::{self, InstalledAppMode, InstalledAppRecord, InstalledFileRecord};
 use super::theme_state::{InstalledThemeState, ThemePayload};
@@ -95,6 +96,136 @@ pub const BOOTSTRAP_SCRIPT: &str = include_str!("bootstrap.js");
 /// reachable, so AC-2's refusal is the **ACL's** refusal rather than a network
 /// error (a sharper, verifiable proof — and `T-2.2` reads the rejection class).
 pub const INSTALLED_APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'";
+
+/// The eight pinned CSP directive NAMES, in the plan's order (Spec #3504 ST-3).
+///
+/// `installed_app_csp_for` and `audit_installed_csp_with_port` both read this
+/// one ordered list, so the port-bearing policy can never drift from the
+/// baseline in any other directive.
+const INSTALLED_APP_CSP_DIRECTIVE_NAMES: [&str; 8] = [
+    "default-src",
+    "script-src",
+    "style-src",
+    "img-src",
+    "font-src",
+    "connect-src",
+    "base-uri",
+    "form-action",
+];
+
+/// The per-document Content-Security-Policy (Spec #3504 ST-3, R-2.4).
+///
+/// * `None` → [`INSTALLED_APP_CSP`] **byte-identical** (every non-declaring
+///   document, the bootstrap and the beacon).
+/// * `Some(port)` → the SAME eight directives in the SAME order, with ONLY
+///   `connect-src` changed to `connect-src ipc: http://ipc.localhost
+///   http://127.0.0.1:<port>` — the exact host-chosen loopback port, never a
+///   wildcard (`:*`) and never a second origin.
+pub fn installed_app_csp_for(backend_port: Option<u16>) -> String {
+    let Some(port) = backend_port else {
+        return INSTALLED_APP_CSP.to_string();
+    };
+    let connect_src = format!("connect-src ipc: http://ipc.localhost http://127.0.0.1:{port}");
+    [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self' data:",
+        connect_src.as_str(),
+        "base-uri 'none'",
+        "form-action 'none'",
+    ]
+    .join("; ")
+}
+
+/// The pure no-widening audit for a port-bearing per-document policy (Spec
+/// #3504 ST-3, R-2.4): ONE named violation per departure from
+/// [`installed_app_csp_for`]`(Some(port))`; `[]` for the correct policy.
+///
+/// Departures it names:
+/// * a wildcard port in `connect-src` (`:*` / `*`);
+/// * a second origin in `connect-src` (anything other than the IPC transport
+///   or `http://127.0.0.1:<port>`);
+/// * a widened `default-src` or `script-src`;
+/// * a missing exact loopback origin;
+/// * a reordered (or added/missing) directive set;
+/// * an `'unsafe-eval'` escape anywhere.
+///
+/// Pure over the string it is handed, so a reddening control feeds a MUTATED
+/// fixture and never edits the shipped constant (G-447, G-520).
+pub fn audit_installed_csp_with_port(policy: &str, port: u16) -> Vec<String> {
+    let expected_origin = format!("http://127.0.0.1:{port}");
+    let directives: Vec<&str> = policy
+        .split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .collect();
+    let mut violations = Vec::new();
+
+    let names: Vec<&str> = directives
+        .iter()
+        .map(|directive| directive.split_whitespace().next().unwrap_or(""))
+        .collect();
+    if names != INSTALLED_APP_CSP_DIRECTIVE_NAMES.to_vec() {
+        violations.push(format!(
+            "the CSP directive order moved: expected {:?}, found {names:?}",
+            INSTALLED_APP_CSP_DIRECTIVE_NAMES
+        ));
+    }
+
+    if let Some(default) = directives
+        .iter()
+        .find(|directive| directive.starts_with("default-src"))
+    {
+        if *default != "default-src 'none'" {
+            violations.push(format!("default-src must be 'none', found {default}"));
+        }
+    }
+
+    if let Some(script) = directives
+        .iter()
+        .find(|directive| directive.starts_with("script-src"))
+    {
+        let tokens: Vec<&str> = script.split_whitespace().skip(1).collect();
+        if tokens != vec!["'self'"] {
+            violations.push(format!("script-src must be exactly 'self', found {script}"));
+        }
+    }
+
+    match directives
+        .iter()
+        .find(|directive| directive.starts_with("connect-src"))
+    {
+        None => violations.push(format!(
+            "connect-src is missing the exact loopback origin {expected_origin}"
+        )),
+        Some(connect) => {
+            let tokens: Vec<&str> = connect.split_whitespace().skip(1).collect();
+            if tokens.iter().any(|token| *token == "*" || token.contains(":*")) {
+                violations.push(format!("connect-src permits a wildcard port: {connect}"));
+            }
+            for token in &tokens {
+                let is_expected_origin = *token == expected_origin;
+                let is_ipc_transport = *token == "ipc:" || *token == "http://ipc.localhost";
+                if !is_expected_origin && !is_ipc_transport {
+                    violations.push(format!("connect-src admits a second origin: {token}"));
+                }
+            }
+            if !tokens.iter().any(|token| *token == expected_origin) {
+                violations.push(format!(
+                    "connect-src is missing the exact loopback origin {expected_origin}"
+                ));
+            }
+        }
+    }
+
+    if policy.contains("'unsafe-eval'") {
+        violations.push("the CSP carries 'unsafe-eval'".to_string());
+    }
+
+    violations
+}
 
 /// The content type used for every JSON/plain diagnostic body.
 const TEXT_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
@@ -368,6 +499,11 @@ pub struct DocumentConfig {
     /// unrequested wire-contract change that implied the application could act on
     /// it.
     pub mode: InstalledAppMode,
+    /// The declaring application's local-backend document (Spec #3504 ST-3,
+    /// R-1.1 / R-1.3): `Some` ONLY when the application declared
+    /// `capabilities.localBackend`; `None` for every non-declaring application, so
+    /// [`config_json`] omits the `backend` key entirely (G-413).
+    pub backend: Option<LocalBackendDocument>,
 }
 
 /// Escape the three characters that must never appear raw inside an HTML text
@@ -581,6 +717,14 @@ fn config_json(config: &DocumentConfig, theme: &ThemePayload) -> String {
             serde_json::Value::from(failure),
         );
     }
+    // Spec #3504 ST-3 — the declaring application's `backend` object, and ONLY
+    // for a declaring application (absent key otherwise, G-413). Its own
+    // optional keys are already omitted when unset by `LocalBackendDocument`.
+    if let Some(backend) = &config.backend {
+        if let Ok(value) = serde_json::to_value(backend) {
+            object.insert("backend".to_string(), value);
+        }
+    }
 
     let serialized =
         serde_json::to_string(&serde_json::Value::Object(object)).unwrap_or_else(|_| "{}".to_string());
@@ -773,6 +917,15 @@ pub fn render_failure_document(
 /// (CWE-367).
 pub fn verify_install(app_dir: &Path) -> super::InstalledAppResult<()> {
     let record = store::read_record(app_dir)?;
+    // Spec #3504 ST-3 (API Contracts §7, R-2.5) — when the record carries a
+    // `manifestSha256` pin, verify the canonical manifest digest here too, so a
+    // tampered manifest refuses the open (`integrity_mismatch`) BEFORE a window
+    // exists. A legacy record with no pin skips this (no regression); the
+    // local-backend start gate is where an absent pin refuses
+    // (`manifest_not_pinned`).
+    if record.manifest_sha256.is_some() {
+        store::verify_manifest_pin(app_dir)?;
+    }
     for file in &record.files {
         store::verify_file(app_dir, file)?;
     }
@@ -858,7 +1011,22 @@ pub fn recorded_file<'a>(
 /// is the app-data dir: the registry root and the addon-folder document are both
 /// resolved from it, through the ONE [`addon_source::resolve_published_app`] the
 /// window path uses.
+/// Serve one request with no local-backend manager in hand (the pure helper the
+/// routing and integrity tests use). The real serve path is
+/// [`serve_request_with_backend`], which [`handle_uri_request`] calls with the
+/// Tauri-managed [`LocalBackendManager`].
 pub fn serve_request(data_dir: &Path, path: &str, theme: &ThemePayload) -> ServedResponse {
+    serve_request_with_backend(data_dir, path, theme, None)
+}
+
+/// Serve one request, resolving the declaring application's `backend` document
+/// from `manager` when one is managed (Spec #3504 ST-3).
+pub fn serve_request_with_backend(
+    data_dir: &Path,
+    path: &str,
+    theme: &ThemePayload,
+    manager: Option<&LocalBackendManager>,
+) -> ServedResponse {
     match route(path) {
         Ok(Route::Bootstrap) => {
             ServedResponse::ok(JAVASCRIPT_CONTENT_TYPE, BOOTSTRAP_SCRIPT.as_bytes().to_vec())
@@ -867,11 +1035,30 @@ pub fn serve_request(data_dir: &Path, path: &str, theme: &ThemePayload) -> Serve
         // so the real serve happens in `handle_uri_request`, which holds the app
         // handle. This pure helper answers only so routing stays unit-testable.
         Ok(Route::Beacon) => ServedResponse::ok("image/gif", Vec::new()),
-        Ok(Route::App { id, relative }) => serve_app(data_dir, &id, &relative, theme),
+        Ok(Route::App { id, relative }) => serve_app(data_dir, &id, &relative, theme, manager),
         Err(RouteMiss::Reserved) => ServedResponse::not_found("reserved path"),
         Err(RouteMiss::Escapes) => ServedResponse::not_found("path escapes the application root"),
         Err(RouteMiss::NoApp) => ServedResponse::not_found("no application at this path"),
     }
+}
+
+/// The `backend` document to embed in a declaring application's served
+/// document (Spec #3504 ST-3, API Contracts §4).
+///
+/// `None` — the key is ABSENT — for a non-declaring application (R-1.2 /
+/// R-5.1). For a declaring application it is the manager's recorded document
+/// (`running`, or the recorded `consent_required` / `failed`), or
+/// `consent_required` when the manager has never seen the application (a
+/// declaring app with no manager entry yet is `consent_required` at first
+/// serve — R-1.3).
+fn backend_document_for(
+    declared: bool,
+    recorded: Option<LocalBackendDocument>,
+) -> Option<LocalBackendDocument> {
+    if !declared {
+        return None;
+    }
+    Some(recorded.unwrap_or_else(LocalBackendDocument::consent_required))
 }
 
 /// Route an application request to its source and serve it.
@@ -882,16 +1069,24 @@ pub fn serve_request(data_dir: &Path, path: &str, theme: &ThemePayload) -> Serve
 /// effect) and the folder arm ([`serve_addon_app`], the R-2.3 relative-traversal
 /// rule) are chosen from ONE resolution. An id that names no published
 /// application is a routing miss (404), exactly as before.
-fn serve_app(data_dir: &Path, id: &str, relative: &str, theme: &ThemePayload) -> ServedResponse {
+fn serve_app(
+    data_dir: &Path,
+    id: &str,
+    relative: &str,
+    theme: &ThemePayload,
+    manager: Option<&LocalBackendManager>,
+) -> ServedResponse {
     match addon_source::resolve_published_app(data_dir, id) {
         Ok(resolved) => match resolved.source {
             PublishedAppSource::Installed => {
                 let root = store::install_root(data_dir);
                 let app_dir = store::app_dir(&root, id);
-                serve_registry_app(&app_dir, relative, theme)
+                serve_registry_app(&app_dir, relative, theme, manager)
             }
             PublishedAppSource::AddonFolder => match resolved.folder_manifest.as_ref() {
-                Some(manifest) => serve_addon_app(&resolved.app_dir, manifest, relative, theme),
+                Some(manifest) => {
+                    serve_addon_app(&resolved.app_dir, manifest, relative, theme, manager)
+                }
                 None => ServedResponse::not_found("no application at this path"),
             },
         },
@@ -900,7 +1095,12 @@ fn serve_app(data_dir: &Path, id: &str, relative: &str, theme: &ThemePayload) ->
 }
 
 /// Serve one request from a registry app directory (`<install_root>/<id>`).
-fn serve_registry_app(app_dir: &Path, relative: &str, theme: &ThemePayload) -> ServedResponse {
+fn serve_registry_app(
+    app_dir: &Path,
+    relative: &str,
+    theme: &ThemePayload,
+    manager: Option<&LocalBackendManager>,
+) -> ServedResponse {
     let record = match store::read_record(app_dir) {
         Ok(record) => record,
         // A missing/damaged record means we cannot prove any byte, so nothing
@@ -910,7 +1110,7 @@ fn serve_registry_app(app_dir: &Path, relative: &str, theme: &ThemePayload) -> S
     };
 
     if relative.is_empty() {
-        return serve_entry_document(app_dir, &record, theme);
+        return serve_entry_document(app_dir, &record, theme, manager);
     }
 
     let Some(file) = recorded_file(&record, relative) else {
@@ -953,6 +1153,7 @@ fn serve_addon_app(
     manifest: &AppManifest,
     relative: &str,
     theme: &ThemePayload,
+    manager: Option<&LocalBackendManager>,
 ) -> ServedResponse {
     // R-2.3 — a folder app's declaration is never a payload. The registry arm
     // refuses it by never copying it into `files/`; the folder arm refuses the
@@ -993,6 +1194,14 @@ fn serve_addon_app(
         // gets the SAME document contract. `mode` is `released` — a folder app
         // never travels the development-install path (no marker can exist).
         let html = String::from_utf8_lossy(&bytes).into_owned();
+        let declared = manifest
+            .capabilities
+            .as_ref()
+            .is_some_and(|capabilities| capabilities.local_backend.is_some());
+        let backend = backend_document_for(
+            declared,
+            manager.and_then(|manager| manager.document_for(&manifest.id)),
+        );
         let config = DocumentConfig {
             app_id: manifest.id.clone(),
             version: manifest.version.clone(),
@@ -1000,6 +1209,7 @@ fn serve_addon_app(
             module: format!("/{}/{}", manifest.id, manifest.entry.module),
             startup_failure: None,
             mode: InstalledAppMode::Released,
+            backend,
         };
         let already_has_root = html.contains(&format!("data-testid=\"{ROOT_TESTID}\""));
         let document = render_document(&html, theme, &config, &manifest.entry.document, already_has_root);
@@ -1013,10 +1223,23 @@ fn serve_entry_document(
     app_dir: &Path,
     record: &InstalledAppRecord,
     theme: &ThemePayload,
+    manager: Option<&LocalBackendManager>,
 ) -> ServedResponse {
     let entry = record.entry_document.as_str();
     // The ONE presence check (Spec #3241) — never re-implemented here.
     let mode = store::read_development_marker(app_dir);
+    // Spec #3504 ST-3 — the declaration decides whether the `backend` key exists
+    // at all. The canonical manifest is read through `store::read_manifest_file`
+    // (verify-then-parse when the record carries a `manifestSha256` pin); an
+    // unreadable manifest reads as "not declared" (no `backend` key).
+    let declared = store::read_manifest_file(app_dir)
+        .ok()
+        .and_then(|manifest| manifest.capabilities)
+        .is_some_and(|capabilities| capabilities.local_backend.is_some());
+    let backend = backend_document_for(
+        declared,
+        manager.and_then(|manager| manager.document_for(&record.id)),
+    );
     let base_config = || DocumentConfig {
         app_id: record.id.clone(),
         version: record.version.clone(),
@@ -1027,6 +1250,7 @@ fn serve_entry_document(
         module: format!("/{}/{}", record.id, record.entry_module),
         startup_failure: None,
         mode,
+        backend: backend.clone(),
     };
 
     let Some(file) = recorded_file(record, entry) else {
@@ -1129,8 +1353,25 @@ pub fn serve_line(url: &str, response: &ServedResponse, mode: Option<InstalledAp
     }
 }
 
-/// Build the `http::Response` for a resolved [`ServedResponse`].
-pub fn to_http_response(response: ServedResponse) -> Response<Cow<'static, [u8]>> {
+/// The Content-Security-Policy for one request path (Spec #3504 ST-3, R-2.4):
+/// [`installed_app_csp_for`]`(None)` — the baseline — everywhere, plus the exact
+/// loopback origin ONLY for a `Route::App` request whose own app id has a live
+/// local-backend instance.
+///
+/// The bootstrap (`/__fredo/bootstrap.js`), the beacon (`/__fredo/beacon`) and
+/// every non-declaring or other application's route resolve no running port, so
+/// they keep the baseline byte-identically.
+fn request_csp(path: &str, manager: Option<&LocalBackendManager>) -> String {
+    let backend_port = match route(path) {
+        Ok(Route::App { id, .. }) => manager.and_then(|manager| manager.running_port(&id)),
+        _ => None,
+    };
+    installed_app_csp_for(backend_port)
+}
+
+/// Build the `http::Response` for a resolved [`ServedResponse`] under the
+/// per-request policy `csp` (from [`installed_app_csp_for`] / [`request_csp`]).
+pub fn to_http_response(response: ServedResponse, csp: &str) -> Response<Cow<'static, [u8]>> {
     let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut builder = Response::builder()
         .status(status)
@@ -1139,7 +1380,7 @@ pub fn to_http_response(response: ServedResponse) -> Response<Cow<'static, [u8]>
         .header("X-Content-Type-Options", "nosniff")
         // The child document's own policy: authored HERE, because a response
         // this handler writes never passes through tauri.conf.json's CSP.
-        .header("Content-Security-Policy", INSTALLED_APP_CSP);
+        .header("Content-Security-Policy", csp);
 
     if let Some(reason) = response.reason {
         builder = builder.header(REASON_HEADER, reason);
@@ -1158,6 +1399,13 @@ pub fn handle_uri_request(
     let url = request.uri().to_string();
     let path = request.uri().path().to_string();
 
+    // Spec #3504 ST-3 — the per-request policy and the serve-path manager lookup.
+    // The manager is Tauri-managed state (ST-4's `app.manage`); until it is
+    // managed `try_state` is `None`, which reads as "no running port" and "no
+    // recorded backend document" (a declaring app is then `consent_required`).
+    let manager = app.try_state::<LocalBackendManager>();
+    let csp = request_csp(&path, manager.as_deref());
+
     // Spec #3244 ST-7 — the outline uplink. Handled BEFORE the install-root work:
     // it needs no install directory (the payload is the child's own document), only
     // the app handle, so the ingress receipt can be recorded.
@@ -1165,25 +1413,25 @@ pub fn handle_uri_request(
         let query = request.uri().query().map(str::to_string);
         let response = super::beacon::serve_beacon(app, query.as_deref());
         serve_line(&url, &response, None);
-        return to_http_response(response);
+        return to_http_response(response, &csp);
     }
 
     let Some(data_dir) = app_data_dir(app) else {
         let response = ServedResponse::not_found("this build cannot resolve its app data directory");
         serve_line(&url, &response, None);
-        return to_http_response(response);
+        return to_http_response(response, &csp);
     };
 
     let install_root = store::install_root(&data_dir);
     let theme = InstalledThemeState::read();
-    let response = serve_request(&data_dir, &path, &theme);
+    let response = serve_request_with_backend(&data_dir, &path, &theme, manager.as_deref());
     // S5 (Spec #3241) — resolve the mode for the traced line through the SAME ONE
     // presence check the documents use. A path that names no installed application
     // (`/__fredo/bootstrap.js`, a routing miss) carries `none`, so the field is
     // always present and its absence is never ambiguous with `released`.
     let mode = served_app_mode(&install_root, &path);
     serve_line(&url, &response, mode);
-    to_http_response(response)
+    to_http_response(response, &csp)
 }
 
 /// The install mode behind a request path — `None` when the path names no
@@ -1237,6 +1485,7 @@ mod tests {
             files: records,
             description: None,
             display_name: Some("QA3147 Test".to_string()),
+            manifest_sha256: None,
         };
         std::fs::write(
             app_dir.join(super::super::INSTALLED_RECORD_FILENAME),
@@ -1483,7 +1732,10 @@ mod tests {
         assert!(!INSTALLED_APP_CSP.contains("script-src 'self' 'unsafe-inline'"));
 
         // The response carries it, and tauri.conf.json was not edited for it.
-        let response = to_http_response(ServedResponse::ok(HTML_CONTENT_TYPE, b"x".to_vec()));
+        let response = to_http_response(
+            ServedResponse::ok(HTML_CONTENT_TYPE, b"x".to_vec()),
+            INSTALLED_APP_CSP,
+        );
         assert_eq!(
             response
                 .headers()
@@ -1780,11 +2032,15 @@ mod tests {
         );
 
         // 6. No fabricated taxonomy, and no client-side vocabulary: the shim
-        //    authors none of the six wire codes the dispatcher owns.
+        //    authors none of the host's refusal codes. Spec #3504 ST-3 RE-CUTS
+        //    the `consent_required` entry: it is now ALSO the `LocalBackendState`
+        //    wire value the bootstrap compares the host-served `backend.state`
+        //    against — a value READ from the config, never an authored refusal —
+        //    so it is pinned to appear ONCE, as that state constant, and the
+        //    other five dispatcher refusal codes stay absent.
         for code in [
             "action_not_declared",
             "action_not_grantable",
-            "consent_required",
             "scope_denied",
             "caller_unknown",
             "app_not_installed",
@@ -1794,6 +2050,16 @@ mod tests {
                 "the bootstrap must not author the host's refusal code {code}"
             );
         }
+        assert_eq!(
+            source.matches("\"consent_required\"").count(),
+            1,
+            "`consent_required` appears exactly once — the LocalBackendState wire value read from \
+             the served config, never an authored dispatcher refusal"
+        );
+        assert!(
+            source.contains("BACKEND_STATE_CONSENT_REQUIRED = \"consent_required\""),
+            "the one `consent_required` literal must be the backend-state constant"
+        );
 
         // 7. No escape hatch: no evaluated source, no constructed function.
         assert!(
@@ -1890,6 +2156,7 @@ mod tests {
             module: "/qa3147-test/sub/main.js".to_string(),
             startup_failure: None,
             mode: InstalledAppMode::Released,
+            backend: None,
         };
 
         let flat = render_document(
@@ -1934,6 +2201,7 @@ mod tests {
             module: "/qa3147-test/main.js".to_string(),
             startup_failure: None,
             mode: InstalledAppMode::Released,
+            backend: None,
         };
         let document = render_document("<p>bare</p>", &theme, &config, "index.html", false);
         assert!(document.contains("<p>bare</p>"));
@@ -1953,6 +2221,7 @@ mod tests {
             module: "/qa3147-test/main.js".to_string(),
             startup_failure: None,
             mode: InstalledAppMode::Released,
+            backend: None,
         };
         let html = "<html><head></head><body><div data-testid=\"installed-app-root\"></div></body></html>";
         let document = render_document(html, &theme, &config, "index.html", true);
@@ -1986,6 +2255,7 @@ mod tests {
             module: "/qa3147-probe/main.js".to_string(),
             startup_failure: None,
             mode: InstalledAppMode::Released,
+            backend: None,
         };
 
         let document = render_document(fixture, &theme, &config, "index.html", false);
@@ -2028,6 +2298,7 @@ mod tests {
             module: "/qa3147-probe/main.js".to_string(),
             startup_failure: None,
             mode,
+            backend: None,
         }
     }
 
@@ -2572,7 +2843,7 @@ mod tests {
         assert!(response.reason.is_none());
 
         // And the reason header is only on a refusal.
-        let http = to_http_response(response);
+        let http = to_http_response(response, INSTALLED_APP_CSP);
         assert!(http.headers().get(REASON_HEADER).is_none());
         // Every response carries the child policy and nosniff.
         assert_eq!(
@@ -2820,5 +3091,493 @@ mod tests {
             BOOTSTRAP_SCRIPT.contains("import(moduleUrl)"),
             "the module is loaded through import()"
         );
+    }
+
+    // ── Spec #3504 ST-3 — the per-document CSP, the backend config and the note ──
+
+    /// Extract and parse the host `__fredo-config` JSON block from a served document.
+    fn document_config(document: &str) -> serde_json::Value {
+        let open = format!("<script type=\"application/json\" id=\"{CONFIG_ELEMENT_ID}\">");
+        let start = document.find(&open).expect("config block opens") + open.len();
+        let end = start + document[start..].find("</script>").expect("config block closes");
+        serde_json::from_str(&document[start..end]).expect("config block is JSON")
+    }
+
+    /// Write a canonical declaring manifest (`manifestVersion: 4` +
+    /// `capabilities.localBackend`) beside a registry test app's record.
+    fn write_registry_declaring_manifest(app_dir: &Path, id: &str) {
+        let manifest = format!(
+            r#"{{"manifestVersion":4,"id":"{id}","displayName":"QA3504 Backend","version":"1.0.0","engines":{{"fredo":">=0.0.0"}},"entry":{{"document":"index.html","module":"main.js"}},"capabilities":{{"version":1,"localBackend":{{"entry":"backend/server.exe"}}}}}}"#
+        );
+        std::fs::write(
+            app_dir.join(super::super::INSTALLED_MANIFEST_FILENAME),
+            manifest,
+        )
+        .expect("write manifest");
+    }
+
+    /// Write a folder-sourced declaring app (`fredo-app.json` v4 +
+    /// `capabilities.localBackend`) and point the addon folder at its root.
+    fn addon_declaring_fixture(data_dir: &Path, folder: &str, id: &str) -> PathBuf {
+        let root = data_dir.join("addon");
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("app dir");
+        std::fs::write(
+            dir.join(super::super::PACKAGE_MANIFEST_FILENAME),
+            format!(
+                r#"{{
+  "manifestVersion": 4,
+  "id": "{id}",
+  "displayName": "QA3504 {id}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }},
+  "capabilities": {{ "version": 1, "localBackend": {{ "entry": "backend/server.exe" }} }}
+}}"#
+            ),
+        )
+        .expect("manifest");
+        std::fs::write(
+            dir.join("index.html"),
+            b"<html><body><p>BACKEND body</p></body></html>",
+        )
+        .expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("module");
+        std::fs::create_dir_all(dir.join("backend")).expect("backend dir");
+        std::fs::write(dir.join("backend").join("server.exe"), b"MZ placeholder").expect("entry");
+        super::super::addon_folder::write_addon_folder(data_dir, Some(&root)).expect("set folder");
+        dir
+    }
+
+    #[test]
+    fn installed_app_csp_for_none_is_the_constant_and_some_adds_only_the_exact_port() {
+        // None → the byte-identical baseline.
+        assert_eq!(installed_app_csp_for(None), INSTALLED_APP_CSP);
+        assert_eq!(
+            installed_app_csp_for(None).as_bytes(),
+            INSTALLED_APP_CSP.as_bytes()
+        );
+
+        // Some(port) → the same eight directives in the same order, with ONLY
+        // connect-src gaining the exact loopback origin.
+        let port = 54321;
+        let expected = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:54321; base-uri 'none'; form-action 'none'";
+        assert_eq!(installed_app_csp_for(Some(port)), expected);
+
+        let port_policy = installed_app_csp_for(Some(port));
+        let with_port: Vec<&str> = port_policy.split("; ").map(str::trim).collect();
+        let baseline: Vec<&str> = INSTALLED_APP_CSP.split("; ").map(str::trim).collect();
+        assert_eq!(with_port.len(), 8, "still exactly eight directives");
+        assert_eq!(baseline.len(), 8);
+        for (index, (changed, original)) in with_port.iter().zip(baseline.iter()).enumerate() {
+            if index == 5 {
+                assert_eq!(
+                    *changed,
+                    "connect-src ipc: http://ipc.localhost http://127.0.0.1:54321",
+                    "connect-src is the ONLY changed directive"
+                );
+                assert_ne!(changed, original);
+            } else {
+                assert_eq!(changed, original, "directive {index} must be untouched");
+            }
+        }
+        assert!(!installed_app_csp_for(Some(port)).contains(":*"));
+        assert!(!installed_app_csp_for(Some(port)).contains("connect-src 'self'"));
+        assert_ne!(
+            installed_app_csp_for(Some(port)),
+            installed_app_csp_for(Some(port + 1)),
+            "the port is the exact requested one"
+        );
+    }
+
+    #[test]
+    fn audit_installed_csp_with_port_passes_the_port_policy_and_reddens_on_each_departure() {
+        let port = 54321;
+        let policy = installed_app_csp_for(Some(port));
+        assert_eq!(
+            audit_installed_csp_with_port(&policy, port),
+            Vec::<String>::new(),
+            "the correct port-bearing policy has no violations"
+        );
+
+        // (a) a wildcard port.
+        let wildcard = policy.replace("http://127.0.0.1:54321", "http://127.0.0.1:*");
+        assert_ne!(wildcard, policy, "the mutation must land");
+        let violations = audit_installed_csp_with_port(&wildcard, port);
+        assert!(
+            violations.iter().any(|violation| violation.contains("wildcard")),
+            "a wildcard port must be a named violation, got {violations:?}"
+        );
+
+        // (b) a second origin.
+        let second = policy.replace(
+            "http://127.0.0.1:54321",
+            "http://127.0.0.1:54321 http://evil.example",
+        );
+        assert_ne!(second, policy, "the mutation must land");
+        let violations = audit_installed_csp_with_port(&second, port);
+        assert!(
+            violations.iter().any(|violation| violation.contains("second origin")),
+            "a second origin must be a named violation, got {violations:?}"
+        );
+
+        // (c) a widened default-src.
+        let widened_default = policy.replace("default-src 'none'", "default-src *");
+        assert_ne!(widened_default, policy, "the mutation must land");
+        let violations = audit_installed_csp_with_port(&widened_default, port);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("default-src must be 'none'")),
+            "a widened default-src must be a named violation, got {violations:?}"
+        );
+
+        // (d) a widened script-src.
+        let widened_script = policy.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'");
+        assert_ne!(widened_script, policy, "the mutation must land");
+        let violations = audit_installed_csp_with_port(&widened_script, port);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("script-src must be exactly 'self'")),
+            "a widened script-src must be a named violation, got {violations:?}"
+        );
+
+        // (e) the exact port missing.
+        let missing_port = policy.replace("http://127.0.0.1:54321", "");
+        assert_ne!(missing_port, policy, "the mutation must land");
+        let violations = audit_installed_csp_with_port(&missing_port, port);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("missing the exact loopback origin")),
+            "a missing exact port must be a named violation, got {violations:?}"
+        );
+
+        // (f) a reordered directive set.
+        let reordered = "script-src 'self'; default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:54321; base-uri 'none'; form-action 'none'";
+        let violations = audit_installed_csp_with_port(reordered, port);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("directive order moved")),
+            "a reordered directive set must be a named violation, got {violations:?}"
+        );
+
+        // The baseline (no port) and ANOTHER port's policy both fail this port's audit.
+        assert!(!audit_installed_csp_with_port(INSTALLED_APP_CSP, port).is_empty());
+        assert!(
+            !audit_installed_csp_with_port(&installed_app_csp_for(Some(port + 1)), port).is_empty()
+        );
+    }
+
+    #[test]
+    fn to_http_response_writes_the_passed_policy_and_request_csp_is_the_baseline_outside_a_running_app() {
+        let baseline = installed_app_csp_for(None);
+        let port_policy = installed_app_csp_for(Some(54321));
+        assert_ne!(baseline, port_policy);
+
+        let response = ServedResponse::ok(HTML_CONTENT_TYPE, b"x".to_vec());
+        let with_baseline = to_http_response(response.clone(), &baseline);
+        assert_eq!(
+            with_baseline
+                .headers()
+                .get("Content-Security-Policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(INSTALLED_APP_CSP),
+            "the baseline policy is written byte-identically"
+        );
+        let with_port = to_http_response(response, &port_policy);
+        assert_eq!(
+            with_port
+                .headers()
+                .get("Content-Security-Policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(port_policy.as_str()),
+            "the response carries the policy it is handed, not a hardcoded constant"
+        );
+
+        // The request-path policy: with no live instance every path — the
+        // bootstrap, the beacon, a non-declaring app, a miss — keeps the baseline.
+        let manager = LocalBackendManager::default();
+        for path in [
+            "/__fredo/bootstrap.js",
+            "/__fredo/beacon",
+            "/qa3147-test/",
+            "/qa3147-test/main.js",
+            "/qa3147-test/record.json",
+            "/../etc/passwd",
+        ] {
+            assert_eq!(
+                request_csp(path, Some(&manager)),
+                INSTALLED_APP_CSP,
+                "{path} must carry the baseline policy"
+            );
+            assert_eq!(request_csp(path, None), INSTALLED_APP_CSP);
+        }
+    }
+
+    #[test]
+    fn config_json_inserts_backend_only_when_present_with_absent_optional_keys() {
+        let theme = fallback_theme();
+        let base = DocumentConfig {
+            app_id: "qa3504-backend".to_string(),
+            version: "1.0.0".to_string(),
+            display_name: "QA3504 Backend".to_string(),
+            module: "/qa3504-backend/main.js".to_string(),
+            startup_failure: None,
+            mode: InstalledAppMode::Released,
+            backend: None,
+        };
+
+        // No `backend` key for a non-declaring document (G-413).
+        let without: serde_json::Value =
+            serde_json::from_str(&config_json(&base, &theme)).expect("config JSON");
+        assert!(without.get("backend").is_none(), "{without}");
+
+        // running: state + port + token, no code/detail.
+        let running = DocumentConfig {
+            backend: Some(LocalBackendDocument::running(54321, "tok-123")),
+            ..base.clone()
+        };
+        let parsed: serde_json::Value =
+            serde_json::from_str(&config_json(&running, &theme)).expect("config JSON");
+        let backend = parsed.get("backend").expect("backend key");
+        assert_eq!(backend["state"], "running");
+        assert_eq!(backend["port"], 54321);
+        assert_eq!(backend["token"], "tok-123");
+        assert_eq!(
+            backend.as_object().expect("object").keys().cloned().collect::<Vec<_>>(),
+            vec!["port".to_string(), "state".to_string(), "token".to_string()]
+        );
+
+        // consent_required: state ONLY — all four optional keys absent.
+        let consent = DocumentConfig {
+            backend: Some(LocalBackendDocument::consent_required()),
+            ..base.clone()
+        };
+        let parsed: serde_json::Value =
+            serde_json::from_str(&config_json(&consent, &theme)).expect("config JSON");
+        let backend = parsed.get("backend").expect("backend key");
+        assert_eq!(backend["state"], "consent_required");
+        assert_eq!(
+            backend.as_object().expect("object").keys().cloned().collect::<Vec<_>>(),
+            vec!["state".to_string()]
+        );
+
+        // failed: state + code + detail, no port/token; never an explicit null.
+        let failed = DocumentConfig {
+            backend: Some(LocalBackendDocument::failed(
+                super::super::local_backend::LocalBackendRefusalCode::StartFailed,
+                "exited before ready",
+            )),
+            ..base
+        };
+        let failed_json = config_json(&failed, &theme);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&failed_json).expect("config JSON");
+        let backend = parsed.get("backend").expect("backend key");
+        assert_eq!(backend["state"], "failed");
+        assert_eq!(backend["code"], "start_failed");
+        assert_eq!(backend["detail"], "exited before ready");
+        assert_eq!(
+            backend.as_object().expect("object").keys().cloned().collect::<Vec<_>>(),
+            vec![
+                "code".to_string(),
+                "detail".to_string(),
+                "state".to_string()
+            ]
+        );
+        assert!(!failed_json.contains("null"), "an unset optional is an absent key");
+    }
+
+    #[test]
+    fn a_declaring_registry_document_gets_the_backend_object_and_a_non_declaring_one_does_not() {
+        let (record, root) = record_with(
+            vec![
+                ("index.html", b"<html><body>x</body></html>"),
+                ("main.js", b"export function mount() {}"),
+            ],
+            "index.html",
+        );
+        let app_dir = store::app_dir(&registry_root(&root), &record.id);
+
+        // The non-declaring control (no manifest.json at all) → no `backend` key.
+        let plain = serve_request(&root, "/qa3147-test/", &fallback_theme());
+        let plain_document = String::from_utf8(plain.body).expect("utf8");
+        assert!(
+            document_config(&plain_document).get("backend").is_none(),
+            "a non-declaring document carries no backend key"
+        );
+
+        // A declaring application (manifestVersion 4 + capabilities.localBackend).
+        write_registry_declaring_manifest(&app_dir, &record.id);
+
+        // A declaring app the manager has never seen → `consent_required`.
+        let manager = LocalBackendManager::default();
+        let declaring =
+            serve_request_with_backend(&root, "/qa3147-test/", &fallback_theme(), Some(&manager));
+        let declaring_document = String::from_utf8(declaring.body).expect("utf8");
+        let config = document_config(&declaring_document);
+        let backend = config
+            .get("backend")
+            .expect("a declaring document carries the backend key");
+        assert_eq!(backend["state"], "consent_required");
+        assert_eq!(
+            backend.as_object().expect("object").len(),
+            1,
+            "only `state` is present in consent_required"
+        );
+
+        // With no manager in hand the declaration still decides the key: a
+        // declaring app with no manager entry yet is `consent_required`.
+        let no_manager = serve_request(&root, "/qa3147-test/", &fallback_theme());
+        let no_manager_document = String::from_utf8(no_manager.body).expect("utf8");
+        assert_eq!(
+            document_config(&no_manager_document)["backend"]["state"],
+            "consent_required"
+        );
+
+        // The manager's recorded consent_required document is served identically.
+        manager.record_consent_required(&record.id);
+        let recorded =
+            serve_request_with_backend(&root, "/qa3147-test/", &fallback_theme(), Some(&manager));
+        let recorded_document = String::from_utf8(recorded.body).expect("utf8");
+        assert_eq!(
+            document_config(&recorded_document)["backend"]["state"],
+            "consent_required"
+        );
+    }
+
+    #[test]
+    fn a_declaring_folder_document_gets_the_backend_object_and_the_control_does_not() {
+        let data = tempfile::tempdir().expect("tempdir");
+        addon_app_fixture(data.path(), "probe-folder", "qa3503-probe", &addon_standard_files());
+        addon_declaring_fixture(data.path(), "backend-folder", "qa3504-addon-backend");
+
+        // Control: the manifestVersion-1 folder app carries no backend key.
+        let control = serve_request(data.path(), "/qa3503-probe/", &fallback_theme());
+        let control_document = String::from_utf8(control.body).expect("utf8");
+        assert!(document_config(&control_document).get("backend").is_none());
+
+        // Declaring folder app: consent_required (the manager has never seen it).
+        let manager = LocalBackendManager::default();
+        let declaring = serve_request_with_backend(
+            data.path(),
+            "/qa3504-addon-backend/",
+            &fallback_theme(),
+            Some(&manager),
+        );
+        let declaring_document = String::from_utf8(declaring.body).expect("utf8");
+        let config = document_config(&declaring_document);
+        let backend = config
+            .get("backend")
+            .expect("a declaring folder document carries the backend key");
+        assert_eq!(backend["state"], "consent_required");
+        assert_eq!(backend.as_object().expect("object").len(), 1);
+    }
+
+    #[test]
+    fn verify_install_refuses_a_tampered_manifest_when_the_record_carries_the_pin() {
+        let (mut record, root) = record_with(
+            vec![
+                ("index.html", b"<html><body>x</body></html>"),
+                ("main.js", b"export function mount() {}"),
+            ],
+            "index.html",
+        );
+        let app_dir = store::app_dir(&registry_root(&root), &record.id);
+        let manifest_bytes = br#"{"manifestVersion":1,"id":"qa3147-test","displayName":"QA3147 Test","version":"1.0.0","engines":{"fredo":">=0.0.0"},"entry":{"document":"index.html","module":"main.js"}}"#;
+        std::fs::write(
+            app_dir.join(super::super::INSTALLED_MANIFEST_FILENAME),
+            manifest_bytes,
+        )
+        .expect("manifest");
+        record.manifest_sha256 = Some(store::sha256_hex(manifest_bytes));
+        std::fs::write(
+            app_dir.join(super::super::INSTALLED_RECORD_FILENAME),
+            serde_json::to_vec(&record).expect("serialize record"),
+        )
+        .expect("write record");
+
+        assert!(
+            verify_install(&app_dir).is_ok(),
+            "a clean manifest matching its recorded digest verifies"
+        );
+
+        // One flipped byte in manifest.json → integrity_mismatch before a window exists.
+        let tampered = String::from_utf8_lossy(manifest_bytes).replace("QA3147 Test", "QA3147 Tesu");
+        std::fs::write(
+            app_dir.join(super::super::INSTALLED_MANIFEST_FILENAME),
+            tampered.as_bytes(),
+        )
+        .expect("tamper");
+        let error = verify_install(&app_dir).expect_err("a tampered manifest must fail");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityMismatch);
+
+        // CONTROL: a legacy record with no manifestSha256 still verifies (no regression).
+        record.manifest_sha256 = None;
+        std::fs::write(
+            app_dir.join(super::super::INSTALLED_RECORD_FILENAME),
+            serde_json::to_vec(&record).expect("serialize record"),
+        )
+        .expect("write record");
+        assert!(
+            verify_install(&app_dir).is_ok(),
+            "a legacy record without a manifest pin still verifies"
+        );
+    }
+
+    #[test]
+    fn the_bootstrap_reads_the_backend_object_and_renders_the_note_contract() {
+        let source = BOOTSTRAP_SCRIPT;
+
+        // The config read and the child global (present iff the config carried `backend`).
+        assert!(source.contains("parsed.backend"));
+        assert!(source.contains("state.config.backend"));
+        assert!(source.contains("installed.backend = state.config.backend"));
+        assert!(source.contains("window.__FREDO_INSTALLED__ = installed"));
+
+        // The note hooks and wire attributes (Spec #3504 Binding Names Block).
+        for literal in [
+            "\"installed-app-backend-note\"",
+            "\"installed-app-backend-note-code\"",
+            "\"data-backend-state\"",
+            "\"data-backend-code\"",
+            "BACKEND_NOTE_CONSENT_REQUIRED",
+            "BACKEND_NOTE_FAILED",
+        ] {
+            assert!(source.contains(literal), "the bootstrap must carry {literal}");
+        }
+
+        // The two exact sentences.
+        assert!(source.contains(
+            "This app's local backend is not running because you have not allowed it. To use it, allow the local backend for this app in Settings → Third-party apps, then reopen this app."
+        ));
+        assert!(source.contains(
+            "This app's local backend could not start, so the app is open without it."
+        ));
+
+        // The note is a direct body child placed BEFORE the application root, or
+        // appended when no root is present yet.
+        assert!(source.contains("document.body.insertBefore(note, root)"));
+        assert!(source.contains("document.body.appendChild(note)"));
+
+        // The note is non-interactive and non-dismissible, and only the two
+        // no-backend states render it (running renders no note).
+        let note_start = source.find("function renderBackendNote").expect("renderBackendNote");
+        let note_end = note_start
+            + source[note_start..]
+                .find("// 2. A throw")
+                .expect("the note function ends before window.onerror");
+        let note_body = &source[note_start..note_end];
+        for banned in ["addEventListener", "onclick", "button", "reload"] {
+            assert!(
+                !note_body.contains(banned),
+                "the note must be non-interactive/non-dismissible: found {banned}"
+            );
+        }
+        assert!(note_body.contains("BACKEND_STATE_CONSENT_REQUIRED"));
+        assert!(note_body.contains("BACKEND_STATE_FAILED"));
     }
 }
