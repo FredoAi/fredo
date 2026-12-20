@@ -13,7 +13,9 @@
  *                 token=<present|absent> code=<code|absent> detail=<present|absent>
  *                 keys=<sorted csv|none> global=<present|absent>
  *   QA3504-NOTE present=<true|false> state=<consent_required|failed|none> code=<code|none>
- *               codeText=<code|none> role=<role|none> aria-live=<value|none> text=<text|none>
+ *               codeText=<code|none> role=<role|none> aria-live=<value|none> text=<sentence|none>
+ *               (text= is the note SENTENCE only — the mono code child
+ *                installed-app-backend-note-code is read separately as codeText=)
  *   QA3504-PROBE leg=<with-token|no-token|wrong-token> status=<n> marker=<m> [dataWrite=<bool>]
  *   QA3504-CANNOT-START action=<action> outcome=<rejected:code|resolved|shim-absent|...>
  *   PASS <row-id> <detail>   /   FAIL <row-id> <detail>
@@ -65,7 +67,14 @@ function describeNote() {
   const codeText = codeNode ? String(codeNode.textContent || '').trim() : 'none';
   const role = note.getAttribute('role') || 'none';
   const live = note.getAttribute('aria-live') || 'none';
-  const text = String(note.textContent || '').trim();
+  // text= is the note SENTENCE only: the mono code child (installed-app-backend-note-code,
+  // rendered in the failed state) is read separately as codeText=. Clone the note, remove
+  // the code child from the clone, and read the clone textContent; the live node is never
+  // mutated.
+  const clone = note.cloneNode(true);
+  const cloneCode = clone.querySelector('[data-testid="installed-app-backend-note-code"]');
+  if (cloneCode && cloneCode.parentNode) cloneCode.parentNode.removeChild(cloneCode);
+  const text = String(clone.textContent || '').trim();
   return (
     'QA3504-NOTE present=true state=' + state + ' code=' + code + ' codeText=' + codeText +
     ' role=' + role + ' aria-live=' + live + ' text=' + text
