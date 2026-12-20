@@ -276,7 +276,14 @@ function moduleJs(id, declares) {
     "  const codeText = codeNode ? String(codeNode.textContent || '').trim() : 'none';\n" +
     "  const role = note.getAttribute('role') || 'none';\n" +
     "  const live = note.getAttribute('aria-live') || 'none';\n" +
-    "  const text = String(note.textContent || '').trim();\n" +
+    '  // text= is the note SENTENCE only: the mono code child (installed-app-backend-note-code,\n' +
+    '  // rendered in the failed state) is read separately as codeText=. Clone the note, remove\n' +
+    '  // the code child from the clone, and read the clone textContent; the live node is never\n' +
+    '  // mutated.\n' +
+    '  const clone = note.cloneNode(true);\n' +
+    "  const cloneCode = clone.querySelector('[data-testid=\"installed-app-backend-note-code\"]');\n" +
+    '  if (cloneCode && cloneCode.parentNode) cloneCode.parentNode.removeChild(cloneCode);\n' +
+    "  const text = String(clone.textContent || '').trim();\n" +
     '  return (\n' +
     "    'QA3504-NOTE present=true state=' + state + ' code=' + code + ' codeText=' + codeText +\n" +
     "    ' role=' + role + ' aria-live=' + live + ' text=' + text\n" +
