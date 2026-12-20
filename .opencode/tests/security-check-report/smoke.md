@@ -31,7 +31,7 @@ Run in the isolated DEV instance on the spec tip.
   `role="alertdialog"`; `window-a11y.ps1 -List` shows NO file-picker window yet.
 - [ ] **S-4 — The core path: acknowledge → pick → report dialog.** Click
   `third-party-warning-acknowledge`; wait for `window-a11y.ps1 -TitleLike "Choose an application package"`
-  `MATCHED=1`; run `pick-package.ps1 -ArchivePath "<abs path to qa3147-1.0.0.zip>"`; read `main`.
+  `MATCHED=1`; run `pick-package.ps1 -ArchivePath "<abs path to qa3147-valid-1.0.0.zip>"`; read `main`.
   EXPECTED: `security-report-dialog` renders with `security-report-result` a text word
   (`Pass` on the `pass` seam boot), `security-report-legend` present, both actions present; NO
   `installed-apps-install-success` and NO `installed-apps-refusal`; the install root has no
@@ -51,3 +51,20 @@ Run in the isolated DEV instance on the spec tip.
 
 S-1..S-7 all PASS on the spec tip. A failing S-4 blocks the live functional group: record the
 failing step and mark the dependent rows `UNVERIFIED (blocked by S-4)`.
+
+## Round 1 execution record — Spec #3531, tested commit `6e4e41f997b2c66081cbdc9cf4a9574d73b526ac`
+
+- **S-1 PASS** — `dom_snapshot(structure)` on `main` returns the rendered launcher/settings tree.
+- **S-2 PASS** — console filter (`Error|Uncaught|Maximum update`) over the boot + flows: no error entries.
+- **S-3 PASS** — Settings → Third-party apps renders (`settings-nav-installed-apps` → `installed-apps-pane`);
+  the install button opens `third-party-warning-dialog` `role="alertdialog"`; window-a11y picker `MATCHED=0`.
+- **S-4 PASS** — acknowledge → picker `MATCHED=1` → `pick-package.ps1 -ArchivePath <qa3147-valid-1.0.0.zip>`
+  `RESULT=OK` → `security-report-dialog` renders (result word, legend, both actions); no success/refusal strip;
+  no `qa3147-valid/` dir.
+- **S-5 PASS** — `installed_apps_list` `[]` and `<env-root>/data/installed-apps/` empty before and after the check.
+- **S-6 PASS** — `.opencode/tmp/3531/e2e/baseline.jpeg` + per-AC PNGs captured (rendered shell, not blank).
+- **S-7 PASS** — `pnpm --filter @fredo/ui build` exit 0 (sdk-pin-guard OK, tsc clean, vite build 2863 modules,
+  built in 16.90s); `pnpm --filter @fredo/ui test:run` 366 files / 5705 tests passed; `cargo test --lib --locked`
+  run through `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'` (a disclosed `cargo test`
+  substitution for CI's `cargo nextest`); `cargo check --locked` through `cargo-isolated.ps1 -Verb check`. The
+  exact counts and exit codes are quoted in the round's `## Tests Runs` verdict on issue #3531.
