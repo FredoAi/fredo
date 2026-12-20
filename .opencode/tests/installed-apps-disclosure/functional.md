@@ -68,14 +68,19 @@
     `installDevelopmentPackage()` directly) — dialog absent or picker opens.
 
 - [ ] **F-3 (R-2.1) [seam]** — Committed component/client test: neither install wrapper is called
-  before the explicit acknowledge control.
+  before the explicit acknowledge control, and after acknowledgement the security check runs first
+  (Spec #3531).
   Instrument: `pnpm --filter @fredo/ui test:run`, over the committed Settings-pane /
   `ThirdPartyWarningDialog` tests ST-2 adds (name the test titles from the run output).
   - EXPECTED: activating either Settings install control leaves the `installPackage` /
     `installDevelopmentPackage` mock at **0 calls** until `third-party-warning-acknowledge` is
-    activated, then exactly **1** call; the dialog test ids and `role="alertdialog"` are asserted.
-  - FAIL IF: any install mock call count > 0 before acknowledgement, or no committed test exercises
-    the gate.
+    activated; acknowledging invokes `checkInstalledAppSecurity` (the `clientMock.checkSecurity`
+    seam) and opens the report dialog; `installPackage` / `installDevelopmentPackage` stays at
+    **0 calls** until the report's `security-report-install` action is activated, then exactly
+    **1** call with the report's `archivePath`; the warning dialog test ids and
+    `role="alertdialog"` are asserted.
+  - FAIL IF: any install mock call count > 0 before acknowledgement or before the report's install
+    action, the check does not run on acknowledge, or no committed test exercises the gate.
 
 - [ ] **F-4 (R-2.2) [live]** — Acknowledging the install warning continues the install flow.
   Steps: open the install warning (F-1) and activate `[data-testid="third-party-warning-acknowledge"]`.
