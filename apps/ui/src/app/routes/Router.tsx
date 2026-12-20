@@ -3,6 +3,7 @@ import { Home } from '../../applications/home';
 import { TerminalWindow } from '../../applications/terminal';
 import { DoomWindow } from '../../applications/doom';
 import { StandaloneAppWindow } from '../../applications/app-window';
+import { InstalledAppHost } from '../../applications/app-window/InstalledAppHost';
 import { CompanionOverlayHost } from '../../applications/companion-overlay';
 
 export const Router: React.FC = () => {
@@ -20,6 +21,14 @@ export const Router: React.FC = () => {
   // built by `open_app_window` for any non-bespoke app loads this.
   if (new URLSearchParams(window.location.search).get('view') === 'app') {
     return <StandaloneAppWindow />;
+  }
+
+  // Installed third-party app HOST route (Spec #3502 ST-2) — the native window
+  // built by `open_installed_app_window` at `index.html?view=installed-app&id=<id>`
+  // loads this: the third-party document framed full-viewport (or the typed
+  // unknown-id fallback). The companion mounts from `main.tsx`, never here.
+  if (new URLSearchParams(window.location.search).get('view') === 'installed-app') {
+    return <InstalledAppHost />;
   }
 
   // Companion OVERLAY route (Spec #3383 ST-4) — the always-on-top surface Fredo

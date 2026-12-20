@@ -62,6 +62,7 @@ import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
 import {
   isCompanionOverlayWindow,
+  isInstalledAppHostWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
 } from '../../window-system/windowIdentity';
@@ -2967,7 +2968,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             // Spec #3383 ST-4 — the companion overlay offers NO mic: it holds no
             // voice grant there, so `voiceUsable={false}` (the shipped
             // false-capability path) removes the hold-to-talk promise entirely.
-            voiceUsable={!isCompanionOverlayWindow() && voiceEnabled && !isPerformanceGateActive()}
+            // Spec #3502 ST-2 — the installed third-party app HOST window gets the
+            // same fail-closed treatment: its named capability set grants no STT,
+            // so no hold-to-talk promise is offered there either.
+            voiceUsable={
+              !isCompanionOverlayWindow() &&
+              !isInstalledAppHostWindow() &&
+              voiceEnabled &&
+              !isPerformanceGateActive()
+            }
             busy={replyInFlight}
             // The capture lifecycle, on the shipped `useVoiceDictation` hook — the
             // ONE speech path. `live` is the backend's own confirmation.
@@ -2999,8 +3008,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             i.e. the user's own click. There is deliberately no keyboard path.
             Spec #3383 ST-4 — SUPPRESSED in the companion overlay: it holds no
             order-action grant there, so an order can never be confirmed from that
-            surface (the control would only refuse). */}
-        {isCompanionOverlayWindow() ? null : (
+            surface (the control would only refuse). Spec #3502 ST-2 — SUPPRESSED
+            in the installed-app HOST window for the same fail-closed reason (its
+            named capability set grants no order-action command). */}
+        {isCompanionOverlayWindow() || isInstalledAppHostWindow() ? null : (
           <OrderConfirmation
             invocation={pendingConfirmation}
             // ST-FP3 — the decision's OWN app name, never a read off the flight.

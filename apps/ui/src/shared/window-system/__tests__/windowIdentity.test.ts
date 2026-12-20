@@ -42,6 +42,7 @@ import { adapterBridge } from '../../utils/adapterBridge';
 import {
   hostingIdFromLabel,
   isCompanionOverlayWindow,
+  isInstalledAppHostWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
   resetHostingWebviewIdForTests,
@@ -357,6 +358,62 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       expect(isTeleportDestinationLabel('main')).toBe(false);
       expect(isTeleportDestinationLabel('app-wireframe')).toBe(true);
       expect(adapterBridge.getWindowLabel).toHaveBeenCalledTimes(0);
+    });
+  });
+
+  // ── Spec #3502 ST-2 — the installed-app host route identity ────────────────
+  //
+  // The `installed-<id>` window now loads the Fredo bundle at
+  // `index.html?view=installed-app&id=<id>`; the dev-server / vitest identity
+  // fallback must resolve that route to the SAME label the host mints, and the
+  // `isInstalledAppHostWindow` predicate is the ONE host-window identity check the
+  // companion's fail-closed gates read.
+  describe('the installed-app host route identity (Spec #3502 ST-2)', () => {
+    it('labelFromSearch maps `?view=installed-app&id=<id>` to `installed-<id>`; blank id → main', () => {
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(null);
+
+      window.history.replaceState({}, '', '?view=installed-app&id=qa3147-valid');
+      resetHostingWebviewIdForTests();
+      expect(readHostingWebviewId()).toBe('installed-qa3147-valid');
+
+      window.history.replaceState({}, '', '?view=installed-app&id=%20qa3147-valid%20');
+      resetHostingWebviewIdForTests();
+      expect(readHostingWebviewId()).toBe('installed-qa3147-valid');
+
+      window.history.replaceState({}, '', '?view=installed-app&id=');
+      resetHostingWebviewIdForTests();
+      expect(readHostingWebviewId()).toBe('main');
+
+      window.history.replaceState({}, '', '?view=installed-app');
+      resetHostingWebviewIdForTests();
+      expect(readHostingWebviewId()).toBe('main');
+    });
+
+    it('isInstalledAppHostWindow is true for an `installed-*` label and false for every other window', () => {
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('installed-qa3147-valid');
+      resetHostingWebviewIdForTests();
+      expect(isInstalledAppHostWindow()).toBe(true);
+
+      for (const label of ['main', 'app-foo', 'terminal', 'doom', 'companion-overlay']) {
+        vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(label);
+        resetHostingWebviewIdForTests();
+        expect(isInstalledAppHostWindow(), label).toBe(false);
+      }
+    });
+
+    it('resolves the `?view=installed-app` fallback as a host window (dev-server identity)', () => {
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(null);
+      window.history.replaceState({}, '', '?view=installed-app&id=qa3147-valid');
+      resetHostingWebviewIdForTests();
+      expect(isInstalledAppHostWindow()).toBe(true);
+    });
+
+    it('isTeleportDestinationLabel admits `installed-<id>` (unchanged) and isCompanionOverlayWindow stays false for it', () => {
+      expect(isTeleportDestinationLabel('installed-qa3147-valid')).toBe(true);
+
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('installed-qa3147-valid');
+      resetHostingWebviewIdForTests();
+      expect(isCompanionOverlayWindow()).toBe(false);
     });
   });
 
