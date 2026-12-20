@@ -95,6 +95,15 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `## Developer ST-2-round2 — verification`; machine lever M-3471-D in the `#3471` batch note). Any
   suffix — `-round2`, `-r2`, `-followup` — derives a different title and re-posts the body; #3487
   re-posted three drafts this way (M-3487-C in the `#3487` batch note).
+  **The move-aside is NOT executable by the developer role** — its sandbox denies the move and
+  delete verbs — and matching the filename stem to the body heading is NOT enough: #3531's
+  `dev-verify-ST-4-ST-5.md` and `dev-verify-ST-6-ST-7.md` were posted via `comment` and re-posted
+  by the flush under the same filename-derived titles (machine lever re-routed as
+  M-DEVVERIFY-CONSUME in the `#3531` batch note). The reliable author-side form is: do not post a
+  `dev-verify-<ST-id>.md` draft through `comment` at all — write the draft and let the
+  `implementation → testing` flush publish it — or, when the comment must go out before the
+  transition, write the body to a file name the flush does not claim (not `dev-verify-*.md`) so no
+  live flush draft exists.
 - **G-578 (the build wrapper's default target dir is caller-relative).** From a worktree,
   `cargo-isolated.ps1`'s default target dir resolves inside the worktree
   (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm

@@ -175,6 +175,10 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > prop/token for each named trait in the UI/UX component spec, and have the QA `[pin]` row assert each trait's
 > resolved rendered value individually, rejecting the framework's stock default (#3487 round 1:
 > `borderRadius="md"` controls rendered the framework's stock 4 px radius because the prop was omitted).
+> A `[pin]` row's `fails if:` clause may only judge the traits `**Design choices:**` NAMES (G-661): a
+> framework recipe default that realizes no named trait (a stock shadow, border or focus ring) is not a
+> pin failure and is never the row's fails-if — where the design intends to own such a trait, name it in
+> `**Design choices:**` first, or re-cut the clause; a disclosure does not clear a literal fails-if.
 
 > **A design record's statement about what a control RENDERS is an expectation, not a fact (G-659).**
 > A measured hit-target or box size — "the clickable label row exceeds 24×24" — is the framework
@@ -252,6 +256,12 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > the subsystem is idle / stopped / empty". Read the shipped startup path for auto-start or restore
 > steps that transition it before the first read; when the resting state is needed, name the shipped
 > stop/disable command, order the row lever-then-read, and keep a control that the lever took effect.
+>
+> **A stop lever is undone by a mount-time auto-launch (G-662).** A surface the recipe's own
+> navigation mounts can re-run a one-shot auto-launch and restart the subsystem after the stop
+> lever. Mount the auto-launching surface while the subsystem is healthy first (consuming the
+> one-shot), navigate away, then stop and run the flow, and keep a control that the stop still
+> holds at the check.
 
 <plus pass/fail criteria, required test data, non-functional checks>
 

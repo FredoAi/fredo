@@ -57,6 +57,17 @@ before the read, and add a control that the lever actually took effect — #3491
 assumed an idle fresh boot while the pre-existing launch auto-start started the engine, and the
 tester had to reach not-ready through the shipped stop command instead.
 
+**Mount-time auto-launch re-arms a stopped subsystem (G-662).** A stop lever is not the last word
+when the recipe's own navigation mounts a surface whose one-shot auto-launch restarts the subsystem.
+Read the shipped MOUNT path for every surface the recipe visits: a settings section whose readiness
+hook fires a one-shot start when the subsystem is not running will undo a stop applied before that
+panel mounts. Order the recipe so the auto-launching surface is mounted while the subsystem is
+healthy (consuming the one-shot), then navigate away, THEN apply the stop lever and run the flow;
+name that order and the control that the stop still holds at the check — #3531 round 2: QA-6
+stopped the companion engine, then opened Settings (default section Companion), whose one-shot
+auto-launch restarted it, and the check returned a live timed-out result instead of the not-ready
+one; the working order was Companion-while-healthy → Third-party apps → stop → flow.
+
 **Difference (G-520).** The subtle one, and the reason two adjacent guardrails exist. A row can be
 failable in principle and still read identically in both worlds because it observes a property both
 of them satisfy. The canonical case is a value that crosses a serializer or a persistence boundary
@@ -389,6 +400,20 @@ plus an injectable seam for the control that must fail. A failure-injection row 
 outside the sandbox write scope, or that has no seam, ships unverified and burns a round. Edges that
 are not backlog criteria need the same lever, or an explicit static or unit scoping marked non-AC.
 
+**A live unavailable-state row names a drivable shipped lever (G-660).** A row for a live
+not-ready, unavailable or error state names a DRIVABLE SHIPPED LEVER — a shipped command or
+setting the executing role can invoke, with its default permission entry and the capability
+grant to the invoking window read from the shipped surface — and never an environment premise
+("the isolated env is not model-free", "no lever empties it"). Verify the premise against the
+shipped resolver's fallback branch before binding it: an isolated environment is not empty of a
+machine-global fallback (the model directory resolves from the machine-global home directory
+even on a fresh isolated boot). Name the lever and its restore step in Required test data; a
+probe that refutes the premise is a failed drive / plan defect (G-535, G-316), never a blocker,
+and a shipped command is the induction lever G-275 asks for (#3531 round 1: QA-6 was authored on
+"no model files in the isolated env" while the shipped stop-engine and model-directory-setting
+commands, granted to the main window, make the companion not-ready — the arm shipped UNVERIFIED
+and the round restarted).
+
 **Fixture boundary (G-088, G-130).** Behaviours whose real delivery shape a fixture cannot model —
 delegation depth of three or more, multi-hop compositing or re-keying, contested-ownership joins —
 are verified on the real path, and fixture-injected evidence for those classes is an explicit
@@ -695,6 +720,15 @@ token-only jsdom pin cannot compute the framework's recipe-layer default and can
 token reference plus its resolved value (#3487 round 1: the live pin read the stock 4 px radius against
 the pinned 6 px token and named the omitted component prop; round 2 passed in both presets). A pinned
 component prop omitted in the implementation is a row FAIL, never a design-record narrowing.
+The fails-if clause's SCOPE is the traits the design record names (G-661): a `fails if:` that
+rejects a framework recipe default realizing no named trait (a stock shadow, border or focus
+ring) judges an un-declared trait and cannot stand as an honest PASS — a disclosure does not
+clear a literal fails-if. Where the design intends to own such a trait, the design record names
+it in its `**Design choices:**` line and the capsule sets the component-level token prop (G-644)
+before the row binds; otherwise the clause is re-cut. At convergence, diff every `[pin]`
+fails-if against the design record's named traits (#3531 round 1: the pin row's fails-if named
+"a stock shadow" while the design record named spacing/radius, typography and motion-or-state
+only, and the dialog carried the framework's stock dialog-recipe shadow).
 
 **Target-size rows (G-645).** A minimum target-size row names each control's root test id AND its
 interactive control element, and binds the live rendered bounding-box reading of both (root and
