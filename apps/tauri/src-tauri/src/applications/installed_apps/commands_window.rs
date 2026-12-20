@@ -194,15 +194,18 @@ pub async fn installed_app_open(
     // no table returns `None` and never reaches the store.
     let manifest_dir = target.app_dir.clone();
     let manifest_source = target.source;
-    let declaration =
-        tauri::async_runtime::spawn_blocking(move || open_declaration(&manifest_dir, manifest_source))
-            .await
-        .map_err(|error| {
-            InstalledAppError::new(
-                InstalledAppRefusalCode::IoError,
-                format!("the declaration check for {} could not be run: {error}", target.id),
-            )
-        })??;
+    let manifest_data_dir = data_dir.clone();
+    let manifest_id = id.clone();
+    let declaration = tauri::async_runtime::spawn_blocking(move || {
+        open_declaration(&manifest_dir, &manifest_data_dir, &manifest_id, manifest_source)
+    })
+    .await
+    .map_err(|error| {
+        InstalledAppError::new(
+            InstalledAppRefusalCode::IoError,
+            format!("the declaration check for {} could not be run: {error}", target.id),
+        )
+    })??;
     if let Some(declaration) = declaration {
         materialize_open_declaration(&app, &declaration)?;
     }
@@ -257,14 +260,20 @@ pub async fn installed_app_open(
 /// declaration is the caller's [`InstalledAppError`] (`integrity_record_corrupt`),
 /// exactly as the open check treats it — and the addon arm re-reads and re-parses
 /// its declaration here (R-4.4(b): a declaration is re-validated at each surface
-/// that depends on it).
+/// that depends on it). The folder arm verifies the recorded declaration pin on
+/// its ONE buffer before parsing (Spec #3504, R-2.5) — `data_dir` and `app_id`
+/// are that pin lookup's context.
 fn open_declaration(
     app_dir: &std::path::Path,
+    data_dir: &std::path::Path,
+    app_id: &str,
     source: PublishedAppSource,
 ) -> InstalledAppResult<Option<ApplicationDataDeclaration>> {
     let manifest = match source {
         PublishedAppSource::Installed => store::read_manifest_file(app_dir)?,
-        PublishedAppSource::AddonFolder => addon_source::read_folder_manifest(app_dir)?,
+        PublishedAppSource::AddonFolder => {
+            addon_source::read_folder_manifest(app_dir, data_dir, app_id)?
+        }
     };
     Ok(manifest
         .capabilities
@@ -334,13 +343,20 @@ pub async fn installed_app_close(app: AppHandle, app_id: String) -> InstalledApp
 /// canonical `<id>/manifest.json`, or a folder-sourced app's own
 /// `<folder>/fredo-app.json` — so both published sources share the ONE shipped
 /// reader. `None` when the application declared no `capabilities.localBackend`.
+/// The folder arm verifies the recorded declaration pin on its ONE buffer before
+/// parsing (Spec #3504, R-2.5) — `data_dir` and `app_id` are that pin lookup's
+/// context.
 fn open_local_backend_declaration(
     app_dir: &Path,
+    data_dir: &Path,
+    app_id: &str,
     source: PublishedAppSource,
 ) -> InstalledAppResult<Option<LocalBackendDeclaration>> {
     let manifest = match source {
         PublishedAppSource::Installed => store::read_manifest_file(app_dir)?,
-        PublishedAppSource::AddonFolder => addon_source::read_folder_manifest(app_dir)?,
+        PublishedAppSource::AddonFolder => {
+            addon_source::read_folder_manifest(app_dir, data_dir, app_id)?
+        }
     };
     Ok(manifest
         .capabilities
@@ -369,7 +385,7 @@ fn run_local_backend_step(
 ) -> InstalledAppResult<()> {
     use tauri::Manager;
 
-    let declared = open_local_backend_declaration(app_dir, source)?;
+    let declared = open_local_backend_declaration(app_dir, data_dir, id, source)?;
     let consented = consent::is_consented(data_dir, id, CapabilityId::HighRiskLocalBackend.as_str());
     match local_backend::plan_local_backend(declared.is_some(), consented) {
         local_backend::LocalBackendPlan::NotDeclared => Ok(()),
@@ -724,7 +740,7 @@ mod tests {
             ),
         );
 
-        let declaration = open_declaration(data.path(), PublishedAppSource::Installed)
+        let declaration = open_declaration(data.path(), data.path(), "qa3146-app-a", PublishedAppSource::Installed)
             .expect("a readable canonical manifest")
             .expect("a declaring package composes a declaration");
         assert_eq!(declaration.feature_id, "qa3146-app-a");
@@ -745,7 +761,7 @@ mod tests {
         // A manifest that cannot be read is the open path's own refusal, not a
         // silent skip: an unreadable canonical manifest refuses the open.
         assert!(
-            open_declaration(&data.path().join("not-installed"), PublishedAppSource::Installed)
+            open_declaration(&data.path().join("not-installed"), data.path(), "qa3146-app-a", PublishedAppSource::Installed)
                 .is_err(),
             "a missing canonical manifest must be refused"
         );
@@ -761,7 +777,7 @@ mod tests {
         let data = tempfile::tempdir().expect("tempdir");
         write_manifest(data.path(), None);
         assert_eq!(
-            open_declaration(data.path(), PublishedAppSource::Installed).expect("readable manifest"),
+            open_declaration(data.path(), data.path(), "qa3146-app-a", PublishedAppSource::Installed).expect("readable manifest"),
             None,
             "no capabilities ⇒ nothing to materialise ⇒ no database work"
         );
@@ -778,7 +794,7 @@ mod tests {
             ),
         );
         assert!(
-            open_declaration(data.path(), PublishedAppSource::Installed)
+            open_declaration(data.path(), data.path(), "qa3146-app-a", PublishedAppSource::Installed)
                 .expect("readable manifest")
                 .is_some(),
             "the same tree with a declared table must compose one"
@@ -786,7 +802,7 @@ mod tests {
 
         // ... and a present-but-empty table list is the zero-cost path too.
         write_manifest(data.path(), Some(r#"{"version": 1, "data": { "tables": [] }}"#));
-        assert_eq!(open_declaration(data.path(), PublishedAppSource::Installed).expect("readable manifest"), None);
+        assert_eq!(open_declaration(data.path(), data.path(), "qa3146-app-a", PublishedAppSource::Installed).expect("readable manifest"), None);
     }
 
     /// Spec #3503 — a folder-sourced app's declaration is read from its OWN
@@ -815,7 +831,7 @@ mod tests {
         )
         .expect("fredo-app.json");
 
-        let declaration = open_declaration(&dir, PublishedAppSource::AddonFolder)
+        let declaration = open_declaration(&dir, data.path(), "qa3503-probe", PublishedAppSource::AddonFolder)
             .expect("a readable folded declaration")
             .expect("a declaring folder app composes a declaration");
         assert_eq!(declaration.feature_id, "qa3503-probe");
@@ -830,7 +846,7 @@ mod tests {
         std::fs::create_dir_all(&registry_shaped).expect("dir");
         std::fs::write(registry_shaped.join("manifest.json"), b"{}").expect("manifest.json");
         assert!(
-            open_declaration(&registry_shaped, PublishedAppSource::AddonFolder).is_err(),
+            open_declaration(&registry_shaped, data.path(), "qa3503-probe", PublishedAppSource::AddonFolder).is_err(),
             "the folder arm must read fredo-app.json, not manifest.json"
         );
     }
@@ -853,7 +869,7 @@ mod tests {
             .expect("the close command follows the open command");
 
         let read = body
-            .find("open_declaration(&manifest_dir, manifest_source)")
+            .find("open_declaration(&manifest_dir, &manifest_data_dir, &manifest_id, manifest_source)")
             .expect("the open command reads the package's declaration");
         let guarded = body
             .find("if let Some(declaration) = declaration {")
@@ -988,7 +1004,7 @@ mod tests {
             .find("return Ok(outcome);")
             .expect("the gate returns the structured outcome early");
         let read = body
-            .find("open_declaration(&manifest_dir, manifest_source)")
+            .find("open_declaration(&manifest_dir, &manifest_data_dir, &manifest_id, manifest_source)")
             .expect("the open command reads the declaration");
         let build = body
             .find("window::open_installed_app_window(&app, &target)")
@@ -1059,7 +1075,7 @@ mod tests {
         let body = &product[start..];
 
         assert!(
-            body.contains("open_local_backend_declaration(app_dir, source)?;"),
+            body.contains("open_local_backend_declaration(app_dir, data_dir, id, source)?;"),
             "the step reads the application's declaration"
         );
         assert!(
@@ -1159,7 +1175,7 @@ mod tests {
 }"#,
         )
         .expect("write declaring manifest");
-        let declared = open_local_backend_declaration(data.path(), PublishedAppSource::Installed)
+        let declared = open_local_backend_declaration(data.path(), data.path(), "qa3504-app-a", PublishedAppSource::Installed)
             .expect("a readable canonical manifest")
             .expect("a declaring package declares its local backend");
         assert_eq!(declared.entry, "backend/server.exe");
@@ -1178,7 +1194,7 @@ mod tests {
         )
         .expect("write non-declaring manifest");
         assert_eq!(
-            open_local_backend_declaration(data.path(), PublishedAppSource::Installed)
+            open_local_backend_declaration(data.path(), data.path(), "qa3504-app-a", PublishedAppSource::Installed)
                 .expect("a readable canonical manifest"),
             None,
             "a package that declares no localBackend composes no declaration"
@@ -1200,7 +1216,7 @@ mod tests {
 }"#,
         )
         .expect("fredo-app.json");
-        let folder = open_local_backend_declaration(&dir, PublishedAppSource::AddonFolder)
+        let folder = open_local_backend_declaration(&dir, data.path(), "qa3504-folder", PublishedAppSource::AddonFolder)
             .expect("a readable folder declaration")
             .expect("a declaring folder app declares its local backend");
         assert_eq!(folder.entry, "backend/server.exe");

@@ -45,9 +45,10 @@
 //! [`super::commands_consent`]). While a pin is recorded, **every** read of that
 //! application's declaration verifies the bytes against it on the ONE buffer the
 //! reader already holds, BEFORE the declaration is parsed or used —
-//! [`verify_declaration_pin_if_recorded`], called from
-//! [`validate_addon_folder`], the read [`resolve_published_app`] (and so the
-//! open, serve, authority and consent paths) all travel. A digest mismatch is
+//! [`verify_declaration_pin_if_recorded`], called from BOTH declaration readers
+//! of this module: [`read_folder_manifest`] (the open path's declaration read)
+//! and [`validate_addon_folder`] (the read [`resolve_published_app`] — and so the
+//! open, serve, authority and consent paths — all travel). A digest mismatch is
 //! `integrity_mismatch`: the folder is refused, the application does not
 //! resolve, and the authority path fails closed to zero reach. A folder app with
 //! NO recorded pin is not pinned and nothing is verified here — the local-backend
@@ -333,17 +334,29 @@ pub fn read_published_declaration(data_dir: &Path, id: &str) -> InstalledAppResu
 /// app's declaration is validated exactly as the install path validates a
 /// package's.
 ///
-/// **No declaration pin is verified here** (Spec #3504, R-2.5): the pin store is
-/// keyed by the application id and lives in the app-data dir, and this reader is
-/// handed neither (its one call site is the open path's declaration
-/// materialisation, which runs AFTER [`resolve_published_app`] — the pin-checked
-/// read every open, serve, authority and consent path travels). The pin check
-/// for the folder source lives in [`validate_addon_folder`] /
-/// [`verify_declaration_pin_if_recorded`].
-pub fn read_folder_manifest(dir: &Path) -> InstalledAppResult<AppManifest> {
+/// # The recorded declaration pin is verified BEFORE the parse (Spec #3504, R-2.5)
+///
+/// The bytes are read **once**, and a recorded declaration pin for `app_id` is
+/// verified on that ONE buffer ([`verify_declaration_pin_if_recorded`]) before
+/// [`manifest::parse_manifest`] runs — so a declaration that changed since its
+/// pin was recorded is refused [`InstalledAppRefusalCode::IntegrityMismatch`]
+/// (zero reach), even when the change would also break a manifest rule. With no
+/// pin recorded the call is a no-op and the declaration reads exactly as before.
+///
+/// `data_dir` is the app-data dir the declaration-pin store lives in
+/// (`<app_data_dir>/installed-apps-declaration-pins.json`); `app_id` is the
+/// application the caller resolved this folder for — the pin store's key. This
+/// module stays registry-agnostic: the pin store is a sibling of the registry,
+/// never a `record.json` read.
+pub fn read_folder_manifest(
+    dir: &Path,
+    data_dir: &Path,
+    app_id: &str,
+) -> InstalledAppResult<AppManifest> {
     let path = dir.join(PACKAGE_MANIFEST_FILENAME);
     let bytes = std::fs::read(&path)
         .map_err(|error| InstalledAppError::io(&format!("reading {}", path.display()), &error))?;
+    verify_declaration_pin_if_recorded(data_dir, app_id, &bytes)?;
     manifest::parse_manifest(&bytes)
 }
 
@@ -968,10 +981,95 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), manifest_json("qa3503-valid"))
             .expect("manifest");
-        assert_eq!(read_folder_manifest(&dir).expect("valid").id, "qa3503-valid");
+        assert_eq!(
+            read_folder_manifest(&dir, data.path(), "qa3503-valid")
+                .expect("valid")
+                .id,
+            "qa3503-valid"
+        );
 
         std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), b"{ not json").expect("write");
-        assert!(read_folder_manifest(&dir).is_err(), "a malformed declaration is refused");
+        assert!(
+            read_folder_manifest(&dir, data.path(), "qa3503-valid").is_err(),
+            "a malformed declaration is refused"
+        );
+    }
+
+    /// R-2.5 (folder half) — `read_folder_manifest` verifies the recorded
+    /// declaration pin on its ONE buffer BEFORE the parser runs: a declaration
+    /// that changed under a recorded pin is refused `integrity_mismatch` (even
+    /// when the change would also break a manifest rule), and with NO pin
+    /// recorded the same bytes read exactly as before.
+    #[test]
+    fn read_folder_manifest_verifies_the_recorded_pin_before_parsing() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let id = "qa3504-read-pin";
+        let dir = data.path().join("app");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let declaration = local_backend_manifest_json(id, "backend/server.exe", "QA3504 read pin");
+        let declaration_path = dir.join(PACKAGE_MANIFEST_FILENAME);
+        std::fs::write(&declaration_path, &declaration).expect("write declaration");
+
+        // CONTROL: no pin recorded — the declaration reads as before.
+        assert_eq!(
+            read_folder_manifest(&dir, data.path(), id)
+                .expect("an unpinned declaration reads")
+                .id,
+            id
+        );
+
+        // A pin recorded over the CURRENT bytes: the same declaration reads.
+        local_backend::record_folder_declaration_pin(
+            data.path(),
+            id,
+            &store::sha256_hex(declaration.as_bytes()),
+        )
+        .expect("record pin");
+        assert_eq!(
+            read_folder_manifest(&dir, data.path(), id)
+                .expect("pinned unchanged reads")
+                .id,
+            id
+        );
+
+        // The declaration CHANGES under its pin → `integrity_mismatch`.
+        let mutated = declaration.replace("QA3504 read pin", "QA3504 changed");
+        assert_ne!(mutated, declaration);
+        std::fs::write(&declaration_path, &mutated).expect("write mutated declaration");
+        let error = read_folder_manifest(&dir, data.path(), id).expect_err("changed bytes refuse");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityMismatch);
+
+        // Verify-BEFORE-parse: a change that ALSO breaks a manifest rule
+        // (`manifestVersion: 99`) still reports the PIN refusal, never the
+        // parser's code.
+        let rule_breaking = declaration.replace("\"manifestVersion\": 4", "\"manifestVersion\": 99");
+        std::fs::write(&declaration_path, &rule_breaking).expect("write rule-breaking declaration");
+        let error = read_folder_manifest(&dir, data.path(), id).expect_err("refused");
+        assert_eq!(
+            error.code,
+            InstalledAppRefusalCode::IntegrityMismatch,
+            "the pin is verified before the manifest rules run"
+        );
+
+        // CONTROL: dropping the pin (what a consent revoke does) leaves the
+        // SAME rule-breaking bytes to the SHIPPED parser — the pin refusal is
+        // gone and the parser's own code is what reports.
+        local_backend::drop_folder_declaration_pin(data.path(), id).expect("drop pin");
+        let error = read_folder_manifest(&dir, data.path(), id).expect_err("parser refuses");
+        assert_eq!(
+            error.code,
+            InstalledAppRefusalCode::UnsupportedManifestVersion,
+            "without a recorded pin the parser owns the refusal"
+        );
+
+        // ... and the changed-but-valid declaration reads again unpinned.
+        std::fs::write(&declaration_path, &mutated).expect("write mutated declaration");
+        assert_eq!(
+            read_folder_manifest(&dir, data.path(), id)
+                .expect("unpinned changed reads")
+                .id,
+            id
+        );
     }
 
     // ── Spec #3504 — the folder declaration pin and the backend entry ────────
