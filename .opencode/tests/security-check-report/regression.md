@@ -130,3 +130,34 @@ already have durable suites on `main`; run them alongside this file:
 - `.opencode/tests/webview-security-boundary/` — capability/ACL boundary pins (unchanged).
 - `.opencode/tests/settings/` — the Settings section language and the settings surface (the
   pane's own shell; unchanged).
+
+## Round 1 execution record — Spec #3531, tested commit `6e4e41f997b2c66081cbdc9cf4a9574d73b526ac`
+
+- **R-1 PASS** — `InstalledAppRefusalCode::ALL` (`[Self; 22]`, mod.rs:301-324) and
+  `INSTALLED_APP_REFUSAL_CODES` (types.ts:39-62) are the same 22 wire strings; none of `pass` /
+  `not_pass` / `could_not_complete` is a member; `InstalledAppSecurityResult` appears in neither
+  `InstalledAppRefusalCode` nor `InstalledAppError`; `all_codes_are_exactly_the_frozen_set` and
+  `the_frozen_refusal_vocabulary_gains_no_code` green.
+- **R-2 PASS** — `ThirdPartyWarningDialog.tsx` is not in either commit's diff (`git show --stat
+  f501e1b`, `6e4e41f`); its six copy constants + five test ids read unchanged; its suite (16 tests)
+  green in the full UI run.
+- **R-3 PASS** — the `installDeclined` strip/sentence is unchanged (live F-13: exact sentence);
+  the report-decline strip is the distinct `installed-apps-security-declined` (live F-11/F-12).
+- **R-4 PASS** — no Rust file is in the slice's diff; `the_module_owns_exactly_the_two_install_commands`
+  (and the single-command guards for `commands_development` / `commands_security`) green; `client.test.ts`
+  keeps the install wrappers' wire args (33 tests green).
+- **R-5 PASS** — live: success strip (F-2/F-10), refusal `already_installed` (F-14) and `no_manifest`
+  (E-1); UI suite keeps the pane's refusal/success/management rows green (73 tests in
+  `InstalledAppsSettings.test.tsx`). The full `installable-apps` durable suite's live rows were not
+  re-driven in full this round — the re-cut rows F-1.1/F-8.4 are the flow driven live by QA-1/QA-2.
+- **R-6 PASS** — `capabilities/installed-app-commands.json` = `windows ["installed-*"]`,
+  `permissions ["allow-installed-app-invoke"]`; `app-commands.json` = `["main","terminal","doom","app-*"]`
+  + `["default"]`; no capability matching `installed-*` names `allow-installed-app-security-check`;
+  the capability_guard pins are green.
+- **R-7 PASS** — `security_check.rs` pins + the `reason_for_one_shot_error` mapping green in
+  `cargo test --lib --locked`; the slice's diff contains no Rust file.
+- **R-8 PASS** — the four changed/created `apps/ui` files contain zero `EventBus` / `telemetry` /
+  `emit_row` / `span!` / `emit(` hits; the report lives in pane `useState` only.
+- **R-9 PASS** — `manifest.rs` is not in the slice's diff; the schema pin stays green.
+- **R-10 PASS** — `SettingsSurface.tsx` / `settingsCatalog.ts` are not in the slice's diff; the dialog
+  registers no global key listener or chord.
