@@ -400,20 +400,31 @@ if ($Dismiss) {
         }
         $root = [System.Windows.Automation.AutomationElement]::FromHandle($pickerHwnd)
         if ($null -ne $root) {
-            $cond = New-Object System.Windows.Automation.PropertyCondition(
+            $editCond = New-Object System.Windows.Automation.PropertyCondition(
                 [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
                 [System.Windows.Automation.ControlType]::Edit)
-            $edit = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            if ($null -ne $edit) {
-                $rect = $edit.Current.BoundingRectangle
-                if (-not [double]::IsInfinity($rect.Width) -and $rect.Width -gt 0 -and $rect.Height -gt 0) {
-                    $editX = [int]($rect.X + ($rect.Width / 2))
-                    $editY = [int]($rect.Y + ($rect.Height / 2))
-                    $uiaState = 'edit-found'
-                    Write-Output ('EDIT_BOUNDS=' + [int]$rect.X + ',' + [int]$rect.Y + ' ' + [int]$rect.Width + 'x' + [int]$rect.Height + ' NAME=[' + $edit.Current.Name + ']')
-                } else {
-                    $uiaState = 'edit-without-bounds'
-                }
+            $allEdits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+            $best = $null
+            $bestY = -1
+            $editCount = $allEdits.Count
+            for ($i = 0; $i -lt $editCount; $i++) {
+                $cand = $allEdits.Item($i)
+                $crect = $cand.Current.BoundingRectangle
+                if ([double]::IsInfinity($crect.Width) -or [double]::IsInfinity($crect.Height)) { continue }
+                if ($crect.Width -le 0 -or $crect.Height -le 0) { continue }
+                # Spec #3531 round 1 fix: the File name edit is the BOTTOM-MOST Edit in
+                # the dialog. The list view exposes one Edit per row (the Name column)
+                # ABOVE it; picking the first Edit clicked a list row, which selected
+                # that row and contaminated the File name box (the typed path was
+                # appended to the selected name -> "File not found").
+                if ($crect.Y -gt $bestY) { $bestY = $crect.Y; $best = $cand }
+            }
+            if ($null -ne $best) {
+                $rect = $best.Current.BoundingRectangle
+                $editX = [int]($rect.X + ($rect.Width / 2))
+                $editY = [int]($rect.Y + ($rect.Height / 2))
+                $uiaState = 'edit-found'
+                Write-Output ('EDIT_BOUNDS=' + [int]$rect.X + ',' + [int]$rect.Y + ' ' + [int]$rect.Width + 'x' + [int]$rect.Height + ' NAME=[' + $best.Current.Name + '] EDITS=' + $editCount)
             } else {
                 $uiaState = 'edit-not-found'
             }
@@ -446,6 +457,21 @@ if ($Dismiss) {
         Write-Output 'RESULT=REFUSED REASON=focus-not-on-dialog'
         exit 2
     }
+
+    # Spec #3531 round 1 fix: CLEAR any pre-existing File name text (the dialog
+    # remembers the last pick, so a second run appends the typed path to the old
+    # name -> "File not found"). Ctrl+A selects all, Backspace deletes it.
+    $ctrlA = [Qa3531Native+INPUT[]]::new(4)
+    $ctrlA[0] = New-KeyInput -VirtualKey ([uint16]0x11) -Up $false
+    $ctrlA[1] = New-KeyInput -VirtualKey ([uint16]0x41) -Up $false
+    $ctrlA[2] = New-KeyInput -VirtualKey ([uint16]0x41) -Up $true
+    $ctrlA[3] = New-KeyInput -VirtualKey ([uint16]0x11) -Up $true
+    $selSent = [Qa3531Native]::SendInput([uint32]$ctrlA.Length, $ctrlA, $cbSize)
+    Write-Output ('SELECT_ALL_EVENTS_SENT=' + $selSent + ' of ' + $ctrlA.Length)
+    $backspace = New-KeyPressPlan -VirtualKey ([uint16]0x08)
+    $clrSent = [Qa3531Native]::SendInput([uint32]$backspace.Length, $backspace, $cbSize)
+    Write-Output ('CLEAR_EVENTS_SENT=' + $clrSent + ' of ' + $backspace.Length)
+    Start-Sleep -Milliseconds $SettleMs
 
     $textPlan = New-UnicodeTextPlan -Text $ArchivePath
     $typed = [Qa3531Native]::SendInput([uint32]$textPlan.Length, $textPlan, $cbSize)
