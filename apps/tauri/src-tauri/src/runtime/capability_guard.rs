@@ -47,6 +47,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::applications::installed_apps::authority::CapabilityId;
+use crate::applications::installed_apps::dispatch::{DISPATCH_TABLE, HOST_ONLY_CAPABILITIES};
+use crate::applications::installed_apps::local_backend::{
+    DECLARATION_PINS_FILENAME, DECLARATION_PINS_VERSION,
+};
+use crate::applications::installed_apps::scheme::{
+    audit_installed_csp_with_port, installed_app_csp_for, INSTALLED_APP_CSP,
+};
+use crate::applications::installed_apps::store::{self, InstalledAppRecord};
+use crate::applications::installed_apps::{InstalledAppRefusalCode, INSTALLED_RECORD_FILENAME};
 use crate::infrastructure::companion_overlay::OVERLAY_WINDOW_LABEL;
 
 use super::command_manifest::COMMAND_MANIFEST;
@@ -59,6 +69,55 @@ const INSTALLED_PROBE: &str = "installed-qa3146-app-a";
 const INSTALLED_CAPABILITY_FILE: &str = "installed-app-commands.json";
 const INSTALLED_CAPABILITY_IDENTIFIER: &str = "installed-app-commands";
 const INSTALLED_CAPABILITY_PERMISSION: &str = "allow-installed-app-invoke";
+
+/// The shipped bytes of `capabilities/installed-app-commands.json` — the
+/// installed tier's ENTIRE authority surface, pinned verbatim (Spec #3504,
+/// ST-6; R-4.1).
+///
+/// The local backend is HOST-INITIATED and adds no command, no permission and
+/// no capability, so this file gains nothing: its bytes must stay equal to
+/// this literal. A whole-file byte pin never spells a value another capsule
+/// changed (G-621) — this capsule does not change the file.
+const INSTALLED_CAPABILITY_FILE_LITERAL: &str = r#"{
+  "$schema": "https://schema.tauri.app/config/2/capability.json",
+  "identifier": "installed-app-commands",
+  "description": "Spec #3146: the installed tier's ENTIRE authority surface. Exactly one command (`installed_app_invoke`), granted by exactly one permission (`allow-installed-app-invoke`), to exactly the installed window-label family (`installed-*`) — and no `core:*` permission, so an installed document cannot create a window, listen for events or drag. Every other capability still matches no installed label, so any other registered command stays ACL-refused to an installed window; the dispatcher then decides declared reach, consent and data ownership from the IPC webview's own window label. This file supersedes (does not delete) the #3147 invariant that zero capabilities reach `installed-*`: isolation is now cardinality plus exact-set. runtime::capability_guard pins all of it.",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["installed-*"],
+  "permissions": ["allow-installed-app-invoke"]
+}
+"#;
+
+/// The five capability files the shipped tree carries (Spec #3504, R-4.1):
+/// the local backend adds no capability file.
+const SHIPPED_CAPABILITY_FILES: [&str; 5] = [
+    "app-commands.json",
+    "default.json",
+    "installed-app-commands.json",
+    "mcp-bridge-dev.json",
+    "overlay-commands.json",
+];
+
+/// The five capability ids, in the plan's documented order (Spec #3504, R-4.1).
+const EXPECTED_CAPABILITY_IDS: [&str; 5] = [
+    "data.tables",
+    "high-risk.database-query",
+    "high-risk.database-reset",
+    "high-risk.process-spawn",
+    "high-risk.local-backend",
+];
+
+/// The host-only capability set — the ordered exact set of ONE member (R-4.1):
+/// `high-risk.local-backend` is declared and consent-gated, but the host
+/// initiates the work and the installed tier gains no dispatch row.
+const EXPECTED_HOST_ONLY: [CapabilityId; 1] = [CapabilityId::HighRiskLocalBackend];
+
+/// The ONE spawn-call form the local backend may use.
+const COMMAND_NEW_CALL: &str = "std::process::Command::new(";
+
+/// Shell / interpreter program literals that must never appear in a spawn
+/// position (R-2.1: direct launch, no shell, no interpreter).
+const FORBIDDEN_SPAWN_LITERALS: [&str; 6] = ["cmd", "cmd.exe", "powershell", "pwsh", "sh", "bash"];
 
 /// The four built-in window patterns every other capability must stay inside.
 const BUILT_IN_WINDOW_PATTERNS: [&str; 4] = ["main", "terminal", "doom", "app-*"];
@@ -560,6 +619,19 @@ fn exactly_one_capability_reaches_the_installed_tier() {
         granted_commands,
         vec!["installed-app-invoke"],
         "an installed window reaches exactly one command"
+    );
+
+    // Spec #3504, ST-6 (R-4.1) — the file is BYTE-IDENTICAL to the shipped
+    // literal: the local backend is host-internal and adds no command, no
+    // permission and no capability, so this file gains nothing.
+    let path = capabilities_dir().join(INSTALLED_CAPABILITY_FILE);
+    let bytes = fs::read(&path)
+        .unwrap_or_else(|error| panic!("{} is unreadable: {error}", path.display()));
+    assert_eq!(
+        bytes,
+        INSTALLED_CAPABILITY_FILE_LITERAL.as_bytes(),
+        "{INSTALLED_CAPABILITY_FILE} must stay byte-identical to the shipped literal \
+         (Spec #3504: the local backend adds no command, no permission and no capability)"
     );
 }
 
@@ -1326,4 +1398,594 @@ fn a_folder_sourced_apps_window_is_built_at_an_external_url_like_any_installed_o
 
     // The shipped source is untouched by the control (G-447).
     assert_eq!(audit_installed_window_build(&real), Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------------------
+// Spec #3504 ST-6 — the local backend's boundary guardrails (R-4.1, R-4.2)
+// ---------------------------------------------------------------------------
+//
+// The installed tier gained a HOST-INITIATED capability (`high-risk.local-backend`):
+// a third-party app's declared local backend runs host-side, with the user's own
+// OS privileges. These guards assert the boundary the feature promises — the
+// local backend adds no command, no capability and no permission; the spawn is
+// direct and path-free; the per-document CSP is the baseline plus ONE exact
+// port; the capability vocabulary is the five ids with exactly one host-only id;
+// and the manifest pin is recorded and verified. Every guard is green on the
+// shipped tree AND paired with a reddening control (G-520), and each absence pin
+// is a positive assertion over the shipped input so it can fail on absence
+// (G-469).
+
+/// R-4.1 absence pins: the local backend adds NO command, NO capability file and
+/// NO permission grant.
+///
+/// Pure over the three inputs so each control mutates a COPY of the shipped data
+/// and never edits a shipped file (G-447).
+fn audit_local_backend_absence(
+    manifest: &[&str],
+    capability_file_names: &[String],
+    app_permissions: &str,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    for command in manifest {
+        if command.contains("local_backend") || command.starts_with("installed_app_backend_") {
+            violations.push(format!(
+                "COMMAND_MANIFEST gained the local-backend command {command}: the local backend \
+                 is host-internal and adds no command, no permission and no capability (R-4.1)"
+            ));
+        }
+    }
+
+    let mut found: Vec<&str> = capability_file_names.iter().map(String::as_str).collect();
+    found.sort_unstable();
+    let mut expected = SHIPPED_CAPABILITY_FILES.to_vec();
+    expected.sort_unstable();
+    if found != expected {
+        violations.push(format!(
+            "capabilities/ must hold exactly the five shipped files {expected:?}, found {found:?}"
+        ));
+    }
+
+    if app_permissions.contains("allow-installed-app-backend") {
+        violations.push(
+            "permissions/app/default.toml gained an allow-installed-app-backend* grant: the \
+             local backend adds no command and no grant (R-4.1)"
+                .to_string(),
+        );
+    }
+
+    violations
+}
+
+/// Extract the argument text of every `std::process::Command::new(<arg>)` call
+/// in `source`, by balanced-parenthesis scan. Returns `(arguments, balanced)`;
+/// an unbalanced call is a violation, never a silent skip (G-468).
+fn command_new_arguments(source: &str) -> (Vec<String>, bool) {
+    let mut arguments = Vec::new();
+    let mut balanced = true;
+    let mut rest = source;
+    while let Some(index) = rest.find(COMMAND_NEW_CALL) {
+        let after = &rest[index + COMMAND_NEW_CALL.len()..];
+        let mut depth = 1usize;
+        let mut end = None;
+        for (offset, character) in after.char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            balanced = false;
+            arguments.push(after.trim().to_string());
+            break;
+        };
+        arguments.push(after[..end].trim().to_string());
+        rest = &after[end + 1..];
+    }
+    (arguments, balanced)
+}
+
+/// R-2.1 — the local backend's spawn is DIRECT and PATH-FREE.
+///
+/// Exactly two `std::process::Command::new(` calls: the launch's program is the
+/// resolved-entry expression (`entry_absolute`, never a string literal and never
+/// a bare name) and the stop call is the literal `"taskkill"`; no shell or
+/// interpreter literal appears in a spawn position; no `/c` or `/C` shell flag.
+fn audit_local_backend_spawn(source: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let (arguments, balanced) = command_new_arguments(source);
+    if !balanced {
+        violations.push(
+            "a std::process::Command::new( call is unbalanced: its program expression cannot be \
+             read"
+                .to_string(),
+        );
+    }
+    if arguments.len() != 2 {
+        violations.push(format!(
+            "exactly two std::process::Command::new( calls are allowed in local_backend.rs (the \
+             launch and the stop), found {}",
+            arguments.len()
+        ));
+    }
+
+    let mut launches = 0usize;
+    let mut stops = 0usize;
+    for argument in &arguments {
+        if argument == "\"taskkill\"" {
+            stops += 1;
+            continue;
+        }
+        if argument.starts_with('"') {
+            violations.push(format!(
+                "a spawn call's program is a string literal ({argument}): only the stop's \
+                 \"taskkill\" may be a literal — the launch is the resolved-entry expression \
+                 (never a literal, never a bare name)"
+            ));
+            continue;
+        }
+        if argument.is_empty() {
+            violations.push("a spawn call carries no program expression".to_string());
+            continue;
+        }
+        launches += 1;
+    }
+    if launches != 1 {
+        violations.push(format!(
+            "exactly one launch call on the resolved-entry expression is required \
+             (non-vacuity), found {launches}"
+        ));
+    }
+    if stops != 1 {
+        violations.push(format!(
+            "the stop call must be the literal \"taskkill\" (Windows tree kill), found {stops}"
+        ));
+    }
+
+    for argument in &arguments {
+        let program = argument.trim_matches('"');
+        if FORBIDDEN_SPAWN_LITERALS
+            .iter()
+            .any(|forbidden| program.eq_ignore_ascii_case(forbidden))
+        {
+            violations.push(format!(
+                "a spawn position names the shell/interpreter {argument}: the launch is direct, \
+                 with no shell, no command string and no PATH lookup (R-2.1)"
+            ));
+        }
+    }
+
+    for flag in [".arg(\"/c\")", ".arg(\"/C\")", "\"/c\"", "\"/C\""] {
+        if source.contains(flag) {
+            violations.push(format!(
+                "the local backend spawn carries the shell flag {flag}: there is no shell (R-2.1)"
+            ));
+        }
+    }
+
+    violations
+}
+
+/// R-4.1 — the capability vocabulary is the FIVE ordered ids, and the host-only
+/// set is the ordered one-member set.
+///
+/// Pure over the three collections so the controls can feed a synthetic sixth
+/// id and a synthetic second host-only arm without touching the closed enum.
+fn audit_capability_id_set(
+    ids: &[CapabilityId],
+    dispatched: &[CapabilityId],
+    host_only: &[CapabilityId],
+) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    let names: Vec<&str> = ids.iter().map(|id| id.as_str()).collect();
+    if names != EXPECTED_CAPABILITY_IDS.to_vec() {
+        violations.push(format!(
+            "CapabilityId::ALL must be exactly the five ordered ids \
+             {EXPECTED_CAPABILITY_IDS:?}, found {names:?}"
+        ));
+    }
+
+    if host_only != EXPECTED_HOST_ONLY.as_slice() {
+        violations.push(format!(
+            "HOST_ONLY_CAPABILITIES must be exactly the ordered one-member set \
+             [HighRiskLocalBackend], found {host_only:?}"
+        ));
+    }
+
+    for capability in ids {
+        let is_dispatched = dispatched.contains(capability);
+        let is_host_only = host_only.contains(capability);
+        if is_dispatched == is_host_only {
+            violations.push(format!(
+                "{capability:?} must be either dispatched by a DISPATCH_TABLE row or host-only \
+                 (dispatched={is_dispatched}, host_only={is_host_only})"
+            ));
+        }
+    }
+
+    for capability in host_only {
+        if !ids.contains(capability) {
+            violations.push(format!(
+                "{capability:?} is host-only but is not a member of CapabilityId::ALL"
+            ));
+        }
+    }
+
+    violations
+}
+
+/// R-4.1 — the local backend adds NO command, NO capability file and NO grant.
+#[test]
+fn the_local_backend_adds_no_command_no_capability_no_permission() {
+    let manifest: Vec<&str> = COMMAND_MANIFEST.to_vec();
+    let capability_names: Vec<String> = capability_files()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let permissions = include_str!("../../permissions/app/default.toml");
+
+    // Non-vacuity: the feeder can SEE the shipped command, capability file and
+    // grant, so an absence pin is a real reading rather than an empty scan
+    // (G-430/G-469).
+    assert!(
+        manifest.contains(&"installed_app_invoke"),
+        "the manifest feeder must contain the installed tier's one command"
+    );
+    assert!(
+        capability_names
+            .iter()
+            .any(|name| name == INSTALLED_CAPABILITY_FILE),
+        "the capability-file feeder must contain {INSTALLED_CAPABILITY_FILE}"
+    );
+    assert!(
+        permissions.contains("\"allow-installed-app-invoke\""),
+        "the permissions feeder must contain the installed tier's one grant"
+    );
+
+    assert_eq!(
+        audit_local_backend_absence(&manifest, &capability_names, permissions),
+        Vec::<String>::new(),
+        "the local backend adds no command, no capability file and no permission grant"
+    );
+
+    // CONTROL (a): adding a fake command to a COPY of the manifest reddens.
+    let mut widened_manifest = manifest.clone();
+    widened_manifest.push("installed_app_backend_start");
+    let violations = audit_local_backend_absence(&widened_manifest, &capability_names, permissions);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("COMMAND_MANIFEST gained the local-backend command")),
+        "a local-backend manifest command must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): a sixth capability file reddens.
+    let mut widened_files = capability_names.clone();
+    widened_files.push("installed-app-backend-commands.json".to_string());
+    let violations = audit_local_backend_absence(&manifest, &widened_files, permissions);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly the five shipped files")),
+        "a sixth capability file must redden, got {violations:?}"
+    );
+
+    // CONTROL (c): an `allow-installed-app-backend*` grant reddens.
+    let widened_grants = format!("{permissions}\n\"allow-installed-app-backend-start\",\n");
+    let violations = audit_local_backend_absence(&manifest, &capability_names, &widened_grants);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("allow-installed-app-backend")),
+        "a local-backend permission grant must redden, got {violations:?}"
+    );
+
+    // The shipped inputs are untouched by the controls (G-447).
+    assert_eq!(
+        audit_local_backend_absence(&manifest, &capability_names, permissions),
+        Vec::<String>::new()
+    );
+}
+
+/// R-2.1 — the local backend's spawn is DIRECT and PATH-FREE.
+#[test]
+fn the_local_backend_spawn_is_direct_and_path_free() {
+    let real = installed_apps_product_sources();
+    let source = real
+        .iter()
+        .find(|(name, _)| name == "local_backend.rs")
+        .map(|(_, source)| source.as_str())
+        .expect("the local backend module (local_backend.rs) is in the product-source feeder");
+
+    // Non-vacuity: the feeder sees BOTH spawn calls in the product half (the
+    // `#[cfg(test)]` half is stripped).
+    let (arguments, balanced) = command_new_arguments(source);
+    assert!(balanced, "every Command::new( call in the product source is balanced");
+    assert_eq!(
+        arguments,
+        vec!["entry_absolute".to_string(), "\"taskkill\"".to_string()],
+        "the launch is the resolved-entry expression and the stop is the literal taskkill"
+    );
+
+    assert_eq!(
+        audit_local_backend_spawn(source),
+        Vec::<String>::new(),
+        "the local backend spawn is direct and path-free"
+    );
+
+    // CONTROL (a): a spawn on `"cmd.exe"` reddens.
+    let cmd_source = "fn launch() { let _ = std::process::Command::new(\"cmd.exe\"); let _ = std::process::Command::new(\"taskkill\"); }";
+    let violations = audit_local_backend_spawn(cmd_source);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("shell/interpreter")),
+        "a Command::new(\"cmd.exe\") spawn must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): a launch on a literal reddens.
+    let literal_launch = "fn launch() { let _ = std::process::Command::new(\"server.exe\"); let _ = std::process::Command::new(\"taskkill\"); }";
+    let violations = audit_local_backend_spawn(literal_launch);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("program is a string literal")),
+        "a launch on a string literal must redden, got {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly one launch call")),
+        "a launch on a literal leaves zero launch calls (non-vacuity), got {violations:?}"
+    );
+
+    // CONTROL (c): removing the launch call reddens (non-vacuity).
+    let stop_only = "fn stop() { let _ = std::process::Command::new(\"taskkill\"); }";
+    let violations = audit_local_backend_spawn(stop_only);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly two std::process::Command::new( calls")),
+        "removing the launch call must redden, got {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly one launch call")),
+        "removing the launch call leaves zero launches, got {violations:?}"
+    );
+
+    // CONTROL (d): a `/c` shell flag reddens.
+    let shell_flag = "fn launch() { let _ = std::process::Command::new(entry_absolute).arg(\"/c\"); let _ = std::process::Command::new(\"taskkill\"); }";
+    let violations = audit_local_backend_spawn(shell_flag);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("shell flag")),
+        "a shell flag must redden, got {violations:?}"
+    );
+
+    // The shipped source is untouched by the controls (G-447).
+    assert_eq!(audit_local_backend_spawn(source), Vec::<String>::new());
+}
+
+/// R-2.4 — the per-document CSP is the baseline plus ONE exact port.
+#[test]
+fn the_csp_is_the_baseline_plus_one_exact_port() {
+    // None is byte-identical to the baseline.
+    assert_eq!(installed_app_csp_for(None), INSTALLED_APP_CSP);
+    assert_eq!(
+        installed_app_csp_for(None).as_bytes(),
+        INSTALLED_APP_CSP.as_bytes(),
+        "a non-declaring document's policy is the baseline byte-for-byte"
+    );
+
+    let port: u16 = 54321;
+    let expected = INSTALLED_APP_CSP.replace(
+        "connect-src ipc: http://ipc.localhost",
+        "connect-src ipc: http://ipc.localhost http://127.0.0.1:54321",
+    );
+    assert_ne!(expected, INSTALLED_APP_CSP, "the port policy must differ from the baseline");
+    let port_policy = installed_app_csp_for(Some(port));
+    assert_eq!(
+        port_policy, expected,
+        "only connect-src changes, and it names exactly http://127.0.0.1:54321"
+    );
+    assert_eq!(
+        audit_installed_csp_with_port(&port_policy, port),
+        Vec::<String>::new(),
+        "the exact-port policy passes the audit"
+    );
+    assert!(!port_policy.contains(":*"), "never a wildcard port");
+
+    // CONTROL (a): a wildcard port reddens.
+    let wildcard = port_policy.replace("127.0.0.1:54321", "127.0.0.1:*");
+    let violations = audit_installed_csp_with_port(&wildcard, port);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("wildcard port")),
+        "a wildcard port must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): a second origin reddens.
+    let second_origin = port_policy.replace(
+        "http://127.0.0.1:54321",
+        "http://127.0.0.1:54321 https://second-origin.example",
+    );
+    let violations = audit_installed_csp_with_port(&second_origin, port);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("second origin")),
+        "a second origin must redden, got {violations:?}"
+    );
+
+    // CONTROL (c): a widened default-src reddens.
+    let widened_default = port_policy.replace("default-src 'none'", "default-src *");
+    let violations = audit_installed_csp_with_port(&widened_default, port);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("default-src must be 'none'")),
+        "a widened default-src must redden, got {violations:?}"
+    );
+
+    // CONTROL (d): a missing port reddens (the baseline has no loopback origin).
+    let violations = audit_installed_csp_with_port(INSTALLED_APP_CSP, port);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("missing the exact loopback origin")),
+        "a policy without the exact port must redden, got {violations:?}"
+    );
+    let wrong_port = installed_app_csp_for(Some(port + 1));
+    assert!(
+        !audit_installed_csp_with_port(&wrong_port, port).is_empty(),
+        "a policy naming a different port must redden"
+    );
+}
+
+/// R-4.1 — the capability vocabulary is the five ordered ids and the host-only
+/// set is the ordered one-member set.
+#[test]
+fn the_capability_id_set_is_the_five_and_the_host_only_set_is_one() {
+    let dispatched: Vec<CapabilityId> = DISPATCH_TABLE
+        .iter()
+        .map(|(_, capability)| *capability)
+        .collect();
+
+    assert_eq!(
+        CapabilityId::ALL,
+        [
+            CapabilityId::DataTables,
+            CapabilityId::HighRiskDatabaseQuery,
+            CapabilityId::HighRiskDatabaseReset,
+            CapabilityId::HighRiskProcessSpawn,
+            CapabilityId::HighRiskLocalBackend,
+        ],
+        "the capability id set is the ordered five"
+    );
+    assert_eq!(
+        CapabilityId::ALL.map(|id| id.as_str()),
+        EXPECTED_CAPABILITY_IDS,
+        "the ordered wire ids are the plan's five"
+    );
+    assert!(
+        CapabilityId::HighRiskLocalBackend.is_high_risk(),
+        "the local backend needs a per-application consent"
+    );
+    assert_eq!(
+        HOST_ONLY_CAPABILITIES,
+        EXPECTED_HOST_ONLY,
+        "the host-only set is the ordered one-member set"
+    );
+    assert_eq!(
+        audit_capability_id_set(&CapabilityId::ALL, &dispatched, &HOST_ONLY_CAPABILITIES),
+        Vec::<String>::new(),
+        "every capability id is either dispatched or host-only"
+    );
+
+    // CONTROL (a): a synthetic SIXTH id reddens the ordered exact set.
+    let mut six = CapabilityId::ALL.to_vec();
+    six.push(CapabilityId::DataTables);
+    let violations = audit_capability_id_set(&six, &dispatched, &HOST_ONLY_CAPABILITIES);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("five ordered ids")),
+        "a synthetic sixth id must redden, got {violations:?}"
+    );
+
+    // CONTROL (b): a synthetic SECOND host-only arm reddens.
+    let second_host_only = [
+        CapabilityId::HighRiskLocalBackend,
+        CapabilityId::HighRiskProcessSpawn,
+    ];
+    let violations = audit_capability_id_set(&CapabilityId::ALL, &dispatched, &second_host_only);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("HOST_ONLY_CAPABILITIES must be exactly")),
+        "a second host-only arm must redden, got {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("either dispatched by a DISPATCH_TABLE row or host-only")),
+        "a dispatched capability listed host-only must redden, got {violations:?}"
+    );
+}
+
+/// R-2.5 — the manifest pin is recorded and verified, and the folder pin store
+/// constants are the plan's values.
+#[test]
+fn the_manifest_pin_is_recorded_and_verified() {
+    // The record type CARRIES `manifest_sha256` (compile-time field access) and
+    // a `None` pin serializes as an ABSENT key, never null (G-413).
+    let legacy_record = InstalledAppRecord {
+        id: "qa3504-guard-legacy".to_string(),
+        version: "1.0.0".to_string(),
+        manifest_version: 4,
+        engines_fredo: ">=0.0.0".to_string(),
+        entry_document: "index.html".to_string(),
+        entry_module: "main.js".to_string(),
+        installed_at: "2026-01-01T00:00:00Z".to_string(),
+        aggregate_sha256: "00".to_string(),
+        manifest_sha256: None,
+        files: Vec::new(),
+        description: None,
+        display_name: None,
+    };
+    assert!(legacy_record.manifest_sha256.is_none());
+    let wire = serde_json::to_value(&legacy_record).expect("serialize the legacy record");
+    assert!(
+        !wire
+            .as_object()
+            .expect("the record serializes as an object")
+            .contains_key("manifestSha256"),
+        "an absent pin is an absent key, never null: {wire}"
+    );
+
+    // `store::verify_manifest_pin` exists and REFUSES an absent pin.
+    let dir = std::env::temp_dir().join(format!(
+        "fredo-capability-guard-manifest-pin-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create the temp app dir");
+    fs::write(
+        dir.join(INSTALLED_RECORD_FILENAME),
+        serde_json::to_vec(&legacy_record).expect("serialize the legacy record"),
+    )
+    .expect("write the legacy record");
+
+    let error = store::verify_manifest_pin(&dir)
+        .expect_err("a record with no manifestSha256 pin must be refused");
+    assert_eq!(
+        error.code,
+        InstalledAppRefusalCode::IntegrityRecordCorrupt,
+        "an absent pin is refused as an unpinned manifest, got {error:?}"
+    );
+    assert!(
+        error.detail.contains("manifestSha256") && error.detail.contains("not pinned"),
+        "the refusal names the absent pin: {}",
+        error.detail
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // The folder declaration-pin store constants are the plan's values.
+    assert_eq!(
+        DECLARATION_PINS_FILENAME,
+        "installed-apps-declaration-pins.json"
+    );
+    assert_eq!(DECLARATION_PINS_VERSION, 1);
 }

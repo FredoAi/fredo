@@ -62,15 +62,17 @@ import {
 const HIGH_RISK_IDS = CAPABILITY_IDS.filter((id) => id.startsWith('high-risk.'));
 
 describe('#3146 — the capability vocabulary', () => {
-  it('is exactly the plan\u2019s four ids, in the documented order', () => {
+  it('is exactly the plan\u2019s five ids, in the documented order', () => {
     expect(CAPABILITY_IDS).toEqual([
       'data.tables',
       'high-risk.database-query',
       'high-risk.database-reset',
       'high-risk.process-spawn',
+      'high-risk.local-backend',
     ]);
     expect(isCapabilityId('data.tables')).toBe(true);
     expect(isCapabilityId('high-risk.database-query')).toBe(true);
+    expect(isCapabilityId('high-risk.local-backend')).toBe(true);
     expect(isCapabilityId('data.watch')).toBe(false);
     expect(isCapabilityId('high-risk.everything')).toBe(false);
     expect(isCapabilityId(42)).toBe(false);
@@ -81,6 +83,7 @@ describe('#3146 — the capability vocabulary', () => {
       'high-risk.database-query',
       'high-risk.database-reset',
       'high-risk.process-spawn',
+      'high-risk.local-backend',
     ]);
     expect(HIGH_RISK_IDS).not.toContain('data.tables');
   });
@@ -111,9 +114,11 @@ describe('#3146 — CAPABILITY_CONSENT_COPY', () => {
   });
 
   it('keeps the copy free of verification and safety vocabulary', () => {
-    // Copy rule 1 (UI/UX §3). The ban is the explicit token list, never a stem
-    // search — "read-only" is banned because the database-query consequence would
-    // be FALSE if it claimed it.
+    // Copy rule 1 (UI/UX §3; re-cut by Spec #3504 ST-6). The ban is the explicit
+    // token list, never a stem search — "read-only" is banned because the
+    // database-query consequence would be FALSE if it claimed it. `sandbox` is
+    // permitted ONLY in the negative disclosure "no OS sandbox" (the honest limit
+    // of high-risk.local-backend); a positive use stays banned.
     const banned = [
       'verified',
       'signed',
@@ -121,11 +126,15 @@ describe('#3146 — CAPABILITY_CONSENT_COPY', () => {
       'trusted author',
       'safe',
       'secure',
-      'sandbox',
       'read-only',
     ];
     const corpus = [
-      ...Object.values(CAPABILITY_CONSENT_COPY).flatMap((copy) => [copy.consequence, copy.verb]),
+      ...Object.values(CAPABILITY_CONSENT_COPY).flatMap((copy) => [
+        copy.consequence,
+        copy.verb,
+        copy.grantedNote ?? '',
+        copy.blockedNote ?? '',
+      ]),
       ...Object.values(CAPABILITY_REFUSAL_COPY),
       CAPABILITY_REFUSAL_FALLBACK,
     ]
@@ -134,6 +143,10 @@ describe('#3146 — CAPABILITY_CONSENT_COPY', () => {
     for (const token of banned) {
       expect(corpus).not.toContain(token);
     }
+    // The no-sandbox disclosure is present, and EVERY `sandbox` occurrence is
+    // that exact negative phrase — never a positive use.
+    expect(corpus).toContain('no os sandbox');
+    expect(corpus.replace(/no os sandbox/g, '')).not.toContain('sandbox');
   });
 
   it('resolves copy for a declared id and NULL for one this build cannot name', () => {
@@ -319,13 +332,13 @@ describe('#3241 — the install-mode vocabulary and the ONE painted token', () =
   });
 });
 
-describe('#3144 — CAPABILITY_DECLARED_COPY (the widened, complete declared view)', () => {  it('is exhaustive over ALL four capability ids (incl. the ordinary data.tables)', () => {
+describe('#3144 — CAPABILITY_DECLARED_COPY (the widened, complete declared view)', () => {  it('is exhaustive over ALL five capability ids (incl. the ordinary data.tables)', () => {
     const keys = Object.keys(CAPABILITY_DECLARED_COPY) as CapabilityId[];
     expect([...keys].sort()).toEqual([...CAPABILITY_IDS].sort());
     expect(Object.prototype.hasOwnProperty.call(CAPABILITY_DECLARED_COPY, 'data.tables')).toBe(true);
   });
 
-  it('keeps the three high-risk sentences IDENTICAL to CAPABILITY_CONSENT_COPY (one copy source)', () => {
+  it('keeps the four high-risk sentences IDENTICAL to CAPABILITY_CONSENT_COPY (one copy source)', () => {
     for (const id of HIGH_RISK_CAPABILITY_IDS) {
       expect(CAPABILITY_DECLARED_COPY[id]).toEqual(CAPABILITY_CONSENT_COPY[id]);
     }
@@ -342,6 +355,7 @@ describe('#3144 — CAPABILITY_DECLARED_COPY (the widened, complete declared vie
       'high-risk.database-query',
       'high-risk.database-reset',
       'high-risk.process-spawn',
+      'high-risk.local-backend',
     ]);
     expect(HIGH_RISK_CAPABILITY_IDS).not.toContain('data.tables');
   });
