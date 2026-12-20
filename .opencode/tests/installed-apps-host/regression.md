@@ -1,0 +1,125 @@
+# installed-apps-host — Regression Baseline
+
+> The "must not change" baseline for **#3502** (a third-party app opens as a Fredo app with the
+> companion usable in it). Run on every testing phase that touches the installed-apps host window,
+> the installed-tier capability boundary, or the companion hosting surface. Every row below asserts
+> a BEHAVIOUR (or a committed guard pin's outcome), never a byte comparison for its own sake (G-585).
+
+## Invariants
+
+- [ ] **R-1 — Built-in apps and their companion experience are unchanged (AC2).** Open the companion
+  in `main`, teleport it to an `app-<id>` window and to `terminal`; avatar, speech bubbles, composer,
+  the home seat and the away state behave as before; the `voiceUsable` hold-to-talk promise and the
+  order-confirmation control render in built-in windows exactly as before; the `?view=app` route
+  still renders `StandaloneAppWindow` and the `app-<id>` window still loads
+  `index.html?view=app&id=<appId>`. FAIL if any built-in path differs, a host-window gate is true in a
+  built-in window, or a built-in window gains the installed-app host route.
+
+- [ ] **R-2 — The built-in capability surface is unchanged.** Read `capabilities/app-commands.json`
+  (`windows: ["main","terminal","doom","app-*"]`, `permissions: ["default"]`), `capabilities/default.json`,
+  `permissions/app/default.toml`'s permission list; `cargo test --lib --locked` green for
+  `the_built_in_capability_still_targets_the_whole_built_in_class`. FAIL if a built-in capability gains
+  or loses a window or permission.
+
+- [ ] **R-3 — The overlay class stays shipped and untouched (#3563).** `capabilities/overlay-commands.json`
+  present with its shipped 7 permissions; `companion_overlay.rs`, `CompanionOverlayHost.tsx`,
+  `command_manifest.rs`'s overlay exemption unchanged; the overlay-class guard pins (G-O1..G-O8,
+  C1..C11) green. #3502 does NOT require the overlay class's retirement; a row that demands its
+  retirement is a plan defect, not a regression. FAIL if the overlay capability or pins change.
+
+- [ ] **R-4 — The #3463 acknowledgement gate is unchanged.** `installed_app_open` on an unacknowledged
+  app resolves `"acknowledgement_required"` and builds no window; the gate sits after record
+  verification and before declaration materialisation, the local-backend step and the window build;
+  the outcome strings, the `acknowledge` argument, the store version 1, the fail-closed read and the
+  `third-party-insecure-v1` token are unchanged. FAIL if an unacknowledged open builds a window or the
+  gate moved.
+
+- [ ] **R-5 — The #3504 local-backend step and per-document CSP are unchanged.** The declaring fixture
+  `qa3504-backend` still launches its backend on loopback with the bearer token before the window
+  builds, stops on close and on the `Destroyed` hook, refuses without the token (`HTTP=401`), keeps
+  the consent gate, and keeps `INSTALLED_APP_CSP` and `installed_app_csp_for` (baseline plus ONLY the
+  exact `http://127.0.0.1:<port>` in `connect-src`). `cargo test --lib --locked` green for the five
+  #3504 pins. FAIL if any of these regresses.
+
+- [ ] **R-6 — The companion teleport/binding contract is unchanged.** `isTeleportDestinationLabel`
+  admits `installed-*` (unchanged); the binding record shape `{appId, hostingId}` and the
+  `companion-binding:changed` / `companion-binding:lost` broadcasts are unchanged; a teleport to
+  `installed-<id>` mounts the companion in the destination window with no competing companion
+  elsewhere. FAIL if the binding shape or the destination predicate changes.
+
+- [ ] **R-7 — The companion surface in a host window is the shipped one.** Avatar, speech bubbles,
+  composer, the single polite live region (`fredo-companion-live-region`), the reply surface
+  (`fredo-reply-surface`), reduced-motion handling and the avatar accessible name are unchanged; the
+  host route adds no chrome around the frame (no launcher, header or toaster). FAIL if the companion
+  is redesigned or a second companion mounts.
+
+- [ ] **R-8 — The installed-app window lifecycle is unchanged.** The window label is `installed-<id>`,
+  the OS title is the `displayName` (with the `Development — ` prefix for a development build), the
+  singleton focus and close path work, `installed_app_windows()` enumerates `installed-*` windows,
+  `installed_app_screen_rect` returns the window's screen rect, and re-opening focuses the existing
+  window. FAIL if the label, title, singleton or close path changes.
+
+- [ ] **R-9 — The installed-app serving path is unchanged.** The `fredoapp` scheme serves each app
+  from its registry install root or its addon-folder root; the third-party document's own CSP
+  baseline is byte-unchanged (`INSTALLED_APP_CSP`); `installed_app_invoke` is still the framed
+  document's one declared-action route. FAIL if the serve roots or the document CSP change beyond the
+  per-document exact-port rule (#3504).
+
+- [ ] **R-10 — No new command, permission id, or capability file.** `installed_app_open` remains the
+  ONE async window-creating command with three parameters (`app`, `app_id`, `acknowledge`) and no
+  `tokio::spawn`; `COMMAND_MANIFEST`, `DISPATCH_TABLE` (8 rows), `HOST_ONLY_CAPABILITIES` (1),
+  `CapabilityId::ALL` (5) and the five shipped capability files are unchanged in count; no new
+  permission id is added to `permissions/app/default.toml`'s permission list; `allow-llm-chat-with-skills`
+  is NOT added (no production caller). FAIL if a sixth capability file, a new command or a new
+  permission id appears.
+
+- [ ] **R-11 — The installed-apps security check and Settings surface are unchanged.** The advisory
+  security check (`installed_app_security_check`), the Settings `Third-party apps` pane and the
+  launcher's installed-apps section (apart from the re-cut stale re-address comment) behave as
+  before. FAIL if the security check, the Settings pane or the launcher tile behaviour changes.
+
+## Cross-suite re-cut notes (prior suites whose assertions #3502 deliberately supersedes)
+
+> These prior-suite rows assert the PRE-WIDENING isolation. #3502 re-cuts them by design (AC3);
+> a red on them is a **superseded pin**, not a regression — re-bind them to the new boundary and
+> record the re-cut (G-555: a re-cut is a rewrite, never an annotation beside the falsified sentence).
+
+- `.opencode/tests/installed-apps-disclosure/` — F-25 asserts the installed tier reaches exactly ONE
+  permission `allow-installed-app-invoke` with no `core:*`, and the window guard pins
+  `WebviewUrl::External` present / no `WebviewUrl::App`. SUPERSEDED by #3502 ST-3 (F-24/F-27 of this
+  suite). The rest of the disclosure suite (the warning dialog, the ack store, the open gate) stays
+  green and is this suite's R-4 control.
+- `.opencode/tests/installable-apps/` — rows asserting the installed tier's reach is exactly one
+  permission / no `core:*` (R-1.3, R-11.1, R-13.1) and that the window is built with
+  `WebviewUrl::External` and renders the third-party document as the window's top-level document
+  (R-4 / F-2.x's window-build pins) are SUPERSEDED by #3502 ST-1/ST-3. The install/addon/lifecycle
+  rows stay green and are this suite's R-8/R-9 controls.
+- `.opencode/tests/companion-overlay/` — R-2 ("the installed tier is byte-unchanged") and rows
+  asserting that an arrival at `installed-*` creates a `companion-overlay` window are SUPERSEDED by
+  #3502 ST-3/ST-4 (the capability widening and the retired re-address). The overlay class's own
+  build/route/capability rows stay green (#3563) and are this suite's R-3 control.
+- `.opencode/tests/webview-security-boundary/` — F-9's CSP baseline reading gains the one appended
+  `frame-src http://fredoapp.localhost fredoapp:` directive on both host policies (#3502 ST-3); every
+  other directive stays byte-identical. Re-read and record the new baseline; the shell / bridge /
+  `withGlobalTauri` rows stay green.
+- `.opencode/tests/local-backend/` — no supersession: its rows (F-1..F-53) stay green and are this
+  suite's R-5 control (the host window now frames the same served document; the mirror, listener and
+  HTTP receipts are unchanged).
+- `.opencode/tests/companion-teleport-binding/` — no supersession: the destination predicate and the
+  binding record are unchanged (this suite's R-6 control).
+- `.opencode/tests/app-window-presentation/`, `.opencode/tests/installed-apps-security-check/`,
+  `.opencode/tests/installed-order/`, `.opencode/tests/companion/` — no supersession; re-run when
+  their surface is touched (built-in app windows, advisory security check, order confirmation gate,
+  companion surface).
+
+## CI-parity baseline
+
+- `pnpm --filter @fredo/ui build` -> exit 0, zero TypeScript errors.
+- `cargo check --locked` (from `apps/tauri/src-tauri`) -> exit 0, zero `warning:` lines.
+- `cargo test --lib --locked` (from `apps/tauri/src-tauri`) -> exit 0 (via `run-exitcode.ps1`).
+- `pnpm --filter @fredo/ui test:run` -> exit 0.
+
+## Expected outcome
+
+R-1..R-11 PASS on the spec tip; the cross-suite notes are recorded as superseded pins (with the
+re-cut rows named), never as regressions.
