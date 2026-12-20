@@ -115,6 +115,7 @@ import {
   HStack,
   Icon,
   Skeleton,
+  Spinner,
   Text,
   VStack,
 } from '@chakra-ui/react';
@@ -1844,6 +1845,8 @@ export const InstalledAppsSettings: React.FC = () => {
                               }
                               loading={busy}
                               disabled={busy}
+                              _motionReduce={{ transition: 'none', animation: 'none' }}
+                              spinner={<Spinner size="inherit" borderWidth="0.125em" color="inherit" _motionReduce={{ transition: 'none', animation: 'none' }} />}
                               onClick={() => void handleConsent(entry.id, capability, allowed)}
                             >
                               {allowed ? REVOKE_BUTTON_TEXT : ALLOW_BUTTON_TEXT}
