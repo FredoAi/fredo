@@ -1,0 +1,581 @@
+# installed-apps-host — Functional Test Cases
+
+> Durable functional suite for **opening a third-party app as a Fredo app with the companion usable
+> in it** (Spec / backlog issue **#3502** — the isolation-relaxation / Fredo-app integration slice;
+> the disclosure gate is #3463, the local-backend step is #3504, the overlay class retirement is
+> #3563, the eval-seam relay is #3564, the stale-prose sweep is #3565).
+>
+> Every case below is the executable form of the `## QA Expert` -> `### QA Plan` table in the
+> implementation plan. The plan states the single verification-policy declaration for this spec;
+> these cases are executed under it. This feature ships **no OTLP producer of its own**, so live
+> receipts are rendered-webview / window-list / host-log reads on the running app (never a
+> fabricated `telemetry_spans` leg).
+>
+> **Row ownership (set-equality with the plan's sub-tasks):**
+> - **ST-1** — host window build (`window.rs`: `INSTALLED_APP_HOST_VIEW`, `installed_app_host_route`)
+> - **ST-2** — host bundle route + identity + fail-closed companion gates (`InstalledAppHost.tsx`,
+>   `Router.tsx`, `windowIdentity.ts`, `CompanionEntity.tsx`)
+> - **ST-3** — host CSP `frame-src`, capability widening, capability-guard re-cut, regenerated
+>   `gen/schemas/capabilities.json`
+> - **ST-4** — retire the `installed-*` -> overlay re-address + launcher comment re-cut
+> - **ST-5** — boundary docs (`docs/ARCHITECTURE.md`, `docs/SECURITY.md`)
+
+## Environment / driver
+
+| Item | Value |
+|---|---|
+| Env | `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3502 -EnvId <id> -EnvSlot <n>` (after `align-root`; never `-Action Restart`) |
+| Env root | `.opencode/tmp/envs/<envId>` (repo-relative, `.opencode/*` — writable by the tester), data dir `<env-root>/data` |
+| Driver | `tauri_driver_session start` with the env's MCP port as `appIdentifier` (a decimal string); `main` webview for DOM/JS reads |
+| Host commands | `tauri_webview_execute_js` in `main` or the `installed-<id>` webview invoking `window.__TAURI_INTERNALS__.invoke('<cmd>', <args>)` |
+| Window list | `tauri_manage_window action="list"` |
+| OS window list / mirror | `powershell -File .opencode/scripts/window-a11y.ps1 -List`; `-TitleLike "QA3504" -NamesOnly` for the local-backend mirror |
+| Host log | `<env-root>/logs/dev-env-stdout.log` (grep `fredoapp` serve lines and `installed-app backend` lines, current boot only) |
+| Ack store | `<env-root>/data/installed-apps-acknowledgements.json` (`{"version":1,"acknowledged":[...]}`) |
+| Consent store | `<env-root>/data/installed-apps-consent.json` (`{"version":1,"grants":{...}}`) |
+| Install root | `<env-root>/data/installed-apps/<id>/` |
+| Fixture package | `node .opencode/tests/installable-apps/fixtures/build-package-fixtures.mjs` — manifest `.opencode/tests/installable-apps/fixtures/package-fixtures.expected.json` names `qa3147-valid` (`qa3147-valid-1.0.0.zip`, displayName `QA3147 Valid`, version `1.0.0`). Run once before the cases. |
+| Backend fixture | `node .opencode/tests/local-backend/fixtures/build-local-backend-fixtures.mjs`, then `--verify` — produces `qa3504-backend` (`<out>/packages/qa3504-backend-1.0.0.zip`), `qa3504-addon-backend` (`<out>/addon-root/...`), and probe `.opencode/tests/local-backend/scripts/qa3504-backend-probe.ps1` (`-Action Listeners`, `-Action Http`, `-Action SelfTest`). Run once before F-1's folder leg and F-15/F-18. |
+| UI unit/component suites | `pnpm --filter @fredo/ui test:run` (vitest) |
+| Rust unit/gate suites | `cargo test --lib --locked` from `apps/tauri/src-tauri` (disclose a `cargo test` substitution for `nextest`, G-282), wrapped by `run-exitcode.ps1` for the exit code |
+
+> **Pre-state for the live cases:** install `qa3147-valid` once (with
+> `acknowledgement: "third-party-insecure-v1"`), then confirm
+> `<env-root>/data/installed-apps-acknowledgements.json` lists `qa3147-valid`; write
+> `{"version":1,"acknowledged":[]}` when a case needs the unacknowledged pre-state.
+
+---
+
+## AC-1 (R-1.1 .. R-1.8) — a third-party app opens as a Fredo app with the companion fully usable in it
+
+- [ ] **F-1 (R-1.1, ST-1) [live]** — Opening an acknowledged app builds the `installed-<id>` window
+  as the Fredo host route.
+  Steps: from `main` execute_js `installed_app_open { appId: "qa3147-valid" }`; `tauri_manage_window action="list"`;
+  execute_js in the `installed-qa3147-valid` webview: `location.href`, then read the DOM snapshot:
+  root `[data-testid="installed-app-host"]` with `data-app-id="qa3147-valid"`, exactly one
+  `<iframe data-testid="installed-app-frame">`,
+  its `src` and `title`, its `getBoundingClientRect()` and computed border width; read the host log for
+  the current-boot `fredoapp` serve line; screenshot.
+  - EXPECTED: `installed_app_open` resolves `"opened"`; window list shows label `installed-qa3147-valid`
+    titled `QA3147 Valid`; `location.href` carries `view=installed-app` and `id=qa3147-valid`; the root
+    carries `data-app-id="qa3147-valid"` and contains exactly ONE iframe with
+    `src` `http://fredoapp.localhost/qa3147-valid/` (Windows; `fredoapp://localhost/qa3147-valid/`
+    elsewhere) and non-empty `title` `QA3147 Valid`; the frame rect covers the viewport
+    (`x <= 0`, `y <= 0`, `width >= innerWidth`, `height >= innerHeight`; computed border-width 0);
+    the screenshot shows the third-party app's own interface; the host log carries a current-boot
+    `fredoapp` serve line for `qa3147-valid`; zero `installed-app-host-unknown` nodes.
+  - FOLDER-SOURCED LEG: point `installed_apps_addon_folder_set { folderPath: "<out>/addon-root" }`,
+    install/acknowledge the folder app `qa3504-addon-backend` as needed, open it the same way —
+    EXPECTED the same host root and one frame at its own `fredoapp` URL.
+  - FAIL IF: the window loads `http://fredoapp.localhost/qa3147-valid/` directly with no
+    `installed-app-host` root and no iframe (the pre-change world), the iframe count or `src` differs,
+    the frame does not cover the viewport, no current-boot `fredoapp` serve line appears, or the
+    folder-sourced leg renders no host root.
+  - EDGE (singleton control): `installed_app_open` for the same id again focuses the existing window
+    and does not create a second `installed-qa3147-valid` window.
+
+- [ ] **F-2 (R-1.1, ST-1) [seam]** — Window-build unit pins: host-route URL, label, document-URL
+  helper, no `WebviewUrl::External`.
+  Instrument: `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "cargo test --lib --locked"`
+  from `apps/tauri/src-tauri`; quote the pass lines.
+  - EXPECTED: `installed_app_host_route("qa3147-valid") == "index.html?view=installed-app&id=qa3147-valid"`;
+    `INSTALLED_APP_HOST_VIEW == "installed-app"`; `the_label_is_the_installed_prefix_plus_the_id`,
+    `the_document_url_is_the_fredoapp_origin_and_never_the_host_origin`,
+    `the_open_target_carries_the_display_name_as_the_title` and the close / singleton / `Destroyed`-hook
+    pins stay green; `open_installed_app_window` builds `WebviewUrl::App(installed_app_host_route(id))`
+    with zero `WebviewUrl::External` in `window.rs`.
+  - FAIL IF: a named test fails, the route literal differs, the build still constructs
+    `WebviewUrl::External` (the pre-change world), or the document-URL helper now returns the host route.
+
+- [ ] **F-3 (R-1.1, ST-2) [seam]** — TS host-route helpers and the cross-source origin and view pin.
+  Instrument: `pnpm --filter @fredo/ui test:run`.
+  - EXPECTED: `readInstalledAppHostId` accepts `id=qa3147-valid` (trimmed) and returns `null` for
+    absent, blank, uppercase, underscore, leading-dash, dot-segment and space-bearing ids;
+    `installedAppOrigin("http:") == "http://fredoapp.localhost"` and
+    `installedAppOrigin("https:") == "fredoapp://localhost"`;
+    `installedAppDocumentUrl("qa3147-valid", "http:") == "http://fredoapp.localhost/qa3147-valid/"`;
+    the cross-source pin reads `apps/ui/src/applications/app-window/InstalledAppHost.tsx` and
+    `apps/tauri/src-tauri/src/applications/installed_apps/window.rs`, asserts
+    `INSTALLED_APP_HOST_VIEW == "installed-app"` in both, and the origin literals equal
+    `INSTALLED_APP_ORIGIN` per platform.
+  - FAIL IF: a helper returns another origin or a trailing-segment URL, a malformed id is accepted
+    (returns a string), the TS mirror differs from the Rust constant, or the cross-source pin is absent.
+
+- [ ] **F-4 (R-1.1, ST-2) [live]** — An invalid or absent id renders `installed-app-host-unknown`
+  instead of the frame.
+  Steps: with the host window open (F-1), execute_js in the `installed-qa3147-valid` webview
+  `location.replace("index.html?view=installed-app&id=BAD%20ID")`; wait for the reload; DOM snapshot.
+  Repeat with the blank-id form `index.html?view=installed-app&id=`.
+  - EXPECTED: `[data-testid="installed-app-host-unknown"]` present; zero `<iframe>` in the window;
+    zero focusable controls inside the card (no button, input, select or `a[href]`); heading text
+    exactly `This app window can't be opened`; body text exactly `This window has no valid installed-app
+    id, so there is no app to show here. Close this window and open the app again from Fredo.`; the
+    blank-id form renders the same fallback.
+  - CONTROL: `installed_app_close { appId: "qa3147-valid" }` then `installed_app_open { appId: "qa3147-valid" }`
+    restores the F-1 host root and frame.
+  - FAIL IF: the route renders an iframe for a malformed or absent id, renders a close button or
+    launcher chrome, the fallback copy differs from the two bound sentences, or the control open does
+    not restore the host root.
+
+- [ ] **F-5 (R-1.1, ST-2) [seam]** — Committed component tests: host-route DOM, fallback, one
+  companion, Router branches.
+  Instrument: `pnpm --filter @fredo/ui test:run` over the committed `InstalledAppHost`, `Router`
+  tests (name the test titles from the run output).
+  - EXPECTED: a valid id renders the root (`installed-app-host`, `data-app-id`) and one iframe
+    (`installed-app-frame`) with the `displayName` as `title` and the raw id when the installed-apps
+    list is unresolved or the app is not listed; an invalid or absent id renders
+    `installed-app-host-unknown` with no iframe and no button; `InstalledAppHost` renders no companion
+    element (no second `FredoCompanion` mount); a Router test renders `InstalledAppHost` for
+    `view=installed-app` and keeps `view=app` -> `StandaloneAppWindow`, `view=overlay` ->
+    `CompanionOverlayHost`, `view=terminal` -> `TerminalWindow`, `view=doom` -> `DoomWindow`, no view
+    -> `Home`.
+  - FAIL IF: a route branch changes, the component mounts a second companion, the title falls back
+    empty, or no committed test covers the fallback.
+
+- [ ] **F-6 (R-1.2, ST-2, ST-4) [live]** — Teleport the companion into the `installed-<id>` host
+  window with no `companion-overlay` window.
+  Steps: with `qa3147-valid` open as the host window (F-1) and the companion seated in `main`,
+  activate `[data-testid="launcher-installed-app-send-over"][data-app-id="qa3147-valid"]` in `main`;
+  DOM snapshots in `main` and in the `installed-qa3147-valid` webview; `tauri_manage_window action="list"`;
+  invoke `companion_binding_get` from `main`; screenshot.
+  - EXPECTED: in the `installed-qa3147-valid` webview the companion mounts over the frame —
+    `[data-testid="fredo-companion-surface"]` and `.fredo-companion-avatar` present; the frame
+    `[data-testid="installed-app-frame"]` still present and viewport-covering; `main` shows the away
+    state (no second `.fredo-companion-avatar`, companion surface absent); `tauri_manage_window
+    action="list"` shows no `companion-overlay` label; `companion_binding_get` returns
+    `{appId: "qa3147-valid", hostingId: "installed-qa3147-valid"}`; the screenshot shows the avatar
+    over the third-party app.
+  - FAIL IF: the companion does not mount in the host window, a second companion renders in `main`, a
+    `companion-overlay` window is created (the pre-change re-address), the binding `hostingId` differs,
+    or the frame disappears.
+
+- [ ] **F-7 (R-1.2, ST-2) [seam]** — Identity pins: `labelFromSearch`, `isInstalledAppHostWindow`,
+  teleport-destination and overlay predicates.
+  Instrument: `pnpm --filter @fredo/ui test:run` (the committed `windowIdentity` tests).
+  - EXPECTED: `labelFromSearch` maps `?view=installed-app&id=qa3147-valid` to `installed-qa3147-valid`
+    and a blank id to `main`; `isInstalledAppHostWindow()` true for `installed-qa3147-valid` and false
+    for `main`, `app-foo`, `terminal`, `doom`, `companion-overlay`; `isTeleportDestinationLabel("installed-qa3147-valid")`
+    true (unchanged); `isCompanionOverlayWindow()` false for an `installed-*` label; a
+    `companion-teleport` naming `installed-qa3147-valid` mounts the companion in that window
+    (component test).
+  - FAIL IF: the fallback maps to `main`, `isInstalledAppHostWindow` is true for a non-installed label,
+    `isTeleportDestinationLabel` or `isCompanionOverlayWindow` changed, or no committed test covers
+    the identity.
+
+- [ ] **F-8 (R-1.3, ST-2, ST-3) [live]** — A turn addressed to the companion in the host window
+  dispatches and answers there.
+  Steps: with the companion hosted in `installed-qa3147-valid` (F-6), open
+  `[data-testid="fredo-companion-composer"]`, type a short prompt in
+  `[data-testid="fredo-companion-composer-input"]`, activate
+  `[data-testid="fredo-companion-composer-submit"]`; read the console (`tauri_read_logs(source="console")`);
+  wait for `[data-testid="fredo-companion-surface"]` to settle; DOM snapshots in the host window and `main`.
+  - EXPECTED: the console shows `[companion] runGeneration called` and no ACL refusal naming
+    `llm_chat_with_status`; the reply settles on `[data-testid="fredo-companion-surface"]` (non-empty
+    settled text); the frame remains present and viewport-covering; `main` renders no reply.
+  - FAIL IF: the turn is ACL-refused in the host window, the reply renders in another window, the
+    surface stays empty (a hang before dispatch), or the frame disappears.
+  - NOTE: requires the companion engine healthy in the env; if no engine is available record the
+    limitation (the dispatch / no-ACL-refusal leg stands; the reply leg is the named limitation).
+
+- [ ] **F-9 (R-1.4, ST-4) [live]** — The binding records the host window and the arrival is not
+  re-addressed to the overlay.
+  Steps: after F-6, invoke `companion_binding_get` from `main`; `tauri_manage_window action="list"`;
+  read the host log for the current boot.
+  - EXPECTED: `companion_binding_get` returns `{appId: "qa3147-valid", hostingId: "installed-qa3147-valid"}`;
+    the window list contains no `companion-overlay` label; the host log carries no current-boot overlay
+    create line; the companion is hosted only in the `installed-qa3147-valid` window.
+  - FAIL IF: the binding is absent or its `hostingId` differs, a `companion-overlay` window exists or
+    is created (the pre-change branch), or the companion mounts in the overlay instead of the host window.
+
+- [ ] **F-10 (R-1.4, ST-4) [structural]** — The retired `installed-*` -> overlay re-address branch is
+  gone from the host binding module.
+  Steps: Read/Grep `apps/tauri/src-tauri/src/applications/companion_binding/commands.rs`; grep
+  `companion_overlay::run_arrival` over `apps/tauri/src-tauri/src`; `cargo test --lib --locked`.
+  - EXPECTED: zero `starts_with("installed-")` branch and zero `companion_overlay::run_arrival` call in
+    `companion_binding/commands.rs`; zero production callers of `companion_overlay::run_arrival` in
+    `apps/tauri/src-tauri/src`; `companion_overlay::close_overlay(app)` remains in `raise_loss`;
+    `cargo test --lib --locked` green with the `state.rs` label and destination tests unchanged
+    (`is_known_window_label`, `is_teleport_destination_label`, `app_id_for_label`).
+  - FAIL IF: the `installed-*` branch or a `run_arrival` production caller remains, `close_overlay` left
+    `raise_loss`, or a companion-binding state test reddens.
+
+- [ ] **F-11 (R-1.5, ST-2) [live]** — The host-window companion offers no voice hold-to-talk promise
+  and no order-confirmation control.
+  Steps: with the companion hosted in `installed-qa3147-valid` (F-6) and voice enabled in Companion
+  settings: DOM snapshot in the host window; then the control leg in `main`.
+  - EXPECTED: the composer renders (`fredo-companion-composer`); the hint
+    `[data-testid="fredo-companion-composer-hint-sr"]` is absent or does not contain `Hold Space to speak`;
+    the input placeholder carries no hold-to-dictate text; a pending order-confirmation request renders
+    NO `[data-testid="fredo-order-confirmation"]`. CONTROL: in `main` (a built-in window) with voice
+    enabled the hint carries `Hold Space to speak` and the confirmation renders when requested.
+  - FAIL IF: the host window offers the hold-to-talk promise (the hint carries `Hold Space to speak`)
+    or renders `[data-testid="fredo-order-confirmation"]` (the pre-change world: the gates only
+    checked the overlay window).
+
+- [ ] **F-12 (R-1.5, ST-2) [seam]** — Committed component tests: the `voiceUsable` and
+  `OrderConfirmation` gates.
+  Instrument: `pnpm --filter @fredo/ui test:run` over the committed `CompanionEntity` tests.
+  - EXPECTED: with `isInstalledAppHostWindow()` true (mocked label `installed-qa3147-valid`) the
+    composer gets `voiceUsable` false (no hold promise) and `OrderConfirmation` renders null; with a
+    built-in label (`main`, `app-foo`, `terminal`, `doom`) both gates are unchanged (voice per the
+    setting, confirmation rendered); with the overlay label the shipped treatment is unchanged.
+  - FAIL IF: the gate is not applied in the host window, applied to a built-in label, or the overlay
+    branch changed.
+
+- [ ] **F-13 (R-1.6, ST-1) [live]** — The #3463 acknowledgement gate still refuses an unacknowledged
+  open and builds no window.
+  Steps: with `qa3147-valid` installed and the store `{"version":1,"acknowledged":[]}`: execute_js in
+  `main` `installed_app_open { appId: "qa3147-valid" }`; window list; host log; open the launcher tile
+  and decline the warning dialog. CONTROL: `installed_app_open { appId: "qa3147-valid", acknowledge: true }`.
+  - EXPECTED: resolves `"acknowledgement_required"`; window list contains no `installed-qa3147-valid`
+    label; the host log gains no current-boot `fredoapp` serve line; the launcher shows the warning
+    dialog and a decline opens nothing. CONTROL: resolves `"opened"`, builds the host window and
+    records the acknowledgement.
+  - FAIL IF: the open resolves `"opened"` or builds any window while unacknowledged, the gate sits
+    after the window build, or a declined acknowledgement opens a window.
+
+- [ ] **F-14 (R-1.6, ST-1) [seam]** — Committed tests: the gate order, the outcome strings, the
+  argument shape and the store contract.
+  Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`.
+  - EXPECTED: the `commands_window.rs` order pins place the acknowledgement gate after record
+    verification and before declaration materialisation, the local-backend step and the window build;
+    the outcome strings `opened` and `acknowledgement_required`, the `acknowledge: Option<bool>`
+    argument shape, the store version 1, the fail-closed read and the `third-party-insecure-v1` token
+    are unchanged.
+  - FAIL IF: a gate-order pin fails, the outcome strings or argument shape changed, or the store
+    contract weakened.
+
+- [ ] **F-15 (R-1.7, ST-1, ST-3) [live]** — The #3504 local-backend step is preserved with the host
+  window.
+  Steps: install `qa3504-backend` (`installed_app_install { archivePath: "<out>/packages/qa3504-backend-1.0.0.zip",
+  acknowledgement: "third-party-insecure-v1" }`), grant `high-risk.local-backend`
+  (`installed_app_consent_grant { appId: "qa3504-backend", capability: "high-risk.local-backend" }`),
+  open with `installed_app_open { appId: "qa3504-backend", acknowledge: true }`; read the mirror
+  `window-a11y.ps1 -TitleLike "QA3504" -NamesOnly`; probe `qa3504-backend-probe.ps1 -Action Listeners
+  -ExeLike 'qa3504-backend\files\backend\server.exe'`; `-Action Http -Port P` (no token); close the
+  window and re-probe; the consent-revoke reload leg is F-18; run `the_csp_is_the_baseline_plus_one_exact_port`.
+  - EXPECTED: the host window `installed-qa3504-backend` frames the document; the mirror reads
+    `QA3504-CONFIG state=running port=P token=present`; the probe shows one
+    `LISTENER ... local=127.0.0.1:P`; `-Action Http -Port P` without the token reads `HTTP=401`;
+    closing the window stops the backend (`LISTENERS=0 PROCESSES=0`); the per-document CSP pin is green.
+  - FAIL IF: the backend is not launched on loopback before the window builds, the token is not
+    required (`HTTP` is not 401 without it), the close or `Destroyed` hook leaves the backend running,
+    or the consent gate is bypassed.
+
+- [ ] **F-16 (R-1.7, ST-3) [seam]** — The #3504 pins stay green: per-document CSP plus one exact
+  port, local-backend absence, spawn, capability-id set, manifest.
+  Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`.
+  - EXPECTED: `the_csp_is_the_baseline_plus_one_exact_port`,
+    `the_local_backend_adds_no_command_no_capability_no_permission`,
+    `the_local_backend_spawn_is_direct_and_path_free`,
+    `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
+    `the_manifest_pin_is_recorded_and_verified` — all unchanged and green; `INSTALLED_APP_CSP` and
+    `installed_app_csp_for` keep their exact directives.
+  - FAIL IF: any named #3504 pin fails or was edited, `INSTALLED_APP_CSP` changed, or the per-document
+    port policy widened beyond one exact port.
+
+- [ ] **F-17 (R-1.8, ST-2) [live]** — Live theme push is a no-op while the app is framed and the host
+  canvas still re-tints.
+  Steps: with the host window open (F-1), change the theme in Fredo (toggle light/dark and change the
+  accent); in the host webview execute_js `typeof window.__FREDO_APPLY_THEME__` and read the host
+  root's computed background; read the console.
+  - EXPECTED: `typeof window.__FREDO_APPLY_THEME__ === "undefined"`; the host root's computed
+    background follows the new theme (the canvas re-tints); no uncaught console error and no
+    `__FREDO_APPLY_THEME__` exception; the framed document keeps the theme it was served with (the
+    push lands in the host document, not the frame).
+  - FAIL IF: the host document defines or applies `__FREDO_APPLY_THEME__` as if it were the app
+    document, an uncaught error appears on the theme change, or the host canvas does not re-tint.
+
+- [ ] **F-18 (R-1.8, ST-2, ST-4) [live]** — The beacon read/act leg settles as its typed timeout and
+  the consent-revoke reload still reloads the app.
+  Steps: with the companion hosted in the host window (F-6), trigger the agent snapshot read or
+  order-run act; read the host window DOM and console. Then with `qa3504-backend` open (F-15), revoke
+  its `high-risk.local-backend` consent; read the host window DOM, the host log serve lines, and the
+  backend probe `-Action Listeners`.
+  - EXPECTED: the read/act leg settles with the existing typed timeout outcome (quote the exact
+    timeout sentence or typed timeout token the run produces), never a hang, and the console shows no
+    capability refusal; the consent-revoke reload reloads the host window (the host root re-renders
+    and a fresh current-boot `fredoapp` serve line appears in the host log, i.e. the iframe is
+    re-created) and the backend stops (`LISTENERS=0`).
+  - FAIL IF: the read/act leg hangs or returns a refusal instead of its typed timeout, or the
+    consent-revoke reload does not reload the host window / leaves the backend running.
+
+- [ ] **F-19 (R-1.8, ST-2, ST-3) [structural]** — The eval seams are unchanged and no frame-relay or
+  widening reaches the framed document.
+  Steps: Read/Grep at the spec tip: `theme_push.rs`, `beacon.rs`, `commands_consent.rs`,
+  `InstalledAppHost.tsx`, `capabilities/installed-app-commands.json`, `tauri.conf.json`.
+  - EXPECTED: `theme_push.rs`, `beacon.rs` and `commands_consent.rs` eval into the `installed-<id>`
+    window unchanged (no host-to-frame relay, no frame-targeting command); `InstalledAppHost.tsx` adds
+    no iframe postMessage bridge and no eval; `installed-app-commands.json` grants nothing beyond the
+    named 8-entry set; the host CSP `frame-src` names only the `fredoapp` origin.
+  - FAIL IF: a relay or a frame-targeting grant/CSP widening was added, the eval target changed, or
+    the named capability set carries an extra entry.
+
+- [ ] **F-20 (R-2.1, ST-2) [live]** — The built-in companion path is unchanged.
+  Steps: in `main`, teleport the companion to an `app-*` window (e.g. an app opened in its own window)
+  and to `terminal`; DOM snapshots in `main` and the destination windows; send a turn in the built-in
+  window.
+  - EXPECTED: the companion mounts there with `.fredo-companion-avatar`,
+    `[data-testid="fredo-companion-surface"]` and the composer; `main` shows the away state; a turn
+    addressed there answers there; the home seat behaviour is unchanged.
+  - FAIL IF: a built-in teleport destination refuses the companion, the companion does not mount in
+    the built-in window, or the host-window gates are true for a built-in label.
+
+- [ ] **F-21 (R-2.2, ST-3) [structural]** — The built-in capability surface and the overlay class are
+  untouched.
+  Steps: Read `capabilities/app-commands.json`, `capabilities/default.json`,
+  `capabilities/overlay-commands.json`, `permissions/app/default.toml`; `cargo test --lib --locked`.
+  - EXPECTED: `capabilities/app-commands.json` keeps `windows: ["main","terminal","doom","app-*"]` and
+    `permissions: ["default"]`; `capabilities/default.json` unchanged; `permissions/app/default.toml`'s
+    permission list unchanged; `capabilities/overlay-commands.json` unchanged (shipped 7 permissions);
+    no other capability matches `installed-*`; `the_built_in_capability_still_targets_the_whole_built_in_class`,
+    `every_other_capability_matches_no_installed_label` and the overlay-class pins (G-O1..G-O8, C1..C11)
+    are green.
+  - FAIL IF: any built-in capability gains or loses a window or permission, a second capability matches
+    `installed-*`, the overlay capability changed, or an overlay or built-in pin reddens.
+
+- [ ] **F-22 (R-2.3, ST-2) [seam]** — The built-in `?view=app` route and `StandaloneAppWindow` are
+  unchanged.
+  Instrument: `pnpm --filter @fredo/ui test:run`.
+  - EXPECTED: a Router test renders `StandaloneAppWindow` for `?view=app&id=<appId>`; the
+    `open_app_window` host pin still builds `WebviewUrl::App("index.html?view=app&id=<appId>")`.
+  - FAIL IF: the `?view=app` branch changed or the built-in window URL pin changed.
+
+- [ ] **F-23 (R-2.3, ST-2) [live]** — Live control: a built-in app opened in its own window keeps the
+  `?view=app` route.
+  Steps: open a built-in app in its own window (e.g. via the app's window mode in Settings or the
+  launcher); `tauri_manage_window action="list"`; execute_js in the `app-<id>` webview: `location.href`;
+  DOM snapshot.
+  - EXPECTED: the window list shows `app-<id>`; `location.href` carries `view=app` and `id=<appId>`;
+    the app renders inside the window unchanged; no `installed-app-host` root and no iframe in that window.
+  - FAIL IF: the built-in own-window route changed to the installed-app host route, the app does not
+    render, or an iframe appears in a built-in window.
+
+- [ ] **F-24 (R-3.1, ST-3) [seam]** — The re-cut installed-tier guard pins assert the named
+  8-permission set, the core allowlist, the byte literal, the host-route window build and the host
+  frame-src.
+  Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`; quote
+  the pass lines and the capability population (the five shipped capability files).
+  - EXPECTED: `exactly_one_capability_reaches_the_installed_tier` (exactly ONE capability matches
+    `installed-*` = `installed-app-commands.json`; `windows == ["installed-*"]`; no `webviews`; no
+    `remote`; `permissions == INSTALLED_CAPABILITY_PERMISSIONS` the ordered 8-entry set; every `core:*`
+    entry in `INSTALLED_CAPABILITY_CORE_PERMISSIONS` the 3-entry allowlist; the file bytes equal the
+    re-cut `INSTALLED_CAPABILITY_FILE_LITERAL`), `every_other_capability_matches_no_installed_label`,
+    `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
+    `control_c9_the_installed_tier_widenings_still_redden_g_o8`, `audit_installed_window_build`
+    (installed-apps source population: exactly one `WebviewWindowBuilder::new(`, zero
+    `WebviewUrl::External(`, exactly one `WebviewUrl::App(` whose argument is `installed_app_host_route(`,
+    the format literal `index.html?view={INSTALLED_APP_HOST_VIEW}&id=` present),
+    `the_host_csp_frames_only_the_fredoapp_origin`.
+  - FAIL IF: any named test fails, the permission list is not the exact ordered 8-entry set, a `core:*`
+    outside the 3-entry allowlist is accepted, the byte literal differs, or the window-build audit
+    still pins `WebviewUrl::External`.
+
+- [ ] **F-25 (R-3.1, ST-3) [structural]** — The shipped capability file and the regenerated schema
+  carry the ordered 8-entry named set.
+  Steps: Read `apps/tauri/src-tauri/capabilities/installed-app-commands.json` (quote the JSON);
+  Read `apps/tauri/src-tauri/gen/schemas/capabilities.json` and find the `installed-app-commands` entry.
+  - EXPECTED: identifier `installed-app-commands`; `windows: ["installed-*"]`; no `webviews`; no
+    `remote`; permissions exactly
+    `["core:event:allow-listen","core:event:allow-unlisten","core:event:allow-emit","allow-companion-binding-get","allow-companion-binding-teleport","allow-installed-apps-list","allow-llm-chat-with-status","allow-installed-app-invoke"]`
+    in that order; the generated schema's `installed-app-commands` entry lists the same 8 permissions.
+  - FAIL IF: the file's permission list or order differs from the named 8, `windows` is widened, a
+    sixth capability file exists, or the committed generated schema still carries the single
+    `allow-installed-app-invoke` permission.
+
+- [ ] **F-26 (R-3.2, ST-3) [seam]** — The four widening controls redden by name and the shipped set
+  passes with zero violations.
+  Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening` (population: the four in-code
+  fixture copies + the shipped set).
+  - EXPECTED: (a) an undeclared `allow-*` grant (`allow-installed-app-remove`, plus `allow-stt-start`)
+    returns the named violation `the named companion-host permission set`; (b) a `core:*` outside the
+    allowlist (`core:window:allow-create`) returns the named violation `core:*` outside the named
+    companion-host event allowlist; (c) `windows: ["*"]` returns a violation; (d) a second capability
+    matching `installed-*` returns a violation; the shipped set returns zero violations; the fixture
+    copies are discarded after the run and the shipped set is green in the same run (the restore
+    control).
+  - FAIL IF: any of the four controls returns zero violations, the shipped set itself reddens, or a
+    control's violation message differs from the named one.
+
+- [ ] **F-27 (R-3.3, ST-3) [seam]** — Every removed pin has a replacement assertion and the #3504,
+  overlay and built-in pins stay green.
+  Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`; quote
+  the run output's test names.
+  - EXPECTED: the single-permission exact-set pin replaced by the ordered 8-entry named-set pin; the
+    no-`core:*` clause replaced by the `core:*` only within the named 3-entry event allowlist clause;
+    the `WebviewUrl::External` window-build pin replaced by the host-route pin with its inverted
+    reddening control (replacing the build with `WebviewUrl::External(` reddens); the byte-literal pin
+    re-cut; the #3504 per-document CSP pin, the local-backend absence, spawn, capability-id-set and
+    manifest pins and the overlay-class pins stay unchanged and green; no named pin is missing from
+    the run output.
+  - FAIL IF: a removed pin has no replacement assertion, the inverted window-build control does not
+    redden, or a preserved #3504, overlay or built-in pin is absent or red.
+
+- [ ] **F-28 (R-3.4, ST-3) [seam]** — Both host CSPs carry exactly the named `frame-src` and its audit
+  reddens on each widening.
+  Steps: Read `apps/tauri/src-tauri/tauri.conf.json` (parse the JSON); `cargo test --lib --locked`.
+  - EXPECTED: `app.security.csp` and `app.security.devCsp` each carry exactly
+    `frame-src http://fredoapp.localhost fredoapp:` — no wildcard, no `'self'`, no second origin,
+    exactly one `frame-src` directive per policy, every other directive unchanged from the baseline;
+    `the_host_csp_frames_only_the_fredoapp_origin` green; `audit_host_frame_src` controls `frame-src *`,
+    `frame-src 'self'`, a second origin (`frame-src http://fredoapp.localhost fredoapp: https://evil.example`),
+    a wildcard host (`frame-src http://*.localhost fredoapp:`) and a missing `frame-src` each return a
+    violation; the shipped policies return zero.
+  - FAIL IF: `frame-src` is absent from either CSP, carries `*`, `'self'` or a second origin, any of
+    the five controls returns zero violations, or `INSTALLED_APP_CSP` gained a `frame-src` or
+    `frame-ancestors` change.
+
+- [ ] **F-29 (R-3.4, ST-3) [live]** — The `fredoapp` frame loads and another origin is refused by the
+  host CSP.
+  Steps: in the `installed-qa3147-valid` host window (F-1) read the console for `Refused to frame`;
+  execute_js appends `<iframe src="https://example.com/">` to the host `document.body`, wait, read the
+  console and the DOM.
+  - EXPECTED: no `Refused to frame` entry for `http://fredoapp.localhost`; a CSP violation naming
+    `frame-src` and `example.com` (the foreign frame is blocked); the foreign iframe never paints.
+  - FAIL IF: the `example.com` frame loads without a CSP refusal (the policy is too wide or missing),
+    the `fredoapp` frame is refused (the policy is too narrow), or no CSP violation names `frame-src`.
+
+- [ ] **F-30 (R-3.5, ST-5) [structural]** — `docs/ARCHITECTURE.md` and `docs/SECURITY.md` record the
+  new boundary and retain the #3463 and #3504 statements.
+  Steps: Read/Grep both docs at the spec tip (search terms case-insensitive; quote each sentence in the
+  exact case found; judge polarity; tag).
+  - EXPECTED: [NEW] the framed third-party document shares the `installed-<id>` window's named
+    companion-host capability set including `core:event:allow-emit` and everything outside that set
+    stays ACL-refused; [NEW] the host `frame-src http://fredoapp.localhost fredoapp:`; [NEW] the
+    host-route window build (the window loads Fredo's bundle at `?view=installed-app` and frames the
+    `fredoapp` document); [NEW] the retired `installed-*` to overlay re-address; [NEW] the overlay
+    class pending #3563; [NEW] the interim eval-seam degradation pending #3564 (live theme push no-op,
+    beacon read/act timeout, consent-revoke reload preserved); [RETAINED][GUARD] the #3463 warning and
+    acknowledgement condition extended, and the #3504 local-backend, consent and per-document CSP
+    statements unchanged.
+  - FAIL IF: any [NEW] claim is absent from either doc, a wrong permission or capability is named, or
+    a retained #3463 or #3504 sentence was rewritten or removed.
+
+- [ ] **F-31 (R-3.6, ST-4) [structural]** — The overlay class stays shipped and untouched and the
+  stale launcher comment is re-cut.
+  Steps: Read at the spec tip: `capabilities/overlay-commands.json`, `companion_overlay.rs`,
+  `CompanionOverlayHost.tsx`, `command_manifest.rs`, `companion_binding/commands.rs`,
+  `LauncherInstalledAppsSection.tsx`; `cargo test --lib --locked`.
+  - EXPECTED: `capabilities/overlay-commands.json` present with its shipped 7-permission set;
+    `companion_overlay.rs`, `CompanionOverlayHost.tsx` and the `command_manifest.rs` overlay exemption
+    unchanged; the overlay-class pins (G-O1..G-O8, C1..C11) green; the retired branch is gone from
+    `companion_binding/commands.rs` (F-10); the stale re-address comment is gone from
+    `apps/ui/src/applications/home/components/launcher/LauncherInstalledAppsSection.tsx` (zero hits
+    for the re-address sentence).
+  - FAIL IF: the overlay capability is widened or removed, an overlay pin reddens, the re-address
+    branch or its stale launcher comment remains.
+
+---
+
+## Design pin row
+
+- [ ] **F-32 (R-1.1, ST-2) [pin] [live]** — The host route and the unknown-app fallback resolve the
+  pinned UI/UX design direction `Framed Guest`.
+  Steps: render the fallback with the F-4 reload lever; read `getComputedStyle` on the fallback card
+  (`borderRadius`, `padding`, the inner stack `gap`, the heading and body `font-family`) and on the
+  frame (inset, border, `transition`/`animation`); read the same on the F-1 valid-id frame.
+  - EXPECTED: the fallback card's computed `borderRadius` resolves to the theme radii.lg value
+    (`0.5rem`), its padding is `16px` and gap `12px`; the heading `font-family` resolves to the
+    `fonts.heading` token (`var(--font-primary)`) and the body to `fonts.body` (`var(--font-base)`);
+    the host route applies no CSS transition or animation to the frame or the fallback; the frame
+    renders with inset 0 and border 0.
+  - FAIL IF: the fallback card renders the stock 0px radius or default padding/gap, or the heading/body
+    font-family does not resolve to `fonts.heading`/`fonts.body`, or the host route applies any
+    transition or animation to the frame or the fallback, or the frame renders with a non-zero inset or
+    border.
+
+---
+
+## Perceptual a11y rows (definitions single-sourced in the QA playbook, referenced by id)
+
+- [ ] **A11Y-FOCUS F-33 (R-1.5, ST-2) [live]** — Focus visibility on the companion controls hosted
+  over the frame and zero focusable controls in the unknown fallback.
+  Steps: in the `installed-qa3147-valid` host window (F-6) focus the companion's controls with the
+  explicit focus action (`tauri_webview_interact action="focus"`) on `.fredo-companion-avatar`,
+  `[data-testid="fredo-companion-composer-input"]` and `[data-testid="fredo-companion-composer-submit"]`;
+  read the computed focus indicator in BOTH shipped presets (light + dark); render the fallback (F-4)
+  and count focusable controls in the card.
+  - EXPECTED: each focused control's computed focus indicator resolves to the theme focus token
+    `var(--accent-strong)` (the recipe path `theme.recipes.button.base.focusRingColor: 'accent.focusRing'`
+    at `apps/ui/src/app/theme/system.ts:197-199`, deep-merged over Chakra's button recipe and bridged to
+    `var(--accent-strong)` by `system.ts:76-93` from `accent.focusRing`, `tokens.ts:165-179`) and is
+    never Chakra's stock `#a1a1aa`; the fallback renders ZERO focusable controls (no button, input,
+    select or `a[href]`).
+  - FAIL IF: a focused companion control shows no visible ring in either preset, its computed
+    indicator is `#a1a1aa` instead of `var(--accent-strong)`, the ring is read only from the base-layer
+    rule, or the fallback renders a focusable control (the defect world: a close button in the fallback
+    card).
+  - CONTROL: the same element focused shows a visible indicator in both presets.
+
+- [ ] **A11Y-REDUCED-MOTION F-34 (R-1.1, ST-2) [live]** — `prefers-reduced-motion` honoured on the
+  host route and the companion over it.
+  Steps: read the loaded CSSOM in the `installed-qa3147-valid` host window plus
+  `matchMedia('(prefers-reduced-motion: reduce)').matches` (the live flip is undrivable by the driver).
+  - EXPECTED: the host route's own elements — root `[data-testid="installed-app-host"]`, frame
+    `[data-testid="installed-app-frame"]` and the unknown fallback
+    `[data-testid="installed-app-host-unknown"]` — carry NO computed transition or animation (computed
+    `transition-duration` `0s` and `animation-name` `none` on the frame and the fallback card); the
+    companion's shipped `@media (prefers-reduced-motion: reduce)` suppression remains in the loaded
+    CSSOM; ST-2 carries a committed unit pin asserting the host route authors no transition or
+    animation.
+  - FAIL IF: the host route's frame or fallback carries a running animation or transition under the
+    reduce rule AND ST-2 carries no static or unit pin, or the companion's shipped suppression rule is
+    gone from the loaded CSSOM.
+  - CONTROL: the same surface with the suppression rule present in the loaded CSSOM and the
+    product-unit pin green.
+
+- [ ] **A11Y-TARGET-SIZE F-35 (R-1.2, ST-2) [live]** — Minimum target size (>= 24x24 CSS px) on the
+  interactive controls in the host window.
+  Steps: measured once via `getBoundingClientRect` on the rendered interactive elements in the
+  `installed-qa3147-valid` host window: `.fredo-companion-avatar` and
+  `[data-testid="fredo-companion-composer-submit"]` (record actual width x height); render the
+  fallback (F-4) and confirm it offers no interactive control.
+  - EXPECTED: each interactive control measures >= 24x24 CSS px; the fallback offers no interactive
+    control; the control is a decorative non-interactive element of the same small size (the
+    fallback's warning glyph chip), which MUST NOT fail.
+  - FAIL IF: an interactive control in the host window measures < 24x24 CSS px (e.g. 20x20), or the
+    row scores the decorative glyph chip as a failure.
+
+---
+
+## Copy-contract rows (ST-5 docs)
+
+- [ ] **DOC-BOUNDARY-1 F-36 (R-3.5, ST-5) [structural]** — The true claim: both docs state the framed
+  third-party document shares the named companion-host capability set including
+  `core:event:allow-emit` and everything outside it stays ACL-refused.
+  Steps: Read/Grep `docs/ARCHITECTURE.md` and `docs/SECURITY.md` at the spec tip (search terms
+  case-insensitive; quote each sentence in the exact case found).
+  - EXPECTED: each doc carries a [NEW] sentence stating that the framed third-party document shares
+    the installed-app window's named companion-host capability set including `core:event:allow-emit`,
+    and that every command outside that named set remains ACL-refused; the sentence's polarity affirms
+    the shared set; the named set the docs list matches the shipped ordered 8-entry set
+    (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`).
+  - FAIL IF: either doc lacks the shared-set statement, the statement omits `core:event:allow-emit`,
+    the docs claim the framed document gets only `installed_app_invoke`, or the named set differs from
+    the shipped 8-entry set.
+
+- [ ] **DOC-BOUNDARY-2 F-37 (R-3.5, ST-5) [structural]** — The false claim is absent: no doc still
+  claims the installed tier reaches exactly one command or the window loads no Fredo bundle.
+  Steps: Read/Grep `docs/ARCHITECTURE.md` and `docs/SECURITY.md` at the spec tip for the pre-widening
+  vocabulary (`exactly one command`, `exactly ONE command`, `one command (installed_app_invoke)`,
+  `reaches exactly one`, `loads no Fredo bundle`, `not a Fredo bundle`, `WebviewUrl::External`) — quote
+  every hit in the exact case found and judge polarity.
+  - EXPECTED: ZERO hits assert the pre-widening isolation as current; any surviving hit is a
+    [RETAINED][GUARD] or [NEW] sentence stating the NEW boundary (e.g. naming what was retired) —
+    quote it and state its polarity; the accepted #3565 debt (`docs/FAQ.md`,
+    `docs/authoring-applications.md` and the stale prose comments) is OUT of this row's scope and is
+    named here as the disposition, not a hit.
+  - FAIL IF: either doc still states that the installed tier reaches exactly one command or that the
+    installed-app window loads no Fredo bundle (quote the sentence), or a doc still says the window is
+    built with `WebviewUrl::External` as the current build.
+
+---
+
+## Expected outcome
+
+All F-1..F-37 cases PASS on the spec tip. A failing F-1 blocks the whole AC-1 live group; a failing
+F-24/F-26/F-27/F-28 blocks AC-3; a failing F-20/F-21/F-22/F-23 blocks AC-2. Record any unrun row
+`UNVERIFIED` with its reason; never a PASS by plausible reading.
