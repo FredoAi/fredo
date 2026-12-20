@@ -37,6 +37,22 @@
 //! same parser the install path uses — so a folder app and an installed package
 //! obey exactly one set of rules. There is deliberately **no second parser**.
 //!
+//! # The declaration pin (Spec #3504, R-2.5 — the folder half)
+//!
+//! A folder-sourced app has no install record, so its declaration
+//! (`fredo-app.json`) is pinned at `high-risk.local-backend` consent grant
+//! (`super::local_backend::record_folder_declaration_pin`, driven from
+//! [`super::commands_consent`]). While a pin is recorded, **every** read of that
+//! application's declaration verifies the bytes against it on the ONE buffer the
+//! reader already holds, BEFORE the declaration is parsed or used —
+//! [`verify_declaration_pin_if_recorded`], called from
+//! [`validate_addon_folder`], the read [`resolve_published_app`] (and so the
+//! open, serve, authority and consent paths) all travel. A digest mismatch is
+//! `integrity_mismatch`: the folder is refused, the application does not
+//! resolve, and the authority path fails closed to zero reach. A folder app with
+//! NO recorded pin is not pinned and nothing is verified here — the local-backend
+//! start gate refuses it `manifest_not_pinned` instead.
+//!
 //! # The listing stays RESILIENT
 //!
 //! One malformed folder becomes ONE [`InvalidAddonFolder`] row with one of the
@@ -49,6 +65,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::addon_folder::{probe_folder_state, read_addon_folder, AddonFolderState};
+use super::local_backend;
 use super::manifest::{self, AppManifest};
 use super::store;
 use super::{
@@ -117,6 +134,16 @@ pub struct AddonScanResult {
     pub resolved: Vec<ScannedAddonApp>,
     /// Every invalid direct subfolder, folder-name ascending.
     pub invalid: Vec<InvalidAddonFolder>,
+    /// The folders whose declaration failed its RECORDED declaration pin (Spec
+    /// #3504, R-2.5), keyed by the ID the declaration names — the association
+    /// an [`InvalidAddonFolder`] row cannot carry (a row is keyed by the FOLDER,
+    /// the declaration-pin store by the application id).
+    ///
+    /// Not a wire shape: the settings surface's `invalidFolders` rows are
+    /// unchanged. This map exists so [`resolve_published_app`] can report the
+    /// refusal as `integrity_mismatch` for the id the caller asked for instead
+    /// of reading the application as absent.
+    pub pin_refusals: BTreeMap<String, String>,
     /// The duplicate-id conflicts inside the addon folder, id ascending.
     pub conflicts: Vec<AddonIdConflict>,
     /// The install root's directory NAMES that are valid app ids — the registry's
@@ -245,7 +272,7 @@ pub fn resolve_published_app(
     // duplicate-id resolution INSIDE the folder, so `resolved` holds the winner
     // per id.
     let scan = scan_addon_apps(data_dir);
-    if let Some(app) = scan.resolved.into_iter().find(|app| app.id == id) {
+    if let Some(app) = scan.resolved.iter().find(|app| app.id == id) {
         let folder = scan
             .folder
             .as_ref()
@@ -256,8 +283,21 @@ pub fn resolve_published_app(
             display_name: app.display_name.clone(),
             source: PublishedAppSource::AddonFolder,
             app_dir: folder,
-            folder_manifest: Some(app.manifest),
+            folder_manifest: Some(app.manifest.clone()),
         });
+    }
+
+    // R-2.5 (folder half): a folder-sourced app whose declaration CHANGED since
+    // its pin was recorded is refused `integrity_mismatch` — never read as an
+    // absent application. The scan kept the folder out of `resolved` (discovery
+    // stays resilient) and remembered the refusal under the id the pin store is
+    // keyed by, so the refusal reaches the caller with its own code (zero reach:
+    // no open, no serve, no authority grants).
+    if let Some(detail) = scan.pin_refusals.get(id) {
+        return Err(InstalledAppError::new(
+            InstalledAppRefusalCode::IntegrityMismatch,
+            detail.clone(),
+        ));
     }
 
     Err(InstalledAppError::new(
@@ -292,11 +332,61 @@ pub fn read_published_declaration(data_dir: &Path, id: &str) -> InstalledAppResu
 /// The SHIPPED parser only — there is deliberately no second parser — so a folder
 /// app's declaration is validated exactly as the install path validates a
 /// package's.
+///
+/// **No declaration pin is verified here** (Spec #3504, R-2.5): the pin store is
+/// keyed by the application id and lives in the app-data dir, and this reader is
+/// handed neither (its one call site is the open path's declaration
+/// materialisation, which runs AFTER [`resolve_published_app`] — the pin-checked
+/// read every open, serve, authority and consent path travels). The pin check
+/// for the folder source lives in [`validate_addon_folder`] /
+/// [`verify_declaration_pin_if_recorded`].
 pub fn read_folder_manifest(dir: &Path) -> InstalledAppResult<AppManifest> {
     let path = dir.join(PACKAGE_MANIFEST_FILENAME);
     let bytes = std::fs::read(&path)
         .map_err(|error| InstalledAppError::io(&format!("reading {}", path.display()), &error))?;
     manifest::parse_manifest(&bytes)
+}
+
+/// Verify a folder-sourced app's declaration bytes against its RECORDED
+/// declaration pin, when one is recorded (Spec #3504, R-2.5 — the folder half).
+///
+/// A folder-sourced app has no install record, so its declaration
+/// (`fredo-app.json`) is pinned at `high-risk.local-backend` consent grant
+/// (`super::local_backend::record_folder_declaration_pin`). While a pin is
+/// recorded, every read of that application's declaration verifies the bytes
+/// against it on the ONE buffer the reader already holds, BEFORE the declaration
+/// is parsed or used.
+///
+/// * **no pin recorded** ⇒ `Ok(())`: the application is not pinned, so there is
+///   nothing to verify here. The local-backend start gate refuses a
+///   consent-holding folder app with no pin `manifest_not_pinned` — this read is
+///   not the gate that owns that refusal.
+/// * **pin recorded, bytes equal** ⇒ `Ok(())`.
+/// * **pin recorded, bytes differ** ⇒
+///   [`InstalledAppRefusalCode::IntegrityMismatch`]: the caller refuses the
+///   folder, the application does not resolve, and the authority path fails
+///   closed to zero reach.
+pub fn verify_declaration_pin_if_recorded(
+    data_dir: &Path,
+    app_id: &str,
+    declaration_bytes: &[u8],
+) -> InstalledAppResult<()> {
+    if local_backend::folder_declaration_pin(data_dir, app_id).is_none() {
+        return Ok(());
+    }
+    local_backend::verify_folder_declaration_pin(data_dir, app_id, declaration_bytes)
+}
+
+/// The `id` a declaration names, read from the ONE buffer the caller holds —
+/// the only field the declaration-pin lookup needs, because the pin store is
+/// keyed by the application id.
+///
+/// This is deliberately **not** the manifest validation: a buffer that is not a
+/// JSON object carrying a string `id` yields `None` (no pin can be selected for
+/// it), and the SHIPPED parser then refuses it with its own code.
+fn declared_id_of(bytes: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    value.get("id")?.as_str().map(str::to_string)
 }
 
 /// Scan the configured addon folder (Spec #3503).
@@ -312,6 +402,7 @@ pub fn scan_addon_apps(data_dir: &Path) -> AddonScanResult {
         folders: Vec::new(),
         resolved: Vec::new(),
         invalid: Vec::new(),
+        pin_refusals: BTreeMap::new(),
         conflicts: Vec::new(),
         registry_ids: registry_id_names(data_dir),
     };
@@ -368,13 +459,26 @@ pub fn scan_addon_apps(data_dir: &Path) -> AddonScanResult {
             continue;
         }
 
-        match validate_addon_folder(&entry.path(), &name) {
+        let validation = validate_addon_folder(data_dir, &entry.path(), &name);
+        match validation.outcome {
             Ok(app) => valid.push(app),
-            Err(error) => result.invalid.push(InvalidAddonFolder {
-                folder: name,
-                code: error.code,
-                detail: error.detail,
-            }),
+            Err(error) => {
+                // A folder refused because its declaration changed since its
+                // recorded pin (R-2.5) is remembered by the ID it declared —
+                // the pin store's key — so `resolve_published_app` reports
+                // `integrity_mismatch` for that id. The folder still becomes
+                // its resilient `invalid` row below.
+                if error.code == InstalledAppRefusalCode::IntegrityMismatch {
+                    if let Some(id) = validation.declared_id {
+                        result.pin_refusals.insert(id, error.detail.clone());
+                    }
+                }
+                result.invalid.push(InvalidAddonFolder {
+                    folder: name,
+                    code: error.code,
+                    detail: error.detail,
+                });
+            }
         }
     }
 
@@ -389,39 +493,99 @@ pub fn scan_addon_apps(data_dir: &Path) -> AddonScanResult {
     result
 }
 
+/// One folder's validation: the id its declaration names — read from the SAME
+/// buffer the pin check ran on — and the validation outcome.
+///
+/// `declared_id` exists because a resilient [`InvalidAddonFolder`] row is keyed
+/// by the FOLDER, while the declaration-pin store (Spec #3504, R-2.5) is keyed
+/// by the application ID: a pin refusal has to be remembered under the id so
+/// [`resolve_published_app`] reports it as `integrity_mismatch` for the id the
+/// caller asked for.
+struct FolderValidation {
+    declared_id: Option<String>,
+    outcome: InstalledAppResult<ScannedAddonApp>,
+}
+
 /// Validate one direct subfolder as a Fredo app package.
 ///
-/// The refusal ORDER is binding: `no_manifest` → the SHIPPED manifest rules →
-/// `reserved_path` → `entry_missing`. A `__fredo/` subfolder is a host-reserved
-/// SAFETY refusal and is checked before the entry-file existence, so a folder
-/// claiming the host's namespace reports `reserved_path` regardless of its
-/// entries.
-fn validate_addon_folder(dir: &Path, folder_name: &str) -> InstalledAppResult<ScannedAddonApp> {
-    // 1. `fredo-app.json` must be present at the folder's top level.
+/// The refusal ORDER is binding: `no_manifest` → the recorded declaration pin
+/// (Spec #3504, R-2.5; a no-op when no pin is recorded) → the SHIPPED manifest
+/// rules → `reserved_path` → `entry_missing`. A `__fredo/` subfolder is a
+/// host-reserved SAFETY refusal and is checked before the entry-file existence,
+/// so a folder claiming the host's namespace reports `reserved_path` regardless
+/// of its entries. The declared `capabilities.localBackend.entry` is required
+/// beside `entry.document` / `entry.module` (R-2.3), else `entry_missing` at
+/// `capabilities.localBackend.entry`.
+fn validate_addon_folder(
+    data_dir: &Path,
+    dir: &Path,
+    folder_name: &str,
+) -> FolderValidation {
+    // 1. `fredo-app.json` must be present at the folder's top level. ONE read:
+    //    the declaration pin and the manifest rules both run on THIS buffer,
+    //    never a re-read.
     let manifest_path = dir.join(PACKAGE_MANIFEST_FILENAME);
     let bytes = match std::fs::read(&manifest_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(InstalledAppError::new(
-                InstalledAppRefusalCode::NoManifest,
-                format!(
-                    "\"{folder_name}\" has no {PACKAGE_MANIFEST_FILENAME} in it, so Fredo cannot \
-                     tell what app it is"
-                ),
-            ));
+            return FolderValidation {
+                declared_id: None,
+                outcome: Err(InstalledAppError::new(
+                    InstalledAppRefusalCode::NoManifest,
+                    format!(
+                        "\"{folder_name}\" has no {PACKAGE_MANIFEST_FILENAME} in it, so Fredo \
+                         cannot tell what app it is"
+                    ),
+                )),
+            };
         }
         Err(error) => {
-            return Err(InstalledAppError::io(
-                &format!("reading {}", manifest_path.display()),
-                &error,
-            ))
+            return FolderValidation {
+                declared_id: None,
+                outcome: Err(InstalledAppError::io(
+                    &format!("reading {}", manifest_path.display()),
+                    &error,
+                )),
+            }
         }
     };
 
-    // 2. The SHIPPED manifest rules — the ONLY parser (no second parser).
-    let manifest = manifest::parse_manifest(&bytes)?;
+    // The id the declaration names, read from the same buffer: the pin store is
+    // keyed by the application id, and a recorded pin is verified BEFORE the
+    // declaration is parsed or used.
+    let declared_id = declared_id_of(&bytes);
+    let outcome = validate_addon_folder_buffer(
+        data_dir,
+        dir,
+        folder_name,
+        declared_id.as_deref(),
+        &bytes,
+    );
+    FolderValidation {
+        declared_id,
+        outcome,
+    }
+}
 
-    // 3. The host-reserved `__fredo/` subfolder.
+/// The rest of [`validate_addon_folder`], over the ONE buffer it read.
+fn validate_addon_folder_buffer(
+    data_dir: &Path,
+    dir: &Path,
+    folder_name: &str,
+    declared_id: Option<&str>,
+    bytes: &[u8],
+) -> InstalledAppResult<ScannedAddonApp> {
+    // 2. The recorded declaration pin (Spec #3504, R-2.5) — verified on the ONE
+    //    buffer before the declaration is parsed or used. A no-op when no pin is
+    //    recorded for the id the declaration names.
+    if let Some(id) = declared_id {
+        verify_declaration_pin_if_recorded(data_dir, id, bytes)?;
+    }
+
+    // 3. The SHIPPED manifest rules — the ONLY parser (no second parser).
+    let manifest = manifest::parse_manifest(bytes)?;
+
+    // 4. The host-reserved `__fredo/` subfolder.
     if has_reserved_child(dir) {
         return Err(InstalledAppError::new(
             InstalledAppRefusalCode::ReservedPath,
@@ -432,9 +596,22 @@ fn validate_addon_folder(dir: &Path, folder_name: &str) -> InstalledAppResult<Sc
         ));
     }
 
-    // 4. Both entry files the manifest names exist as regular files.
+    // 5. Every entry file the manifest names exists as a regular file —
+    //    including the declared local-backend entry (Spec #3504, R-2.3).
     require_entry_file(dir, &manifest.entry.document, "entry.document", folder_name)?;
     require_entry_file(dir, &manifest.entry.module, "entry.module", folder_name)?;
+    if let Some(declaration) = manifest
+        .capabilities
+        .as_ref()
+        .and_then(|capabilities| capabilities.local_backend.as_ref())
+    {
+        require_entry_file(
+            dir,
+            &declaration.entry,
+            "capabilities.localBackend.entry",
+            folder_name,
+        )?;
+    }
 
     Ok(ScannedAddonApp {
         id: manifest.id.clone(),
@@ -795,5 +972,228 @@ mod tests {
 
         std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), b"{ not json").expect("write");
         assert!(read_folder_manifest(&dir).is_err(), "a malformed declaration is refused");
+    }
+
+    // ── Spec #3504 — the folder declaration pin and the backend entry ────────
+
+    /// A v4 manifest declaring `capabilities.localBackend.entry` (Spec #3504,
+    /// R-2.2) — the shape the shipped parser accepts.
+    fn local_backend_manifest_json(id: &str, entry: &str, display_name: &str) -> String {
+        format!(
+            r#"{{
+  "manifestVersion": 4,
+  "id": "{id}",
+  "displayName": "{display_name}",
+  "version": "1.0.0",
+  "engines": {{ "fredo": ">=0.0.0" }},
+  "entry": {{ "document": "index.html", "module": "main.js" }},
+  "capabilities": {{ "version": 1, "localBackend": {{ "entry": "{entry}" }} }}
+}}"#
+        )
+    }
+
+    /// Write a DECLARING app folder (its `fredo-app.json` plus the two entry
+    /// files). The declared backend entry file is written only when
+    /// `with_backend_entry` is true, so the missing-entry case is expressible.
+    fn write_declaring_app(
+        root: &Path,
+        folder: &str,
+        id: &str,
+        entry: &str,
+        with_backend_entry: bool,
+    ) -> PathBuf {
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("create app dir");
+        std::fs::write(
+            dir.join(PACKAGE_MANIFEST_FILENAME),
+            local_backend_manifest_json(id, entry, &format!("QA3504 {id}")),
+        )
+        .expect("manifest");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("main");
+        if with_backend_entry {
+            let entry_path = dir.join(entry);
+            if let Some(parent) = entry_path.parent() {
+                std::fs::create_dir_all(parent).expect("entry parent");
+            }
+            std::fs::write(&entry_path, b"MZ").expect("backend entry");
+        }
+        dir
+    }
+
+    /// F-14(c) / R-2.3 — discovery requires the declared
+    /// `capabilities.localBackend.entry` to exist as a regular file beside
+    /// `entry.document` / `entry.module`, and reports `entry_missing` at the
+    /// declaration's field. Non-vacuity: the same folder with the entry file
+    /// present validates.
+    #[test]
+    fn a_declaring_folder_without_its_local_backend_entry_is_entry_missing_at_the_field() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        let dir = write_declaring_app(&root, "no-entry", "qa3504-noentry", "backend/server.exe", false);
+        set_folder(data.path(), &root);
+
+        let scan = scan_addon_apps(data.path());
+        assert!(scan.resolved.is_empty(), "the folder does not resolve without its entry");
+        let row = scan
+            .invalid
+            .iter()
+            .find(|row| row.folder == "no-entry")
+            .expect("one invalid row for the folder");
+        assert_eq!(row.code, InstalledAppRefusalCode::EntryMissing);
+        assert!(
+            row.detail.contains("backend/server.exe"),
+            "the detail names the missing entry: {}",
+            row.detail
+        );
+
+        // The refusal carries the declaration's FIELD (the row is code+detail
+        // only) — `capabilities.localBackend.entry`.
+        let validation = validate_addon_folder(data.path(), &dir, "no-entry");
+        let error = validation.outcome.expect_err("missing entry refuses");
+        assert_eq!(error.code, InstalledAppRefusalCode::EntryMissing);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.localBackend.entry"),
+            "the refusal names the declaration field"
+        );
+
+        // Non-vacuity: the SAME folder with the declared entry file validates
+        // and resolves, carrying its local-backend declaration.
+        std::fs::create_dir_all(dir.join("backend")).expect("backend dir");
+        std::fs::write(dir.join("backend/server.exe"), b"MZ").expect("entry file");
+        let scan = scan_addon_apps(data.path());
+        assert_eq!(scan.resolved.len(), 1);
+        assert_eq!(scan.resolved[0].id, "qa3504-noentry");
+        assert!(
+            scan.resolved[0]
+                .manifest
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.local_backend.as_ref())
+                .is_some(),
+            "the resolved folder carries its declared local backend"
+        );
+        assert!(scan.invalid.is_empty());
+    }
+
+    /// R-2.5 (folder half) — `verify_declaration_pin_if_recorded` verifies the
+    /// bytes against the recorded pin WHEN ONE IS RECORDED, and is a no-op for
+    /// an unpinned application.
+    #[test]
+    fn verify_declaration_pin_if_recorded_verifies_only_a_recorded_pin() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let id = "qa3504-pinned";
+        let bytes = local_backend_manifest_json(id, "backend/server.exe", "QA3504 pinned")
+            .into_bytes();
+
+        // No pin recorded: nothing to verify — the bytes pass unchanged.
+        verify_declaration_pin_if_recorded(data.path(), id, &bytes)
+            .expect("an unpinned declaration is not verified");
+
+        // A pin recorded: the same bytes pass...
+        local_backend::record_folder_declaration_pin(
+            data.path(),
+            id,
+            &store::sha256_hex(&bytes),
+        )
+        .expect("record pin");
+        verify_declaration_pin_if_recorded(data.path(), id, &bytes).expect("pinned bytes pass");
+
+        // ...and a changed byte is `integrity_mismatch`.
+        let mut changed = bytes.clone();
+        changed.extend_from_slice(b"\n");
+        let error = verify_declaration_pin_if_recorded(data.path(), id, &changed)
+            .expect_err("changed bytes refuse");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityMismatch);
+
+        // Per-id: a DIFFERENT application has no pin, so it is not verified.
+        verify_declaration_pin_if_recorded(data.path(), "qa3504-other", &changed)
+            .expect("another id carries no pin");
+    }
+
+    /// F-20 / R-2.5 — a pinned folder declaration that CHANGED is refused
+    /// `integrity_mismatch` on every read: the folder is not resolved, the
+    /// resolution reports the code for the id, and the authority path reads
+    /// zero reach. Controls: the untouched declaration resolves; dropping the
+    /// pin (revoke) resolves the changed bytes again (no pin, nothing to
+    /// verify).
+    #[test]
+    fn a_pinned_folder_declaration_that_changed_is_refused_integrity_mismatch() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        let id = "qa3504-addon-backend";
+        let dir = write_declaring_app(&root, "declaring", id, "backend/server.exe", true);
+        set_folder(data.path(), &root);
+
+        // CONTROL: with no pin recorded, the declaring folder resolves.
+        let resolved = resolve_published_app(data.path(), id).expect("unpinned resolves");
+        assert_eq!(resolved.source, PublishedAppSource::AddonFolder);
+
+        // The pin recorded at grant (the SHA-256 of the live declaration bytes).
+        let declaration_path = dir.join(PACKAGE_MANIFEST_FILENAME);
+        let original = std::fs::read(&declaration_path).expect("read declaration");
+        local_backend::record_folder_declaration_pin(
+            data.path(),
+            id,
+            &store::sha256_hex(&original),
+        )
+        .expect("record pin");
+
+        // The untouched declaration still resolves under its pin.
+        assert_eq!(
+            resolve_published_app(data.path(), id).expect("pinned unchanged resolves").id,
+            id
+        );
+
+        // Mutate one byte of the declaration (still valid JSON, same id).
+        let mutated = local_backend_manifest_json(id, "backend/server.exe", "QA3504 changed")
+            .into_bytes();
+        assert_ne!(mutated, original);
+        std::fs::write(&declaration_path, &mutated).expect("write mutated declaration");
+
+        // The scan keeps the folder out of `resolved`, records the pin refusal
+        // by the id it declared, and still emits its resilient invalid row.
+        let scan = scan_addon_apps(data.path());
+        assert!(scan.resolved.is_empty(), "a changed declaration never resolves");
+        assert!(scan.pin_refusals.contains_key(id), "the pin refusal is keyed by the id");
+        let row = scan
+            .invalid
+            .iter()
+            .find(|row| row.folder == "declaring")
+            .expect("the resilient invalid row");
+        assert_eq!(row.code, InstalledAppRefusalCode::IntegrityMismatch);
+
+        // The resolution reports `integrity_mismatch` for the id the caller
+        // asked for (zero reach: no open, no serve, no authority grants).
+        let error = resolve_published_app(data.path(), id).expect_err("refused");
+        assert_eq!(error.code, InstalledAppRefusalCode::IntegrityMismatch);
+
+        // CONTROL: dropping the pin (what a consent revoke does) leaves the
+        // changed declaration unpinned, so it resolves again.
+        local_backend::drop_folder_declaration_pin(data.path(), id).expect("drop pin");
+        assert_eq!(
+            resolve_published_app(data.path(), id).expect("unpinned resolves again").id,
+            id
+        );
+    }
+
+    /// The F-20 control: a declaring folder app with NO pin is never refused
+    /// `integrity_mismatch` — its declaration reads as an ordinary declaring app.
+    #[test]
+    fn an_unpinned_declaring_folder_is_never_integrity_mismatch() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let root = data.path().join("apps");
+        std::fs::create_dir_all(&root).expect("root");
+        write_declaring_app(&root, "declaring", "qa3504-addon-control", "backend/server.exe", true);
+        set_folder(data.path(), &root);
+
+        let scan = scan_addon_apps(data.path());
+        assert!(scan.pin_refusals.is_empty());
+        assert_eq!(scan.resolved.len(), 1);
+        assert_eq!(scan.resolved[0].id, "qa3504-addon-control");
+        assert!(scan.invalid.is_empty());
     }
 }
