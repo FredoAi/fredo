@@ -188,12 +188,14 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
    * Spec #3383 ST-4 — the "send Fredo over this app" effect.
    *
    * It FIRST ensures the app's own window is live (the ONE dispatcher focuses an
-   * already-open one) — there is no window to draw over otherwise — and then
+   * already-open one) — there is no window to host Fredo otherwise — and then
    * addresses the SHIPPED `companion-teleport` channel to that app's
-   * `installed-<id>` label. The HOST re-addresses an installed-tier arrival to the
-   * overlay surface (nothing of Fredo's is injected into the third-party
-   * document). The binding record is the same AC-3 write the Ctrl+right-click
-   * gesture makes, so the host owns exactly one record of where Fredo was sent.
+   * `installed-<id>` label. The destination window's own `companion-teleport`
+   * listener mounts the companion there (Spec #3502: the `installed-<id>` window
+   * is the Fredo-bundle host route that frames the third-party document, and
+   * nothing of Fredo's is injected into that document). The binding record is the
+   * same AC-3 write the Ctrl+right-click gesture makes, so the host owns exactly
+   * one record of where Fredo was sent.
    *
    * Spec #3463: invoked ONLY after an `'opened'` outcome (the first call when the
    * app was already acknowledged, or the acknowledged retry) — never on a
@@ -202,7 +204,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
   const sendFredoOver = useCallback((entry: AppInventoryEntry) => {
     const toWindow = `installed-${entry.id}`;
     // The default landing point (the shipped composer-teleport default): the
-    // host re-positions the overlay over the target, so this is only the
+    // destination window mounts the companion from `companion-teleport` at this
     // initial seat.
     const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
     void recordTeleportBinding(toWindow, landing).catch((error) => {

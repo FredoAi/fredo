@@ -141,13 +141,11 @@ pub fn companion_binding_get(app: AppHandle) -> CompanionBindingSnapshot {
 /// resolves it); for a single-app destination the label is the authority and the
 /// derived id wins. A refusal never mutates the previous binding.
 ///
-/// **ASYNC on purpose (Spec #3383 ST-3R-1).** A plain `fn` command runs INLINE on
-/// the IPC thread; only an `async fn` command's body runs on
-/// `tauri::async_runtime`. The `installed-*` branch spawns the overlay arrival,
-/// which builds a webview window — and the runtime's own create path documents
-/// that it "must be called from a separate thread, otherwise the channel will
-/// introduce a deadlock". The SAME args and the SAME wire value: no manifest or
-/// grant change.
+/// **ASYNC (retained).** A plain `fn` command runs INLINE on the IPC thread; this
+/// command's body runs on `tauri::async_runtime` as before. Spec #3502: the
+/// arrival is no longer redirected to the overlay window — the destination window
+/// mounts the companion from the global `companion-teleport` it receives. The
+/// SAME args and the SAME wire value: no manifest or grant change.
 #[tauri::command]
 pub async fn companion_binding_teleport(
     app: AppHandle,
@@ -205,24 +203,9 @@ fn resolve_teleport(
     if let Some(binding) = recorded {
         subscribe_to_window_loss(app, &binding.hosting_id);
         publish_changed(app, Some(binding.clone()), BindingChangeReason::Teleported);
-        // Spec #3383 ST-3R — the overlay's ONE production call site. A teleport
-        // whose recorded target is an `installed-*` window is drawn OVER that
-        // window. The arrival is spawned on the ASYNC runtime: the overlay builds
-        // a webview window, and building one on the IPC thread deadlocks the
-        // runtime's create channel (the same reason `installed_app_open` is
-        // `async`). The command returns the recorded outcome immediately; the
-        // re-addressed arrival is emitted only once the overlay's surface reports
-        // its listener is armed (ST-3R-3). The built-in in-window path (R-2.5)
-        // re-addresses nothing.
-        if binding.hosting_id.starts_with("installed-") {
-            let handle = app.clone();
-            let hosting = binding.hosting_id.clone();
-            tauri::async_runtime::spawn(companion_overlay::run_arrival(
-                handle,
-                hosting,
-                (anchor_x, anchor_y),
-            ));
-        }
+        // Spec #3502 — the arrival is not redirected to a separate window: the
+        // destination window mounts the companion from the global
+        // `companion-teleport` event it receives.
     }
     outcome
 }
