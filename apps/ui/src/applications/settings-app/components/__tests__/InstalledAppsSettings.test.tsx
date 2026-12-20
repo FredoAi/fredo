@@ -16,6 +16,8 @@
  */
 
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -2218,6 +2220,71 @@ describe('#3531 — the advisory security-check report flow', () => {
     expect(screen.queryByTestId('security-report-dialog')).toBeNull();
     // Only the warning shows first; no check ran yet for the new flow.
     expect(clientMock.checkSecurity).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── A11Y-REDUCED-MOTION — the consent Button and its loading Spinner (#3504 ST-6) ──
+
+/**
+ * The carrier's own source — the owning unit pin for the consent row's motion
+ * suppression (A11Y-REDUCED-MOTION). Read with `readFileSync`, the same
+ * instrument the addon-folder Skeleton pin uses
+ * (`InstalledAppsSettings.addonFolder.test.tsx:185-191`).
+ */
+const INSTALLED_APPS_SOURCE = readFileSync(
+  resolve(process.cwd(), 'src/applications/settings-app/components/InstalledAppsSettings.tsx'),
+  'utf8',
+);
+
+describe('#3504 ST-6 — the consent Button and its loading Spinner carry the reduced-motion suppression', () => {
+  const suppression = /_motionReduce=\{\{ transition: 'none', animation: 'none' \}\}/g;
+
+  it('the consent Button and its loading Spinner carry the reduced-motion suppression (_motionReduce transition+animation none)', () => {
+    // The suppression literal is the shipped SettingsSectionPrimitives form: the
+    // Button's own default transition AND the loading Spinner's `animation: spin`
+    // are each suppressed under `prefers-reduced-motion: reduce`. Exactly TWO
+    // occurrences in the carrier — the Button prop and the Spinner in its
+    // `spinner` prop (the addon-folder Skeleton/Buttons use the distinct
+    // single-key literals and are untouched).
+    expect(INSTALLED_APPS_SOURCE.match(suppression) ?? []).toHaveLength(2);
+
+    // ... and BOTH live in the consent Button block (the Button prop + its
+    // `spinner` prop's Spinner), not elsewhere in the carrier.
+    const consentTestIdIndex = INSTALLED_APPS_SOURCE.indexOf("? 'installed-apps-consent-revoke'");
+    expect(consentTestIdIndex).toBeGreaterThan(-1);
+    const buttonStart = INSTALLED_APPS_SOURCE.lastIndexOf('<Button', consentTestIdIndex);
+    const buttonEnd = INSTALLED_APPS_SOURCE.indexOf('</Button>', consentTestIdIndex);
+    expect(buttonStart).toBeGreaterThan(-1);
+    expect(buttonEnd).toBeGreaterThan(buttonStart);
+    const consentButtonSource = INSTALLED_APPS_SOURCE.slice(
+      buttonStart,
+      buttonEnd + '</Button>'.length,
+    );
+    expect(consentButtonSource.match(suppression) ?? []).toHaveLength(2);
+    expect(consentButtonSource).toContain(
+      "_motionReduce={{ transition: 'none', animation: 'none' }}",
+    );
+    // The Button's default Spinner is replicated with its base props (mirrors
+    // `@chakra-ui/react/dist/esm/components/loader/loader.js:11`) plus the same
+    // suppression on the spinner element itself.
+    expect(consentButtonSource).toContain(
+      'spinner={<Spinner size="inherit" borderWidth="0.125em" color="inherit" _motionReduce={{ transition: \'none\', animation: \'none\' }} />}',
+    );
+
+    // Non-vacuity control: a synthetic consent Button WITHOUT the suppression
+    // fails the same predicate (the count is 2, never 0).
+    const synthetic = '<Button loading={busy} disabled={busy}>Allow</Button>';
+    expect(synthetic.match(suppression) ?? []).toHaveLength(0);
+    const unsuppressed = consentButtonSource.replaceAll(
+      "_motionReduce={{ transition: 'none', animation: 'none' }}",
+      '',
+    );
+    expect(unsuppressed).not.toBe(consentButtonSource);
+    expect(unsuppressed.match(suppression) ?? []).toHaveLength(0);
+
+    // Green-green control (G-522): the existing addon-folder Skeleton/Buttons
+    // `_motionReduce` usages are untouched — 3 shipped + 2 new = 5 in the carrier.
+    expect(INSTALLED_APPS_SOURCE.match(/_motionReduce=/g) ?? []).toHaveLength(5);
   });
 });
 

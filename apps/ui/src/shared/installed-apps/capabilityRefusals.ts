@@ -25,7 +25,10 @@
  * # Copy rules this file must keep (checkable by grep)
  *
  * 1. No verification and no safety vocabulary — `verified`, `signed`, `publisher`,
- *    `trusted author`, `safe`, `secure`, `sandbox`, `read-only`.
+ *    `trusted author`, `safe`, `secure`, `read-only`. `sandbox` is permitted ONLY
+ *    in the negative disclosure "no OS sandbox" (the honest limit of
+ *    `high-risk.local-backend`); a positive use (`sandboxed`, `runs in a sandbox`)
+ *    stays banned. The disclosure is never dropped.
  * 2. No blanket scope: `allow` / `grant` / `revoke` never stand alone — each is
  *    used with an application and a capability in the same sentence or name.
  * 3. The application is never the speaker of a Fredo claim.
@@ -86,6 +89,23 @@ export interface CapabilityConsentCopy {
    * (`Allow <application> to <verb>`), never as the visible label.
    */
   readonly verb: string;
+  /**
+   * The status line shown when the pair is consented (Spec #3504, ST-6).
+   *
+   * OPTIONAL: a capability with no note renders the shipped shared
+   * `CONSENT_ENABLED_LINE` byte-identically. `high-risk.local-backend` supplies
+   * one because its gate is a START-TIME gate (the next open starts the backend;
+   * an already-open window stays without one until reopened) — the shipped
+   * request-time line would be false for it.
+   */
+  readonly grantedNote?: string;
+  /**
+   * The status line shown when the pair is not consented (Spec #3504, ST-6).
+   *
+   * OPTIONAL: a capability with no note renders the shipped shared
+   * `CONSENT_BLOCKED_LINE` byte-identically.
+   */
+  readonly blockedNote?: string;
 }
 
 /**
@@ -114,6 +134,15 @@ export const CAPABILITY_CONSENT_COPY: Record<HighRiskCapabilityId, CapabilityCon
     consequence:
       'Start a terminal session on your computer, in a folder of its choosing. A plain shell session can run any command there, and an agent session can change your files.',
     verb: 'start a terminal session on your computer',
+  },
+  'high-risk.local-backend': {
+    consequence:
+      "Run a program from this application's own package — its local backend — on this computer while the app is open. That program runs as you, with your own OS privileges, and there is no OS sandbox. It is reachable only from this app's own window on loopback. Fredo starts it when you open the app and stops it when the app's window closes, the app is turned off or removed, you revoke this application's local-backend permission, or Fredo exits.",
+    verb: 'run its own local backend program on your computer',
+    grantedNote:
+      "Fredo starts this application's local backend the next time you open the app. An already-open window is not connected to it until you reopen the app.",
+    blockedNote:
+      "Fredo does not start this application's local backend until you allow the local backend for this application.",
   },
 };
 

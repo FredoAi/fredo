@@ -328,6 +328,14 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // flips it once its icon is really built (R-2d).
             app.manage(infrastructure::app_lifecycle::ResidentShellState::default());
 
+            // Spec #3504 ST-4 — the host-internal local-backend manager: the ONE
+            // owner of every third-party application's declared backend. It is
+            // EMPTY at boot — registering it reads no registry and starts no
+            // backend; `installed_app_open` / `installed_app_close` / the
+            // management commands / the window `Destroyed` hook / `RunEvent::Exit`
+            // are its only callers. No command, grant or capability is added.
+            app.manage(applications::installed_apps::local_backend::LocalBackendManager::default());
+
             // Spec #3192 ST-2 — the ONE tray icon: a native menu of `Open`, a
             // separator and `Quit`. A failure is logged and never fatal: the
             // `tray_installed` bit stays `false`, so closing the window keeps the
@@ -1523,6 +1531,11 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 // native in-process session — bounded by construction (no child,
                 // no thread to join, no orphan possible; G-263). No sweep needed.
                 applications::doom::commands::stop_doom_on_exit(app);
+                // Spec #3504 ST-4: stop every third-party application's declared
+                // local backend — the synchronous, bounded sweep (a tree kill and
+                // a bounded wait per child), so no backend process outlives
+                // Fredo's exit (R-3.2).
+                applications::installed_apps::local_backend::stop_all_on_exit(app);
             }
         });
 }

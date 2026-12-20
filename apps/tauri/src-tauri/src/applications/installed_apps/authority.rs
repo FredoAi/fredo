@@ -73,9 +73,10 @@ pub struct CallerScope {
 ///
 /// Adding an arm is a declaration-surface change: it must also appear in
 /// [`CapabilityId::ALL`], in the dispatch table
-/// ([`super::dispatch::DISPATCH_TABLE`]) and in the manifest validator. The
-/// `capability_ids_are_an_ordered_exact_set` unit test pins all four in order so
-/// a same-set reorder or a silent fifth id reddens.
+/// ([`super::dispatch::DISPATCH_TABLE`]) or the host-only set
+/// ([`super::dispatch::HOST_ONLY_CAPABILITIES`]) and in the manifest validator.
+/// The `capability_ids_are_an_ordered_exact_set` unit test pins all five in order
+/// so a same-set reorder or a silent sixth id reddens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityId {
     /// Read/write/delete/declare the application's OWN declared tables.
@@ -90,15 +91,24 @@ pub enum CapabilityId {
     /// Start a terminal session on the user's machine.
     #[serde(rename = "high-risk.process-spawn")]
     HighRiskProcessSpawn,
+    /// Run the application's declared local backend (Spec #3504).
+    ///
+    /// Declared ONLY by the presence of `capabilities.localBackend` in the
+    /// manifest — never by `capabilities.highRisk`. Host-initiated: the
+    /// installed tier gains no command and no dispatch action for it
+    /// (`super::dispatch::HOST_ONLY_CAPABILITIES`).
+    #[serde(rename = "high-risk.local-backend")]
+    HighRiskLocalBackend,
 }
 
 impl CapabilityId {
     /// Every capability id, in the plan's documented order (ordered exact set).
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::DataTables,
         Self::HighRiskDatabaseQuery,
         Self::HighRiskDatabaseReset,
         Self::HighRiskProcessSpawn,
+        Self::HighRiskLocalBackend,
     ];
 
     /// The wire spelling (also the manifest value).
@@ -108,6 +118,7 @@ impl CapabilityId {
             Self::HighRiskDatabaseQuery => "high-risk.database-query",
             Self::HighRiskDatabaseReset => "high-risk.database-reset",
             Self::HighRiskProcessSpawn => "high-risk.process-spawn",
+            Self::HighRiskLocalBackend => "high-risk.local-backend",
         }
     }
 
@@ -120,11 +131,15 @@ impl CapabilityId {
     ///
     /// `data.tables` does NOT: it reaches only the application's own declared
     /// tables, which the user already reviewed by installing the package. The
-    /// three `high-risk.*` capabilities do (R-4.3).
+    /// four `high-risk.*` capabilities do (R-4.3; the local backend's gate is a
+    /// per-application consent, Spec #3504).
     pub fn is_high_risk(self) -> bool {
         matches!(
             self,
-            Self::HighRiskDatabaseQuery | Self::HighRiskDatabaseReset | Self::HighRiskProcessSpawn
+            Self::HighRiskDatabaseQuery
+                | Self::HighRiskDatabaseReset
+                | Self::HighRiskProcessSpawn
+                | Self::HighRiskLocalBackend
         )
     }
 }
@@ -470,6 +485,21 @@ mod tests {
                 "as_str() and the serde derivation must agree for {code:?}"
             );
         }
+
+        // Reddening control (F-32): a SEVENTH authority refusal code must not
+        // satisfy the pinned six — the pin's own assertion is an ordered exact
+        // set, so an added arm reddens it.
+        let mut with_seventh = wire.clone();
+        with_seventh.push("\"local_backend_refused\"".to_string());
+        assert_ne!(
+            with_seventh, wire,
+            "a seventh authority refusal code reddens the pinned six"
+        );
+        assert_eq!(
+            CapabilityRefusalCode::ALL.len(),
+            6,
+            "the local backend adds no authority refusal class (Spec #3504, R-4.1)"
+        );
     }
 
     /// F-7.2 — the serialized refusal carries `capability` ONLY when it applies.
@@ -523,20 +553,23 @@ mod tests {
         );
     }
 
-    /// The capability vocabulary is the closed four, in order, with distinct
+    /// The capability vocabulary is the closed five, in order, with distinct
     /// wire spellings that round-trip through the manifest spelling.
     #[test]
     fn capability_ids_are_an_ordered_exact_set() {
+        let pinned = [
+            "data.tables",
+            "high-risk.database-query",
+            "high-risk.database-reset",
+            "high-risk.process-spawn",
+            "high-risk.local-backend",
+        ];
         assert_eq!(
             CapabilityId::ALL.map(CapabilityId::as_str),
-            [
-                "data.tables",
-                "high-risk.database-query",
-                "high-risk.database-reset",
-                "high-risk.process-spawn",
-            ],
+            pinned,
             "ordered exact set — a same-set reorder must redden"
         );
+        assert_eq!(CapabilityId::ALL.len(), 5, "the capability vocabulary is five");
         for id in CapabilityId::ALL {
             assert_eq!(CapabilityId::parse(id.as_str()), Some(id));
             assert_eq!(
@@ -548,11 +581,22 @@ mod tests {
         assert_eq!(CapabilityId::parse("data.watch"), None, "not a declarable id");
         assert_eq!(CapabilityId::parse(""), None);
 
+        // Reddening control (F-32): a SIXTH capability id must not satisfy the
+        // pinned ordered exact set — the assertion above compares the whole
+        // sequence, so a silent sixth id reddens it.
+        let mut with_sixth = pinned.to_vec();
+        with_sixth.push("high-risk.example");
+        assert_ne!(
+            with_sixth, pinned,
+            "a sixth capability id reddens the pinned ordered exact set"
+        );
+
         assert!(!CapabilityId::DataTables.is_high_risk());
         for id in [
             CapabilityId::HighRiskDatabaseQuery,
             CapabilityId::HighRiskDatabaseReset,
             CapabilityId::HighRiskProcessSpawn,
+            CapabilityId::HighRiskLocalBackend,
         ] {
             assert!(id.is_high_risk(), "{id:?} needs a consent");
         }

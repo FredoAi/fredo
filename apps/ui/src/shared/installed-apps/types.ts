@@ -294,6 +294,7 @@ export const CAPABILITY_IDS = [
   'high-risk.database-query',
   'high-risk.database-reset',
   'high-risk.process-spawn',
+  'high-risk.local-backend',
 ] as const;
 
 /** A declared capability id. */
@@ -312,7 +313,7 @@ export type CapabilityId = (typeof CAPABILITY_IDS)[number];
  */
 export type HighRiskCapabilityId = Extract<CapabilityId, `high-risk.${string}`>;
 
-/** Runtime guard: is this value one of the four capability ids? */
+/** Runtime guard: is this value one of the five capability ids? */
 export function isCapabilityId(value: unknown): value is CapabilityId {
   return (
     typeof value === 'string' && (CAPABILITY_IDS as readonly string[]).includes(value)

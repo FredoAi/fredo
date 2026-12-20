@@ -77,20 +77,37 @@ pub mod order_actions;
 ///   action's routing target (Spec #3433). It adds NO capability key, and
 ///   `capabilities.version` stays [`CAPABILITY_MANIFEST_VERSION`], because the
 ///   capability contract is additive within a major.
-pub const SUPPORTED_MANIFEST_VERSIONS: [u32; 3] = [1, 2, 3];
+/// * `manifestVersion: 4` adds exactly one CAPABILITY key —
+///   [`MANIFEST_LOCAL_BACKEND_KEY`] (`capabilities.localBackend`, Spec #3504) —
+///   declaring the application's local backend. `capabilities.version` stays
+///   [`CAPABILITY_MANIFEST_VERSION`] (additive within a major).
+pub const SUPPORTED_MANIFEST_VERSIONS: [u32; 4] = [1, 2, 3, 4];
+
+/// The `capabilities.localBackend` key (`manifestVersion: 4` and later).
+///
+/// The local backend's ONE declaration route (Spec #3504, R-2.2): the capability
+/// id `high-risk.local-backend` is declared by the PRESENCE of this object and
+/// never by `capabilities.highRisk` (which refuses it).
+pub const MANIFEST_LOCAL_BACKEND_KEY: &str = "localBackend";
 
 /// The `capabilities` object keys a given `manifestVersion` defines.
 ///
 /// v1 defines the shipped three; v2 and later add `orderActions` (v3 extends the
 /// declaration ROW, not this object — see
-/// [`order_actions::order_action_keys_for`]). The set is closed for each version,
-/// so a v1 package carrying `capabilities.orderActions` is refused with
+/// [`order_actions::order_action_keys_for`]); v4 and later add `localBackend`
+/// (Spec #3504). The set is closed for each version, so a v1 package carrying
+/// `capabilities.orderActions`, or a v1–v3 package carrying
+/// `capabilities.localBackend`, is refused with
 /// [`InstalledAppRefusalCode::ManifestUnknownField`] at the exact path
-/// `capabilities.orderActions` — no new refusal code is added.
+/// (`capabilities.orderActions` / `capabilities.localBackend`) — no new refusal
+/// code is added.
 pub fn capability_keys_for(manifest_version: u32) -> Vec<&'static str> {
     let mut keys = MANIFEST_CAPABILITIES_KEYS.to_vec();
     if manifest_version >= 2 {
         keys.push(order_actions::MANIFEST_ORDER_ACTIONS_KEY);
+    }
+    if manifest_version >= 4 {
+        keys.push(MANIFEST_LOCAL_BACKEND_KEY);
     }
     keys
 }
@@ -150,6 +167,17 @@ pub const ENTRY_DOCUMENT_EXTENSION: &str = ".html";
 /// The module-extension rule for `entry.module`.
 pub const ENTRY_MODULE_EXTENSION: &str = ".js";
 
+/// The extension a `capabilities.localBackend.entry` path MUST end with on
+/// Windows (Spec #3504, R-2.2).
+pub const BACKEND_ENTRY_EXTENSION_WINDOWS: &str = ".exe";
+
+/// The extensions a `capabilities.localBackend.entry` path MUST NOT end with on
+/// every other platform (Spec #3504, R-2.2): no interpreter, no shell script.
+pub const BACKEND_ENTRY_DENIED_EXTENSIONS: [&str; 15] = [
+    ".bat", ".cmd", ".ps1", ".psm1", ".sh", ".bash", ".js", ".mjs", ".cjs", ".py", ".rb", ".pl",
+    ".php", ".vbs", ".wsf",
+];
+
 /// Every top-level key `manifestVersion: 1` defines. Any other key is
 /// [`InstalledAppRefusalCode::ManifestUnknownField`].
 ///
@@ -184,6 +212,22 @@ pub const MANIFEST_CAPABILITY_DATA_KEYS: [&str; 1] = ["tables"];
 /// never declare one. The refusal is a named rule below, not a generic
 /// unknown-key hit, so the author sees WHY.
 pub const MANIFEST_CAPABILITY_TABLE_KEYS: [&str; 4] = ["name", "primaryKey", "columns", "retention"];
+/// `capabilities.localBackend` object keys (Spec #3504, R-2.2). Closed: an
+/// unknown key inside the object is `ManifestUnknownField` at
+/// `capabilities.localBackend.<key>`.
+pub const MANIFEST_CAPABILITY_LOCAL_BACKEND_KEYS: [&str; 1] = ["entry"];
+
+/// The `capabilities.localBackend` declaration (Spec #3504, R-2.2).
+///
+/// Presence declares the `high-risk.local-backend` capability. `entry` is a
+/// relative POSIX package path resolved inside the package's own serve root —
+/// never an arbitrary executable, absolute path or shell command
+/// ([`validate_backend_entry_path`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalBackendDeclaration {
+    pub entry: String,
+}
 
 /// The `capabilities` object: what an installed application asks to reach.
 ///
@@ -208,6 +252,13 @@ pub struct InstalledAppCapabilities {
     /// declared actions ([`order_actions::read_installed_order_actions`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_actions: Option<Vec<order_actions::InstalledOrderAction>>,
+    /// The declared local backend (`manifestVersion: 4` and later; Spec #3504).
+    ///
+    /// `None` — the key is absent — declares nothing: the application gets no
+    /// backend, no consent row and no spawn. Presence declares the
+    /// `high-risk.local-backend` capability (its ONE declaration route).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_backend: Option<LocalBackendDeclaration>,
 }
 
 /// The `capabilities.data` object: the declared tables.
@@ -228,6 +279,9 @@ impl InstalledAppCapabilities {
             declared.push(CapabilityId::DataTables);
         }
         declared.extend(self.high_risk.iter().copied());
+        if self.local_backend.is_some() {
+            declared.push(CapabilityId::HighRiskLocalBackend);
+        }
         declared.sort_by_key(|id| id.as_str());
         declared.dedup();
         declared
@@ -244,9 +298,18 @@ impl InstalledAppCapabilities {
 
     /// The declared HIGH-RISK ids in wire spelling, sorted — the projection's
     /// `highRisk` array, and exactly the set that needs a consent grant.
+    ///
+    /// `high-risk.local-backend` is included when `capabilities.localBackend` is
+    /// declared (Spec #3504, R-2.2): the capability is consent-gated like the
+    /// other high-risk ids even though its ONE declaration route is the
+    /// `localBackend` object, never `capabilities.highRisk`.
     pub fn high_risk(&self) -> Vec<String> {
         let mut high_risk: Vec<&str> = self.high_risk.iter().map(|id| id.as_str()).collect();
+        if self.local_backend.is_some() {
+            high_risk.push(CapabilityId::HighRiskLocalBackend.as_str());
+        }
         high_risk.sort_unstable();
+        high_risk.dedup();
         high_risk.into_iter().map(str::to_string).collect()
     }
 
@@ -410,6 +473,83 @@ pub fn validate_entry_path(path: &str, extension: &str) -> std::result::Result<(
             _ => "must carry the required extension",
         });
     }
+    Ok(())
+}
+
+/// The shell metacharacters a `capabilities.localBackend.entry` path may never
+/// carry (Spec #3504, R-2.2): the entry is a package-relative path, never a
+/// command string, so no character that a shell would interpret is legal.
+const BACKEND_ENTRY_SHELL_METACHARACTERS: &str = "&|;$><`\"'^%!(){}[]";
+
+/// Validate a `capabilities.localBackend.entry` path (Spec #3504, R-2.2).
+///
+/// The rule, in the order the checks run (each refusal names its rule):
+///
+/// 1. relative POSIX only — non-empty, no NUL, no backslash, no leading `/`,
+///    no `:` (drive/scheme prefix), no `..` segment, no empty segment;
+/// 2. the host-reserved `__fredo` segment is refused (the host owns it inside a
+///    served document);
+/// 3. no shell metacharacter (`& | ; $ > < \` " ' ^ % ! ( ) { } [ ]`);
+/// 4. extension: on Windows the path MUST end with
+///    [`BACKEND_ENTRY_EXTENSION_WINDOWS`] (`.exe`); on every other platform it
+///    MUST NOT end with any of [`BACKEND_ENTRY_DENIED_EXTENSIONS`] (no
+///    interpreter, no shell script).
+///
+/// A violation is a [`InstalledAppRefusalCode::ManifestInvalidField`] refusal at
+/// `capabilities.localBackend.entry` — the caller (`read_local_backend`) adds the
+/// code and field; this function returns the rule name.
+pub fn validate_backend_entry_path(entry: &str) -> std::result::Result<(), &'static str> {
+    if entry.is_empty() {
+        return Err("must not be empty");
+    }
+    if entry.contains('\0') {
+        return Err("must not contain a NUL character");
+    }
+    if entry.contains('\\') {
+        return Err("must use POSIX separators ('/'), not backslashes");
+    }
+    if entry.starts_with('/') {
+        return Err("must be relative, not absolute");
+    }
+    if entry.contains(':') {
+        return Err("must not carry a drive or scheme prefix");
+    }
+    if entry.split('/').any(|segment| segment == "..") {
+        return Err("must not contain a '..' component");
+    }
+    if entry.split('/').any(str::is_empty) {
+        return Err("must not contain an empty path segment");
+    }
+    if entry
+        .split('/')
+        .any(|segment| segment == super::RESERVED_PATH_SEGMENT)
+    {
+        return Err("must not claim the host-reserved '__fredo' segment");
+    }
+    if entry
+        .chars()
+        .any(|character| BACKEND_ENTRY_SHELL_METACHARACTERS.contains(character))
+    {
+        return Err("must not contain a shell metacharacter");
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if !entry.ends_with(BACKEND_ENTRY_EXTENSION_WINDOWS) {
+            return Err("must end with '.exe' on Windows");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let lowered = entry.to_ascii_lowercase();
+        if BACKEND_ENTRY_DENIED_EXTENSIONS
+            .iter()
+            .any(|extension| lowered.ends_with(extension))
+        {
+            return Err("must not carry a script extension");
+        }
+    }
+
     Ok(())
 }
 
@@ -781,12 +921,16 @@ fn read_capabilities(
     // The DECLARED version selects the row key set: a v2 row carrying the v3
     // routing key is an unknown field at `capabilities.orderActions[i].hostAction`.
     let order_actions = order_actions::read_order_actions(capabilities, manifest_version)?;
+    // Spec #3504 — the local-backend declaration ladder runs AFTER the order
+    // actions reader, so every existing refusal keeps its precedence.
+    let local_backend = read_local_backend(capabilities, manifest_version)?;
 
     Ok(Some(InstalledAppCapabilities {
         version,
         data,
         high_risk,
         order_actions,
+        local_backend,
     }))
 }
 
@@ -1113,6 +1257,10 @@ fn read_capability_table(
 /// the consent machinery, and a future id cannot become consentable by accident —
 /// and may appear once. The result is sorted by wire spelling, so the projection's
 /// arrays are deterministic.
+///
+/// `high-risk.local-backend` is REFUSED here (Spec #3504, R-2.2): its ONE
+/// declaration route is the `capabilities.localBackend` object, never this
+/// array — listing it here would be a second declaration route.
 fn read_high_risk(capabilities: &Map<String, Value>) -> InstalledAppResult<Vec<CapabilityId>> {
     let Some(value) = capabilities.get("highRisk") else {
         return Ok(Vec::new());
@@ -1129,9 +1277,11 @@ fn read_high_risk(capabilities: &Map<String, Value>) -> InstalledAppResult<Vec<C
         ));
     };
 
+    // The high-risk ids THIS array may name: every high-risk id except the
+    // local backend, whose sole declaration route is `capabilities.localBackend`.
     let allowed: Vec<&str> = CapabilityId::ALL
         .iter()
-        .filter(|id| id.is_high_risk())
+        .filter(|id| id.is_high_risk() && **id != CapabilityId::HighRiskLocalBackend)
         .map(|id| id.as_str())
         .collect();
 
@@ -1146,6 +1296,17 @@ fn read_high_risk(capabilities: &Map<String, Value>) -> InstalledAppResult<Vec<C
                 format!("{path} must be a capability id string (found {entry})"),
             ));
         };
+        if CapabilityId::parse(id) == Some(CapabilityId::HighRiskLocalBackend) {
+            return Err(InstalledAppError::field(
+                InstalledAppRefusalCode::ManifestInvalidField,
+                path,
+                format!(
+                    "\"{id}\" is declared by the capabilities.localBackend object, not by \
+                     capabilities.highRisk; declare the local backend with \
+                     capabilities.localBackend"
+                ),
+            ));
+        }
         let Some(capability) = CapabilityId::parse(id).filter(|id| id.is_high_risk()) else {
             return Err(InstalledAppError::field(
                 InstalledAppRefusalCode::ManifestInvalidField,
@@ -1169,6 +1330,86 @@ fn read_high_risk(capabilities: &Map<String, Value>) -> InstalledAppResult<Vec<C
 
     high_risk.sort_by_key(|id| id.as_str());
     Ok(high_risk)
+}
+
+/// `capabilities.localBackend`: the declared local backend (Spec #3504, R-2.2).
+///
+/// Absent ⇒ `None` (no declaration, zero reach). Present ⇒ the validation ladder,
+/// in binding order:
+///
+/// 1. present but not a JSON object ⇒ [`InstalledAppRefusalCode::ManifestInvalidField`]
+///    at `capabilities.localBackend`;
+/// 2. an unknown key inside ⇒ [`InstalledAppRefusalCode::ManifestUnknownField`]
+///    at `capabilities.localBackend.<key>`;
+/// 3. `entry` missing or not a string ⇒
+///    [`InstalledAppRefusalCode::ManifestInvalidField`] at
+///    `capabilities.localBackend.entry`;
+/// 4. the path/extension rule ([`validate_backend_entry_path`]) ⇒
+///    [`InstalledAppRefusalCode::ManifestInvalidField`] at
+///    `capabilities.localBackend.entry`, naming the rule.
+///
+/// At `manifestVersion < 4` the key is refused FIRST by
+/// [`read_capabilities`]'s closed-key check as
+/// [`InstalledAppRefusalCode::ManifestUnknownField`] at
+/// `capabilities.localBackend`.
+fn read_local_backend(
+    capabilities: &Map<String, Value>,
+    manifest_version: u32,
+) -> InstalledAppResult<Option<LocalBackendDeclaration>> {
+    let Some(value) = capabilities.get(MANIFEST_LOCAL_BACKEND_KEY) else {
+        return Ok(None);
+    };
+
+    // 1. not an object.
+    let Value::Object(local_backend) = value else {
+        return Err(InstalledAppError::field(
+            InstalledAppRefusalCode::ManifestInvalidField,
+            "capabilities.localBackend",
+            format!(
+                "capabilities.localBackend must be an object with an \"entry\" string (found {value})"
+            ),
+        ));
+    };
+
+    // 2. unknown key inside the object.
+    reject_unknown_keys(
+        local_backend,
+        &MANIFEST_CAPABILITY_LOCAL_BACKEND_KEYS,
+        "capabilities.localBackend",
+        "capabilities.localBackend.",
+        Some(manifest_version),
+    )?;
+
+    // 3. entry missing / not a string.
+    let entry = match local_backend.get("entry") {
+        Some(Value::String(entry)) => entry.clone(),
+        Some(other) => {
+            return Err(InstalledAppError::field(
+                InstalledAppRefusalCode::ManifestInvalidField,
+                "capabilities.localBackend.entry",
+                format!("capabilities.localBackend.entry must be a string (found {other})"),
+            ))
+        }
+        None => {
+            return Err(InstalledAppError::field(
+                InstalledAppRefusalCode::ManifestInvalidField,
+                "capabilities.localBackend.entry",
+                "capabilities.localBackend.entry is required when capabilities.localBackend is \
+                 present; name the package-relative backend entry file",
+            ))
+        }
+    };
+
+    // 4. the path/extension rule, naming the rule that failed.
+    validate_backend_entry_path(&entry).map_err(|reason| {
+        InstalledAppError::field(
+            InstalledAppRefusalCode::ManifestInvalidField,
+            "capabilities.localBackend.entry",
+            format!("capabilities.localBackend.entry \"{entry}\" {reason}"),
+        )
+    })?;
+
+    Ok(Some(LocalBackendDeclaration { entry }))
 }
 
 /// Is `range` a semver RANGE that admits the running Fredo version?
@@ -1627,6 +1868,329 @@ mod tests {
         assert_eq!(error.field.as_deref(), Some("capabilities.highRisk[0]"));
     }
 
+    // ── capabilities.localBackend (Spec #3504, ST-1) ──────────────────────
+
+    /// A v4 manifest declaring the local backend with `entry`.
+    fn local_backend_manifest_json(entry: &str) -> Value {
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(4);
+        value["capabilities"] = serde_json::json!({
+            "version": 1,
+            "localBackend": { "entry": entry }
+        });
+        value
+    }
+
+    /// R-2.2 — a v4 manifest declaring `capabilities.localBackend` is accepted,
+    /// the declaration round-trips through the canonical copy, and presence
+    /// declares `high-risk.local-backend` on BOTH `declared()` and `high_risk()`.
+    #[test]
+    fn a_v4_local_backend_declaration_is_accepted_and_declares_the_capability() {
+        let manifest =
+            parse_value(&local_backend_manifest_json("backend/server.exe")).expect("v4 declares");
+        assert_eq!(manifest.manifest_version, 4);
+        let capabilities = manifest.capabilities.as_ref().expect("declared");
+        assert_eq!(capabilities.version, 1, "capabilities.version stays 1");
+        assert_eq!(
+            capabilities.local_backend,
+            Some(LocalBackendDeclaration {
+                entry: "backend/server.exe".to_string()
+            })
+        );
+        assert_eq!(
+            capabilities.declared_ids(),
+            [
+                CapabilityId::HighRiskLocalBackend,
+            ],
+            "presence of capabilities.localBackend declares the capability id"
+        );
+        assert_eq!(
+            capabilities.high_risk(),
+            ["high-risk.local-backend"],
+            "the local backend is consent-gated: it is in the high-risk set"
+        );
+
+        // The canonical copy round-trips unchanged (it is WHAT the runtime
+        // re-reads on every call), and a package declaring nothing omits the key.
+        let encoded = serde_json::to_value(&manifest).expect("encode");
+        assert_eq!(
+            encoded["capabilities"]["localBackend"]["entry"],
+            serde_json::json!("backend/server.exe")
+        );
+        let reparsed = parse_value(&encoded).expect("canonical v4 copy re-parses");
+        assert_eq!(reparsed, manifest);
+
+        let plain = parse_value(&valid_manifest_json()).expect("valid");
+        let encoded = serde_json::to_value(&plain).expect("encode");
+        assert!(
+            !encoded
+                .as_object()
+                .expect("object")
+                .contains_key("capabilities"),
+            "a non-declaring package carries no localBackend key: {encoded}"
+        );
+    }
+
+    /// A declaration beside the other capability families: the declared set is
+    /// sorted by wire spelling and includes the local backend id.
+    #[test]
+    fn a_local_backend_joins_the_declared_and_high_risk_projections() {
+        let mut value = local_backend_manifest_json("backend/server.exe");
+        value["capabilities"]["highRisk"] = serde_json::json!(["high-risk.database-query"]);
+        value["capabilities"]["data"] = serde_json::json!({ "tables": [] });
+        let manifest = parse_value(&value).expect("v4 declares");
+        let capabilities = manifest.capabilities.as_ref().expect("declared");
+        assert_eq!(
+            capabilities.declared(),
+            [
+                "data.tables",
+                "high-risk.database-query",
+                "high-risk.local-backend",
+            ],
+            "declared ids are sorted by wire spelling, local backend included"
+        );
+        assert_eq!(
+            capabilities.high_risk(),
+            ["high-risk.database-query", "high-risk.local-backend"],
+            "high-risk ids are sorted and include the local backend"
+        );
+    }
+
+    /// F-13 — the manifestVersion gate: a v1–v3 manifest carrying
+    /// `capabilities.localBackend` is refused `manifest_unknown_field` at the
+    /// exact path `capabilities.localBackend`.
+    #[test]
+    fn a_pre_v4_manifest_carrying_local_backend_is_manifest_unknown_field() {
+        for version in [1, 2, 3] {
+            let mut value = local_backend_manifest_json("backend/server.exe");
+            value["manifestVersion"] = serde_json::json!(version);
+            let error = parse_value(&value).expect_err("pre-v4 localBackend");
+            assert_eq!(
+                error.code,
+                InstalledAppRefusalCode::ManifestUnknownField,
+                "manifestVersion {version} does not define capabilities.localBackend"
+            );
+            assert_eq!(error.field.as_deref(), Some("capabilities.localBackend"));
+            assert!(
+                error
+                    .detail
+                    .contains(&format!("manifestVersion {version} defines")),
+                "the detail names the declared version: {}",
+                error.detail
+            );
+        }
+    }
+
+    /// F-13 — the `read_local_backend` validation ladder, in binding order.
+    #[test]
+    fn the_local_backend_validation_ladder_refuses_each_step_at_its_path() {
+        // (1) present but not an object ⇒ manifest_invalid_field at the object.
+        for bad in [
+            serde_json::json!("backend/server.exe"),
+            serde_json::json!(["backend/server.exe"]),
+            serde_json::json!(true),
+            serde_json::json!(null),
+        ] {
+            let mut value = local_backend_manifest_json("unused");
+            value["capabilities"]["localBackend"] = bad.clone();
+            let error = parse_value(&value).expect_err("not an object");
+            assert_eq!(
+                error.code,
+                InstalledAppRefusalCode::ManifestInvalidField,
+                "{bad} must be refused as an invalid field"
+            );
+            assert_eq!(error.field.as_deref(), Some("capabilities.localBackend"));
+        }
+
+        // (2) an unknown key inside ⇒ manifest_unknown_field at the key's path.
+        let mut value = local_backend_manifest_json("backend/server.exe");
+        value["capabilities"]["localBackend"]["args"] = serde_json::json!(["--port"]);
+        let error = parse_value(&value).expect_err("unknown key inside");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestUnknownField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.localBackend.args"),
+            "the refusal names the unknown key's exact path"
+        );
+
+        // (3) entry missing or not a string ⇒ manifest_invalid_field at entry.
+        let mut value = local_backend_manifest_json("unused");
+        value["capabilities"]["localBackend"] = serde_json::json!({});
+        let error = parse_value(&value).expect_err("entry missing");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.localBackend.entry")
+        );
+
+        for not_a_string in [serde_json::json!(42), serde_json::json!(["x"]), serde_json::json!(null)] {
+            let mut value = local_backend_manifest_json("unused");
+            value["capabilities"]["localBackend"] = serde_json::json!({ "entry": not_a_string });
+            let error = parse_value(&value).expect_err("entry not a string");
+            assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+            assert_eq!(
+                error.field.as_deref(),
+                Some("capabilities.localBackend.entry")
+            );
+        }
+
+        // (4) the path/extension rule ⇒ manifest_invalid_field at entry, naming
+        // the rule.
+        for illegal in ["backend/server.js", "/abs/server.exe", "C:/server.exe"] {
+            let error = parse_value(&local_backend_manifest_json(illegal))
+                .expect_err("illegal entry");
+            assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+            assert_eq!(
+                error.field.as_deref(),
+                Some("capabilities.localBackend.entry"),
+                "{illegal:?} must be refused at the entry path"
+            );
+            assert!(
+                error.detail.contains(illegal),
+                "the detail names the offending value: {}",
+                error.detail
+            );
+        }
+    }
+
+    /// F-12 — listing `high-risk.local-backend` in `capabilities.highRisk` is
+    /// refused `manifest_invalid_field` at `capabilities.highRisk[i]`; the
+    /// capability has ONE declaration route; the existing highRisk ids are
+    /// unaffected.
+    #[test]
+    fn high_risk_refuses_the_local_backend_and_keeps_the_other_ids() {
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(4);
+        value["capabilities"] = serde_json::json!({
+            "version": 1,
+            "highRisk": ["high-risk.local-backend"]
+        });
+        let error = parse_value(&value).expect_err("local backend in highRisk");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.highRisk[0]"));
+        assert!(
+            error.detail.contains("capabilities.localBackend"),
+            "the refusal names the ONE declaration route: {}",
+            error.detail
+        );
+
+        // At index 1 too — the refusal names the index.
+        value["capabilities"] = serde_json::json!({
+            "version": 1,
+            "highRisk": ["high-risk.database-query", "high-risk.local-backend"]
+        });
+        let error = parse_value(&value).expect_err("local backend at index 1");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.highRisk[1]"));
+
+        // CONTROL: the existing three high-risk ids are unaffected.
+        value["capabilities"] = serde_json::json!({
+            "version": 1,
+            "highRisk": [
+                "high-risk.database-query",
+                "high-risk.database-reset",
+                "high-risk.process-spawn"
+            ]
+        });
+        let manifest = parse_value(&value).expect("the existing highRisk ids still install");
+        assert_eq!(
+            manifest
+                .capabilities
+                .as_ref()
+                .expect("declared")
+                .high_risk(),
+            [
+                "high-risk.database-query",
+                "high-risk.database-reset",
+                "high-risk.process-spawn",
+            ]
+        );
+    }
+
+    /// F-11 — the `validate_backend_entry_path` matrix: accepts the control
+    /// `backend/server.exe` and refuses every illegal shape and wrong/denied
+    /// extension, each naming its rule.
+    #[test]
+    fn the_backend_entry_path_matrix_accepts_server_exe_and_refuses_each_illegal_shape() {
+        assert_eq!(
+            validate_backend_entry_path("backend/server.exe"),
+            Ok(()),
+            "the control entry is accepted"
+        );
+        assert_eq!(validate_backend_entry_path("server.exe"), Ok(()));
+        assert_eq!(validate_backend_entry_path("bin/deep/nested/server.exe"), Ok(()));
+
+        let illegal_shapes: [(&str, &str); 10] = [
+            ("", "empty"),
+            ("/backend/server.exe", "absolute"),
+            ("C:/backend/server.exe", "drive prefix"),
+            ("C:backend/server.exe", "drive prefix"),
+            ("//server/share/server.exe", "UNC"),
+            ("backend\\server.exe", "backslash"),
+            ("../server.exe", "parent segment"),
+            ("backend/../server.exe", "parent segment"),
+            ("backend//server.exe", "empty segment"),
+            ("backend/server.exe/", "empty segment"),
+        ];
+        for (entry, label) in illegal_shapes {
+            assert!(
+                validate_backend_entry_path(entry).is_err(),
+                "{label} entry {entry:?} must be refused"
+            );
+        }
+
+        // NUL and each shell metacharacter.
+        assert!(
+            validate_backend_entry_path("backend/ser\0ver.exe").is_err(),
+            "a NUL must be refused"
+        );
+        for metacharacter in ['&', '|', ';', '$', '>', '<', '`', '"', '\'', '^', '%', '!', '(', ')', '{', '}', '[', ']'] {
+            let entry = format!("backend/ser{metacharacter}ver.exe");
+            assert!(
+                validate_backend_entry_path(&entry).is_err(),
+                "shell metacharacter {metacharacter:?} in {entry:?} must be refused"
+            );
+        }
+
+        // The reserved `__fredo` segment.
+        assert!(
+            validate_backend_entry_path("__fredo/server.exe").is_err(),
+            "the host-reserved __fredo segment must be refused"
+        );
+        assert!(
+            validate_backend_entry_path("backend/__fredo/server.exe").is_err(),
+            "a nested __fredo segment must be refused"
+        );
+
+        // The extension rule: every denied extension is refused; on Windows the
+        // entry must be a `.exe` at all.
+        assert_eq!(BACKEND_ENTRY_DENIED_EXTENSIONS.len(), 15);
+        assert_eq!(
+            BACKEND_ENTRY_DENIED_EXTENSIONS,
+            [
+                ".bat", ".cmd", ".ps1", ".psm1", ".sh", ".bash", ".js", ".mjs", ".cjs", ".py",
+                ".rb", ".pl", ".php", ".vbs", ".wsf"
+            ]
+        );
+        for extension in BACKEND_ENTRY_DENIED_EXTENSIONS {
+            let entry = format!("backend/server{extension}");
+            assert!(
+                validate_backend_entry_path(&entry).is_err(),
+                "denied extension {extension} must be refused"
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(BACKEND_ENTRY_EXTENSION_WINDOWS, ".exe");
+            for wrong in ["backend/server.bin", "backend/server", "backend/server.EXE"] {
+                assert!(
+                    validate_backend_entry_path(wrong).is_err(),
+                    "on Windows {wrong:?} is not the '.exe' entry"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_declared_source_projection_is_refused_at_its_exact_path() {
         let mut value = declared_manifest_json();
@@ -1943,21 +2507,21 @@ mod tests {
 
     #[test]
     fn a_manifest_version_beyond_the_accepted_set_is_unsupported() {
-        // Spec #3433 (ST-1): the accepted set is `[1, 2, 3]`, so version 4 — not
-        // version 3 — is the unsupported one. Version 3 is the act leg's bump.
+        // Spec #3504: the accepted set is `[1, 2, 3, 4]`, so version 5 — not
+        // version 4 — is the unsupported one. Version 4 is the local-backend bump.
         let mut value = valid_manifest_json();
-        value["manifestVersion"] = serde_json::json!(4);
-        let error = parse_value(&value).expect_err("version 4");
+        value["manifestVersion"] = serde_json::json!(5);
+        let error = parse_value(&value).expect_err("version 5");
         assert_eq!(error.code, InstalledAppRefusalCode::UnsupportedManifestVersion);
         assert_eq!(error.field.as_deref(), Some("manifestVersion"));
-        assert!(error.detail.contains("manifestVersion 4"));
+        assert!(error.detail.contains("manifestVersion 5"));
     }
 
     #[test]
-    fn the_accepted_manifest_version_set_is_one_two_and_three() {
+    fn the_accepted_manifest_version_set_is_one_through_four() {
         assert_eq!(
             SUPPORTED_MANIFEST_VERSIONS,
-            [1, 2, 3],
+            [1, 2, 3, 4],
             "the reader consults the accepted SET, newest last"
         );
         assert_eq!(
@@ -1980,6 +2544,13 @@ mod tests {
             capability_keys_for(3),
             v2,
             "v3 adds NO capability key — it extends the declaration ROW, not this object"
+        );
+        let mut v4 = v2.clone();
+        v4.push("localBackend");
+        assert_eq!(
+            capability_keys_for(4),
+            v4,
+            "v4 adds exactly one capability key: localBackend"
         );
     }
 
@@ -2658,10 +3229,14 @@ mod schema_artifact {
     }
 
     /// The declared HIGH-RISK capability ids, in the closed vocabulary's order.
+    ///
+    /// `high-risk.local-backend` is EXCLUDED (Spec #3504): its ONE declaration
+    /// route is `capabilities.localBackend`, and `read_high_risk` refuses it in
+    /// the `highRisk` array — so the schema's `highRisk` enum must not admit it.
     fn high_risk_ids() -> Vec<&'static str> {
         CapabilityId::ALL
             .iter()
-            .filter(|id| id.is_high_risk())
+            .filter(|id| id.is_high_risk() && **id != CapabilityId::HighRiskLocalBackend)
             .map(|id| id.as_str())
             .collect()
     }
@@ -2710,6 +3285,9 @@ mod schema_artifact {
                 "`capabilities.orderActions[i].hostAction` — the host action the declared action ",
                 "relays to; a version-2 row carrying it is refused as an unknown field, and a ",
                 "version-3 row may omit it (the action is then app-local). ",
+                "`manifestVersion: 4` adds exactly one capability key, `capabilities.localBackend` ",
+                "— the package-relative entry of the application's local backend; a version-1 to ",
+                "version-3 manifest carrying it is refused as an unknown field. ",
                 "NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) ",
                 "whether engines.fredo's semver RANGE admits the running Fredo (the two failure ",
                 "families are distinct: a malformed range is engines_range_invalid, a well-formed ",
@@ -2739,8 +3317,11 @@ mod schema_artifact {
                         "exactly one capability key — capabilities.orderActions — and version 3 ",
                         "adds exactly one ROW key inside it, capabilities.orderActions[i].hostAction ",
                         "(the declared action's routing target; a version-2 row carrying it is an ",
-                        "unknown field). Both keep capabilities.version at 1 (the capability ",
-                        "contract is additive within a major)."
+                        "unknown field). Version 4 adds exactly one capability key, ",
+                        "capabilities.localBackend (the application's local backend; a version-1 ",
+                        "to version-3 manifest carrying it is an unknown field). All keep ",
+                        "capabilities.version at 1 (the capability contract is additive within ",
+                        "a major)."
                     )
                 },
                 "id": {
@@ -2963,12 +3544,35 @@ mod schema_artifact {
                                 "mean the package declares no action; a declaration acts only through ",
                                 "the host's act leg, never on its own."
                             )
+                        },
+                        "localBackend": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": MANIFEST_CAPABILITY_LOCAL_BACKEND_KEYS,
+                            "properties": {
+                                "entry": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": concat!(
+                                        "Relative POSIX path to the application's local backend ",
+                                        "entry inside the package (must end with '.exe' on Windows; ",
+                                        "no absolute/drive/UNC form, backslash, '..' or empty ",
+                                        "segment, NUL, shell metacharacter or `__fredo` segment; ",
+                                        "no script extension). Presence of capabilities.localBackend ",
+                                        "declares the high-risk.local-backend capability — its ONE ",
+                                        "declaration route: listing that id in capabilities.highRisk ",
+                                        "is refused. Legal at manifestVersion 4 and later: an earlier ",
+                                        "manifest carrying this key is refused as an unknown field."
+                                    )
+                                }
+                            }
                         }
                     },
                     "description": concat!(
                         "The declared backend reach. ABSENT means zero reach — never ",
                         "\"everything except a deny list\". An installed application reaches nothing ",
-                        "else: there is no backend command of its own to declare."
+                        "else: its declared local backend is host-started and adds no command of ",
+                        "its own to declare."
                     )
                 },
                 "orderActionArgument": {
@@ -3341,6 +3945,54 @@ mod schema_artifact {
             rules[1]["then"]["required"],
             json!(["consequence"]),
             "an irreversible non-read row must carry a consequence"
+        );
+    }
+
+    /// Spec #3504 — the generated schema carries the local-backend contract:
+    /// `capabilities.localBackend` (closed to `entry`), manifestVersion 4 in the
+    /// accepted set, and `high-risk.local-backend` ABSENT from the `highRisk`
+    /// enum (its ONE declaration route is the object).
+    #[test]
+    fn the_schema_carries_the_local_backend_contract() {
+        let schema: Value =
+            serde_json::from_str(&generate_manifest_schema()).expect("the schema parses");
+
+        assert_eq!(
+            schema["properties"]["manifestVersion"]["enum"],
+            json!([1, 2, 3, 4]),
+            "manifestVersion is the accepted SET, in order"
+        );
+
+        let capabilities = &schema["$defs"]["capabilities"]["properties"];
+        let local_backend = &capabilities["localBackend"];
+        assert_eq!(local_backend["type"], json!("object"));
+        assert_eq!(local_backend["additionalProperties"], json!(false));
+        assert_eq!(
+            local_backend["required"],
+            json!(MANIFEST_CAPABILITY_LOCAL_BACKEND_KEYS),
+            "the localBackend object requires exactly entry"
+        );
+        let keys: Vec<&str> = local_backend["properties"]
+            .as_object()
+            .expect("localBackend properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["entry"],
+            "the localBackend object is closed to entry"
+        );
+
+        assert_eq!(
+            capabilities["highRisk"]["items"]["enum"],
+            json!(high_risk_ids()),
+            "the high-risk ids come from CapabilityId"
+        );
+        assert!(
+            !high_risk_ids().contains(&CapabilityId::HighRiskLocalBackend.as_str()),
+            "high-risk.local-backend is NOT in the highRisk enum: its ONE declaration route is \
+             capabilities.localBackend"
         );
     }
 

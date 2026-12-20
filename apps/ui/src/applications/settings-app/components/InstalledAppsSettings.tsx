@@ -115,6 +115,7 @@ import {
   HStack,
   Icon,
   Skeleton,
+  Spinner,
   Text,
   VStack,
 } from '@chakra-ui/react';
@@ -1732,6 +1733,20 @@ export const InstalledAppsSettings: React.FC = () => {
                       const allowed = entryStatus.consented.includes(capability);
                       const key = consentPairKey(entry.id, capability);
                       const busy = consentInFlight.has(key);
+                      // Spec #3504 ST-6 — the status line prefers the capability's
+                      // own note; a capability with no note renders the shipped
+                      // shared line byte-identically. The source is a FACT, always
+                      // present, so QA can tell the two apart (never an absence).
+                      const capabilityNote = copy
+                        ? allowed
+                          ? copy.grantedNote
+                          : copy.blockedNote
+                        : undefined;
+                      const statusSource =
+                        capabilityNote !== undefined ? 'capability' : 'shared';
+                      const statusLine =
+                        capabilityNote ??
+                        (allowed ? CONSENT_ENABLED_LINE : CONSENT_BLOCKED_LINE);
                       return (
                         <HStack
                           key={key}
@@ -1793,13 +1808,15 @@ export const InstalledAppsSettings: React.FC = () => {
                                   </Text>
                                 </HStack>
                                 <Text
+                                  data-testid="installed-apps-consent-status"
+                                  data-status-source={statusSource}
                                   fontSize="xs"
                                   color="fg.muted"
                                   mt={1}
                                   role="status"
                                   aria-live="polite"
                                 >
-                                  {allowed ? CONSENT_ENABLED_LINE : CONSENT_BLOCKED_LINE}
+                                  {statusLine}
                                 </Text>
                               </>
                             ) : null}
@@ -1828,6 +1845,8 @@ export const InstalledAppsSettings: React.FC = () => {
                               }
                               loading={busy}
                               disabled={busy}
+                              _motionReduce={{ transition: 'none', animation: 'none' }}
+                              spinner={<Spinner size="inherit" borderWidth="0.125em" color="inherit" _motionReduce={{ transition: 'none', animation: 'none' }} />}
                               onClick={() => void handleConsent(entry.id, capability, allowed)}
                             >
                               {allowed ? REVOKE_BUTTON_TEXT : ALLOW_BUTTON_TEXT}

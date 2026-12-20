@@ -193,7 +193,7 @@ declares one.
 
 | Key | Rule |
 |---|---|
-| `manifestVersion` | `1`, `2` or `3` — this build accepts all three; `2` adds the `capabilities.orderActions` declaration block and `3` adds its optional `hostAction` routing key (section 3.1) |
+| `manifestVersion` | `1`, `2`, `3` or `4` — this build accepts all four; `2` adds the `capabilities.orderActions` declaration block, `3` adds its optional `hostAction` routing key (section 3.1), and `4` adds the `capabilities.localBackend` declaration (section 3.2) |
 | `id` | lowercase letters, digits and hyphens — **no dots**; at most 96 characters; the id becomes part of your window's label; not one of Fredo's in-build application ids |
 | `displayName` | 1–64 characters |
 | `version` | SemVer 2.0.0, with no `v` prefix |
@@ -234,6 +234,9 @@ pg_database_reset          spawn_terminal_session
 
 The list is closed. Anything not in it is refused as `action_not_grantable`, and an action whose
 capability your package did not declare is refused as `action_not_declared`. <!-- claim:C-15 -->
+
+A declared local backend (section 3.2) is **not** an action in this list: your window cannot start,
+stop or restart it, and declaring one adds nothing to the eight actions above.
 
 A refused call rejects with a typed refusal carrying one of six codes: `action_not_declared`,
 `action_not_grantable`, `consent_required`, `scope_denied`, `caller_unknown`, `app_not_installed`.
@@ -287,17 +290,21 @@ rules that matter to you as an author:
   grants it no more reach than an installed package.**
 
 **The trust premise, stated plainly.** A folder you choose is **user-managed**: the app's bytes are
-yours and the user is their author, so there is **no whole-file hash pin for them — and none is
-claimed**. The per-file SHA-256 record that applies to the package source does not apply here. What
-does apply is stated as what Fredo does: confinement to the app's own folder (the relative-traversal
-rule — a request is served only when its **own** path resolves, with no traversal, to a regular file
-inside that app's own folder, and the app's own `fredo-app.json` is never served), single-root
-resolution (app folders are read from the configured folder only), and a declaration that is re-read
-and re-validated at every surface and **fails closed to zero reach** when it cannot be read. A folder
-app also cannot rewrite its own declaration, because the third-party tier holds **no file-writing
-capability**. This is **not** per-caller isolation and none is claimed: the serve handler is
-id-keyed, so a same-origin request naming *another* app id resolves to *that* app's own files — the
-same shared-origin model a package has.
+yours and the user is their author, so there is **no whole-file hash pin for the app's own files —
+and none is claimed**. The per-file SHA-256 record that applies to the package source does not apply
+here — with ONE exception (Spec #3504): a folder-sourced app's declaration (`fredo-app.json`) is
+pinned when the user grants it `high-risk.local-backend` (section 3.2). Fredo records the SHA-256 of
+your `fredo-app.json` bytes in `<app_data_dir>/installed-apps-declaration-pins.json` at consent
+grant, verifies that digest on every read of the declaration while a pin is recorded — a mismatch is
+refused `integrity_mismatch` and grants zero reach — and drops the pin when the user revokes the
+capability; a later grant re-pins the current bytes. What does apply is stated as what Fredo does:
+confinement to the app's own folder (the relative-traversal rule — a request is served only when its
+**own** path resolves, with no traversal, to a regular file inside that app's own folder, and the
+app's own `fredo-app.json` is never served), single-root resolution (app folders are read from the
+configured folder only), and a declaration that is re-read and re-validated at every surface and
+**fails closed to zero reach** when it cannot be read. This is **not** per-caller isolation and none
+is claimed: the serve handler is id-keyed, so a same-origin request naming *another* app id resolves
+to *that* app's own files — the same shared-origin model a package has.
 
 ---
 
@@ -357,28 +364,22 @@ nothing — there is no permissive default. <!-- claim:C-25 -->
 | `high-risk.database-query` | run SQL against the user's own configured database connections, through the database actions | required, per application |
 | `high-risk.database-reset` | re-initialise Fredo's database — a destructive reset | required, per application |
 | `high-risk.process-spawn` | start a terminal session on the user's machine | required, per application |
+| `high-risk.local-backend` | run the application's own declared local backend — a program from the application's package — on this computer while the app is open, reachable only from the app's own window on loopback | required, per application |
 
 <!-- claim:C-26 -->
 
 A high-risk capability that is declared but not consented to is refused at call time as
 `consent_required`; the grant is per application and re-read on every call. A grant to one
-application never enables another. <!-- claim:C-27 -->
+application never enables another. <!-- claim:C-27 --> `high-risk.local-backend` is the exception
+to *at call time*: its gate is at start — an application declaring it opens in the
+`consent_required` state with no backend running until the user allows it for that application
+(section 3.2).
 
 Your package can never add an action. There is no capability that installs a package, opens a window,
 grants consent, changes settings or creates a window — those are the user's actions, not an
 application's. <!-- claim:C-28 -->
 
-**A capability that lets you write files would arrive with a manifest pin.** Nothing you can declare
-today gives your package a write surface: the actions available to you are the eight in section 1.3, and
-`data.tables` writes rows into your own declared tables, not files. Your declaration is trusted at all
-only because Fredo writes it — `<id>/manifest.json` is produced by the host during the install, not by
-your package — and the files you ship are recorded separately, as per-file SHA-256 digests. So if a
-future Fredo adds a capability that lets a third-party app **write files** — a general file or
-asset capability, a writable resource directory, a per-app cache path — that capability must, in the
-same change, integrity-pin the canonical `<id>/manifest.json`: cover it in the install record's digest
-set and verify that digest **before** the manifest is read. Without that pin the declaration would be
-authored by the code it constrains, and every guarantee in this guide about what your package may
-reach would rest on your own word.
+**The one capability that lets your application write files is the declared local backend — and the manifest pin is already in place (Spec #3504).** The actions available to you are still the eight in section 1.3, and `data.tables` writes rows into your own declared tables, not files; the one program Fredo runs for your application is its declared local backend (section 3.2), and that program runs as the user, with the user's own OS privileges, and there is no OS sandbox. Your declaration is trusted at all only because Fredo writes it — `<id>/manifest.json` is produced by the host during the install, not by your package — and the files you ship are recorded separately, as per-file SHA-256 digests. That is why the manifest-integrity precondition was met in the same change that added the local backend: for a package, `record.json` carries `manifestSha256` (the SHA-256 of the canonical `manifest.json` bytes) and the manifest digest is verified before the manifest is read (verify-then-parse over one buffer; a mismatch is `integrity_mismatch`); for a folder-sourced app, `fredo-app.json` is pinned at consent grant in `installed-apps-declaration-pins.json` and verified on every declaration read while the pin is recorded. The rule still holds for anything later: a future capability that lets a third-party app **write files** — a general file or asset capability, a writable resource directory, a per-app cache path — must, in the same change, integrity-pin the canonical `<id>/manifest.json`: cover it in the install record's digest set and verify that digest **before** the manifest is read. Without that pin the declaration would be authored by the code it constrains, and every guarantee in this guide about what your package may reach would rest on your own word.
 <!-- claim:C-71 -->
 
 ### 3.1 Order actions — what Fredo may carry out in your application
@@ -513,6 +514,129 @@ step, relay the refusal's own **code** in `detail` — one of the six codes in s
 `app_not_installed`. A status outside the four above is recorded as `failed`; an unset `detail` is an
 absent key, never `null`. The host writes one record entry per attempted action; an unattempted step (the
 run halted before it) has no entry.
+
+### 3.2 The local backend — `capabilities.localBackend` (manifestVersion 4)
+
+Your application can declare a **local backend**: a program from its own package that Fredo starts for
+it while the app is open, bound to loopback, and stops with the app (Spec #3504). It is a
+**capability**, not a command — you declare it in your manifest, the user allows it per application,
+and the host runs it.
+
+```json
+{
+  "manifestVersion": 4,
+  "id": "com-example-editor",
+  "displayName": "Editor",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.1.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": {
+    "version": 1,
+    "localBackend": { "entry": "backend/server.exe" }
+  }
+}
+```
+
+**The declaration.** `capabilities.localBackend` is an object whose closed key set is `["entry"]` —
+an unknown key inside it is refused `manifest_unknown_field` at `capabilities.localBackend.<key>`,
+and a `capabilities.localBackend` that is not an object is refused `manifest_invalid_field` at
+`capabilities.localBackend`. It is legal at `manifestVersion: 4` only: this build accepts
+`manifestVersion` `1`, `2`, `3` and `4`, and a v1–v3 manifest carrying `capabilities.localBackend` is
+refused `manifest_unknown_field` at `capabilities.localBackend`. `capabilities.version` stays `1`. A
+`manifestVersion: 4` manifest with no `localBackend` key is a valid v4 package that declares no
+backend.
+
+**`capabilities.localBackend.entry`.** A string naming the program inside your package: a relative
+POSIX path — no backslash, no leading `/`, no `:` drive or scheme prefix, no `..` segment, no empty
+segment, no NUL, no shell metacharacter (`` & | ; $ > < ` " ' ^ % ! ( ) { } [ ] ``), and not the
+host-reserved `__fredo` segment. On Windows it must end with `.exe`; on other platforms it must not
+end with a script extension (`.bat`, `.cmd`, `.ps1`, `.psm1`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`,
+`.py`, `.rb`, `.pl`, `.php`, `.vbs`, `.wsf`). A violation is refused `manifest_invalid_field` at
+`capabilities.localBackend.entry` (the detail names the rule); a missing or non-string `entry` is the
+same code at the same field. The entry must exist as a regular file in your package — the archive at
+install, or the app folder for a folder-sourced app — or the install is refused `entry_missing` at
+`capabilities.localBackend.entry`.
+
+**The capability id and its ONE declaration route.** The presence of `capabilities.localBackend`
+declares the capability id `high-risk.local-backend` — and that is its **only** declaration route.
+Listing `high-risk.local-backend` in `capabilities.highRisk` is refused `manifest_invalid_field` at
+`capabilities.highRisk[i]`. The capability is consent-gated per application: Fredo starts no backend
+for your app until the user allows `high-risk.local-backend` for that application in **Settings →
+Third-party apps**, and the grant is re-read on every open. A grant to one application never enables
+another. The gate is a **start-time** gate: granting never starts a live window's backend — the next
+open does; revoking stops a running backend and reloads your open window so it re-serves in the
+`consent_required` state, and a later open does not restart the backend without a fresh grant.
+
+**What Fredo runs, and how.** Fredo launches the resolved absolute path of your entry inside the
+package's own serve root (`<id>/files/<entry>` for a package; your app folder for a folder-sourced
+app) **directly** — no shell, no command string, no interpreter and no `PATH` lookup; the program is
+never a bare name. The host-owned manager (`local_backend.rs`) keeps at most one instance per
+application id and owns the lifecycle: the backend starts when the app opens (a re-open while the
+window exists focuses it and reuses the running instance; a re-open after the window closed starts a
+single fresh instance with a new port and a new token) and stops — killing its process tree — when
+the window closes, the app is turned off or removed, the `high-risk.local-backend` consent is
+revoked, or Fredo exits. Before any process exists Fredo verifies the declaration: for a package, the
+canonical `manifest.json` against the record's `manifestSha256` pin and the entry against the
+package's recorded file pin; for a folder-sourced app, `fredo-app.json` against the declaration pin
+recorded at consent grant (`<app_data_dir>/installed-apps-declaration-pins.json`) and the entry as a
+regular file inside the folder.
+
+**The environment contract.** Your backend process receives exactly four environment variables and
+runs with its `current_dir` set to the per-app data directory
+`<app_data_dir>/installed-apps-backend-data/<id>/`:
+
+| Variable | Meaning |
+|---|---|
+| `FREDO_LOCAL_BACKEND_PORT` | the host-chosen ephemeral port to bind — bound on `127.0.0.1` only |
+| `FREDO_LOCAL_BACKEND_TOKEN` | a fresh 122-bit per-instance bearer token (`Uuid::new_v4()`, a 36-character simple string) |
+| `FREDO_LOCAL_BACKEND_DATA_DIR` | the per-app data directory your backend writes under (its `current_dir`) |
+| `FREDO_LOCAL_BACKEND_PACKAGE_DIR` | your package's own serve root — read your own files from here (read-only by convention) |
+
+Every request must carry the header `Authorization: Bearer <token>` — the token is the per-instance
+secret, exposed only to your own document and your backend's environment and never logged. Your
+backend should allow the app document's own origin (`INSTALLED_APP_ORIGIN`): `http://fredoapp.localhost`
+on Windows and `fredoapp://localhost` elsewhere. Fredo waits up to 8 seconds
+(`LOCAL_BACKEND_READY_TIMEOUT_MS` = 8_000, inside the bootstrap's 10 s mount watchdog) for the backend
+to accept a loopback connection; a spawn error, an exit before ready, or a timeout is reported
+`start_failed`.
+
+**The document contract — `__fredo-config.backend`.** For a declaring app, the served
+`__fredo-config` carries a `backend` object, and `window.__FREDO_INSTALLED__.backend` is the same
+object. Its `state` is one of three values:
+
+| `state` | Optional keys present | Meaning |
+|---|---|---|
+| `running` | `port` (number) and `token` (string) | the backend is running; your document reaches it at `http://127.0.0.1:<port>` with `Authorization: Bearer <token>` |
+| `consent_required` | none | the app was opened without the `high-risk.local-backend` grant; no backend was started |
+| `failed` | `code` (`LocalBackendRefusalCode`) and `detail` (string) | the backend could not be started; the app is open without it |
+
+An unset optional key is **absent**, never `null`. `LocalBackendRefusalCode` is the closed set
+`entry_missing`, `manifest_not_pinned`, `integrity_mismatch`, `start_failed` — reported in the
+`backend` document's `code`, never as an `InstalledAppRefusalCode`. For `consent_required` and
+`failed`, the host-authored bootstrap renders a note (`data-testid="installed-app-backend-note"`,
+`role="status"`, `aria-live="polite"`, `data-backend-state`, and `data-backend-code` when failed)
+explaining the state; for `running` no note renders. A non-declaring app's document carries no
+`backend` key and no note.
+
+**The per-document Content-Security-Policy.** While your backend runs, your own entry document's
+policy is the baseline with **only** `connect-src` changed: `connect-src ipc: http://ipc.localhost
+http://127.0.0.1:<port>` — the exact host-chosen port, never a wildcard port (`:*`) and never a
+second origin; no other directive changes. Every other document keeps `INSTALLED_APP_CSP`
+byte-identically: a non-declaring app, another application's document, the bootstrap and the beacon.
+Your document therefore fetches your backend with the token header, for example
+`fetch('http://127.0.0.1:' + backend.port + '/probe', { headers: { Authorization: 'Bearer ' + backend.token } })`.
+
+**The limits — stated plainly.** The backend runs as you, with your own OS privileges, and there is
+**no OS sandbox**: containment is package-contained code, loopback-only reachability, the
+per-instance bearer token, the per-document CSP and the host-owned lifecycle — not process isolation.
+Your document reaches it on loopback only, and it is never reachable from another machine. Your
+application cannot start, stop or restart the backend itself — there is no dispatch action, no
+command and no capability for it, and the eight dispatchable actions in section 1.3 are unchanged.
+Declaring a local backend adds no command to `COMMAND_MANIFEST`, no permission to
+`permissions/app/default.toml`, no capability file and no `core:*` grant; `high-risk.local-backend`
+is a host-only capability with no dispatch row, and `capabilities/installed-app-commands.json` is
+unchanged. A legacy package record without `manifestSha256` still lists and reads its manifest, and
+the local-backend start refuses it `manifest_not_pinned`.
 
 ---
 
@@ -716,9 +840,12 @@ removed within major `1`. <!-- claim:C-47 -->
   own window; nothing your application does reaches the host window's keyboard handling. The host's
   keyboard surface is documented in `docs/ARCHITECTURE.md` (the limitation row: an installed app
   cannot join the keyboard/navigation dispatch tree). <!-- claim:C-51 -->
-- **No backend action of its own.** Your application can invoke only the eight dispatchable actions,
-  and only those its package's capabilities cover. It cannot add a command, add a capability, or
-  declare one it was not granted. <!-- claim:C-52 -->
+- **The only program Fredo runs for your application is its declared local backend (section 3.2).**
+  Your application can invoke only the eight dispatchable actions, and only those its package's
+  capabilities cover. It cannot add a command, add a capability, or declare one it was not granted.
+  The declared local backend is host-started and host-stopped — your window cannot start, stop or
+  restart it — and it adds no action, no command and no permission to the installed tier.
+  <!-- claim:C-52 -->
 - **No colour values of its own.** Every painted colour comes from a published token name
   (section 5). <!-- claim:C-53 -->
 - **Packages are unsigned.** There is no signature and no registry; trust in a package is the user's
@@ -742,15 +869,15 @@ and a `field` naming the exact dotted manifest path when one field is at fault. 
 | `not_a_zip` | — | the package must be a zip file |
 | `no_manifest` | — | put `fredo-app.json` at the archive root, not in a subfolder |
 | `manifest_malformed` | — | make `fredo-app.json` valid JSON whose top level is an object |
-| `manifest_unknown_field` | the unknown key's dotted path | remove it, or use one of the eight top-level keys |
-| `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
-| `unsupported_manifest_version` | `manifestVersion` | use a supported version — `1`, `2` or `3` |
+| `manifest_unknown_field` | the unknown key's dotted path | remove it, or use one of the eight top-level keys (a `capabilities.localBackend` on a `manifestVersion` 1–3 manifest is refused here too; so is an unknown key inside `capabilities.localBackend`) |
+| `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, the `capabilities.localBackend.entry` path rule, listing `high-risk.local-backend` in `capabilities.highRisk`, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
+| `unsupported_manifest_version` | `manifestVersion` | use a supported version — `1`, `2`, `3` or `4` |
 | `id_invalid` | `id` | use lowercase letters, digits and hyphens — no dots — at most 96 characters |
 | `id_reserved` | `id` | choose an id outside Fredo's seven in-build application ids (section 1.1) |
 | `version_invalid` | `version` | use SemVer 2.0.0 with no `v` prefix |
 | `engines_range_invalid` | `engines.fredo` | write a SemVer range such as `">=0.1.0"`; `"*"` and an empty string are refused |
 | `host_incompatible` | `engines.fredo` | widen the range so it includes the running Fredo version (the detail names both the declared range and the running version) |
-| `entry_missing` | `entry.document` or `entry.module` | ship the file the entry names, at the exact relative path |
+| `entry_missing` | `entry.document`, `entry.module` or `capabilities.localBackend.entry` | ship the file the entry names, at the exact relative path |
 | `entry_invalid` | `entry.document` or `entry.module` | make it a relative POSIX path ending `.html` or `.js`, with no `..` |
 | `unsafe_path` | — | remove the archive entry: names may not be absolute, carry a drive or UNC prefix, use backslashes, contain `..`, or be links |
 | `reserved_path` | — | rename the path segment that claims `__fredo/` |
@@ -774,6 +901,18 @@ total, `capabilities.data.tables[i].retention.maxRows` for one table's ceiling) 
 table and the declared value in the detail. The code vocabulary is closed: a limit breach is one
 more way a declared field fails the format Fredo requires, not a new kind of refusal.
 <!-- claim:C-70 -->
+
+The local backend (section 3.2) reuses the same codes for its declaration: `manifest_invalid_field`
+at `capabilities.localBackend.entry` for an unsafe or wrong-extension entry, and at
+`capabilities.highRisk[i]` for listing `high-risk.local-backend` in `capabilities.highRisk`;
+`manifest_unknown_field` at `capabilities.localBackend` on a `manifestVersion` 1–3 manifest, or at
+`capabilities.localBackend.<key>` for an unknown key inside the object; and `entry_missing` at
+`capabilities.localBackend.entry` when the declared entry is not a regular file in the package. Its
+runtime outcomes are a separate, closed vocabulary carried in the served document's `backend` object
+— **not** an `InstalledAppRefusalCode`: the states `running`, `consent_required` and `failed`
+(`LocalBackendState`), and the refusal codes `entry_missing`, `manifest_not_pinned`,
+`integrity_mismatch`, `start_failed` (`LocalBackendRefusalCode`, in the `backend` document's `code`).
+The frozen 22-code `InstalledAppRefusalCode` and the six-code `CapabilityRefusalCode` are unchanged.
 
 A missing `description` is **not** a refusal — it stays optional in the schema above and never appears
 in this table. Its consequence is elsewhere: Fredo's companion cannot work inside an application that

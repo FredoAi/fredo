@@ -56,6 +56,18 @@
   var HOOK_FAILURE_REASON = "installed-app-failure-reason";
   var HOOK_RETRY = "installed-app-retry";
 
+  // Spec #3504 (ST-3) — the host-authored local-backend note. Rendered ONLY
+  // when the served `__fredo-config.backend.state` is `consent_required` or
+  // `failed`; a document with no `backend` key renders nothing new.
+  var HOOK_BACKEND_NOTE = "installed-app-backend-note";
+  var HOOK_BACKEND_NOTE_CODE = "installed-app-backend-note-code";
+  var BACKEND_STATE_CONSENT_REQUIRED = "consent_required";
+  var BACKEND_STATE_FAILED = "failed";
+  var BACKEND_NOTE_CONSENT_REQUIRED =
+    "This app's local backend is not running because you have not allowed it. To use it, allow the local backend for this app in Settings → Third-party apps, then reopen this app.";
+  var BACKEND_NOTE_FAILED =
+    "This app's local backend could not start, so the app is open without it.";
+
   // Plain-language reason sentences (UI/UX §3.3, one per cause).
   var REASON_TEXT = {
     mount_timeout: "It didn't finish loading within 10 seconds.",
@@ -70,7 +82,14 @@
   var CONFIG_ELEMENT_ID = "__fredo-config";
 
   var state = {
-    config: { appId: "", version: "", displayName: "", module: "", theme: { tokens: [], colorScheme: "light" } },
+    config: {
+      appId: "",
+      version: "",
+      displayName: "",
+      module: "",
+      theme: { tokens: [], colorScheme: "light" },
+      backend: null
+    },
     mounted: false,
     failed: false,
     watchdog: null
@@ -114,6 +133,12 @@
       }
       if (parsed.theme && typeof parsed.theme === "object") {
         state.config.theme = parsed.theme;
+      }
+      // Spec #3504 (ST-3) — the declaring application's local-backend object.
+      // Absent for a non-declaring document, so `state.config.backend` stays null
+      // and the global carries no `backend` key.
+      if (parsed.backend && typeof parsed.backend === "object") {
+        state.config.backend = parsed.backend;
       }
       // A host-authored failure document carries the reason the load was refused
       // BEFORE an application document existed (e.g. the entry document's bytes
@@ -365,6 +390,74 @@
     }
   }
 
+  // Spec #3504 (ST-3) — the honest no-backend note.
+  //
+  // A declaring application whose served `backend.state` is `consent_required`
+  // or `failed` gets ONE host-authored, non-interactive, non-dismissible status
+  // note as a direct `document.body` child, placed BEFORE the application root
+  // (and so after the development mode band when one is present). `running`
+  // renders no note, and a document with no `backend` key — every non-declaring
+  // application — renders nothing new (the released document bytes stay
+  // byte-identical).
+  function renderBackendNote() {
+    var backend = state.config.backend;
+    if (!backend || typeof backend !== "object") {
+      return;
+    }
+    var backendState = backend.state;
+    if (
+      backendState !== BACKEND_STATE_CONSENT_REQUIRED &&
+      backendState !== BACKEND_STATE_FAILED
+    ) {
+      return;
+    }
+    if (document.querySelector('[data-testid="' + HOOK_BACKEND_NOTE + '"]')) {
+      return;
+    }
+
+    var note = element("div", "fredo-backend-note");
+    note.setAttribute("data-testid", HOOK_BACKEND_NOTE);
+    note.setAttribute("role", "status");
+    note.setAttribute("aria-live", "polite");
+    note.setAttribute("data-backend-state", backendState);
+    note.style.boxSizing = "border-box";
+    note.style.margin = "12px";
+    note.style.padding = "10px 12px";
+    note.style.borderRadius = "8px";
+    note.style.border = "1px solid var(--border-color, GrayText)";
+    note.style.background =
+      "color-mix(in srgb, var(--accent-primary) 12%, var(--body-bg, Canvas))";
+    note.style.color = "var(--text-primary, CanvasText)";
+    note.style.fontFamily = "var(--font-base, system-ui, sans-serif)";
+    note.style.fontSize = "13px";
+    note.style.lineHeight = "1.5";
+
+    if (backendState === BACKEND_STATE_FAILED) {
+      var code = typeof backend.code === "string" ? backend.code : "";
+      if (code.length > 0) {
+        note.setAttribute("data-backend-code", code);
+      }
+      note.appendChild(document.createTextNode(BACKEND_NOTE_FAILED + " "));
+      if (code.length > 0) {
+        var codeNode = element("span", "fredo-backend-note-code");
+        codeNode.setAttribute("data-testid", HOOK_BACKEND_NOTE_CODE);
+        codeNode.style.fontFamily =
+          "var(--font-mono, ui-monospace, Consolas, monospace)";
+        codeNode.textContent = code;
+        note.appendChild(codeNode);
+      }
+    } else {
+      note.textContent = BACKEND_NOTE_CONSENT_REQUIRED;
+    }
+
+    var root = document.querySelector('[data-testid="' + HOOK_ROOT + '"]');
+    if (root && root.parentNode === document.body) {
+      document.body.insertBefore(note, root);
+    } else {
+      document.body.appendChild(note);
+    }
+  }
+
   // 2. A throw or a rejection while loading renders the failure panel. Once the
   // app has mounted, its own errors are its business: overlaying a working
   // application would be worse than letting the error surface in its console.
@@ -514,7 +607,7 @@
 
     // 3 (continued). The context minus `root`, exactly as the app-author contract
     // describes it. No IPC is required to be correctly themed.
-    window.__FREDO_INSTALLED__ = {
+    var installed = {
       appId: state.config.appId,
       version: state.config.version,
       theme: state.config.theme,
@@ -522,6 +615,16 @@
       // never observable in a partially-built state.
       invoke: invokeAction
     };
+    // Spec #3504 (ST-3) — the same `backend` object the config carried, present
+    // on the global IFF the config carried it.
+    if (state.config.backend && typeof state.config.backend === "object") {
+      installed.backend = state.config.backend;
+    }
+    window.__FREDO_INSTALLED__ = installed;
+
+    // Spec #3504 (ST-3) — the host-authored no-backend note (no-op unless the
+    // config carried a `consent_required` / `failed` backend state).
+    renderBackendNote();
 
     if (state.config.startupFailure) {
       // The host refused this load before any application document existed.
