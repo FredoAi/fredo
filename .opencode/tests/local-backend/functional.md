@@ -603,17 +603,18 @@
   `data-capability="high-risk.local-backend"`, in both theme presets.
   - EXPECTED: row padding 12px (`py=3`) with 8px gap (`gap=2`) and a 1px `border.subtle` divider
     (computed padding-top 12px, gap 8px, border-bottom 1px); chip radius full; the Allow/Revoke
-    control radius md = 8px via its own `borderRadius="md"` prop (computed `border-radius: 8px`, not
-    the framework stock 4px); typography: consequence `sm` = 14px `fg.default`, class tag `xs` = 12px
-    600 uppercase 0.04em, capability id `xs` mono (`fonts.mono` stack) `fg.muted`; motion-or-state:
-    the state is a TEXT chip (`Allowed` / `Not allowed`) plus icon (`LuShieldCheck`
-    `var(--status-success)` / `LuShieldOff` `fg.muted`), the control swapped in the same DOM slot
-    (`installed-apps-consent-grant` ↔ `installed-apps-consent-revoke`), busy = `loading` + `disabled`;
-    no new animation authored.
+    control radius md via its own `borderRadius="md"` prop — computed `border-radius`: 6px =
+    `var(--chakra-radii-md)` (Chakra v3 `md` = 0.375rem), not the framework stock 4px; typography:
+    consequence `sm` = 14px `fg.default`, class tag `xs` = 12px 600 uppercase 0.04em, capability id
+    `xs` mono (`fonts.mono` stack) `fg.muted`; motion-or-state: the state is a TEXT chip (`Allowed` /
+    `Not allowed`) plus icon (`LuShieldCheck` `var(--status-success)` / `LuShieldOff` `fg.muted`), the
+    control swapped in the same DOM slot (`installed-apps-consent-grant` ↔
+    `installed-apps-consent-revoke`), busy = `loading` + `disabled`; no new animation authored.
   - FAIL IF: the row omits a named trait — computed row padding is not 12px, gap is not 8px, control
-    border-radius is not 8px (for example the stock 4px), the state is not a text chip, the
-    consequence is not 14px, the class tag is not 12px uppercase 0.04em, the id is not mono 12px, the
-    control does not swap in the same DOM slot, or a new animation is authored.
+    border-radius is not `var(--chakra-radii-md)` / 6px (for example the framework stock 4px), or the
+    `borderRadius="md"` prop is missing, the state is not a text chip, the consequence is not 14px,
+    the class tag is not 12px uppercase 0.04em, the id is not mono 12px, the control does not swap in
+    the same DOM slot, or a new animation is authored.
 
 ## Copy-contract rows (product docs; quote the sentence, judge polarity, tag)
 
