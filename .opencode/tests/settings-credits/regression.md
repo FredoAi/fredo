@@ -59,27 +59,34 @@
 ## R-3 — The webview capability surface is unchanged (the opener must not widen it)
 
 - [ ] **R-3.** `powershell -NoProfile -File .opencode/scripts/inspect-webview-config.ps1`.
-  - **Expected:** every `CHECK <name> PASS` line, in particular
-    `capabilities.expected-files` (exactly `default.json`, `mcp-bridge-dev.json`,
-    `app-commands.json`, **`installed-app-commands.json`** — **INVERTED IN PLACE by #3146**: the
-    installed tier now has its own capability file, so the release set is four, not three), the
-    installed-reach check (exactly ONE file matches an `installed-<probe>` label and it grants exactly
-    `allow-installed-app-invoke` — quote the `CHECK` line **verbatim as shipped at the tested commit**,
+  - **Expected (RE-CUT by Spec #3502):** every `CHECK <name> PASS` line, in particular
+    `capabilities.expected-files` (the five auto-loaded capability files: `default.json`,
+    `mcp-bridge-dev.json`, `app-commands.json`, **`installed-app-commands.json`**,
+    **`overlay-commands.json`** — the release set is five since #3383, re-cut by Spec #3502 from the
+    pre-widening count), the re-cut installed-reach check (exactly ONE file matches an
+    `installed-<probe>` label and it grants the ordered 8-entry named companion-host permission set —
+    `core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke` — with every `core:*` entry inside the
+    3-entry `core:event` allowlist; quote the `CHECK` line **verbatim as shipped at the tested commit**,
     G-419), `capabilities.all.no-shell-exec`, `app.withGlobalTauri=false`, and the CSP set
-    (`script-src` without `'unsafe-inline'`, `style-src 'unsafe-inline'`, `connect-src` with `ipc:`).
-  - **Fails if:** a capability file is added **beyond the four named here** or edited in a way that
-    changes a `windows`/`permissions` array, `shell:allow-open` reappears, the CSP is relaxed (e.g.
-    `connect-src https:`), `withGlobalTauri` flips to true, or a SECOND capability matches
-    `installed-*`.
-  - **Edge (INVERTED BY #3146 — the old sentence said any `installed-*` label in
+    (`script-src` without `'unsafe-inline'`, `style-src 'unsafe-inline'`, `connect-src` with `ipc:`,
+    plus the Spec #3502 `frame-src http://fredoapp.localhost fredoapp:` on both host policies).
+  - **Fails if:** a capability file is added **beyond the five named here** or edited in a way that
+    changes a `windows`/`permissions` array beyond the Spec #3502 named-set re-cut, `shell:allow-open`
+    reappears, the CSP is relaxed (e.g. `connect-src https:`, a wider `frame-src`), `withGlobalTauri`
+    flips to true, or a SECOND capability matches `installed-*`.
+  - **Edge (INVERTED BY #3146; RE-CUT BY SPEC #3502 — the old sentence said any `installed-*` label in
     `permissions/app/default.toml` + `capabilities/app-commands.json` removes installed-app isolation).**
-    The two tiers are now separated by **cardinality and exact-set**, not by absence:
+    The tiers are separated by **cardinality and ordered exact-set**, not by absence:
     `permissions/app/default.toml` is a permission SET (no `windows` key), `capabilities/app-commands.json`
-    targets only the four built-in labels, and `capabilities/installed-app-commands.json` targets only
-    `installed-*` with exactly `["allow-installed-app-invoke"]`. What removes isolation now is the two
-    classes **overlapping**: an `installed-*` entry in `default.json`/`mcp-bridge-dev.json`/
-    `app-commands.json` (which would hand `core:*` or a shell/bridge grant to an untrusted document), or
-    a second permission in the installed capability. Both are FAILs. See R-5.
+    targets only the four built-in labels, `capabilities/overlay-commands.json` targets only
+    `companion-overlay`, and `capabilities/installed-app-commands.json` targets only `installed-*` with
+    the ordered 8-entry named companion-host permission set (every `core:*` entry inside the 3-entry
+    `core:event` allowlist). What removes isolation now is the classes **overlapping**: an `installed-*`
+    entry in `default.json`/`mcp-bridge-dev.json`/`app-commands.json` (which would hand `core:*` or a
+    shell/bridge grant to an untrusted document), a permission outside the named set, a `core:*` outside
+    the 3-entry event allowlist, or a second capability matching `installed-*`. All are FAILs. See R-5.
 - [ ] **R-4.** Read `apps/tauri/src-tauri/src/lib.rs`'s `generate_handler![…]` and
       `apps/ui/src/applications/settings-app/credits/CreditsSettings.tsx`.
   - **Expected:** the only new webview→OS path is `open_external_link`; no product source calls
@@ -89,14 +96,18 @@
   - **Fails if:** a `Link href`-style navigation, `window.open`, or a shell call is introduced to
     make the link "work".
 
-## R-5 — Installed applications match EXACTLY ONE capability (inverted in place by #3146)
+## R-5 — Installed applications match EXACTLY ONE capability (inverted in place by #3146; RE-CUT by Spec #3502)
 
 - [ ] **R-5.** Enumerate every `apps/tauri/src-tauri/capabilities/*.json` with a **directory listing**
   and parse each file's `windows`/`webviews` arrays, glob-matching the probe label `installed-<probe>`.
   - **Expected:** **exactly ONE** file matches, and it is `installed-app-commands.json` with
-    `windows: ["installed-*"]` and `permissions: ["allow-installed-app-invoke"]` — quote the file and
-    both arrays. **Every other** file matches nothing (quote the per-file result). And
-    `permissions/app/default.toml` is still a permission *set* (no `windows` key) — quote it.
+    `windows: ["installed-*"]`, no `webviews`, no `remote`, and `permissions` exactly the ordered
+    8-entry named companion-host set — `core:event:allow-listen`, `core:event:allow-unlisten`,
+    `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+    `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke` (every
+    `core:*` entry inside the 3-entry `core:event` allowlist) — quote the file and both arrays.
+    **Every other** file matches nothing (quote the per-file result). And `permissions/app/default.toml`
+    is still a permission *set* (no `windows` key) — quote it.
   - **WHY NOT A GREP (G-430 — this row used to be "grep for `installed-` ⇒ 0").** The shipped
     installed-tier capability **names** the namespace by design, so a raw token count now returns ≥1 on
     a correct tree. The predicate is the PARSED matcher, and both the probe label and this assertion

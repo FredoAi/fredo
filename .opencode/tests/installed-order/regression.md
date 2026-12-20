@@ -95,13 +95,17 @@
   **A byte-equality reading of the file is a CONTROL, never the assertion** (G-585): the assertion is
   the behaviour (one route, one command, one pair).
 
-- [x] **R-O8 — the installed tier's authority surface is no wider.**
-  The two owning pin groups stay green and UNEDITED: `runtime::capability_guard` (exactly one
-  capability matches `installed-*`, one permission `allow-installed-app-invoke`, no `core:*`, one
-  command; `app-commands.json` still targets `["main","terminal","doom","app-*"]` with
-  `["default"]`) and `installed_apps::scheme` (the 8-directive `INSTALLED_APP_CSP` byte-equal,
-  `scheme.rs:79` `[carried]`; the audit's three mutation legs still redden,
-  `scheme.rs:1476-1509` `[re-derived]`). `DISPATCH_TABLE` stays **8** rows in order
+- [x] **R-O8 — the installed tier's authority surface is no wider (RE-CUT by Spec #3502; the
+  pre-widening single-permission clause is superseded, never deleted).**
+  The two owning pin groups stay green with the Spec #3502 re-cut assertions: `runtime::capability_guard`
+  (exactly one capability matches `installed-*`, granting the ordered 8-entry named companion-host
+  permission set — `core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+  `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+  `allow-llm-chat-with-status`, `allow-installed-app-invoke` — with every `core:*` entry inside the
+  3-entry `core:event` allowlist, no `webviews`, no `remote`; `app-commands.json` still targets
+  `["main","terminal","doom","app-*"]` with `["default"]`) and `installed_apps::scheme` (the 8-directive
+  `INSTALLED_APP_CSP` byte-equal, `scheme.rs:79` `[carried]`; the audit's three mutation legs still
+  redden, `scheme.rs:1476-1509` `[re-derived]`). `DISPATCH_TABLE` stays **8** rows in order
   (`dispatch.rs:87-96` `[carried]`).
 
 - [x] **R-O9 — the terminal's shipped declarations are untouched (SA-2).**
@@ -141,7 +145,8 @@
   slice EXTENDS that instrument (D-11); its rows keep their ids and their subjects, and R-O2 is the one
   re-cut owed there.
 - **`.opencode/tests/installable-apps/`** — OWNS the manifest/refusal/authority surface: F-2.5 (the
-  installed tier's reach is exactly one command), F-2.6 (label identity and the one pattern family),
+  installed tier's reach is the ordered 8-entry named companion-host permission set — re-cut by Spec
+  #3502), F-2.6 (label identity and the one pattern family),
   F-3.2/F-3.x (the install refusal family), F-7.2 (the tier classifier and the refusal wire shape),
   F-7.3 (the dispatch table as an ordered exact set). This slice WIDENS none of them.
 - **`.opencode/tests/terminal-order/`** — OWNS the terminal's shipped action (R-O9). Its `functional.md:6`

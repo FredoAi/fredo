@@ -33,7 +33,7 @@ config-only hardening: the app must behave exactly as before apart from the remo
 
 ## R-5 — Config contract
 
-- [ ] R-11: `app.security.capabilities` remains **absent** from `tauri.conf.json` (no explicit id list). EXPECT: both capability files are auto-loaded; `gen/schemas/capabilities.json` contains exactly `default` + `mcp-bridge-dev`.
+- [ ] R-11 (RE-CUT by Spec #3502): `app.security.capabilities` remains **absent** from `tauri.conf.json` (no explicit id list). EXPECT: the five auto-loaded capability files are present (`default.json`, `mcp-bridge-dev.json`, `app-commands.json`, `installed-app-commands.json`, `overlay-commands.json`) and `gen/schemas/capabilities.json` lists those five identifiers (`default`, `mcp-bridge-dev`, `app-commands`, `installed-app-commands`, `overlay-commands`) — the pre-widening "exactly `default` + `mcp-bridge-dev`" two-file count is superseded.
 - [ ] R-12: `tauri.conf.json` has no other changed key besides `app.security.csp`, `app.security.devCsp` (new), `app.withGlobalTauri` (true→false) — productName/version/identifier/build/bundle/macOS/NSIS all byte-identical.
 
 ## R-6 — External-link baseline (documented pre-existing defect)

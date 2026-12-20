@@ -68,16 +68,20 @@
   `allow-quit-app`); the drift-guard test is green; the built-in capability still matches ONLY
   `main`/`terminal`/`doom`/`app-*` (never `installed-*`); `quit_app` is wired to NO visible control
   (the tray is the only visible quit surface).
-  **Edge:** **the reach rule, updated by #3146** (the clause used to read "a new command reachable from
-  an `installed-<id>` window is a FAIL"). Since #3146 the installed tier legitimately reaches **exactly
-  ONE** command — `installed_app_invoke`, granted by `capabilities/installed-app-commands.json`
-  (`windows: ["installed-*"]`, `permissions: ["allow-installed-app-invoke"]`, no `core:*`). So:
-  **any** command reachable from an `installed-<id>` window **other than `installed_app_invoke`** is a
-  FAIL — including the three commands this row owns, which is the sharper statement: the resident-shell
-  control surface (window creation, lifecycle status, quit) must remain unreachable from an installed
-  document. Quote `installed-app-commands.json`'s `permissions` array beside the read of
-  `capabilities/app-commands.json` so the two tiers are visibly distinct. An installed-tier capability
-  carrying `core:*` is the specific widening this row exists to catch.
+  **Edge:** **the reach rule, updated by #3146 and RE-CUT by Spec #3502** (the clause used to read "a
+  new command reachable from an `installed-<id>` window is a FAIL"). Since Spec #3502 the installed
+  tier's capability is the **ordered 8-entry named companion-host permission set** —
+  `core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+  `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+  `allow-llm-chat-with-status`, `allow-installed-app-invoke` — granted by
+  `capabilities/installed-app-commands.json` (`windows: ["installed-*"]`, no `webviews`, no `remote`;
+  every `core:*` entry inside the 3-entry `core:event` allowlist). So: **any** command reachable from an
+  `installed-<id>` window **outside that named set** is a FAIL — including the three commands this row
+  owns, which is the sharper statement: the resident-shell control surface (window creation, lifecycle
+  status, quit) must remain unreachable from an installed document. Quote `installed-app-commands.json`'s
+  `permissions` array beside the read of `capabilities/app-commands.json` so the two tiers are visibly
+  distinct. An installed-tier capability carrying a `core:*` outside the 3-entry `core:event` allowlist,
+  or a permission outside the named set, is the specific widening this row exists to catch.
 
 ## RT-7 — one tray icon, no new asset
 
@@ -130,17 +134,23 @@
 - `.opencode/tests/resident-ingest/` — the OTLP receivers + the `telemetry_spans` raw-persist path
   the AC1 leg proves against, plus the single-owner/quit census (seeded #3194; replaces the retired
   `headless-ingest/`).
-- `.opencode/tests/webview-security-boundary/` — capability boundary. **Updated by #3146:** there are
-  now four capability files across **two** window classes — `default.json`, `mcp-bridge-dev.json` and
-  `app-commands.json` target only the built-in labels (`main`/`terminal`/`doom`/`app-*`), while
-  `installed-app-commands.json` targets only `installed-*` and grants exactly
-  `allow-installed-app-invoke`. Any overlap between the two classes is a FAIL (F-2.5/F-2.6).
+- `.opencode/tests/webview-security-boundary/` — capability boundary. **Updated by #3146; RE-CUT by
+  Spec #3502:** there are five capability files across the window classes — `default.json`,
+  `mcp-bridge-dev.json` and `app-commands.json` target only the built-in labels
+  (`main`/`terminal`/`doom`/`app-*`), `overlay-commands.json` targets only `companion-overlay`, and
+  `installed-app-commands.json` targets only `installed-*` and grants the ordered 8-entry named
+  companion-host permission set (`core:event:allow-listen`, `core:event:allow-unlisten`,
+  `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+  `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every
+  `core:*` entry inside the 3-entry `core:event` allowlist). Any overlap between the classes is a FAIL
+  (F-2.5/F-2.6).
 - `.opencode/tests/fredo-cli/` — the `fredo` CLI client and its per-env `FREDO_CLI_PIPE` resolution.
 
 ## Suite-level pass/fail
 
 PASS = RT-1…RT-8 all green (RT-8 judged with its pre-existing-residual attribution rule, which keeps
 every assertion). FAIL = a new chord/binding, a new persistence surface, an `rtdb/` diff,
-a changed teardown order/ownership invariant, **a command reachable from an `installed-*` window beyond
-`installed_app_invoke` (the #3146 tier rule — the installed tier reaches exactly ONE command since
-#3146, not zero)**, a second tray icon, or a weakened/deleted existing assertion.
+a changed teardown order/ownership invariant, **a command reachable from an `installed-*` window outside
+the ordered 8-entry named companion-host capability set (the #3146 tier rule, re-cut by Spec #3502 — the
+installed tier reaches the named set, not zero and not one)**, a second tray icon, or a weakened/deleted
+existing assertion.

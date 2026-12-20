@@ -393,9 +393,11 @@
   `hostAction` — and every named key resolves in the tree (the schema/parser accept it);
   (b) `ARCHITECTURE.md` states the run REPLACES the turn funnel, and the stale funnel sentence the
   Architect's stale-set table names is GONE (not merely accompanied by a new one);
-  (c) `SECURITY.md` **[RETAINED]** states the unchanged ACL as a fact and names the check that proves
-  it (one command / one capability / no `core:*`), with NO claim of a new command, capability or
-  transport anywhere in the changed hunks.
+  (c) `SECURITY.md` **[RETAINED]** states the ACL as a fact and names the check that proves it — since
+  Spec #3502 the installed window's named companion-host capability set (the ordered 8-entry set; the
+  framed third-party document shares it; everything outside the named set stays ACL-refused) — with NO
+  claim of a new command, capability or transport added by the order-run slice anywhere in the changed
+  hunks.
   **FAILS IF:** a doc names a key the parser refuses (the doc lies), a doc claims a new command or
   `core:*`, or the ARCHITECTURE funnel sentence survives — the mutation is restoring that sentence,
   which must redden this row.

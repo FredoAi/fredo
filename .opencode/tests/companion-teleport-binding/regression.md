@@ -63,13 +63,17 @@
       `sessionStorage` key (ripgrep `grep` / `git grep` → zero, the instrument's completion recorded);
       a governed restart (F-7(d)) leaves `{binding: null}`. **FAIL if:** a persisted binding can
       resurrect into a later turn.
-- [ ] **R-12.** Three-place command lockstep holds for the **TWO** registered binding commands
+- [ ] **R-12 (RE-CUT by Spec #3502).** Three-place command lockstep holds for the **TWO** registered binding commands
       (`companion_binding_get`, `companion_binding_teleport`); `companion_binding_clear` is
       HOST-INTERNAL and must be ABSENT from the manifest, `generate_handler![]` and the grant
-      (`permissions/app/default.toml:151` — "There is no `clear` grant"); and the installed tier
-      gains nothing (`installed-app-commands.json` byte-identical, no `core:*`, no new capability).
+      (`permissions/app/default.toml:151` — "There is no `clear` grant"); and the installed tier's
+      capability is the Spec #3502 re-cut ordered 8-entry named companion-host set
+      (`capabilities/installed-app-commands.json`) — which includes `allow-companion-binding-get` and
+      `allow-companion-binding-teleport` (the binding commands reach the installed host window), does
+      NOT include `companion_binding_clear`, carries no `core:*` outside the 3-entry `core:event`
+      allowlist and no `webviews`/`remote` entry, and is the ONE capability matching `installed-*`.
       **FAIL if:** a command is registered without its grant, a `companion_binding_clear` entry
-      appears, or the installed tier widens.
+      appears, or the installed tier widens beyond the ordered 8-entry named companion-host set.
 - [ ] **R-13.** The shipped `companionBinding.ts` seam is CONSUMED, never re-declared: `isWholeBinding`,
       `readBoundHostingSnapshot`, `PRODUCTION_BOUND_READER` keep their shapes. **FAIL if:** a second
       binding type or a second whole-key predicate appears.

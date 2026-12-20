@@ -226,8 +226,8 @@
 
 - [x] **F-15 [static][structural] — the no-widening line, RE-DERIVED from the config rather than restated.**
   Instrument: the OWNING pins, re-executed — `exactly_one_capability_reaches_the_installed_tier` (`capability_guard.rs:470` `[carried]`), `the_built_in_capability_still_targets_the_whole_built_in_class` (`:608` `[carried]`), `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening` (`:641` `[carried]`) — plus ST-5's presence assertion that they still exist (**landed at `a74b50b`**: all three ids appear PASSING in the C4 receipt, with the file's other 12 legs — `running 15 tests` / `15 passed; 0 failed` / `EXITCODE=0`). Commands: the `cargo test … capability_guard` form and the `cargo test … installed_apps` form — re-executed by this round: `capability_guard` **15 passed, 0 failed** and `installed_apps` **341 passed, 0 failed, 1 ignored** (C4, C3).
-  Expected, from a DIRECTORY LISTING of `capabilities/` (**5** files today `[carried]`: `app-commands.json`, `default.json`, `installed-app-commands.json`, `mcp-bridge-dev.json`, `overlay-commands.json`): exactly 1 file matches the installed probe label; it is `installed-app-commands.json` with `windows == ["installed-*"]`, no `webviews`, `permissions == ["allow-installed-app-invoke"]`, no `core:*`, `allow-` remainder `== ["installed-app-invoke"]`; `app-commands.json` has `windows == ["main","terminal","doom","app-*"]` and `permissions == ["default"]`; `COMMAND_MANIFEST` contains `installed_app_invoke`; `lib.rs`'s `generate_handler!` registers it; `permissions/app/default.toml` carries `"allow-installed-app-invoke"`. Sets: `CapabilityId::ALL` **4** ordered `[carried]` (`authority.rs:97`), `CapabilityRefusalCode::ALL` **6** ordered `[carried]` (`authority.rs:188-197`), `DISPATCH_TABLE` **8** rows ordered `[carried]` (`dispatch.rs:87-96`).
-  **Fails if:** the installed capability gains a permission, a `core:*` entry, a `webviews` entry or a per-app label; a second capability file matches `installed-*`; a built-in pattern is lost or reordered; a dispatch row is added/removed/reordered. The audit's own mutation legs are the proof the instrument bites (a green pin that could not fail is not evidence).
+  Expected, from a DIRECTORY LISTING of `capabilities/` (**5** files today `[carried]`: `app-commands.json`, `default.json`, `installed-app-commands.json`, `mcp-bridge-dev.json`, `overlay-commands.json`): exactly 1 file matches the installed probe label; it is `installed-app-commands.json` with `windows == ["installed-*"]`, no `webviews`, no `remote`, `permissions ==` the ordered 8-entry named companion-host set (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`) with every `core:*` entry inside the 3-entry `core:event` allowlist (Spec #3502 re-cut); `app-commands.json` has `windows == ["main","terminal","doom","app-*"]` and `permissions == ["default"]`; `COMMAND_MANIFEST` contains `installed_app_invoke`; `lib.rs`'s `generate_handler!` registers it; `permissions/app/default.toml` carries `"allow-installed-app-invoke"`. Sets: `CapabilityId::ALL` **4** ordered `[carried]` (`authority.rs:97`), `CapabilityRefusalCode::ALL` **6** ordered `[carried]` (`authority.rs:188-197`), `DISPATCH_TABLE` **8** rows ordered `[carried]` (`dispatch.rs:87-96`).
+  **Fails if:** the installed capability gains a permission outside the ordered named set, a `core:*` outside the 3-entry `core:event` allowlist, a `webviews`/`remote` entry or a per-app label; a second capability file matches `installed-*`; a built-in pattern is lost or reordered; a dispatch row is added/removed/reordered. The audit's own mutation legs are the proof the instrument bites (a green pin that could not fail is not evidence).
 
 - [x] **F-16 [static][structural] — the child policy is byte-identical to its pinned eight-directive literal.**
   Instrument: `the_csp_string_is_exactly_the_plans_and_the_tauri_config_csp_is_untouched` (`scheme.rs:1334` `[carried]`) and `the_csp_audit_passes_the_shipped_policy_and_reddens_on_each_widening` (`scheme.rs:1476` `[carried]`). Command: the `cargo test … installed_apps` form. The policy itself is `INSTALLED_APP_CSP` at `scheme.rs:79` `[carried]`.
@@ -382,18 +382,28 @@
   `outcomes` array longer than the node bound (every entry survives — the outcomes are never truncated
   to `snapshotBound`).
 
-- [ ] **F-21 [structural] (R-4c, AC-4 clause (e) retained by #3291) — the installed ACL is NOT widened: a construction proof over the named files, with a control that bites.**
-  **Expected:** an EMPTY diff over the five named paths — `installed_apps/scheme.rs`,
-  `installed_apps/dispatch.rs`, `installed_apps/authority.rs`, `installed_apps/scope.rs`, and every
-  file under `capabilities/` — against the spec branch's base (print the diffstat, it must be empty);
-  `DISPATCH_TABLE` **8** rows in order; `CapabilityId::ALL` **4** in order;
-  `CapabilityRefusalCode::ALL` **6** in order; `capabilities/` is still **5** files (directory listing,
-  never a Glob — G-024); `installed-app-commands.json` still `windows:["installed-*"]`,
-  `permissions:["allow-installed-app-invoke"]`, no `webviews`, no `core:*`.
+- [ ] **F-21 [structural] (R-4c, AC-4 clause (e); RE-CUT by Spec #3502) — the installed ACL is not widened beyond the named companion-host boundary: a construction proof over the named files, with a control that bites.**
+  **Expected:** `capabilities/` enumerated by directory listing is still **5** files (`app-commands.json`,
+  `default.json`, `installed-app-commands.json`, `mcp-bridge-dev.json`, `overlay-commands.json`); the ONE
+  file matching `installed-*` is `installed-app-commands.json` with `windows: ["installed-*"]`, no
+  `webviews`, no `remote`, and `permissions` exactly the ordered 8-entry named companion-host set
+  (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+  `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+  `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry
+  `core:event` allowlist; bytes equal to `INSTALLED_CAPABILITY_FILE_LITERAL`); `app-commands.json` still
+  `windows: ["main","terminal","doom","app-*"]`, `permissions: ["default"]`; `DISPATCH_TABLE` **8**
+  rows in order; `CapabilityId::ALL` **4** in order; `CapabilityRefusalCode::ALL` **6** in order. The
+  #3291 order-action slice adds none of these: print the round's diffstat over
+  `installed_apps/scheme.rs`, `installed_apps/dispatch.rs`, `installed_apps/authority.rs`,
+  `installed_apps/scope.rs` and every file under `capabilities/`, and attribute each hunk — to #3291's
+  own order-action change, to Spec #3504's local backend, or to Spec #3502's named-set re-cut — no
+  hunk may add a permission outside the ordered named set, a `webviews`/`remote` entry, or a new
+  capability file.
   **The control:** a COPY of the dispatch-table assertion with a planted 9th row must go RED (a
   green pin that could not fail is not evidence).
-  **FAILS IF:** any of the five paths differs from base; a 9th dispatch row, a 5th capability id, a 7th
-  code or a 6th capability file appears.
+  **FAILS IF:** a 9th dispatch row, a 5th capability id, a 7th
+  code, a 6th capability file, a permission outside the ordered 8-entry named set, a `core:*` outside
+  the 3-entry `core:event` allowlist, or a `webviews`/`remote` entry appears.
   **Edge:** a `hostAction` naming a table row is NOT a widening (the table is unchanged — the name is
   the declaration's datum); a capability JSON reformat with identical semantics still fails the empty
   diff (report it, do not wave it through).
