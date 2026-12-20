@@ -229,3 +229,16 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   live webview the close restore can land after the frame. For the pin, stub the scheduler so the
   callback never runs and let the passive effect be the only writer, then assert the settled element;
   prove it reddens when the re-point is reverted and quote that red beside the green.
+- **G-663 (a loading/transition control and its child loading indicator both own the reduced-motion suppression).**
+  A capsule that renders or reuses a control carrying a loading or transition state owns the `prefers-reduced-motion`
+  suppression on the CONTROL and on the CHILD loading indicator it renders, plus a committed pin. Read the shipped
+  recipe for both: the framework's button recipe declares an unconditional default transition, and its loading
+  indicator is a SEPARATE child spinner element with its own class and stock spin animation, so a suppression prop
+  on the parent does not inherit to the child — set the suppression on the control (its transition) and on the
+  indicator (its animation) with the none values, and prove both with a committed static/unit pin asserting the
+  suppression on both elements with non-vacuity controls (a synthetic unsuppressed control reads zero; the stripped
+  real block reads zero). A design record that claims a reused control carries no unhandled motion is a
+  consumed-property claim read at the recipe or rendered source, never assumed from the control's name (#3504
+  round 1: the consent row's Allow/Revoke button rendered the stock transition and spinner animation under the
+  reduce rule with no pin; round 2 suppressed both and passed live; the planning-exit census is routed as
+  M-MOTION-PLAN-CENSUS in the `#3504` machine-batch note).
