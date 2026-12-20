@@ -1,0 +1,74 @@
+# local-backend — Regression Test Cases
+
+> The "must not change" baseline for Spec #3504, plus the prior suites whose surface overlaps this
+> feature. A regression case asserts the BEHAVIOUR (the path still works); a byte comparison is a
+> control beside it, never the proof (G-585).
+
+## The no-change baseline
+
+- [ ] **R-1 (AC5) — `INSTALLED_APP_CSP` is byte-identical.** Read `apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs` `INSTALLED_APP_CSP`; quote it; `cargo test` the `scheme.rs` constant pin (`the_csp_string_is_the_plans…`) and `installed_app_csp_for(None) == INSTALLED_APP_CSP`.
+  - FAIL IF: the constant differs by a byte, or `installed_app_csp_for(None)` differs from it.
+
+- [ ] **R-2 (AC5) — `apps/tauri/src-tauri/tauri.conf.json` is unmodified.** Read `app.security.csp`, `app.security.devCsp` and `app.withGlobalTauri`; compare to the pre-change shape.
+  - FAIL IF: any of the three changed.
+
+- [ ] **R-3 (AC4) — `capabilities/installed-app-commands.json` is byte-identical.** Read the file (one permission `allow-installed-app-invoke`, `windows: ["installed-*"]`, no `core:*`, no `webviews`); `cargo test` `exactly_one_capability_reaches_the_installed_tier`.
+  - FAIL IF: the file gains or loses a byte, or a second capability matches an installed label.
+
+- [ ] **R-4 (AC4) — `COMMAND_MANIFEST` and `permissions/app/default.toml` gain nothing.** Read both; `cargo test` `the_local_backend_adds_no_command_no_capability_no_permission` and `every_registered_command_is_in_the_manifest`.
+  - FAIL IF: a `local_backend` / `installed_app_backend_*` command appears, or a new grant appears.
+
+- [ ] **R-5 (AC5) — `DISPATCH_TABLE` is the unchanged 8-row ordered set; `spawn_terminal_session` unchanged.** `cargo test` the dispatch-table test; read `dispatch.rs:91-100`.
+  - FAIL IF: a row is added, removed or reordered, or the banned-action list changed.
+
+- [ ] **R-6 (AC4) — the refusal vocabularies are frozen.** `CapabilityRefusalCode` six (ordered); `InstalledAppRefusalCode` 22; the `LocalBackendRefusalCode` four are a SEPARATE vocabulary reported only in the `backend` document.
+  - FAIL IF: a code is added to either frozen set, or a local-backend refusal is reported as an `InstalledAppRefusalCode`.
+
+- [ ] **R-7 (#3463) — the third-party warning + recorded acknowledgement gate is unchanged.** With an unacknowledged id, `installed_app_open { appId }` (no `acknowledge`) returns `acknowledgement_required` and builds no window; with `acknowledge: true` it records and opens; `installed_app_install` still requires `acknowledgement: "third-party-insecure-v1"`.
+  - FAIL IF: the open proceeds without acknowledgement, or the install accepts another token.
+
+- [ ] **R-8 (#3491 / #3531) — the advisory companion security check is unchanged.** `installed_app_security_check` stays advisory, package-only, and its refusal order (`validate_archive_for_install`) is byte-identical.
+  - FAIL IF: the check blocks an install, is offered for a folder-sourced app, or its refusals change order.
+
+- [ ] **R-9 (#3503) — the addon-folder discovery and serve rules are unchanged.** `installed_apps_addon_folder_set` on the staged `<out>/addon-root` reports `qa3504-addon-control` valid; a declaring folder app's own `fredo-app.json` is never served; a relative traversal is refused; a folder app's window still reaches exactly one command.
+  - FAIL IF: a folder rule changed, or the declaration file is served.
+
+- [ ] **R-10 — the guard pins stay green.** `cargo test`: `exactly_one_capability_reaches_the_installed_tier`, `every_other_capability_matches_no_installed_label`, `audit_folder_source_boundary`, `audit_installed_window_build` (exactly one `WebviewWindowBuilder::new` site, `WebviewUrl::External`, no `App(`), `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`, and the #3146/#3383/#3503 pins named in the plan.
+  - FAIL IF: any is red, deleted, or re-cut without a replacement assertion and a reddening control.
+
+- [ ] **R-11 — a legacy `record.json` without `manifestSha256` still lists and reads its manifest.** Remove `manifestSha256` from an installed non-declaring control's `record.json`; list installed apps; open it.
+  - FAIL IF: the app stops listing or its manifest stops reading (a legacy record must not regress).
+
+- [ ] **R-12 (AC5) — a non-declaring app is unchanged.** The controls (F-3) open with the baseline policy, no `backend` key, no note, no spawn; the installed tier still reaches exactly one command.
+  - FAIL IF: any of those appears.
+
+- [ ] **R-13 (AC5) — in-build apps are unaffected.** Open an in-build app window; its config carries no `backend` key; the built-in window class keeps its permission set (`permissions/app/default.toml` gains nothing).
+  - FAIL IF: an in-build app's config gains a `backend` key, or the built-in grant changes.
+
+- [ ] **R-14 — the Settings consent shell is unchanged; the status line gains the per-capability fallback.** `InstalledAppsSettings.tsx` is NOT replaced and no new component or layout is added: the shell/row structure is unchanged, the new row is data-driven (`CAPABILITY_IDS` + `CAPABILITY_CONSENT_COPY`), the existing testids (`installed-apps-consent-section`, `installed-apps-consent-row`, `installed-apps-consent-grant`, `installed-apps-consent-revoke`) are reused unchanged. The ONE edit ST-6 makes in `InstalledAppsSettings.tsx` is the status-line fallback: `copy.grantedNote ?? CONSENT_ENABLED_LINE` (allowed) / `copy.blockedNote ?? CONSENT_BLOCKED_LINE` (not allowed), with the status line carrying `data-testid="installed-apps-consent-status"` and `data-status-source` of `capability` or `shared`.
+  - FAIL IF: a new component or layout is added, an existing row's structure or testids change, the fallback is not the shipped `??` expression, or the status line lacks `installed-apps-consent-status` / `data-status-source`.
+
+- [ ] **R-14a — the shipped shared status lines are byte-identical for a capability with no note (G-469 control).** Read the `installed-apps-consent-status` line on a no-note capability's row — `high-risk.database-query` on `qa3504-note-control` (F-41), and the shipped `high-risk.database-reset` / `high-risk.process-spawn` rows where installed — before and after Allow.
+  - EXPECTED: `data-status-source="shared"`; before Allow the text is byte-identically `The application's requests for this are refused until you allow it.` (`CONSENT_BLOCKED_LINE`); after Allow it is byte-identically `The application can use this from its next request. No restart needed.` (`CONSENT_ENABLED_LINE`); no capability note leaks onto another capability's row.
+  - FAIL IF: the shared line drifts by a character, a no-note row carries `data-status-source="capability"` or a note sentence, or `high-risk.local-backend`'s note appears on another row.
+
+- [ ] **R-15 — `docs/FAQ.md` is retained.** No edit; its one-command and no-whole-file-pin answers stay true and point at SECURITY.md.
+  - FAIL IF: the FAQ was edited or an answer is falsified.
+
+- [ ] **R-16 — the retained doc sentences survive.** `docs/SECURITY.md:245` (`The precondition any file-writing capability must meet.`), `:231`, `:251`; `docs/ARCHITECTURE.md:1593`; `docs/authoring-applications.md` §1.6.
+  - FAIL IF: a retained sentence was rewritten or removed.
+
+- [ ] **R-17 — the run leaves no orphan and no stale port.** After the round's last close, `-Action Processes -ExeLike 'qa3504'` prints `PROCESSES=0` and `-Action Listeners -ExeLike 'qa3504'` prints `LISTENERS=0`.
+  - FAIL IF: a fixture backend survives the round.
+
+## Prior suites whose surface overlaps (run their regression.md too)
+
+- `.opencode/tests/installable-apps/regression.md` — the installed-tier boundary, the CSP constant, the one-command pin, the addon-folder rules (#3146/#3147/#3503).
+- `.opencode/tests/installed-apps-disclosure/regression.md` — the #3463 acknowledgement gate and the warning dialog.
+- `.opencode/tests/installed-apps-security-check/regression.md` — the #3491/#3531 advisory security check.
+- `.opencode/tests/installed-order/regression.md` — the `orderActions` declaration (the `manifestVersion` precedent) and the installed-order pins.
+- `.opencode/tests/app-intelligibility/regression.md` — the one-command claim and the `INSTALLED_APP_CSP` constant rows.
+- `.opencode/tests/companion-overlay/regression.md` — the third window class and the `INSTALLED_APP_CSP` constant row.
+- `.opencode/tests/webview-security-boundary/regression.md` — the scheme handler's confinement and the child policy.
+- `.opencode/tests/settings/regression.md` and `.opencode/tests/settings-save/regression.md` — the Third-party apps pane's consent section.
+- `.opencode/tests/theming/regression.md` and `.opencode/tests/a11y-row-discipline/regression.md` — the global `:focus-visible` rule and the Button recipe focus ring.
