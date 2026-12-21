@@ -30,13 +30,14 @@
  * The route authors no motion: the framed document paints in place over
  * `bg.canvas` and the unknown-id fallback is a static resting state.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Box, Heading, Icon, Text } from '@chakra-ui/react';
 import { LuTriangleAlert } from 'react-icons/lu';
 
 import { refreshInstalledApps } from '../../shared/installed-apps/store';
 import { useInstalledApps } from '../../shared/installed-apps/useInstalledApps';
 import { tint } from '../../shared/utils/colorTint';
+import { installInstalledAppHostRelay } from './installedAppRelay';
 
 /** The `?view=` token the installed-app host route carries (mirror of Rust `INSTALLED_APP_HOST_VIEW`). */
 export const INSTALLED_APP_HOST_VIEW = 'installed-app';
@@ -164,6 +165,7 @@ InstalledAppHostUnknown.displayName = 'InstalledAppHostUnknown';
 export const InstalledAppHost: React.FC = () => {
   const id = readInstalledAppHostId();
   const entries = useInstalledApps();
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
 
   // Spec #3502 ST-2-FIX-2 (F-1) — one refresh per mount, no polling/timer. The
   // list read is the user's open action (R-5.5); `refreshInstalledApps` never
@@ -171,6 +173,16 @@ export const InstalledAppHost: React.FC = () => {
   useEffect(() => {
     void refreshInstalledApps();
   }, []);
+
+  // Spec #3564 ST-2 — install the host-to-frame relay global the backend eval
+  // statements call (`theme_push.rs`, `beacon.rs`), keyed on the app id. The
+  // returned cleanup deletes the global and clears the pending queue on unmount
+  // (the host window reload re-creates the iframe and re-installs the relay). On
+  // the unknown-id fallback there is no frame: the relay is installed with a
+  // null iframe, so an eval is a harmless `false` and never throws.
+  useEffect(() => {
+    return installInstalledAppHostRelay(frameRef.current, installedAppOrigin());
+  }, [id]);
 
   if (!id) {
     return <InstalledAppHostUnknown />;
@@ -187,6 +199,7 @@ export const InstalledAppHost: React.FC = () => {
       style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}
     >
       <iframe
+        ref={frameRef}
         data-testid={INSTALLED_APP_FRAME_TESTID}
         src={installedAppDocumentUrl(id)}
         title={displayName}
