@@ -2,26 +2,47 @@
 
 > Durable functional suite for **Spec #3505 (Slice A)** — *the self-hosted tscircuit editor app
 > package opens as a third-party Fredo app, serves its shell offline from the package, and records
-> its provenance and notices* (AC1–AC3; R-1.1 … R-3.2; ST-1..ST-3, 11 SP).
+> its provenance and notices* (AC1–AC3; R-1.1 … R-3.2; ST-1..ST-3, 11 SP) — **EXTENDED IN PLACE by
+> Spec #3568 (Slice B)**: the package declares and runs its own local backend, the same-origin
+> `/api` → loopback runtime bridge carries the editor core's calls with the per-instance bearer
+> token, a circuit design is created/opened, edited, previewed live (schematic + PCB) and
+> saved/loaded offline, and closing/revoking leaves no orphan backend and the honest no-backend
+> state (AC1–AC3; R-1.1 … R-5.1; ST-1..ST-4). Rows `F-21`..`F-42` are the Slice B QA Plan (same ids,
+> same order); `F-4`, `F-5`, `F-6`, `F-18` and `F-20` were REWRITTEN in place for Slice B (the Slice A
+> "no `capabilities` key / no local backend / no editor mount" claims are superseded — G-555); `F-6`'s
+> baseline `INSTALLED_APP_CSP` claim stays a control.
 >
 > Every case below is the executable form of the `## QA Expert` → `### QA Plan` table in the
 > implementation plan (same `F-` ids, same order). The plan declares `> Verification policy: live`;
 > this feature ships **no OTLP producer of its own**, so the live receipts are rendered-webview /
-> window-list / host-log / native-UIA / native-capture readings — never a fabricated
+> window-list / host-log / native-UIA / native-capture / loopback-HTTP readings — never a fabricated
 > `telemetry_spans` leg. `tauri_webview_*` times out against a healthy `installed-*` window (the
 > recorded child-window boundary): read the child with `window-a11y.ps1` and
-> `overlay-evidence.ps1 -Action Capture`, and call the host commands from `main` via
+> `overlay-evidence.ps1 -Action Capture` (Slice B adds the committed SendInput input route
+> `overlay-evidence.ps1 -Action Click/Type/Key`), and call the host commands from `main` via
 > `tauri_webview_execute_js` (`window.__TAURI_INTERNALS__.invoke('<cmd>', <args>)`).
 >
 > **Row ownership (set-equality with the plan's sub-tasks):**
-> - **ST-1** — the committed build script + patch set and the built bundle `third-party-apps/tscircuit-editor/editor/**` (`scripts/tscircuit-app/build-tscircuit-app.mjs`, `scripts/tscircuit-app/upstream.patch`, the ST-1 verification comment).
-> - **ST-2** — the package contract: `third-party-apps/tscircuit-editor/fredo-app.json` (manifestVersion 4, NO `capabilities` key), `index.html`, `main.js` (shell + honest no-backend state).
-> - **ST-3** — provenance and notices: `third-party-apps/tscircuit-editor/provenance.json`, `third-party-apps/tscircuit-editor/NOTICE`, `docs/THIRD_PARTY_NOTICES.md` §8.
+> - **Slice A — ST-1** — the committed build script + patch set and the built bundle `third-party-apps/tscircuit-editor/editor/**` (`scripts/tscircuit-app/build-tscircuit-app.mjs`, `scripts/tscircuit-app/upstream.patch`, the ST-1 verification comment).
+> - **Slice A — ST-2** — the package contract: `third-party-apps/tscircuit-editor/fredo-app.json` (manifestVersion 4, NO `capabilities` key), `index.html`, `main.js` (shell + honest no-backend state).
+> - **Slice A — ST-3** — provenance and notices: `third-party-apps/tscircuit-editor/provenance.json`, `third-party-apps/tscircuit-editor/NOTICE`, `docs/THIRD_PARTY_NOTICES.md` §8.
+> - **Slice B — ST-1** — the local backend service: `scripts/tscircuit-app/backend/{Cargo.toml,src/main.rs,src/store.rs}` (zero third-party dependencies), `scripts/tscircuit-app/build-backend.ps1`, the committed `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`.
+> - **Slice B — ST-2** — the package declaration + runtime bridge + mount adapter: `fredo-app.json` (`capabilities.localBackend.entry`), `main.js` (state dispatch, `window.__FREDO_TSCIRCUIT_BRIDGE__`, the globals, the `window.fetch` wrapper, `./editor/main.js` + `mount(ctx.root)`, the honest-state copy + hooks), `provenance.json` (backend build script + source root).
+> - **Slice B — ST-3** — the editor bundle build patch + regenerate: `scripts/tscircuit-app/upstream.patch`, `scripts/tscircuit-app/build-tscircuit-app.mjs`, the regenerated `third-party-apps/tscircuit-editor/editor/**`.
+> - **Slice B — ST-4** — the conditional per-document CSP allowance + audit re-cut + docs: the live probe reading (`## Developer ST-4 — verification`), `scheme.rs`, `capability_guard.rs`, `docs/SECURITY.md`, `docs/authoring-applications.md`, `docs/ARCHITECTURE.md`.
 >
-> **Copy contract rows** (UI/UX `**Copy contract:**` block): `COPY-SHELL-1` / `COPY-SHELL-2` live on **F-4**; `COPY-NOTICES-1` / `COPY-NOTICES-2` live on **F-14**. The pinned design direction is `Honest Shell` (**F-18 PIN-SHELL-1**).
+> **Copy contract rows** (UI/UX `**Copy contract:**` block): Slice A's `COPY-SHELL-1` / `COPY-SHELL-2` live on **F-4** (re-cut to the `consent_required` honest state) and `COPY-NOTICES-1` / `COPY-NOTICES-2` on **F-14**; the Slice B copy-contract lines are carried by the row keys the UI/UX record names (R-4.1 → F-35; R-4.2 → F-36/F-37/F-38; R-3.1 → F-25; R-3.5 → F-33; R-2.2 → F-27; R-2.3 → F-28; the `false` lines bound to the executed-search absence clauses in F-22/F-25/F-27/F-33/F-35/F-38). The Slice A pinned design direction `Honest Shell` and its absence copy are RETIRED by Spec #3568 (the UI/UX record is `N/A` + copy contract + `Motion/chrome: none`); **F-18** is re-cut to the honest-state copy row over the datum.
 >
-> The exact note copy is the UI/UX record's: heading `tscircuit Editor`; note
-> `The tscircuit editor is not available in this window. This package declares no local backend, so the editor is not loaded here; the editor's files ship in the package and are served from it.`
+> The Slice A note copy is retired (G-555): the Slice B honest-state copy reads its own datum (the
+> host note's shipped sentence in `consent_required` / the refusal code in `failed`; the package
+> shell note's datum is `backend.state = consent_required` / `backend.code` — never "this package
+> declares no local backend", which is false once the package declares one).
+>
+> **Slice B probe instrument (QA-authored, D12):**
+> `.opencode/tests/tscircuit-editor-app/scripts/tscircuit-backend-probe.ps1` — run it through
+> `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-backend-probe.ps1 -Action <Listeners|Processes|Http|AccessLog|DesignFile|SelfTest> ..."`;
+> first-green leg: `-Action SelfTest` before the first live row (expect `SELFTEST=pass … EXITCODE=0`).
+> The Slice B pre-state and the environment table are in `README.md`.
 
 ## Environment / driver
 
@@ -99,85 +120,117 @@
     addon-folder app); `acknowledge: true` does not record the acknowledgement or does not open; or
     the declined launcher path opens a window.
 
-- [ ] **F-3 (R-1.3, ST-2, ST-1) [live]** — the served document is the package's own shell
-  (`index.html` + `main.js`); the built editor bundle ships as package content and is not loaded or
-  mounted in this slice.
-  Steps: with the app open (F-1): read the current-boot host log; read the native UIA tree
-  (`window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly`); native capture; read
+- [ ] **F-3 (R-1.3, R-1.2, ST-2, ST-1) [live] — RE-CUT by Spec #3568** — the served document is the
+  package's own shell (`index.html` + `main.js`); the built editor bundle ships as package content
+  and is NOT loaded or mounted in the `consent_required` state (in `running` the bundle mounts —
+  F-22). (The Slice A claim "not loaded or mounted in this slice" is scoped to the non-running
+  state; the editor now mounts when the backend runs.)
+  Steps: with the consent NOT granted (F-25 / F-4): read the current-boot host log; read the native
+  UIA tree (`window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly`); native capture; read
   `third-party-apps/tscircuit-editor/index.html` and `main.js`; list
   `third-party-apps/tscircuit-editor/editor/`.
   - EXPECTED: the host log shows the entry document and `main.js` served 200 and **ZERO**
-    `installed-app serve` line under `http://fredoapp.localhost/tscircuit-editor/editor/`; the UIA
-    tree shows the framed shell's visible text (`Document Fredo → Document tscircuit Editor →` the
-    shell's text nodes) and no circuit-editor UI; the capture shows the shell, not the editor;
-    `editor/` exists and is non-empty with entry `editor/main.js`; `index.html` contains zero
-    `<iframe>` elements and no `https://tscircuit.com` reference; `main.js` imports no `./editor/`
-    path and no `@tscircuit/runframe` module.
+    `installed-app serve` line under `fredoapp://localhost/tscircuit-editor/editor/` in the
+    `consent_required` state (the running state's `/editor/` lines are F-22's); the UIA tree shows
+    the host note + the package shell's note and no circuit-editor UI; the capture shows the shell,
+    not the editor; `editor/` exists and is non-empty with entry `editor/main.js`; `index.html`
+    contains zero `<iframe>` elements and no `https://tscircuit.com` reference; `main.js` imports
+    `./editor/main.js` ONLY in the `running` state.
   - FAIL IF: the host log carries any `installed-app serve` line under
-    `/tscircuit-editor/editor/` (the bundle was imported or mounted); `editor/main.js` is absent (the
-    bundle did not ship); `index.html` is an iframe of `https://tscircuit.com` or a page that only
-    wraps `@tscircuit/runframe`; `main.js` imports the bundle or runframe; or the framed document
-    renders no shell text.
+    `/tscircuit-editor/editor/` in the `consent_required` state (the bundle was imported or mounted
+    without a running backend); `editor/main.js` is absent (the bundle did not ship); `index.html`
+    is an iframe of `https://tscircuit.com` or a page that only wraps `@tscircuit/runframe`; or the
+    framed document renders no shell text.
 
-- [ ] **F-4 (R-1.4, ST-2) [live] — `COPY-SHELL-1`, `COPY-SHELL-2`** — the shell renders the honest
-  no-backend state in the framed document (the exact UI/UX note copy and heading), with no
-  local-backend consent gate, no backend process and no backend note.
-  Steps: with the app open (F-1): `window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly`; native capture;
-  with an empty consent store read `installed_app_open`'s outcome; Settings → Third-party apps DOM;
-  read the current-boot host log for `installed-app backend`; list the package for a `backend` path;
-  read `fredo-app.json` (F-5).
-  - EXPECTED: the UIA tree carries the heading Text node `tscircuit Editor` and a Text node reading
-    exactly `The tscircuit editor is not available in this window. This package declares no local
-    backend, so the editor is not loaded here; the editor's files ship in the package and are
-    served from it.`; the capture shows that heading and note, no editor UI, no preview/schematic/PCB,
-    no working/running/ready/loaded claim and no `installed-app-backend-note` text; with an empty
-    consent store the open resolves `"opened"` (no `consent_required`); Settings shows no
-    `high-risk.local-backend` consent row or Allow control for `tscircuit-editor`; the host log
-    carries zero `installed-app backend` line for `app_id=tscircuit-editor`; the package ships no
-    `backend` path; the manifest declares no `capabilities` key (F-5) and the shipped `scheme.rs`
-    writes no `backend` key for a non-declaring document.
-  - FAIL IF: the heading or the note sentence is absent or differs from the pinned copy; the shell
-    renders a working-editor, running, previewing or empty state; the backend-note text renders; the
-    open is refused `consent_required`; a consent control renders for the app; or a backend log line
-    or `backend` path exists.
-  - NAMED LIMITATION: a JS read of `window.__FREDO_INSTALLED__.backend` inside the framed document is
-    not reachable (the child-window JS channel is ACL-denied); the no-backend-key clause is bound
-    structurally (the manifest has no `capabilities` key; the shipped non-declaring document shape).
+- [ ] **F-4 (R-3.1, R-3.5, ST-2) [live] — RE-CUT by Spec #3568 — `COPY-SHELL-1`, `COPY-SHELL-2`** —
+  the shell renders the honest no-backend state in the framed document when the
+  `high-risk.local-backend` consent is NOT granted: the host note's shipped sentence plus the
+  package shell's own datum-keyed note, `data-backend-state="consent_required"`, no editor mounted.
+  (The Slice A "the package declares no local backend / the editor is not loaded here" copy is
+  RETIRED — the package declares a local backend and the editor mounts when the backend runs, F-22.)
+  Steps: with an empty consent store (or after `installed_app_consent_revoke` for `tscircuit-editor`):
+  `installed_app_open { appId: "tscircuit-editor", acknowledge: true }`; `window-a11y.ps1 -TitleLike
+  "tscircuit" -NamesOnly`; native capture (`overlay-evidence.ps1 -Action Capture -WindowLabel
+  installed-tscircuit-editor -Port <mcp>`); read the current-boot host log for `installed-app
+  backend`; Read `main.js`; probe `-Action Processes -ExeLike 'tscircuit-backend.exe'`.
+  - EXPECTED: the UIA tree carries the host note's shipped sentence (`installed-app-backend-note`,
+    `role="status"`, `aria-live="polite"`: `This app's local backend is not running because you have
+    not allowed it. To use it, allow the local backend for this app in Settings → Third-party apps,
+    then reopen this app.`) and the package shell's own note whose datum is `backend.state =
+    consent_required` (the permission-not-granted sentence — NOT an absent-declaration sentence and
+    NOT the failed-start sentence); the capture shows that note, no editor UI, no
+    preview/schematic/PCB, no working/running/ready/loaded claim; `main.js` sets
+    `data-backend-state="consent_required"` on `[data-testid="tscircuit-editor-shell"]`, renders
+    `[data-testid="tscircuit-editor-no-backend"]`, omits `[data-testid="tscircuit-editor-editor"]`
+    and does not import `./editor/main.js`; host log `installed-app backend consent required
+    app_id=tscircuit-editor` and ZERO `installed-app backend started` line; `PROCESSES=0`.
+  - FAIL IF: the note sentence is absent or does not read its datum (a `consent_required` note
+    claiming the package declares no backend, or borrowing the failed sentence); the shell renders a
+    working editor or an empty editor state; `data-backend-state` is not `consent_required`; the
+    host note is absent; a `tscircuit-backend.exe` process exists; or `main.js` imports the editor in
+    this state.
+  - NAMED LIMITATION: a JS read of `window.__FREDO_INSTALLED__.backend` / `data-backend-state`
+    inside the framed document is not reachable (the child-window JS channel is ACL-denied); the
+    attribute clause is bound structurally (`main.js`) and the visible text by UIA + capture.
+  - CONTROL (the Slice A control): with the consent granted and the backend running, F-22 shows the
+    editor mounted and the host log carries `installed-app backend started`.
 
-- [ ] **F-5 (R-1.4, ST-2) [structural]** — the manifest declares zero reach (no `capabilities` key)
-  and `main.js` is the shell mount adapter with the binding names block's hooks and no Slice B
-  surface.
+- [ ] **F-5 (R-1.1, R-1.2, ST-2) [structural] — RE-CUT by Spec #3568** — the manifest declares the
+  local backend and `main.js` is the state-dispatching bridge + mount adapter with the Binding
+  Names Block's hooks. (The Slice A "no `capabilities` key / no Slice B surface" claim is RETIRED —
+  the package now declares `capabilities.localBackend` and carries the runtime bridge.)
   Steps: Read `third-party-apps/tscircuit-editor/fredo-app.json`; Read `main.js`; quote the hooks.
   - EXPECTED: `fredo-app.json` parses with `manifestVersion: 4`, `id: tscircuit-editor`,
-    `displayName: tscircuit Editor`, `engines.fredo: ">=0.2.0"` (admitting the running host `0.2.5`,
-    `apps/tauri/src-tauri/Cargo.toml`), `entry.document: index.html`, `entry.module: main.js`, and
-    **NO `capabilities` key** (no `capabilities.localBackend`, no backend entry); `main.js` creates
-    the wrapper element carrying `data-testid="tscircuit-editor-shell"` and attribute
-    `data-backend-state="none"`, and the note element carrying
-    `data-testid="tscircuit-editor-no-backend"`; `main.js` creates no `#root`; reads only `ctx` and
-    `window.__FREDO_INSTALLED__`; carries zero `window.__FREDO_TSCIRCUIT_RUNTIME__` token, zero
-    `api-subset.json` and zero `designs.json` reference.
-  - FAIL IF: `fredo-app.json` carries a `capabilities` key or a `localBackend` declaration; either
-    `data-testid` or `data-backend-state="none"` is absent from `main.js`; `main.js` creates a
-    `#root` or reads an undocumented surface; or a Slice B runtime-bridge / API-base / `designs.json`
-    / `api-subset.json` token appears.
+    `displayName: tscircuit Editor`, `version: 1.0.0`, `engines.fredo: ">=0.2.0"` (admitting the
+    running host `0.2.5`, `apps/tauri/src-tauri/Cargo.toml`), `entry.document: index.html`,
+    `entry.module: main.js`, and `capabilities: { "version": 1, "localBackend": { "entry":
+    "backend/tscircuit-backend.exe" } }` (never `capabilities.highRisk` naming
+    `high-risk.local-backend`); the backend entry `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`
+    exists; `main.js` reads `window.__FREDO_INSTALLED__.backend`, dispatches on `backend.state`
+    (`running` → install bridge + `import('./editor/main.js')` + `mount(ctx.root)`;
+    `consent_required`/`failed` → honest shell, no import), sets
+    `window.__FREDO_TSCIRCUIT_BRIDGE__ = { port, token, apiBase, origin }` and the globals
+    `window.TSCIRCUIT_REGISTRY_API_BASE_URL`, `window.TSCIRCUIT_FILESERVER_API_BASE_URL`,
+    `window.TSCIRCUIT_REGISTRY_TOKEN` before the editor import, installs the `window.fetch` wrapper
+    (document-origin `/api` and relative `/api` → `http://127.0.0.1:<port>/api` with
+    `Authorization: Bearer <token>`), creates the wrapper `data-testid="tscircuit-editor-shell"`
+    with `data-backend-state` in `none`/`consent_required`/`failed`/`running`, the note
+    `data-testid="tscircuit-editor-no-backend"` and the editor host
+    `data-testid="tscircuit-editor-editor"` (present only when running); the retired sentence
+    `declares no local backend` has zero hits in `main.js`; `main.js` creates no `#root` and reads
+    only `ctx` and `window.__FREDO_INSTALLED__`.
+  - FAIL IF: `fredo-app.json` lacks the `capabilities.localBackend` declaration or names another
+    entry; the backend exe is absent; a hook or the bridge/globals is absent from `main.js`;
+    `main.js` imports `./editor/main.js` in `consent_required`/`failed`; `main.js` carries the
+    retired `declares no local backend` sentence; or `main.js` creates a `#root` or reads an
+    undocumented surface.
 
-- [ ] **F-6 (R-1.3, R-2.1, ST-2) [structural]** — the entry document is CSP-clean and is served
-  under the byte-identical baseline installed-tier policy.
-  Steps: Read `third-party-apps/tscircuit-editor/index.html`; Read `scheme.rs` `INSTALLED_APP_CSP`;
-  run the named `cargo test --lib --locked` pins (`the_csp_is_the_baseline_plus_one_exact_port`, the
-  `INSTALLED_APP_CSP` constant pin); live corroboration: the F-1 serve lines.
+- [ ] **F-6 (R-1.3, R-4.1, ST-2, ST-4) [structural] — RE-CUT by Spec #3568 (baseline claim stays a
+  CONTROL)** — the entry document is CSP-clean and the installed-tier baseline constant
+  `INSTALLED_APP_CSP` is byte-identical; the running declaring document is served under the
+  port-bearing policy (owned by `local-backend` F-16 and this suite's F-35/F-36/F-37), not under the
+  baseline. (The Slice A claim "the entry document is served under the byte-identical baseline" is
+  retired for a running declaring app — the baseline stays the policy for every non-declaring /
+  non-running document, F-35.)
+  Steps: Read `third-party-apps/tscircuit-editor/index.html`; Read `scheme.rs` `INSTALLED_APP_CSP`
+  and `installed_app_csp_for(None)`; run the named `cargo test --lib --locked` pins
+  (`the_csp_string_is_exactly_the_plans_and_the_tauri_config_csp_is_untouched`,
+  `installed_app_csp_for_none_is_the_constant_and_some_adds_only_the_exact_port`,
+  `the_csp_is_the_baseline_plus_one_exact_port`, `the_csp_audit_passes_the_shipped_policy_and_reddens_on_each_widening`);
+  live corroboration: the F-1 serve lines.
   - EXPECTED: every `<script>` carries a `src` attribute and an empty body (zero inline script
     bodies); zero inline `on*=` handler attributes; zero `http://`, `https://` or protocol-relative
     references; zero external `<link>`; `INSTALLED_APP_CSP` is the 8-directive baseline
     (`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
     font-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action
-    'none'`); the named pins are green; the F-1 serve lines for the entry document and `main.js`
-    carry status 200 and no `reason=` field.
+    'none'`); `installed_app_csp_for(None)` equals `INSTALLED_APP_CSP` byte-for-byte; the named pins
+    are green; the F-1 serve lines for the entry document and `main.js` carry status 200 and no
+    `reason=` field.
   - FAIL IF: `index.html` carries an inline `<script>` body, an `on*` handler or an external `src` or
     `href` (the upstream `index.html` shape: inline gtag, Crisp and process-polyfill scripts);
     `INSTALLED_APP_CSP` differs by a byte (e.g. `'unsafe-eval'` or a port-bearing `connect-src`
-    added); a named pin fails; or a serve line carries a refusal reason.
+    added to the BASELINE constant); `installed_app_csp_for(None)` is not the constant; a named pin
+    fails; or a serve line carries a refusal reason.
 
 - [ ] **F-7 (R-2.1, ST-2) [structural]** — self-contained package: every asset the shell references
   is self-origin and served from the package; fonts are self-origin or system fallback.
@@ -209,34 +262,42 @@
     default); the scan reports no `SCANNED` count (a zero-hit scan without its counts is not a
     receipt); or `upstream.patch` carries no removal hunk for the analytics and CDN.
 
-- [ ] **F-9 (R-2.3, ST-2, ST-1) [live]** — the shell omits the online-only tscircuit.com surfaces
-  without blocking or breaking; the editor core's network endpoints are recorded for #3568.
-  Steps: F-3 UIA tree and native capture; read the posted `## Developer ST-1 — verification`
-  comment on the issue timeline.
-  - EXPECTED: no community, publishing, search, ordering, AI-assistance or hosted-account surface
-    and no login prompt in the child window; the shell renders fully (the F-4 note present) with no
-    host failure panel in the child and the open resolved `"opened"`; the ST-1 comment records the
-    `/api/...` endpoint set the editor core calls and the offline findings (CSP refusal of the
-    circuit-evaluation path, `webWorkerUrl` + `disableCdnLoading`, WASM and `blob:` needs, any
-    external origin) for #3568.
-  - FAIL IF: the shell renders an online-only surface or an account prompt; the child shows the host
-    failure panel or the open is refused; or the ST-1 record omits the endpoint set or the offline
+- [ ] **F-9 (R-2.3, R-2.2, ST-2, ST-1) [live] — RE-CUT by Spec #3568** — the `consent_required` shell
+  omits the online-only tscircuit.com surfaces without blocking or breaking; in the `running` state
+  the editor's own views are upstream's and an online-only family answers 503 `offline_unavailable`
+  (F-27). (The Slice A claim "the shell omits the online-only surfaces" is scoped to the
+  non-running shell; the editor now mounts when the backend runs.)
+  Steps: `consent_required` (F-25/F-4): F-3 UIA tree and native capture; read the posted
+  `## Developer ST-1 — verification` comment on the issue timeline.
+  - EXPECTED: in `consent_required` no community, publishing, search, ordering, AI-assistance or
+    hosted-account surface and no login prompt in the child window; the shell renders fully (the
+    F-4 host note + shell note present) with no host failure panel in the child and the open
+    resolved `"opened"`; in `running` (F-27) no online-only feature renders a working-looking result;
+    the ST-1 comment records the `/api/...` endpoint set the editor core calls and the offline
+    findings (CSP refusal of the circuit-evaluation path, `webWorkerUrl` + `disableCdnLoading`,
+    WASM and `blob:` needs, any external origin) for #3568.
+  - FAIL IF: the `consent_required` shell renders an online-only surface or an account prompt; the
+    child shows the host failure panel or the open is refused; an online-only feature renders a
+    working-looking result in `running`; or the ST-1 record omits the endpoint set or the offline
     findings.
 
-- [ ] **F-10 (R-2.4, ST-2, ST-1) [live]** — the app opens and shows the shell with the honest
-  no-backend state with no network use; every resource the open fetches is self-origin.
-  Steps: read the F-1 open's current-boot `installed-app serve` lines; read `index.html`/`main.js`
-  for external references (F-7); read the baseline policy (F-6).
+- [ ] **F-10 (R-2.1, R-5.1, ST-2, ST-1) [live] — RE-CUT by Spec #3568** — the app opens and shows
+  the honest no-backend state in `consent_required` with no network use; in `running` the no-network
+  proof is F-34/F-26 (the access log is loopback-only). (The Slice A "the app opens and shows the
+  shell with the honest no-backend state" is scoped to the non-running state; the running app mounts
+  the editor — F-22.)
+  Steps: `consent_required` (F-25): read the F-1 open's current-boot `installed-app serve` lines;
+  read `index.html`/`main.js` for external references (F-7); read the baseline policy (F-6).
   - EXPECTED: every serve line for the open names only
-    `http://fredoapp.localhost/tscircuit-editor/` paths (entry document, `main.js`, any shell asset)
-    and no external origin; the entry document and `main.js` reference no external origin; the
-    baseline child policy admits no external origin; the shell renders with the F-4 note.
+    `fredoapp://localhost/tscircuit-editor/` paths (entry document, `main.js`, any shell asset) and
+    no external origin; the entry document and `main.js` reference no external origin; the baseline
+    child policy admits no external origin; the shell renders with the F-4 notes.
   - FAIL IF: any serve line for the open names a non-`fredoapp.localhost/tscircuit-editor/` path;
     the entry document references an external origin; or the shell fails to render under the
     baseline policy.
   - NAMED LIMITATION: an OS-level network-disconnect lever is not in the tester's sandbox (G-414);
     the proof is the construction (self-origin serve lines, zero external references, the baseline
-    policy pin), not a physical disconnect.
+    policy pin) and, for the running state, the loopback-only `backend-access.log` (F-34/F-26).
 
 ---
 
@@ -311,24 +372,29 @@
   - EXPECTED: five identical 40-hex values, zero disagreements.
   - FAIL IF: any two differ, or any value is absent, short or a tag (for example `main`).
 
-- [ ] **F-16 (NFR-1, ST-1, ST-2, ST-3) [structural]** — no host file changed, the regenerated
-  credits artifact is the one allowed `apps/ui` diff, and no new command, capability or permission;
-  the installed-tier guard pins stay green.
-  Steps: `git diff origin/main HEAD --stat` over
-  `apps/tauri/src-tauri/src/applications/installed_apps/`, `apps/tauri/src-tauri/capabilities/` and
-  `apps/tauri/src-tauri/tauri.conf.json` (host paths — must be empty), and separately over `apps/ui/`
-  (must name exactly `apps/ui/src/applications/settings-app/credits/credits.generated.ts`); Read the
-  regenerated `credits.generated.ts` header line and its `CREDITS_SOURCE.docSha256`; run the named
-  `cargo test --lib --locked` pins; run `pnpm --filter @fredo/ui test:run` (the credits staleness
-  gate); Read `capabilities/installed-app-commands.json` and `tauri.conf.json` (`app.security.csp`,
+- [ ] **F-16 (NFR-1, ST-1, ST-2, ST-3, ST-4) [structural] — RE-CUT by Spec #3568** — the Slice A
+  "no host file changed / the regenerated credits artifact is the one allowed `apps/ui` diff" claim
+  is RETIRED for Slice B: the host change is the PO-authorized, probe-conditional per-document CSP
+  allowance (`scheme.rs` + `capability_guard.rs`, ST-4) and the three docs; `apps/ui/` and
+  `docs/THIRD_PARTY_NOTICES.md` §8 / the credits artifact stay UNCHANGED (the backend crate is
+  zero-third-party-dependency), and no new command, capability or permission is added. The current
+  no-change baseline is F-41.
+  Steps: `git diff origin/main HEAD --stat` over `apps/tauri/src-tauri/src/applications/installed_apps/`
+  and `apps/tauri/src-tauri/src/runtime/capability_guard.rs` (the ST-4 files — quote the changed
+  paths; the CSP allowance only), `apps/tauri/src-tauri/capabilities/` and
+  `apps/tauri/src-tauri/tauri.conf.json` (must be empty), and `apps/ui/` +
+  `docs/THIRD_PARTY_NOTICES.md` (must be empty); Read `credits.generated.ts` header + its
+  `CREDITS_SOURCE.docSha256` and compare with the current EOL-normalised
+  `docs/THIRD_PARTY_NOTICES.md` SHA-256; run the named `cargo test --lib --locked` pins; run
+  `pnpm --filter @fredo/ui test:run` (the credits staleness gate); Read
+  `capabilities/installed-app-commands.json` and `tauri.conf.json` (`app.security.csp`,
   `app.security.devCsp`, `app.withGlobalTauri`).
-  - EXPECTED: the host diff is empty (zero changed host files); the `apps/ui/` diff is **exactly**
-    `apps/ui/src/applications/settings-app/credits/credits.generated.ts` (the regenerated credits
-    artifact co-changed with `docs/THIRD_PARTY_NOTICES.md` §8 — no other `apps/ui` path changed);
-    the artifact's header `sha256` value and `CREDITS_SOURCE.docSha256` are the same value and equal
-    the current EOL-normalised `docs/THIRD_PARTY_NOTICES.md` SHA-256; `pnpm --filter @fredo/ui
-    test:run` is green with the credits staleness gate passing (`is byte-identical to a fresh
-    generation`, `pins its header hash to the doc content`); the named pins are green
+  - EXPECTED: the only host-source diffs are the ST-4 CSP allowance + audit re-cut (`scheme.rs`,
+    `capability_guard.rs`) and the three docs (`docs/SECURITY.md`,
+    `docs/authoring-applications.md`, `docs/ARCHITECTURE.md`); the `apps/ui/` diff is EMPTY and
+    `docs/THIRD_PARTY_NOTICES.md` is unchanged (the credits artifact's header hash and
+    `CREDITS_SOURCE.docSha256` still equal the current doc SHA-256); `pnpm --filter @fredo/ui
+    test:run` is green with the credits staleness gate passing; the named pins are green
     (`exactly_one_capability_reaches_the_installed_tier`,
     `every_other_capability_matches_no_installed_label`,
     `the_host_csp_frames_only_the_fredoapp_origin`,
@@ -336,11 +402,9 @@
     `the_csp_is_the_baseline_plus_one_exact_port`); `installed-app-commands.json` is still the
     ordered 8-entry named set; both CSPs still carry the one appended
     `frame-src http://fredoapp.localhost fredoapp:`; `app.withGlobalTauri` is `false`.
-  - FAIL IF: any host file changed; any `apps/ui` path other than `credits.generated.ts` changed
-    (e.g. a per-document CSP allowance, a capability entry, a settings/launcher edit); the artifact's
-    header hash or `CREDITS_SOURCE.docSha256` does not match the current EOL-normalised
-    `docs/THIRD_PARTY_NOTICES.md` SHA-256; the credits gate is red; a guard pin fails; or a new
-    command or capability appears.
+  - FAIL IF: a host file outside the ST-4 set changed (e.g. a capability entry, a settings/launcher
+    edit, a new command); any `apps/ui` path or `docs/THIRD_PARTY_NOTICES.md` changed; the credits
+    gate is red; a guard pin fails; or a new command or capability appears.
 
 - [ ] **F-17 (NFR-2, ST-1) [seam]** — the built bundle is measured against the zip budgets (4,096
   entries, 256 MiB total, 64 MiB per file); the addon-folder route is the primary install route if a
@@ -359,42 +423,52 @@
 
 ## Design pin row (pinned UI/UX direction `Honest Shell`)
 
-- [ ] **F-18 (R-1.4, ST-2) [pin] [live] — `PIN-SHELL-1`** — the rendered shell resolves the pinned
-  design direction `Honest Shell`: the panel padding 16px and border-radius 8px, the heading
-  18px/1.3/600 and the note 14px/1.5/400 with font-family inherited from the host document, no
-  authored transition or animation, and the literal `data-backend-state="none"` on the wrapper.
-  Steps: RENDERED leg — `window-a11y.ps1 -TitleLike "tscircuit"` (bounds mode, no `-NamesOnly`);
-  quote the heading and note Text node bounds (and the panel node bounds where the control view
-  exposes it) and the main window's `devicePixelRatio`; native capture (light and dark); STRUCTURAL
-  leg — Read `third-party-apps/tscircuit-editor/main.js` and quote the inline style declarations.
-  - EXPECTED: the heading Text node `tscircuit Editor` sits above the note Text node, both inside
-    the panel node, with the horizontal inset of the text from the panel's outer edge measuring
-    about 17 CSS px (16 px padding + 1 px border; expected-to-measure — quote the bounds); the
-    capture shows a bordered panel with rounded corners, the heading and the note (vision read of
-    appearance — the vision tier, not measurement); `main.js` sets the wrapper inline style
-    `padding: 16px` and `border-radius: 8px`, the heading `font-size: 18px` / `line-height: 1.3` /
-    `font-weight: 600`, the note `font-size: 14px` / `line-height: 1.5` / `font-weight: 400` with no
-    `font-family` declaration, declares no `transition` or `animation`, and sets the literal
-    attribute `data-backend-state="none"`.
-  - FAIL IF: the wrapper's inline style does not declare `padding: 16px` or `border-radius: 8px`
-    (the framework stock 0 px radius); the heading's inline style does not declare 18px / 1.3 / 600;
-    the note's inline style does not declare 14px / 1.5 / 400; a `font-family` is set on either; a
-    `transition` or `animation` is declared; the wrapper omits `data-backend-state="none"`; or the
-    rendered UIA bounds show the text at the panel edge with zero inset or the heading and note out
-    of reading order.
+- [ ] **F-18 (R-3.5, ST-2) [live] — RE-CUT by Spec #3568 (the Slice A `Honest Shell` pin direction
+  and its absence copy are RETIRED)** — the honest-state copy is a COPY row over the datum (the
+  UI/UX record is `N/A` + copy contract + `**Motion/chrome:** none`): in `consent_required` the host
+  note's shipped sentence names the consent state and the package shell note's datum is
+  `backend.state = consent_required`; in `failed` the host note carries the refusal code
+  (`installed-app-backend-note-code`) and the shell note's datum is `backend.code`; no sentence from
+  the Slice A absence shell survives; the shell authors no control and no motion.
+  Steps: RENDERED leg — F-25 (`consent_required`) and F-33 (`failed`): `window-a11y.ps1 -TitleLike
+  "tscircuit"` (bounds mode, no `-NamesOnly`) + native capture; STRUCTURAL leg — Read
+  `third-party-apps/tscircuit-editor/main.js`: quote the state sentences and an executed search for
+  `declares no local backend`.
+  - EXPECTED: in each state the visible note text (UIA) matches its datum — the host note's shipped
+    sentence in `consent_required` (`This app's local backend is not running because you have not
+    allowed it. To use it, allow the local backend for this app in Settings → Third-party apps, then
+    reopen this app.`), the refusal code `start_failed` in `failed`; the shell note's sentence in
+    `consent_required` is a permission-not-granted sentence (never an absent-declaration or
+    failed-start sentence), and in `failed` its own per-code sentence (never the consent sentence);
+    `data-backend-state` is `consent_required` / `failed`; the retired sentence
+    `declares no local backend` has ZERO hits in `main.js` (executed search, quote examined/hits/
+    exit); the shell creates no interactive control (no `button`/`input`/`select`/`textarea`/
+    `a[href]`/`tabindex`) and declares no `transition` or `animation` (Motion/chrome: none); the
+    `none`/absent-key arm is UNREACHABLE for this declaring package (the host emits the `backend`
+    object for a declaring document; the absent-key document is the non-declaring control, F-35).
+  - FAIL IF: a state's note text does not read its datum (a `failed` note borrowing the consent
+    sentence; a `consent_required` note claiming the package declares no backend); the retired
+    sentence survives in `main.js` or in any reachable state's rendered text; `data-backend-state`
+    is not the state's value; the host note or its code is absent; or the shell authors an
+    interactive control or a transition/animation.
   - NAMED LIMITATION: a `getComputedStyle` read inside the framed `fredoapp` document is
     unreachable (the installed window's capability set excludes the bridge result channel and the
-    frame is cross-origin from the host bundle) — a row claiming it is `UNVERIFIED` by the
+    frame is cross-origin from the host bundle) — the rendered values are UIA text/bounds + capture
+    + the inline-style source read; a row claiming `getComputedStyle` is `UNVERIFIED` by the
     boundary, never a PASS.
 
-- [ ] **F-19 (R-1.4, ST-2) [live] — `SHELL-TOKENS-1`** — the shell paints only from the published
-  theme token names and follows the active theme at **open** in both presets; a **fresh reopen**
-  after a preset switch takes the current theme.
+- [ ] **F-19 (R-3.5, ST-2) [live] — RE-CUT by Spec #3568 — `SHELL-TOKENS-1`** — the honest shell
+  (the `consent_required`/`failed` states) paints only from the published theme token names and
+  follows the active theme at **open** in both presets; a **fresh reopen** after a preset switch
+  takes the current theme. (In `running` the mounted editor paints its own Tailwind light/dark
+  palette — upstream's; the Slice A claim that the shell is the only painted surface is scoped to
+  the honest states.)
   Steps: STRUCTURAL — Read `main.js` for the colour expressions. RENDERED — native captures of
-  `installed-tscircuit-editor` at open in the light preset and at open in the dark preset (set the
-  preset in `main` before opening; close + reopen between presets so each open serves the current
-  theme); then with the app open, switch the preset in `main` (light → dark), close and reopen the
-  app (`installed_app_close` + `installed_app_open`), and capture the reopened shell.
+  `installed-tscircuit-editor` in the `consent_required` state at open in the light preset and at
+  open in the dark preset (set the preset in `main` before opening; close + reopen between presets
+  so each open serves the current theme); then with the app open in `consent_required`, switch the
+  preset in `main` (light → dark), close and reopen the app (`installed_app_close` +
+  `installed_app_open`), and capture the reopened shell.
   - EXPECTED: `main.js` writes only `var(--body-bg)`, `var(--card-bg)`, `var(--border-strong)` and
     `var(--text-primary)` expressions; zero hex, rgb, rgba, hsl or named colour literals; zero
     `colorScheme` or `matchMedia` palette branch; zero paint from `ctx.theme`; the light-open and
@@ -418,20 +492,444 @@
     reopen does. The row no longer requires the open capture to change after a switch; a live switch
     is not an F-19 failure, and the gap is routed to #3564.
 
-- [ ] **F-20 (R-1.4, ST-2) [live] — `SHELL-STATE-1`** — the shell renders under the baseline CSP
-  with both hooks and `data-backend-state="none"`, zero interactive controls, no editor-bundle DOM,
-  no `#root` and no host backend note.
-  Steps: `window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly`; native capture; Read `main.js`.
-  - EXPECTED: the UIA tree shows the heading `tscircuit Editor` and the note as Text nodes, zero
-    interactive controls (zero `Button`, `Edit`, `Hyperlink`, `CheckBox`, `ComboBox`, `RadioButton`
-    or `ListItem` nodes in the child window), no circuit-editor UI, and no
-    `installed-app-backend-note` text; `main.js` creates the wrapper with
-    `data-testid="tscircuit-editor-shell"` and `data-backend-state="none"` and the note with
-    `data-testid="tscircuit-editor-no-backend"`; creates no `#root`; creates no `button`, `input`,
-    `select`, `textarea`, `a[href]` or `tabindex` element; sets no `role=status` and no
-    `aria-live` on the note; duplicates none of the host-owned test ids `installed-app-loading`,
-    `installed-app-failure`, `installed-app-failure-reason`, `installed-app-retry` or
-    `installed-app-backend-note`.
-  - FAIL IF: the UIA tree exposes an interactive control or an editor UI node; the backend-note text
-    renders; a hook or `data-backend-state="none"` is absent; `main.js` creates a `#root` or an
-    interactive element or a host-owned test id; or the note carries `role=status` or `aria-live`.
+- [ ] **F-20 (R-3.5, R-1.2, ST-2) [live] — RE-CUT by Spec #3568 — `SHELL-STATE-1`** — the Slice B
+  state matrix: `running` mounts the editor into the host root; `consent_required` and `failed`
+  render the honest no-backend state (host note + package shell note, `data-backend-state`), zero
+  interactive controls in the shell, no `#root`. (The Slice A `data-backend-state="none"` state is
+  retired for this declaring package — the host emits the `backend` object with `consent_required`/
+  `failed`/`running`; the absent-key arm is the non-declaring control, F-35.)
+  Steps: (a) `consent_required` (F-25); (b) `failed` (F-33 induction lever); (c) `running` (F-21/
+  F-22): `window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly`; native capture; Read `main.js`.
+  - EXPECTED: in `consent_required`/`failed` the UIA tree shows the host note and the package shell
+    note as Text nodes, zero interactive controls (zero `Button`, `Edit`, `Hyperlink`, `CheckBox`,
+    `ComboBox`, `RadioButton` or `ListItem` nodes in the child window), no circuit-editor UI;
+    `data-backend-state` is `consent_required` / `failed`; in `running` the editor's own UI is
+    mounted behind `[data-testid="tscircuit-editor-editor"]` and the host note is absent; `main.js`
+    creates the wrapper `data-testid="tscircuit-editor-shell"` with the four `data-backend-state`
+    values, the note `data-testid="tscircuit-editor-no-backend"` (honest states only) and the editor
+    host (running only); creates no `#root`; creates no `button`, `input`, `select`, `textarea`,
+    `a[href]` or `tabindex` element in the shell; duplicates none of the host-owned test ids
+    `installed-app-loading`, `installed-app-failure`, `installed-app-failure-reason`,
+    `installed-app-retry` or `installed-app-backend-note`.
+  - FAIL IF: a state renders the wrong shell (an editor in `consent_required`/`failed`, or the
+    no-backend note in `running`); the UIA tree exposes a shell interactive control or an editor UI
+    node in an honest state; `data-backend-state` is absent or wrong; `main.js` creates a `#root` or
+    an interactive shell element or a host-owned test id; or the shell omits the note in an honest
+    state.
+  - NAMED LIMITATION: `data-backend-state` is child-window DOM (unreachable) — bound structurally
+    via `main.js`; the visible state text via UIA + capture, the host log and loopback HTTP.
+
+---
+
+## Slice B (Spec #3568) — the editor's own local backend, runtime bridge, offline flow and conditional CSP allowance
+
+> Every case below is the Slice B QA Plan as `- [ ]` cases (same ids `F-21`..`F-42`, same order).
+> **Pre-state** (`README.md`): addon folder → `<repo>/third-party-apps`; grant
+> `high-risk.local-backend` on `installed-apps-consent-row[data-app-id="tscircuit-editor"]`;
+> `installed_app_open { appId: "tscircuit-editor", acknowledge: true }` → `"opened"`. **First-green
+> leg:** `tscircuit-backend-probe.ps1 -Action SelfTest` before the first live row (D12). **Data
+> keys** D1..D15 are listed in the plan's `## QA Expert` → Required test data and in `README.md`.
+> Row ids `F-21`..`F-42` are PROVISIONAL, reserved at the tail read (`F-20`) at the tested tip
+> (G-549). Child-window JS is unreachable (named limitation): live evidence rides UIA
+> (`window-a11y.ps1`), native capture (`overlay-evidence.ps1 -Action Capture`), the committed
+> SendInput input route (`overlay-evidence.ps1 -Action Click/Type/Key`), the host log
+> (`<env-root>/logs/dev-env-stdout.log`, current boot only; the serve-line `url` field records the
+> handler-side spelling `fredoapp://localhost/...` on Windows) and loopback HTTP via the probe.
+
+- [ ] **F-21 (R-1.1, ST-1, ST-2) [live]** — open with consent granted: the declared backend starts
+  from the package on a host-chosen `127.0.0.1:<P>` with a fresh per-instance token, and the served
+  document carries `backend.state = "running"`, `port`, `token`.
+  Steps: pre-state (D11 addon folder; D7 grant); `installed_app_open { appId: "tscircuit-editor",
+  acknowledge: true }`; read the current-boot host log; probe `-Action Listeners -ExeLike
+  'tscircuit-backend.exe'`; probe `-Action Http -Port <P> -Path /api/health` (no token); close
+  (`installed_app_close`) + reopen and repeat the Listeners probe.
+  - EXPECTED: window `installed-tscircuit-editor` titled `tscircuit Editor`; host log
+    `installed-app backend started app_id=tscircuit-editor port=<P>` + 200 `installed-app serve`
+    lines for `fredoapp://localhost/tscircuit-editor/...`; `LISTENER pid=… local=127.0.0.1:<P>
+    exe=…\third-party-apps\tscircuit-editor\backend\tscircuit-backend.exe`, `LISTENERS=1`, no
+    `0.0.0.0`/`::` listener; no-token `/api/health` → `HTTP=401` with
+    `{"error":{"error_code":"unauthorized",…}}`; the reopen yields a NEW port and the old listener
+    is gone; token shape/freshness pinned by
+    `the_token_is_a_fresh_uuid_v4_simple_string_with_122_random_bits` (`local_backend.rs`); the
+    document `backend` object is emitted by `scheme.rs` `config_json` (structural corroboration).
+  - FAIL IF: no `LISTENER` on `127.0.0.1:<P>` or a non-loopback bind; no-token `/api/health` answers
+    200 (auth absent) or not 401; the host log lacks `installed-app backend started
+    app_id=tscircuit-editor`; the reopen reuses the same port or leaves the old listener; or the open
+    resolves `consent_required` with the grant present.
+  - NAMED LIMITATION: the token VALUE is not readable by any tester instrument (child-window JS
+    unreachable; never logged) — a 200 from the access log proves the token was attached (F-24).
+
+- [ ] **F-22 (R-1.2, ST-2, ST-3) [live]** — with the backend running, the runtime bridge is
+  installed and the editor bundle is mounted into the host root.
+  Steps: with F-21 running: `window-a11y.ps1 -TitleLike "tscircuit"`; native capture
+  (`overlay-evidence.ps1 -Action Capture -WindowLabel installed-tscircuit-editor -Port <mcp>`); read
+  the current-boot host log `installed-app serve` lines under `/tscircuit-editor/editor/`; Read
+  `main.js` (bridge + mount hooks).
+  - EXPECTED: the child UIA tree and capture show the editor's own UI (circuit-editor views — NOT
+    the honest no-backend note and NOT the Slice A shell text); the host log carries 200
+    `installed-app serve` lines under `fredoapp://localhost/tscircuit-editor/editor/` for
+    `editor/main.js` and its chunks; `main.js` sets `data-backend-state="running"` on
+    `[data-testid="tscircuit-editor-shell"]`, renders `[data-testid="tscircuit-editor-editor"]`,
+    omits `[data-testid="tscircuit-editor-no-backend"]`, and imports `./editor/main.js` →
+    `mount(ctx.root)` ONLY in the `running` state.
+  - FAIL IF: the child still shows the honest shell/no-backend note (the editor never mounted); no
+    `/editor/main.js` serve line; the editor UI does not render; `main.js` imports the bundle in
+    `consent_required`/`failed`; or the shell text still claims the package declares no local
+    backend (the UI/UX copy-contract false line for R-1.2).
+
+- [ ] **F-23 (R-1.2, ST-1, ST-2, ST-3) [live]** — create or open a circuit design, edit its code,
+  and see the live schematic and PCB previews (and the editor's other shipped views) update from
+  the design.
+  Steps: with the editor open (F-22): create a new design (or open one) by a SendInput click on the
+  control located from the UIA bounds (`overlay-evidence.ps1 -Action Click -X <x> -Y <y>`; receipt
+  `FOREGROUND_AFTER_CLICK=<hwnd> title=[tscircuit Editor]`); capture the child before the edit; edit
+  the design code via `-Action Click` on the code area + `-Action Type -Text <edit>` (Unicode;
+  `-Mode Vk` ALNUM fallback if Unicode typing does not reach the editor's textarea); capture after;
+  probe `-Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`.
+  - EXPECTED: the schematic and PCB preview views (and the editor's other shipped views) render
+    populated from the design; the code edit produces a visible change in the previews between the
+    before/after captures and the code area shows the new text; `backend-access.log` carries the
+    flow's `/api` request lines with status 200 (never the token); no editor error panel.
+  - FAIL IF: the editor renders with empty/stale previews after an edit; the edit does not change
+    the previews; no design can be created/opened; the access log carries no `/api` line for the
+    flow or a non-200 for a core route; the click receipt reads `FOREGROUND_AFTER_CLICK=none` (failed
+    drive, not evidence); or a preview fails to render under the shipped policy (recorded against
+    R-4.2 — the live-preview AC is not narrowed).
+
+- [ ] **F-24 (R-1.3, ST-1, ST-2) [live + seam]** — the same-origin `/api` transport rewrite carries
+  the per-instance bearer token and reaches no external origin.
+  Steps: live leg — probe `-Action AccessLog` (`backend-access.log` population) + `-Action Http
+  -Port <P> -Path /api/health` (no token); structural leg — Read `main.js` (`window.fetch` wrapper,
+  `window.__FREDO_TSCIRCUIT_BRIDGE__`, `window.TSCIRCUIT_REGISTRY_API_BASE_URL`,
+  `window.TSCIRCUIT_FILESERVER_API_BASE_URL`, `window.TSCIRCUIT_REGISTRY_TOKEN`).
+  - EXPECTED: every access-log line is a loopback `/api/...` request with status 200 (the backend
+    requires `Authorization: Bearer $FREDO_LOCAL_BACKEND_TOKEN` on every request, so a 200 proves
+    the bridge attached the token); the log carries no token string (`TOKEN_HITS=unchecked` unless a
+    token is supplied); the no-token loopback request returns 401 `unauthorized`; `main.js` installs
+    the bridge BEFORE importing `./editor/main.js` and rewrites BOTH the document-origin `/api` form
+    (`http://fredoapp.localhost/api/...` or `fredoapp://localhost/api/...`) and relative `/api/...`
+    to `http://127.0.0.1:<P>/api/...` with the bearer header (overriding any editor-supplied
+    Authorization); no access-log line names an external host.
+  - FAIL IF: an editor request reaches the backend without a token or is refused 401 (the bridge
+    missed a form — the editor overwrites `TSCIRCUIT_REGISTRY_API_BASE_URL` to
+    `window.location.origin + "/api"` on mount and its fileserver fetches send no Authorization
+    header); the log carries the token; or a request reaches an external host.
+
+- [ ] **F-25 (R-3.1, ST-2) [live]** — without the `high-risk.local-backend` consent (or after
+  declining) no backend starts and the document is `consent_required`.
+  Steps: consent store without `tscircuit-editor` (fresh env, or `installed_app_consent_revoke`);
+  `installed_app_open { appId: "tscircuit-editor", acknowledge: true }`; read the host log; probe
+  `-Action Processes -ExeLike 'tscircuit-backend.exe'` + `-Action Listeners`; UIA/capture; close +
+  reopen without granting. CONTROL: grant + open → F-21.
+  - EXPECTED: the window opens; host log `installed-app backend consent required
+    app_id=tscircuit-editor` and ZERO `installed-app backend started` line for the app;
+    `PROCESSES=0 LISTENERS=0` for `tscircuit-backend.exe`; the child shows the honest no-backend
+    state (F-33) and NO working editor; Settings → Third-party apps carries the
+    `high-risk.local-backend` consent row for `tscircuit-editor`
+    (`installed-apps-consent-row[data-app-id="tscircuit-editor"]`); a close + reopen without a grant
+    still starts nothing; CONTROL: after grant + open the backend starts (F-21).
+  - FAIL IF: a `tscircuit-backend.exe` process or listener exists without the grant; the open is
+    refused or fails; the host log carries a started line; a working editor opens without the grant
+    (the UI/UX copy-contract false line for R-3.1); declining then reopening starts a backend; or no
+    consent row renders.
+
+- [ ] **F-26 (R-2.1, ST-1, ST-3, ST-4) [live + structural]** — the offline editing flow: with the
+  network disconnected the app still opens the editor, creates/edits a design, shows the previews
+  and saves/loads locally. Machine-checkable legs (NAMED LIMITATION: the OS-level network-disconnect
+  toggle is not in the tester's sandbox — G-414/G-238; D9).
+  Steps: the F-23/F-28 flow; probe `-Action AccessLog`; read the current-boot host log serve lines;
+  read the served `connect-src` (F-35); run the absence scan (F-34).
+  - EXPECTED: the editor opens, creates/edits a design, renders the previews and saves + reloads the
+    design with zero request to any external origin in the access log or host log; the document's
+    `connect-src` names only `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:<P>` (the editor core
+    cannot reach an external host even with the network up); the scan reports `HITS: 0` with
+    `SCANNED`/`EXCLUDED`; the saved design is on disk under the backend data dir (F-28).
+  - FAIL IF: any access-log or serve line names an external host; the flow fails or a preview is
+    empty when every request is loopback; the document policy admits an external origin; the scan
+    hits a hosted/API/CDN token; or the save/load leg depends on a hosted response.
+  - NAMED LIMITATION: the physical-disconnect leg is a Product Owner scope deferral (D9); the
+    machine-checkable half above is the receipt.
+
+- [ ] **F-27 (R-2.2, ST-1, ST-2) [live]** — an online-only family is answered unavailable offline
+  without blocking or breaking the editor core.
+  Steps: read `backend-access.log` for the editor's own family lines; where a shipped view exposes a
+  family, drive it from the editor UI (SendInput click; the access log then carries the family
+  line); probe `-Action Http -Port <P> -Path /api/packages/fork` (no token → 401 leg: the auth
+  applies to the family too); read the posted `## Developer ST-1 — verification` record's
+  family-route probe for the 503 envelope.
+  - EXPECTED: every online-only family line the editor's flow hits reads 503 in the access log; the
+    family answers `{"error":{"error_code":"offline_unavailable","message":"This feature needs the
+    hosted tscircuit service and is unavailable offline."}}` per the ST-1 route record (or the
+    empty-list shape where the editor tolerates it); an unknown route → 404 `not_found`;
+    `/api/health` → 200; the editor stays usable (the UI renders, no blocking error panel, a
+    subsequent create/edit/save still completes); no online-only feature renders a working-looking
+    result (the UI/UX copy-contract false line for R-2.2).
+  - FAIL IF: a family line reads 200/500; a core route returns 503; the editor blocks on the offline
+    answer; the ST-1 record lacks the family probe; the unknown-route shape is missing; or an
+    online-only surface shows a working-looking result.
+
+- [ ] **F-28 (R-2.3, ST-1) [live]** — a saved design persists under `FREDO_LOCAL_BACKEND_DATA_DIR`
+  and reloads after close + reopen.
+  Steps: save a design in the editor (F-23); probe `-Action DesignFile -DataDir
+  <env-root>/data/installed-apps-backend-data/tscircuit-editor` (and with `-DesignId <id>`);
+  `installed_app_close` + `installed_app_open` (consent granted); load the design in the editor;
+  read UIA/capture + access log.
+  - EXPECTED: `designs/<designId>.json` exists under
+    `<env-root>/data/installed-apps-backend-data/tscircuit-editor/` with `version` 1, the id, the
+    name, the files map carrying the edited text, and an rfc3339 `updatedAt`; after close + reopen
+    the editor lists/loads the design and the code + previews show the saved content; the reopen
+    serves a fresh document and starts a new backend instance (new port).
+  - FAIL IF: no design file on disk (or written outside the data dir); the file lacks the edited
+    text; the design is not listed/loaded after reopen; or the save is lost across the reopen.
+
+- [ ] **F-29 (R-3.2, ST-1) [live]** — closing the editor stops the backend process tree: no orphan
+  survives.
+  Steps: with the backend running (F-21, `LISTENERS=1`), `installed_app_close { appId:
+  "tscircuit-editor" }`; probe `-Action Processes -ExeLike 'tscircuit-backend.exe'` + `-Action
+  Listeners` + `-Action Http -Port <P> -Path /api/health` (`HTTP=connect-failed`); repeat with
+  `installed_app_disable` and `installed_app_remove`; read the host log `installed-app backend
+  stopped app_id=tscircuit-editor`.
+  - EXPECTED: after each lever `PROCESSES=0 LISTENERS=0` for `tscircuit-backend.exe`, the port
+    refuses connections, the host log carries the stop line (`installed-app backend stopped
+    app_id=tscircuit-editor`); no orphan pid survives; the title-bar close button is not drivable
+    with the committed tool set (disclosed) — its `Destroyed` hook is pinned by
+    `the_destroyed_hook_stops_the_local_backend_on_the_built_window` (`window.rs`).
+  - FAIL IF: a `tscircuit-backend.exe` process or its listener survives any lever; the port still
+    answers; or the host log has no stop line.
+
+- [ ] **F-30 (R-3.2, ST-1) [live]** — Fredo exit leaves no backend behind.
+  Steps: with the backend running (F-21), invoke the app's own exit path (`quit_app` from `main`,
+  the same `quit()` the tray Quit item dispatches); read the host log + probe `-Action Processes`/
+  `-Action Listeners`.
+  - EXPECTED: host log `installed-app backend stopped on exit app_id=tscircuit-editor`;
+    `PROCESSES=0 LISTENERS=0` for `tscircuit-backend.exe`; the port refuses connections; `fredo.exe`
+    exits.
+  - FAIL IF: the backend process or listener survives the exit; or no stopped-on-exit line appears.
+
+- [ ] **F-31 (R-3.3, ST-1, ST-2) [live]** — revoking consent while the editor is open stops the
+  backend and reloads the window into the honest `consent_required` state.
+  Steps: with the editor running (F-21), revoke `high-risk.local-backend` through the Settings
+  control `installed-apps-consent-revoke[data-app-id="tscircuit-editor"]` (or
+  `installed_app_consent_revoke`); read the host log; probe Processes/Listeners; UIA/capture of the
+  reloaded child.
+  - EXPECTED: `PROCESSES=0 LISTENERS=0` for `tscircuit-backend.exe`; the live window reloads (new
+    document) into the honest no-backend state (host note + package shell note,
+    `data-backend-state="consent_required"`, no editor mounted); a later open without a grant
+    resolves `consent_required` and starts nothing; a fresh grant + close + open starts a new
+    instance (new port).
+  - FAIL IF: a backend survives the revoke; the reloaded window still shows the editor; the reloaded
+    child is blank or failed instead of the honest state; or a re-grant does not start a backend.
+
+- [ ] **F-32 (R-3.4, ST-1, ST-2) [live]** — close and reopen with consent granted restores the
+  editor and the locally saved designs.
+  Steps: after F-28 (a saved design) + F-29 close, reopen `installed_app_open { appId:
+  "tscircuit-editor", acknowledge: true }`; read the host log + probe; UIA/capture; load the saved
+  design.
+  - EXPECTED: the reopened window mounts the editor (F-22) on a fresh backend instance (new port,
+    `LISTENERS=1`); the locally saved design is listed/loadable and renders its code + previews; the
+    host log carries a new `installed-app backend started` line and fresh serve lines.
+  - FAIL IF: the reopened window shows the no-backend state or an empty editor; the saved design is
+    absent; or the backend is not restarted.
+
+- [ ] **F-33 (R-3.5, ST-1, ST-2) [live]** — the honest no-backend state, a COPY row over the datum
+  (the UI/UX record's states).
+  Steps: (a) `consent_required` via F-25; (b) `failed` via the induction lever (D10) — a scratch
+  copy `.opencode/tmp/3568/scratch-addon/tscircuit-editor/` with `backend/tscircuit-backend.exe`
+  replaced by the local-backend fixture generator's exit-early stub (committed producer
+  `.opencode/tests/local-backend/fixtures/build-local-backend-fixtures.mjs`), addon folder pointed
+  at the scratch root, grant + open; restore the addon folder to `<repo>/third-party-apps`
+  afterwards. Read UIA (`window-a11y.ps1 -TitleLike "tscircuit"`), native capture, host log; run an
+  executed search over `main.js` for the retired sentence.
+  - EXPECTED: in `consent_required` the child shows the host note's shipped sentence
+    (`installed-app-backend-note`, `role="status"`, `aria-live="polite"`: `This app's local backend
+    is not running because you have not allowed it. To use it, allow the local backend for this app
+    in Settings → Third-party apps, then reopen this app.`) and the package shell's own note whose
+    datum is `backend.state = consent_required` (permission not granted — not an absent declaration,
+    not a failed start); in `failed` the host note carries the refusal code
+    (`installed-app-backend-note-code`: `start_failed`) and the shell note's datum is `backend.code`
+    (its own honest sentence, never borrowing the consent sentence); `data-backend-state` is
+    `consent_required` / `failed`; no editor UI mounts; no working/running/ready claim; host log
+    `installed-app backend failed app_id=tscircuit-editor code=start_failed` (b) / `installed-app
+    backend consent required` (a); `PROCESSES=0 LISTENERS=0`; the app window stays open and usable;
+    the retired sentence `declares no local backend` has ZERO hits in `main.js` (executed search,
+    quote examined/hits/exit); the `none`/absent-key arm is UNREACHABLE for this declaring package
+    (the host emits the `backend` object with `consent_required`/`failed`/`running`; the absent-key
+    document is the non-declaring control, F-35).
+  - FAIL IF: the failed state shows a working editor or a blank child; the host note or package note
+    is missing; the note's text does not read its own datum (a `failed` note borrowing the consent
+    sentence, or a `consent_required` note claiming the package declares no backend); `declares no
+    local backend` survives in `main.js` or any reachable state's rendered text; the code is absent
+    or a different code; or the window fails to open.
+
+- [ ] **F-34 (R-5.1, ST-1, ST-3, ST-4) [live + structural]** — no external network request while the
+  editor is open with a running backend.
+  Steps: probe `-Action AccessLog`; read the current-boot host log serve lines; write
+  `.opencode/tmp/3568/tokens.txt` with the Slice A token set (`googletagmanager.com`,
+  `client.crisp.chat`, `crisp.chat`, `fonts.googleapis.com`, `fonts.gstatic.com`,
+  `jscdn.tscircuit.com`, `cdn.jsdelivr.net`, `unpkg.com`, `api.tscircuit.com`, `ingest.sentry.io`,
+  `sentry.io`, `app.posthog.com`, `posthog.com`, `gtag(`, `posthog.init`, `Sentry.init`); run the
+  absence scan `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens
+  .opencode/tmp/3568/tokens.txt` through `run-exitcode.ps1`; quote `SCANNED`/`EXCLUDED`/`HITS`/
+  `EXITCODE`; read the served policy `connect-src` (F-35).
+  - EXPECTED: every `backend-access.log` line is a loopback `/api` request (`ACCESS_EXTERNAL=0`,
+    `ACCESS_NON_API=0`); every host serve line names `fredoapp://localhost/tscircuit-editor/...`;
+    the absence scan reports `HITS: 0`, `EXITCODE=0` with `SCANNED`/`EXCLUDED` counts; the document
+    `connect-src` names only `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:<P>`.
+  - FAIL IF: any access-log or serve line names an external host; the scan reports a hit; or the
+    policy admits an external origin.
+
+- [ ] **F-35 (R-4.1, ST-4) [structural]** — the baseline `INSTALLED_APP_CSP` is byte-identical for
+  every non-declaring / non-running document, and the port-bearing policy reaches every `Route::App`
+  response of the running app id (not only its entry document).
+  Steps: Read `INSTALLED_APP_CSP` and `installed_app_csp_for(None)` (`scheme.rs`); run the named
+  `cargo test --lib` pins (`the_csp_string_is_exactly_the_plans_and_the_tauri_config_csp_is_untouched`,
+  `installed_app_csp_for_none_is_the_constant_and_some_adds_only_the_exact_port`,
+  `the_csp_is_the_baseline_plus_one_exact_port`,
+  `the_csp_audit_passes_the_shipped_policy_and_reddens_on_each_widening`); read `request_csp`
+  selection (`Route::App { id }` with `running_port(&id) == Some(port)`); live corroboration: with
+  `tscircuit-editor` running, open the non-declaring control app `qa3504-control` (committed
+  producer `.opencode/tests/local-backend/fixtures/build-local-backend-fixtures.mjs`) and read its
+  mirror `keys=none` + no backend key.
+  - EXPECTED: `INSTALLED_APP_CSP` is the 8-directive baseline (`default-src 'none'; script-src
+    'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;
+    connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'`);
+    `installed_app_csp_for(None)` == `INSTALLED_APP_CSP` byte-for-byte;
+    `audit_installed_csp(INSTALLED_APP_CSP)` == `[]`; the pins are green; `request_csp` reaches the
+    `Some(port)` arm ONLY for the running app's own `Route::App` (every `Route::App` response of the
+    running app id — entry document, module, chunks, eval-worker script — gets the port-bearing
+    policy; non-declaring app, another app, no running backend, bootstrap, beacon → `None`); the
+    control app's document carries no backend key and the baseline policy.
+  - FAIL IF: the baseline differs by a byte; `installed_app_csp_for(None)` is not the constant; a
+    non-declaring/non-running/bootstrap/beacon route gets a port-bearing policy; a pin is red or
+    deleted; the control reads a backend key; or the port policy reaches only the entry document
+    while another served file of the running app keeps the baseline (the UI/UX copy-contract false
+    line for R-4.1).
+
+- [ ] **F-36 (R-4.2, ST-4) [structural]** — the conditional allowance, branch A (the ST-4 probe
+  proved the shipped policy refuses the circuit-evaluation path): the port-bearing policy adds ONLY
+  `'unsafe-eval'` to `script-src` (plus `'wasm-unsafe-eval'` ONLY if the probe's reading (ii) proves
+  a core path needs it), 8 directives in order, every other directive unchanged.
+  Steps: read the posted `## Developer ST-4 — verification` comment (the probe reading: (i) did
+  baseline `script-src 'self'` refuse the circuit-evaluation path, (ii) is `'wasm-unsafe-eval'`
+  needed, (iii) is any `/api` dynamic ESM module requested); IF reading (i) is a refusal, read the
+  shipped `installed_app_csp_for(Some(port))` string (`scheme.rs`) and quote it; read the docs row
+  F-38.
+  - EXPECTED: the ST-4 probe record is present with all three readings; reading (i) is a refusal and
+    the `Some(port)` policy is `default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'
+    'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc:
+    http://ipc.localhost http://127.0.0.1:<port>; base-uri 'none'; form-action 'none'` (with
+    `'wasm-unsafe-eval'` appended to `script-src` ONLY IF reading (ii) says a core path needs it), 8
+    directives in order, every other directive unchanged; the branch B row F-37 is the control (its
+    expected value is the opposite and must NOT hold).
+  - FAIL IF: the ST-4 probe record is absent or lacks a reading; reading (i) is a refusal and the
+    allowance is absent (or present in a directive other than `script-src`); `'wasm-unsafe-eval'`
+    appears without reading (ii) proving it; any directive other than `script-src`/`connect-src`
+    changed, or the directive count/order moved; or `'unsafe-inline'` is added to `script-src`.
+
+- [ ] **F-37 (R-4.2, ST-4) [structural]** — the conditional allowance, branch B (the ST-4 probe
+  proved no allowance is needed): no allowance is added — the `Some(port)` policy is the baseline
+  with only `connect-src` gaining `http://127.0.0.1:<port>`, and the probe receipt is the
+  deliverable.
+  Steps: read the posted `## Developer ST-4 — verification` comment; IF reading (i) is NOT a
+  refusal, read `installed_app_csp_for(Some(port))` and quote it; confirm no policy/audit/doc change
+  was made for the allowance.
+  - EXPECTED: the ST-4 probe record is present with all three readings; reading (i) is NOT a refusal
+    and the `Some(port)` policy is `default-src 'none'; script-src 'self'; style-src 'self'
+    'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc:
+    http://ipc.localhost http://127.0.0.1:<port>; base-uri 'none'; form-action 'none'` (no
+    `'unsafe-eval'`, no `'wasm-unsafe-eval'`); the branch A row F-36 is the control (its expected
+    value is the opposite and must NOT hold).
+  - FAIL IF: the ST-4 probe record is absent or lacks a reading; reading (i) is NOT a refusal and
+    `'unsafe-eval'` (or `'wasm-unsafe-eval'`) is present in the port policy; or a policy/audit change
+    was made with no probe refusal recorded.
+
+- [ ] **F-38 (R-4.2, ST-4) [structural]** — the docs are updated in the same change as the policy:
+  the conditional allowance is stated, the scope is re-cut to every `Route::App` response of the
+  running app id (never "only the declaring app's own entry document"), and the falsified "only
+  `connect-src` changed / no other directive is touched" sentences are rewritten (G-555), never
+  annotated.
+  Steps: Read `docs/SECURITY.md` (the port-policy sentences, e.g. 267 and 231),
+  `docs/authoring-applications.md` (621-627), `docs/ARCHITECTURE.md` (287, 1652, 1678); run an
+  executed search over the three docs for the falsified sentences (`only \`connect-src\` changed`,
+  `no other directive is touched`, `no other directive changes`, `own entry document`) and quote
+  examined/excluded/hits + exit; quote the retained baseline claims.
+  - EXPECTED: the three docs state the conditional allowance (present iff the probe proved a
+    refusal), state the scope as every `Route::App` response for the running app id (entry document,
+    module, chunks, eval-worker script), and no longer claim "only `connect-src` changed" / "no
+    other directive is touched" / "own entry document" (executed search: zero hits for the falsified
+    sentences in the three docs); the retained baseline claims (`INSTALLED_APP_CSP` stays
+    byte-identical for every other document; exact port, never `:*`, never a second origin) stay;
+    the docs are changed in the same commit as any policy change (`git diff origin/main HEAD --stat
+    -- docs/` names them).
+  - FAIL IF: the docs still carry the falsified "only `connect-src` changed" claim or the "own entry
+    document" scope; the conditional allowance is unstated; a retained baseline claim was removed;
+    or the docs were not updated with the policy change.
+
+- [ ] **F-39 (R-4.3, ST-4) [structural]** — `audit_installed_csp_with_port` passes the port policy
+  and reddens on each mutation with a named violation.
+  Steps: run the re-cut `cargo test --lib` pins
+  (`audit_installed_csp_with_port_passes_the_port_policy_and_reddens_on_each_departure`,
+  `the_csp_is_the_baseline_plus_one_exact_port`); quote the assertions and the violation names.
+  - EXPECTED: `audit_installed_csp_with_port(port_policy, port)` returns `[]`; each mutated fixture
+    returns a NON-EMPTY violation naming the departure: wildcard port; second origin; widened
+    `default-src`; `'unsafe-eval'` on the baseline policy (`audit_installed_csp`, test-local,
+    unchanged); reordered directives; `'unsafe-inline'` in the port policy's `script-src`;
+    `'unsafe-eval'` in a non-script directive (`default-src`/`connect-src`); `'wasm-unsafe-eval'` in
+    the port policy when that arm is not enabled; the violation names `script-src must be 'self'
+    with only the allowance 'unsafe-eval', found {script}` and `the CSP carries 'unsafe-eval'
+    outside script-src`; the existing names (wildcard port / second origin / `default-src` must be
+    `'none'` / missing the exact loopback origin / directive order moved) are kept.
+  - FAIL IF: any mutated fixture returns empty; the port policy returns a violation; a violation
+    name is missing or the script-src rule still demands exactly `'self'`; or a reddening control
+    was dropped without a replacement.
+
+- [ ] **F-40 (R-4.3, ST-4) [structural]** — the re-cut guard and test pins are green with their
+  reddening controls.
+  Steps: run `cargo test --lib` (via `cargo-isolated.ps1`) for `installed_apps` and
+  `capability_guard`; quote the pass counts and the named tests.
+  - EXPECTED: `installed_app_csp_for_none_is_the_constant_and_some_adds_only_the_exact_port`
+    (re-cut), `audit_installed_csp_with_port_passes_the_port_policy_and_reddens_on_each_departure`
+    (re-cut), `the_csp_is_the_baseline_plus_one_exact_port` (`capability_guard.rs`, re-cut) and the
+    test-local `audit_installed_csp` (baseline, unchanged) are green with their reddening controls;
+    the baseline constant pin is green.
+  - FAIL IF: any named pin is red, deleted, or re-cut without a replacement assertion and a
+    reddening control; or the baseline audit changed.
+
+- [ ] **F-41 (NFR-1, ST-1, ST-4) [structural]** — the backend crate is zero-third-party-dependency;
+  no notices/credits/`apps/ui` drift; no new host command, capability, permission or event.
+  Steps: Read `scripts/tscircuit-app/backend/Cargo.toml` (no `[dependencies]`); `git diff origin/main
+  HEAD --stat -- apps/ui docs/THIRD_PARTY_NOTICES.md apps/tauri/src-tauri/tauri.conf.json
+  apps/tauri/src-tauri/capabilities` (empty); Read `capabilities/installed-app-commands.json` (the
+  ordered 8-entry named set, unchanged); run the pins
+  (`the_local_backend_adds_no_command_no_capability_no_permission`,
+  `exactly_one_capability_reaches_the_installed_tier`,
+  `the_host_csp_frames_only_the_fredoapp_origin`); `pnpm --filter @fredo/ui test:run` (the credits
+  staleness gate green).
+  - EXPECTED: `Cargo.toml` declares zero third-party dependencies (std-only); the diff over
+    `apps/ui/`, `docs/THIRD_PARTY_NOTICES.md`, `tauri.conf.json` and `capabilities/` is empty;
+    `NOTICE` unchanged; `installed-app-commands.json` is the ordered 8-entry named set with
+    `windows: ["installed-*"]` and no `webviews`/`remote`; the pins are green; the UI suite (credits
+    gate) is green; both CSPs in `tauri.conf.json` still carry the one appended `frame-src
+    http://fredoapp.localhost fredoapp:`, `withGlobalTauri` false.
+  - FAIL IF: a third-party dependency is added (and a notice/credits change follows); any `apps/ui`
+    or `docs/THIRD_PARTY_NOTICES.md` path changed; a new command/capability/permission appears;
+    `tauri.conf.json` or the installed capability changes; or the credits gate is red.
+
+- [ ] **F-42 (NFR-2, ST-1, ST-2, ST-3) [structural]** — provenance/notices stay in step and the
+  regenerated bundle is measured.
+  Steps: Read `provenance.json` (records the backend build script
+  `scripts/tscircuit-app/build-backend.ps1` + source root `scripts/tscircuit-app/backend/`); Read
+  `NOTICE` (unchanged — the crate adds no dependency); list
+  `third-party-apps/tscircuit-editor/editor/` and Read `editor/main.js` (still exports `mount`);
+  run the absence scan (F-34); read the posted `## Developer ST-1 — verification` and `## Developer
+  ST-3 — verification` records for the bundle measurement against 4,096 entries / 256 MiB / 64 MiB
+  per file and the 40-hex upstream commit equality across the build script, `provenance.json`,
+  `NOTICE`, §8 and the ST-1 record.
+  - EXPECTED: `provenance.json` names the backend build script and source root, the upstream
+    repository and the 40-hex commit; `NOTICE` is unchanged; `editor/main.js` exists and exports
+    `mount`; the absence scan is `HITS: 0`; the bundle measurement is recorded within 4,096 entries
+    / 256 MiB total / 64 MiB per file (or the addon-folder route is the recorded primary route); the
+    40-hex upstream commit is one value across the five places.
+  - FAIL IF: `provenance.json` omits the backend build script or source root; `NOTICE` changed with
+    no new dependency; `editor/main.js` does not export `mount`; the scan hits; a budget is exceeded
+    with no recorded route decision; or the 40-hex commit differs between any two places.
