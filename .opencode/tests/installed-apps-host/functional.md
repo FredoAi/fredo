@@ -102,20 +102,34 @@
     (returns a string), the TS mirror differs from the Rust constant, or the cross-source pin is absent.
 
 - [ ] **F-4 (R-1.1, ST-2) [live]** — An invalid or absent id renders `installed-app-host-unknown`
-  instead of the frame.
-  Steps: with the host window open (F-1), execute_js in the `installed-qa3147-valid` webview
-  `location.replace("index.html?view=installed-app&id=BAD%20ID")`; wait for the reload; DOM snapshot.
-  Repeat with the blank-id form `index.html?view=installed-app&id=`.
-  - EXPECTED: `[data-testid="installed-app-host-unknown"]` present; zero `<iframe>` in the window;
-    zero focusable controls inside the card (no button, input, select or `a[href]`); heading text
-    exactly `This app window can't be opened`; body text exactly `This window has no valid installed-app
-    id, so there is no app to show here. Close this window and open the app again from Fredo.`; the
-    blank-id form renders the same fallback.
+  instead of the frame. *(RE-CUT by Fix Plan round 2 — the evidence producer is the same shipped route
+  rendered in `main` + the committed component test; the host-window JS channel is a named limitation.)*
+  Steps: in `main` (`tauri_webview_execute_js` — `main` is a built-in bundle window where the bridge's
+  channel works), navigate to the same shipped bundle route with a malformed id —
+  `index.html?view=installed-app&id=BAD%20ID` — wait for the render, read the DOM; repeat with the
+  blank-id form `index.html?view=installed-app&id=`. Then re-drive the host-window leg with the native
+  instruments only: `installed_app_close` / `installed_app_open` from `main`,
+  `tauri_manage_window action="list"`, `window-a11y.ps1 -TitleLike "QA3147"`, the host log.
+  - EXPECTED: `[data-testid="installed-app-host-unknown"]` present; zero `<iframe>` in the document;
+    zero focusable controls inside the card and the document (no button, input, select or `a[href]`);
+    heading text exactly `This app window can't be opened`; body text exactly `This window has no valid
+    installed-app id, so there is no app to show here. Close this window and open the app again from
+    Fredo.`; the blank-id form renders the same fallback; the committed `InstalledAppHost.test.tsx`
+    covers absent/blank/uppercase/underscore/leading-dash/dot-segment/space-bearing ids.
   - CONTROL: `installed_app_close { appId: "qa3147-valid" }` then `installed_app_open { appId: "qa3147-valid" }`
-    restores the F-1 host root and frame.
+    restores the `installed-qa3147-valid` host window (window list + fresh current-boot `fredoapp` serve
+    line) with the framed document (`window-a11y.ps1` shows the framed document; the capture shows the
+    fixture UI).
   - FAIL IF: the route renders an iframe for a malformed or absent id, renders a close button or
     launcher chrome, the fallback copy differs from the two bound sentences, or the control open does
-    not restore the host root.
+    not restore the host window.
+  - NAMED LIMITATION (child-window JS channel boundary): `tauri_webview_execute_js` / `dom_snapshot` /
+    `read_logs` time out at 2000 ms against the healthy `installed-*` child window (the bridge's
+    `script_result` invoke is outside the named capability set; widening it is forbidden by AC3), so
+    the host-window reload lever is NOT the producer. The DOM clauses are taken on the same shipped
+    route rendered in `main` (the `?id=` route is pure — same component, same styles) and the committed
+    component test; the host-window leg is taken with the native instruments. A row claiming a DOM read
+    inside `installed-qa3147-valid` is UNVERIFIED by the boundary, never a PASS.
 
 - [x] **F-5 (R-1.1, ST-2) [seam]** — Committed component tests: host-route DOM, fallback, one
   companion, Router branches.
@@ -163,19 +177,36 @@
     the identity.
 
 - [ ] **F-8 (R-1.3, ST-2, ST-3) [live]** — A turn addressed to the companion in the host window
-  dispatches and answers there.
-  Steps: with the companion hosted in `installed-qa3147-valid` (F-6), open
-  `[data-testid="fredo-companion-composer"]`, type a short prompt in
-  `[data-testid="fredo-companion-composer-input"]`, activate
-  `[data-testid="fredo-companion-composer-submit"]`; read the console (`tauri_read_logs(source="console")`);
-  wait for `[data-testid="fredo-companion-surface"]` to settle; DOM snapshots in the host window and `main`.
-  - EXPECTED: the console shows `[companion] runGeneration called` and no ACL refusal naming
-    `llm_chat_with_status`; the reply settles on `[data-testid="fredo-companion-surface"]` (non-empty
-    settled text); the frame remains present and viewport-covering; `main` renders no reply.
-  - FAIL IF: the turn is ACL-refused in the host window, the reply renders in another window, the
-    surface stays empty (a hang before dispatch), or the frame disappears.
+  dispatches and answers there. *(RE-CUT by Fix Plan round 2 — re-driven after ST-2-FIX-1 with the
+  composer on-screen in the host window; the console clause is re-cut to the reply-settled observable +
+  the built-in control + the committed gate test.)*
+  Steps: with the companion hosted in `installed-qa3147-valid` (F-6, after ST-2-FIX-1 — the composer is
+  on-screen: `window-a11y.ps1 -TitleLike "QA3147"` shows the composer bounds inside the host window
+  content rect, `offscreen=0`), deliver a turn into the host-window composer with native input:
+  `.opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn` against the host
+  window title (the round-1 built-in-window recipe) or a native typed prompt + native activate on the
+  composer submit control; wait for the reply; read the host-window a11y tree (`window-a11y.ps1
+  -TitleLike "QA3147"`) and a native capture, the `main` DOM (reply absent), `tauri_manage_window
+  action="list"`, and `tauri_read_logs(source="console")` on `main`.
+  - EXPECTED: the reply settles on the host window's `[data-testid="fredo-companion-surface"]`
+    (non-empty settled reply text readable in the a11y tree / capture of `installed-qa3147-valid`);
+    `main` renders no reply (`main` DOM shows no reply surface text for the turn); the frame
+    `[data-testid="installed-app-frame"]` remains present and viewport-covering (the a11y tree shows
+    the framed `QA3147 Valid` document; the capture shows the fixture UI behind the companion); the
+    host log carries the current-boot serve lines; `main`'s console carries no ACL refusal naming
+    `llm_chat_with_status` on the turn; the built-in turn control (F-20, `app-wireframe`) still answers
+    a turn (`DELIVERY_MATCH=true`, reply settled); the committed `CompanionEntity.installedAppHostGate`
+    test stays green (the host-window gate: voice off, no order confirmation, the turn path unchanged).
+  - FAIL IF: the turn is ACL-refused in the host window (a refusal surfaced in the reply surface or the
+    a11y tree), the reply renders in another window, the surface stays empty (a hang before dispatch),
+    the composer is off-screen (`offscreen=1`) so no turn can be addressed, or the frame disappears.
   - NOTE: requires the companion engine healthy in the env; if no engine is available record the
-    limitation (the dispatch / no-ACL-refusal leg stands; the reply leg is the named limitation).
+    limitation (the reply leg is the named limitation).
+  - NAMED LIMITATION (child-window console boundary): the host window's console is unreadable
+    (`tauri_read_logs(source="console")` times out on `installed-*`), so the round-1 console clause
+    (`[companion] runGeneration called`) is NOT the producer here; the no-ACL-refusal clause is asserted
+    where a console is reachable (`main` on the turn dispatch + the built-in control F-20) and the
+    reply-settled observable carries the host-window leg.
 
 - [x] **F-9 (R-1.4, ST-4) [live]** — The binding records the host window and the arrival is not
   re-addressed to the overlay.
@@ -274,31 +305,57 @@
   - FAIL IF: any named #3504 pin fails or was edited, `INSTALLED_APP_CSP` changed, or the per-document
     port policy widened beyond one exact port.
 
-- [ ] **F-17 (R-1.8, ST-2) [live]** — Live theme push is a no-op while the app is framed and the host
-  canvas still re-tints.
-  Steps: with the host window open (F-1), change the theme in Fredo (toggle light/dark and change the
-  accent); in the host webview execute_js `typeof window.__FREDO_APPLY_THEME__` and read the host
-  root's computed background; read the console.
-  - EXPECTED: `typeof window.__FREDO_APPLY_THEME__ === "undefined"`; the host root's computed
-    background follows the new theme (the canvas re-tints); no uncaught console error and no
-    `__FREDO_APPLY_THEME__` exception; the framed document keeps the theme it was served with (the
-    push lands in the host document, not the frame).
+- [ ] **F-17 (R-1.8, ST-2) [live]** — Live theme push is a no-op while the app is framed; the framed
+  document keeps its served theme; the built-in canvas re-tints live. *(RE-CUT by Fix Plan round 2 —
+  reconciled to R-1.8's accepted interim degradation #3564; the "host canvas re-tints" clause is
+  dropped — the host canvas sits behind the full-viewport frame and is not the push's target.)*
+  Steps: (1) static/route: read `typeof window.__FREDO_APPLY_THEME__` in the same shipped route rendered
+  in `main` and grep `apps/ui/src` for `__FREDO_APPLY_THEME__` (zero hits; `bootstrap.js` is the only
+  definer); (2) capture the `installed-qa3147-valid` host window natively before and after a live theme
+  change in `main` (`overlay-evidence.ps1 -Action Capture`; change light/dark and the accent in
+  `main`); (3) read `main`'s canvas computed background before/after and read `main`'s console.
+  - EXPECTED: `typeof window.__FREDO_APPLY_THEME__ === "undefined"` in the host bundle document (the
+    same shipped route rendered in `main` reads undefined; `bootstrap.js` is the only definer — the
+    eval target is absent in the host document, so the push is a no-op); the framed document keeps the
+    theme it was served with (the host-window native capture before/after the theme change is
+    byte-identical — the framed `fredoapp` document is not re-themed); no uncaught console error on the
+    theme change where a console is reachable (`main` console clean, no `__FREDO_APPLY_THEME__`
+    exception); BUILT-IN CONTROL: `main`'s own canvas re-tints live (computed `--body-bg` changes with
+    the preset — the push mechanism itself still works for the bundle windows).
   - FAIL IF: the host document defines or applies `__FREDO_APPLY_THEME__` as if it were the app
-    document, an uncaught error appears on the theme change, or the host canvas does not re-tint.
+    document, an uncaught error appears on the theme change, the framed document's capture changes
+    (the frame re-themed — the accepted degradation is a no-op for the frame), or `main`'s canvas does
+    not re-tint (the built-in control).
+  - NAMED LIMITATION (child-window JS channel / console boundary): the host-window JS reads
+    (`typeof window.__FREDO_APPLY_THEME__`, computed background) and the host-window console are
+    unreachable (`execute_js` / `read_logs` time out on `installed-*`); the row's DOM/static clause is
+    taken on the same shipped route rendered in `main` plus the `apps/ui/src` grep and `bootstrap.js`,
+    and the host-window leg is the native before/after capture.
 
 - [ ] **F-18 (R-1.8, ST-2, ST-4) [live]** — The beacon read/act leg settles as its typed timeout and
-  the consent-revoke reload still reloads the app.
-  Steps: with the companion hosted in the host window (F-6), trigger the agent snapshot read or
-  order-run act; read the host window DOM and console. Then with `qa3504-backend` open (F-15), revoke
-  its `high-risk.local-backend` consent; read the host window DOM, the host log serve lines, and the
-  backend probe `-Action Listeners`.
-  - EXPECTED: the read/act leg settles with the existing typed timeout outcome (quote the exact
-    timeout sentence or typed timeout token the run produces), never a hang, and the console shows no
-    capability refusal; the consent-revoke reload reloads the host window (the host root re-renders
-    and a fresh current-boot `fredoapp` serve line appears in the host log, i.e. the iframe is
-    re-created) and the backend stops (`LISTENERS=0`).
-  - FAIL IF: the read/act leg hangs or returns a refusal instead of its typed timeout, or the
+  the consent-revoke reload still reloads the app. *(RE-CUT by Fix Plan round 2 — the beacon leg is
+  re-driven after ST-2-FIX-1; the console clause is re-cut to the typed timeout outcome + the host log.)*
+  Steps: with the companion hosted in the host window (F-6, after ST-2-FIX-1 — the composer on-screen),
+  trigger the agent snapshot read / order-run act (a turn whose read/act leg runs the beacon reporter,
+  via the host-window composer with native input); read the host-window a11y tree
+  (`window-a11y.ps1 -TitleLike "QA3147"`) and a native capture for the settled reply, and the host log
+  for the current boot. Then with `qa3504-backend` open (F-15), revoke its `high-risk.local-backend`
+  consent; read the host log serve lines, the a11y mirror, and the backend probe `-Action Listeners`.
+  - EXPECTED (beacon leg): the read/act leg settles with the existing **typed timeout outcome** (quote
+    the exact timeout sentence or typed timeout token the run produces in the reply surface) — never a
+    hang and never a capability refusal; the reporter runs in the host bundle document and posts
+    `/__fredo/beacon` on the host origin, so no beacon reaches the `fredoapp` handler and the nonce wait
+    (`beacon.rs` `request_via_seam`) settles as its timeout — R-1.8's accepted interim degradation
+    (#3564). EXPECTED (consent-revoke leg, unchanged — passed round 1): revoking the consent reloads
+    the host window (a fresh current-boot `fredoapp` serve line appears in the host log, i.e. the
+    iframe is re-created) and the backend stops (`LISTENERS=0`); the a11y mirror reads
+    `state=consent_required` with the consent note.
+  - FAIL IF: the read/act leg hangs or returns a capability refusal instead of its typed timeout, or the
     consent-revoke reload does not reload the host window / leaves the backend running.
+  - NAMED LIMITATION (child-window console boundary): the host-window console is unreachable
+    (`tauri_read_logs(source="console")` times out on `installed-*`), so the round-1 "console shows no
+    capability refusal" clause is re-cut to the typed timeout outcome in the reply surface + the host
+    log (no refusal line) — a console-based claim is asserted only where a console is reachable (`main`).
 
 - [x] **F-19 (R-1.8, ST-2, ST-3) [structural]** — The eval seams are unchanged and no frame-relay or
   widening reaches the framed document.
@@ -426,15 +483,33 @@
     the five controls returns zero violations, or `INSTALLED_APP_CSP` gained a `frame-src` or
     `frame-ancestors` change.
 
-- [ ] **F-29 (R-3.4, ST-3) [live]** — The `fredoapp` frame loads and another origin is refused by the
-  host CSP.
-  Steps: in the `installed-qa3147-valid` host window (F-1) read the console for `Refused to frame`;
-  execute_js appends `<iframe src="https://example.com/">` to the host `document.body`, wait, read the
-  console and the DOM.
-  - EXPECTED: no `Refused to frame` entry for `http://fredoapp.localhost`; a CSP violation naming
-    `frame-src` and `example.com` (the foreign frame is blocked); the foreign iframe never paints.
-  - FAIL IF: the `example.com` frame loads without a CSP refusal (the policy is too wide or missing),
-    the `fredoapp` frame is refused (the policy is too narrow), or no CSP violation names `frame-src`.
+- [ ] **F-29 (R-3.4, ST-3) [structural/static]** — The host CSP frames only the `fredoapp` origin: the
+  committed guard and the `tauri.conf.json` read. *(RE-CUT by Fix Plan round 2 — G-408: a static-config
+  AC is verified from the config + the committed gate wrapper; the live `example.com` foreign-frame
+  refusal is a named limitation because the Vite dev-served document carries no CSP — Tauri applies the
+  policy on the production bundle protocol.)*
+  Steps: run `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "cargo test --lib capability_guard"`
+  (or the isolated wrapper) and quote `the_host_csp_frames_only_the_fredoapp_origin` PASS; read
+  `apps/tauri/src-tauri/tauri.conf.json` (`ConvertFrom-Json`) and quote `app.security.csp` and
+  `app.security.devCsp`; read `audit_host_frame_src`'s controls.
+  - EXPECTED: `the_host_csp_frames_only_the_fredoapp_origin` PASS — both `app.security.csp` and
+    `app.security.devCsp` carry exactly `frame-src http://fredoapp.localhost fredoapp:`
+    (`INSTALLED_HOST_FRAME_SRC`: no wildcard, no `'self'`, no second origin, exactly one `frame-src`
+    per policy, every other directive unchanged from the baseline); the five `audit_host_frame_src`
+    reddening controls (`frame-src *`, `frame-src 'self'`, a second origin, a wildcard host, a missing
+    `frame-src`) each return a violation and the shipped policies return zero; the framed
+    `installed-app-frame` paints the third-party app (F-1) with no `Refused to frame` observed where a
+    console is reachable.
+  - FAIL IF: `frame-src` is absent from either CSP, carries `*`, `'self'` or a second origin, any of the
+    five controls returns zero violations, the guard test is absent or red, or the shipped policies
+    return a violation.
+  - NAMED LIMITATION (live foreign-frame leg): the Vite dev-served document carries NO
+    Content-Security-Policy header and no `<meta http-equiv>` (`fetch(location.href)` response headers
+    show no `content-security-policy`; Tauri applies the CSP on the production bundle protocol), so
+    appending `<iframe src="https://example.com/">` to the dev-served host route produces no `frame-src`
+    refusal (round 1 observed exactly that). The live foreign-frame refusal is NOT drivable in the dev
+    env and is recorded as a named limitation — no dev CSP / meta-tag hack is added; the policy is
+    verified on the config + the committed guard (F-28) and the production bundle protocol applies it.
 
 - [x] **F-30 (R-3.5, ST-5) [structural]** — `docs/ARCHITECTURE.md` and `docs/SECURITY.md` record the
   new boundary and retain the #3463 and #3504 statements.
@@ -471,42 +546,68 @@
 ## Design pin row
 
 - [ ] **F-32 (R-1.1, ST-2) [pin] [live]** — The host route and the unknown-app fallback resolve the
-  pinned UI/UX design direction `Framed Guest`.
-  Steps: render the fallback with the F-4 reload lever; read `getComputedStyle` on the fallback card
+  pinned UI/UX design direction `Framed Guest`. *(RE-CUT by Fix Plan round 2 — the evidence producer is
+  the same shipped route rendered in `main` + the committed `InstalledAppHost.test.tsx` / theme tests +
+  native instruments; the host-window JS channel is a named limitation.)*
+  Steps: render the fallback in `main` via the same shipped route
+  (`index.html?view=installed-app&id=BAD%20ID`) and read `getComputedStyle` on the fallback card
   (`borderRadius`, `padding`, the inner stack `gap`, the heading and body `font-family`) and on the
-  frame (inset, border, `transition`/`animation`); read the same on the F-1 valid-id frame.
+  frame (inset, border, `transition`/`animation`) on the valid-id render
+  (`index.html?view=installed-app&id=qa3147-valid`); corroborate the host-window frame's inset/border
+  and the no-authored-motion clause with a native capture of `installed-qa3147-valid` and the committed
+  `InstalledAppHost.test.tsx` pins.
   - EXPECTED: the fallback card's computed `borderRadius` resolves to the theme radii.lg value
     (`0.5rem`), its padding is `16px` and gap `12px`; the heading `font-family` resolves to the
     `fonts.heading` token (`var(--font-primary)`) and the body to `fonts.body` (`var(--font-base)`);
-    the host route applies no CSS transition or animation to the frame or the fallback; the frame
-    renders with inset 0 and border 0.
+    the host route applies no CSS transition or animation to the frame or the fallback (computed
+    `transition-duration 0s` / `animation-name none`); the frame renders with inset 0 and border 0; the
+    committed `InstalledAppHost.test.tsx` pins the same traits (no authored motion; the fallback card
+    copy and no button).
   - FAIL IF: the fallback card renders the stock 0px radius or default padding/gap, or the heading/body
     font-family does not resolve to `fonts.heading`/`fonts.body`, or the host route applies any
     transition or animation to the frame or the fallback, or the frame renders with a non-zero inset or
     border.
+  - NAMED LIMITATION (child-window JS channel boundary): `getComputedStyle` inside the
+    `installed-qa3147-valid` child window is unreachable (`execute_js` times out on `installed-*`), so
+    the computed-trait producer is the same shipped route rendered in `main` + the committed component
+    test; the host-window frame is corroborated natively (capture + `window-a11y.ps1`). A row claiming a
+    computed-style read inside the host window is UNVERIFIED by the boundary, never a PASS.
 
 ---
 
 ## Perceptual a11y rows (definitions single-sourced in the QA playbook, referenced by id)
 
 - [ ] **A11Y-FOCUS F-33 (R-1.5, ST-2) [live]** — Focus visibility on the companion controls hosted
-  over the frame and zero focusable controls in the unknown fallback.
-  Steps: in the `installed-qa3147-valid` host window (F-6) focus the companion's controls with the
-  explicit focus action (`tauri_webview_interact action="focus"`) on `.fredo-companion-avatar`,
-  `[data-testid="fredo-companion-composer-input"]` and `[data-testid="fredo-companion-composer-submit"]`;
-  read the computed focus indicator in BOTH shipped presets (light + dark); render the fallback (F-4)
-  and count focusable controls in the card.
+  over the frame and zero focusable controls in the unknown fallback. *(RE-CUT by Fix Plan round 2 —
+  the focus leg is taken on the same controls in a reachable built-in render + the committed theme
+  focus test, or re-driven with native focus input in the host window now that F-6 makes the controls
+  on-screen; the fallback clause is unchanged; the host-window JS channel is a named limitation.)*
+  Steps: (a) render the companion's hosted controls in the built-in `app-wireframe` window (F-20 — the
+  same shipped `CompanionEntity` / `CompanionComposer` controls on the away surface, a window where
+  the JS channel and the explicit focus action work) and focus `.fredo-companion-avatar`,
+  `[data-testid="fredo-companion-composer-input"]` and `[data-testid="fredo-companion-composer-submit"]`
+  with the explicit focus action (`tauri_webview_interact action="focus"`), reading the computed focus
+  indicator in BOTH shipped presets (light + dark); OR re-drive the same controls with native focus
+  input in the `installed-qa3147-valid` host window (after ST-2-FIX-1 the controls are on-screen) and
+  read the visible ring from a native capture; (b) quote the committed theme focus test; (c) render the
+  fallback (F-4, same-route `main` render) and count focusable controls in the card and the document.
   - EXPECTED: each focused control's computed focus indicator resolves to the theme focus token
     `var(--accent-strong)` (the recipe path `theme.recipes.button.base.focusRingColor: 'accent.focusRing'`
     at `apps/ui/src/app/theme/system.ts:197-199`, deep-merged over Chakra's button recipe and bridged to
     `var(--accent-strong)` by `system.ts:76-93` from `accent.focusRing`, `tokens.ts:165-179`) and is
-    never Chakra's stock `#a1a1aa`; the fallback renders ZERO focusable controls (no button, input,
-    select or `a[href]`).
-  - FAIL IF: a focused companion control shows no visible ring in either preset, its computed
-    indicator is `#a1a1aa` instead of `var(--accent-strong)`, the ring is read only from the base-layer
-    rule, or the fallback renders a focusable control (the defect world: a close button in the fallback
-    card).
+    never Chakra's stock `#a1a1aa`; the committed theme focus test is green; the fallback renders ZERO
+    focusable controls (no button, input, select or `a[href]`).
+  - FAIL IF: a focused companion control shows no visible ring in either preset, its computed indicator
+    is `#a1a1aa` instead of `var(--accent-strong)`, the ring is read only from the base-layer rule, the
+    committed theme focus test is absent or red, or the fallback renders a focusable control (the defect
+    world: a close button in the fallback card).
   - CONTROL: the same element focused shows a visible indicator in both presets.
+  - NAMED LIMITATION (child-window JS channel boundary): the host-window computed-style read is
+    unreachable (`tauri_webview_execute_js` times out on `installed-*`), so the focus leg's producer is
+    the same shipped controls in a reachable built-in window (`app-wireframe`, where the JS channel
+    works) + the committed theme focus test, or a native focus input + native capture in the host
+    window; a row claiming a computed-style read inside `installed-qa3147-valid` is UNVERIFIED by the
+    boundary, never a PASS.
 
 - [x] **A11Y-REDUCED-MOTION F-34 (R-1.1, ST-2) [live]** — `prefers-reduced-motion` honoured on the
   host route and the companion over it.
