@@ -6,13 +6,19 @@
 
 ## The no-change baseline
 
-- [ ] **R-1 (NFR-1) — no host file changed.** `git diff origin/main HEAD --stat` over
-  `apps/tauri/src-tauri/src/applications/installed_apps/`, `apps/tauri/src-tauri/capabilities/`,
-  `apps/tauri/src-tauri/tauri.conf.json` and `apps/ui/` is empty (zero changed files). The plan adds
-  a third-party app package and one product doc entry only; no host capability, window, CSP or UI
-  change is owed.
-  - FAIL IF: any host file or `apps/ui` file changed (e.g. a per-document CSP allowance, a capability
-    entry, or a settings/launcher edit for this app).
+- [ ] **R-1 (NFR-1) — no host file changed; the regenerated credits artifact is the one allowed
+  `apps/ui` diff.** `git diff origin/main HEAD --stat` over
+  `apps/tauri/src-tauri/src/applications/installed_apps/`, `apps/tauri/src-tauri/capabilities/` and
+  `apps/tauri/src-tauri/tauri.conf.json` is empty (zero changed host files), and the `apps/ui/` diff
+  is **exactly** `apps/ui/src/applications/settings-app/credits/credits.generated.ts` (the regenerated
+  credits artifact co-changed with the `docs/THIRD_PARTY_NOTICES.md` §8 append). The artifact's
+  header `sha256` value and `CREDITS_SOURCE.docSha256` equal the current EOL-normalised
+  `docs/THIRD_PARTY_NOTICES.md` SHA-256, and `pnpm --filter @fredo/ui test:run` is green (the credits
+  staleness gate). The plan adds a third-party app package, one product doc entry, and that one
+  regenerated artifact only; no host capability, window, CSP or other UI change is owed.
+  - FAIL IF: any host file changed; any `apps/ui` path other than `credits.generated.ts` changed
+    (e.g. a per-document CSP allowance, a capability entry, or a settings/launcher edit for this
+    app); the artifact hash does not match the current doc; or the credits gate is red.
 
 - [ ] **R-2 — `INSTALLED_APP_CSP` is byte-identical.** Read
   `apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs` `INSTALLED_APP_CSP`; quote it;
