@@ -49,7 +49,9 @@ is A1 (read by `domain/guards.rs`: the effort parse, the `> 15` comparison and t
 escape — the Product Owner's sanctioned way to carry an over-cap slice without a split). This census
 runs in front of that guard, on surfaces rather than on task effort. Test artifacts authored by the
 sole test author are not counted as file surfaces: they are the verification of an acceptance
-criterion already counted, and counting both double-counts one surface.
+criterion already counted, and counting both double-counts one surface. A product-doc edit or a
+config/data file is a surface like any other — derive the table from the capsule file lists, never
+from the product-code surface alone (G-616, G-621, G-601).
 
 **Modelling is written only after the census clears the cap.** WHEN the census total is at or under
 the cap, the subsections below are written in the order they appear here; WHEN it exceeds the cap,
@@ -270,6 +272,18 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > lever. Mount the auto-launching surface while the subsystem is healthy first (consuming the
 > one-shot), navigate away, then stop and run the flow, and keep a control that the stop still
 > holds at the check.
+
+> **A doc-driven generated artifact is a required co-change, and a zero-diff row carves it out (G-666, G-621).**
+> When the slice edits the source document of a checked-in generator (for example the notices document
+> the credits generator hashes into its artifact), the generated artifact is part of the landing set:
+> name the generated path as the ONE allowed diff in its tree and assert its header / source-document
+> hash equals the current document. No plan NFR, non-goal or QA row may declare that tree zero-diff —
+> re-cut it in the same edit that puts the source-document path in the landing set.
+>
+> **A live row's expected behaviour is read from the shipped mechanism's execution target (G-404, G-407).**
+> A product doc sentence or a module doc-comment is a lead, never evidence: where the shipped model
+> carries an accepted limitation that contradicts the doc, the row asserts the shipped coverage and the
+> gap is a named limitation routed to its owning follow-up (G-583).
 
 <plus pass/fail criteria, required test data, non-functional checks>
 

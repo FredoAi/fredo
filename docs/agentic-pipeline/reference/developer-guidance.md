@@ -123,6 +123,13 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   the one a touched-pin selection omits (#3465 ST-1/ST-2). Re-cut the frozen digest deliberately in
   the same commit (quote old and new, state the product-neutrality argument); never weaken or
   delete the guard.
+- **G-666 (a doc-driven generated artifact is a required co-change).** When you edit the source
+  document of a checked-in generator (for example the notices document that feeds the credits
+  generator), run the generator in the same commit and commit its output — never hand-edit the
+  artifact — and run the staleness gate's covering suite (the generator's own test) before declaring
+  green. A plan's zero-diff NFR or QA row does not forbid that artifact; name the generated path as
+  the one allowed diff and report the gap to the Orchestrator if the row still binds zero-diff
+  (#3505: the credits staleness gate reddened at testing on a round that implemented its plan).
 - **G-635 (a shared event listener's emitter census).** A destination/identity guard on a shared
   event listener filters user gestures only; enumerate every emitter of the event — user gestures
   AND host-internal announcements or control tokens — and give each a disposition. Keep the

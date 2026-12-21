@@ -911,7 +911,14 @@ parenthetical against the mechanism's real coverage: an example the mechanism do
 criterion over-claim its guarantee. For classification rows, confirm the statement reaches the
 classifier at all, because an unparseable statement never reaches the arm and the arm is dead code.
 A binding criterion's proof is immutable — matching it verbatim and surfacing any conflict as a
-Product Owner amendment, never a silent row-level relaxation.
+Product Owner amendment, never a silent row-level relaxation. A live row's expected behaviour is
+read from the shipped mechanism's execution target at the pinned tip — a product doc sentence or a
+module doc-comment is a lead, never evidence (G-407): where the shipped model carries an accepted
+limitation that contradicts the doc, the row asserts the shipped coverage and the gap is a named
+limitation routed to its owning follow-up (G-583). A zero-diff row over a tree that holds a
+doc-driven generated artifact names that artifact as the ONE allowed diff and asserts its header /
+source-document hash equals the current document; a generated-artifact row names the generator's
+source document and its covering suite (G-666, G-621).
 
 **Projections and titles (G-418, G-417).** When a row promises fields of a derived projection, assert
 them on the projection: present, non-empty, shaped as the criterion states. Take the projection's
