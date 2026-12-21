@@ -144,3 +144,18 @@ re-cut rows named), never as regressions.
 
 Cross-suite re-cut notes: the prior suites' superseded pins were re-cut on the spec branch
 (`.opencode/tests/*` diffs) as recorded above; no regression is recorded for a superseded pin.
+
+---
+
+## Round 2 results — tester, 2026-12-21 (tip `45c477b0d0dad358141a34c70cb64b12fd5aa3a1`)
+
+Round-2 change is UI-only (4 files: `FredoCompanion.tsx`, `InstalledAppHost.tsx` + their tests); no Rust,
+capability, CSP, permission, command or docs change (git diff aacc0155..45c477b: 4 files under `apps/ui/src`).
+Re-run of the touched-surface rows: R-1 (built-in companion path: app-wireframe teleport landing 400,300 local =
+512,435,80x80 offscreen=0; turn answered `Hi!`; `Hold Space to speak` offered), R-6 (binding shape + teleport
+destinations unchanged), R-7 (host-window companion surface unchanged), R-8 (window lifecycle), R-9 (serve
+lines), R-10/R-11 (no command/permission/capability change), F-3/F-5/F-7/F-12/F-20 (committed vitest + live
+F-20 green-green) — all PASS. Filtered cargo pins (UI-only method): `capability_guard` 23, `applications::installed_apps`
+525 (1 ignored), `companion_binding` 17, `command_manifest` 2, `infrastructure::app_window` 17 → 584 passed,
+0 failed. `pnpm --filter @fredo/ui test:run` 368 files / 5745 tests; `pnpm build` exit 0; `cargo check` exit 0
+zero warnings. No regression recorded.
