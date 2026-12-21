@@ -1,0 +1,1 @@
+import{b as r}from"./check-circuit-json-assembly-explosion-collisions-CDCU43YZ-DqwH7sQc.js";import{u as t}from"./HeaderNavigation-BT0syCZd.js";const u=e=>{const a=t();return r(["package",e],async()=>{if(!e)return;const{data:s}=await a.get("/packages/get",{params:{package_id:e}});return s.package},{retry:!1,enabled:!!e,refetchOnWindowFocus:!1})};export{u};

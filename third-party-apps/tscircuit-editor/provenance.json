@@ -1,0 +1,8 @@
+{
+  "upstreamRepository": "https://github.com/tscircuit/tscircuit.com",
+  "upstreamCommit": "95769bbb4c13abfa9eab68f0b088ca11d571aa67",
+  "upstreamLicense": "MIT",
+  "buildScript": "scripts/tscircuit-app/build-tscircuit-app.mjs",
+  "upstreamPatch": "scripts/tscircuit-app/upstream.patch",
+  "packageNotices": "NOTICE"
+}

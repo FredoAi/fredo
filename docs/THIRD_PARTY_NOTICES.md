@@ -229,3 +229,147 @@ plates - it is not a copy of, and contains no assets from, any id Software title
 
 *Authored by Developer - Spec #3023 (ST-8); amended by Spec #3141 (ST-6);
 design-reference attribution added for the companion avatar's Doom mode.*
+
+---
+
+## 8. tscircuit.com editor application
+
+| Field | Value |
+|-------|-------|
+| Component | **tscircuit.com editor application** — third-party Fredo app package `third-party-apps/tscircuit-editor/` |
+| Upstream | https://github.com/tscircuit/tscircuit.com |
+| Pinned upstream revision | `95769bbb4c13abfa9eab68f0b088ca11d571aa67` |
+| License | **MIT** |
+| Copyright / attribution | Copyright (c) 2024 tscircuit Inc. — distributed under the MIT License below |
+| Build inputs | `scripts/tscircuit-app/build-tscircuit-app.mjs` (build script) and `scripts/tscircuit-app/upstream.patch` (patch set) against the pinned revision |
+| Distribution form | The upstream application is built from the pinned revision and shipped as package content under `third-party-apps/tscircuit-editor/editor/**` (entry `editor/main.js`); provenance is recorded in `third-party-apps/tscircuit-editor/provenance.json` and the package notices in `third-party-apps/tscircuit-editor/NOTICE` |
+| Use in Fredo | The self-hosted tscircuit editor application opened as a third-party Fredo app (the editor bundle ships as package content) |
+
+**Why it is recorded here.** The app package redistributes the compiled
+tscircuit.com editor application built from the MIT-licensed upstream repository at
+the pinned revision, together with its bundled third-party dependencies. The MIT
+license permits this provided the copyright and license notices are retained — the
+upstream `LICENSE` is reproduced below, followed by the bundled-dependency notices.
+
+### MIT License
+
+MIT License
+
+Copyright (c) 2024 tscircuit Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+### Bundled third-party dependencies
+
+The built editor bundle under `third-party-apps/tscircuit-editor/editor/**` bundles the
+87 third-party packages listed below. Each entry names the package, the
+installed version, its license, and its copyright or attribution; every package listed
+is an installed dependency of the pinned upstream build whose code renders into the
+bundled output. The same list is recorded in the package's `NOTICE`.
+
+- `@codemirror/autocomplete@6.20.4` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@codemirror/lang-javascript@6.2.5` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@codemirror/lang-json@6.0.2` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@codemirror/lint@6.9.8` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@codemirror/state@6.7.6` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@codemirror/view@6.44.3` — MIT — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- `@hookform/resolvers@3.10.0` — MIT — Copyright (c) 2019-present Beier(Bill) Luo
+- `@radix-ui/react-accordion@1.3.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-alert-dialog@1.2.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-avatar@1.3.5` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-checkbox@1.4.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-collapsible@1.2.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-dialog@1.3.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-dropdown-menu@2.3.1` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-icons@1.3.2` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-label@2.1.21` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-popover@1.4.1` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-scroll-area@1.4.5` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-select@2.5.1` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-slot@1.5.4` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-switch@1.4.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-tabs@1.2.6` — MIT — Copyright (c) 2022 WorkOS
+- `@radix-ui/react-tooltip@1.5.1` — MIT — Copyright (c) 2022 WorkOS
+- `@resvg/resvg-wasm@2.6.2` — MPL-2.0 — resvg-js (https://github.com/yisibl/resvg-js)
+- `@tscircuit/3d-viewer@0.0.654` — MIT — Copyright (c) 2024 tscircuit
+- `@tscircuit/assembly-viewer@0.0.5` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/checks@0.0.192` — MIT — Copyright (c) 2024 tscircuit Inc. (LICENSE in the upstream repository; the npm package ships no license file)
+- `@tscircuit/circuit-json-util@0.0.137` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/create-snippet-url@0.0.14` — MIT — Copyright (c) 2025 tscircuit
+- `@tscircuit/drawing-viewer@0.0.8` — MIT — Copyright (c) 2025 tscircuit Inc.
+- `@tscircuit/eval@0.0.1897` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/footprinter@0.0.450` — ISC — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/internal-dynamic-import@0.0.20` — MIT — Copyright (c) 2026 tscircuit Inc. (LICENSE in the upstream repository; the npm package ships no license file)
+- `@tscircuit/math-utils@0.0.36` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/mm@0.0.8` — MIT — Copyright (c) 2025 tscircuit Inc. (LICENSE in the upstream repository; the npm package ships no license file)
+- `@tscircuit/monaco-code-editor@0.0.28` — MIT — Copyright (c) 2025 tscircuit Inc.
+- `@tscircuit/order-dialog@0.0.1` — attribution: © tscircuit Inc. — no license file is published in the package or its repository at the installed revision
+- `@tscircuit/pcb-viewer@1.11.456` — MIT — Copyright (c) 2024 tscircuit
+- `@tscircuit/props@0.0.719` — ISC — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/runframe@0.0.3395` — MIT — Copyright (c) 2024 tscircuit
+- `@tscircuit/schematic-viewer@2.0.115` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `@tscircuit/simulation-charts-viewer@0.1.4` — MIT — Copyright (c) 2026 tscircuit Inc.
+- `@tscircuit/system-block-viewer@0.0.5` — MIT — Copyright (c) 2026 tscircuit contributors
+- `@typescript/ata@0.9.8` — MIT (per package.json; the bundled LICENSE file is Creative Commons Attribution 4.0) — Microsoft Corporation
+- `@typescript/vfs@1.6.6` — MIT — Copyright (c) Microsoft Corporation
+- `@valtown/codemirror-ts@2.3.1` — ISC — Copyright (c) 2023, Val Town
+- `circuit-json@0.0.563` — ISC — Copyright (c) 2024 tscircuit Inc.
+- `circuit-json-to-altium@0.0.1` — MIT — Copyright (c) 2026 tscircuit Inc.
+- `circuit-json-to-step@0.0.57` — MIT — Copyright (c) 2025 tscircuit Inc.
+- `circuit-to-svg@0.0.477` — ISC — tscircuit Inc. (https://github.com/tscircuit/circuit-to-svg)
+- `class-variance-authority@0.7.1` — Apache-2.0
+- `clsx@2.1.1` — MIT — Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
+- `cmdk@1.1.1` — MIT — Copyright (c) 2022 Paco Coursey
+- `dsn-converter@0.0.90` — MIT — Copyright (c) 2024 tscircuit Inc.
+- `fflate@0.8.4` — MIT — Copyright (c) Arjun Barrett
+- `file-saver@2.0.5` — MIT — Copyright © 2016 Eli Grey
+- `fuse.js@7.5.0` — Apache-2.0
+- `javascript-time-ago@2.6.4` — MIT — Copyright (c) 2016 @catamphetamine <purecatamphetamine@gmail.com>
+- `jose@5.10.0` — MIT — Copyright (c) 2018 Filip Skokan
+- `jszip@3.10.2` — MIT OR GPL-3.0-or-later (used under MIT) — Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso
+- `ky@1.14.3` — MIT — Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+- `lucide-react@0.488.0` — ISC — Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT); other copyright (c) Lucide Contributors
+- `marked@16.4.2` — MIT — Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
+- `ms@2.1.3` — MIT — Copyright (c) 2020 Vercel, Inc.
+- `react@19.3.1` — MIT — Copyright (c) Meta Platforms, Inc. and affiliates.
+- `react-dom@19.3.1` — MIT — Copyright (c) Meta Platforms, Inc. and affiliates.
+- `react-error-boundary@6.1.7` — MIT — Copyright (c) 2020 Brian Vaughn
+- `react-helmet@6.1.0` — MIT — Copyright (c) 2015 NFL
+- `react-helmet-async@2.0.5` — Apache-2.0
+- `react-hook-form@7.94.0` — MIT — Copyright (c) 2019-present Beier(Bill) Luo
+- `react-hot-toast@2.6.1` — MIT — Copyright (c) 2020 Timo Lins
+- `react-intersection-observer@9.16.0` — MIT — Copyright (c) 2023 React Intersection Observer authors
+- `react-markdown@10.1.0` — MIT — Copyright (c) Espen Hovlandsdal
+- `react-query@3.39.3` — MIT — Copyright (c) 2019 Tanner Linsley
+- `react-resizable-panels@2.1.9` — MIT — Copyright (c) 2023 Brian Vaughn
+- `redaxios@0.5.1` — Apache-2.0
+- `remark-gfm@4.0.1` — MIT — Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- `shiki@3.23.0` — MIT — Copyright (c) 2021 Pine Wu
+- `stepts@0.0.1` — MIT — Copyright (c) 2025 tscircuit Inc.
+- `tailwind-merge@2.6.2` — MIT — Copyright (c) 2021 Dany Castillo
+- `three@0.165.0` — MIT — Copyright © 2010-2024 three.js authors
+- `three-stdlib@2.36.1` — MIT — Copyright (c) 2021-2023 Poimandres
+- `typescript@5.9.3` — Apache-2.0
+- `use-mouse-matrix-transform@1.3.5` — MIT — Copyright (c) 2025 Severin Ibarluzea
+- `wouter@3.13.0` — Unlicense — Alexey Taktarov (https://github.com/molefrog/wouter)
+- `zod@3.25.76` — MIT — Copyright (c) 2025 Colin McDonnell
+- `zustand@4.5.7` — MIT — Copyright (c) 2019 Paul Henschel
+
+Dependencies bundled by these packages (their own transitive dependencies) remain
+under their respective licenses and attributions.

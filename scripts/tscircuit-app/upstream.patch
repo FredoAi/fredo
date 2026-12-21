@@ -1,0 +1,1465 @@
+diff --git a/index.html b/index.html
+index c939a484..73b0182b 100644
+--- a/index.html
++++ b/index.html
+@@ -1,136 +1,13 @@
+ <!doctype html>
+ <html lang="en">
+-
+-<head>
+-  <meta charset="UTF-8" />
+-  <meta name="robots" content="index, follow, NOODP" />
+-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-  <link rel="icon" href="/tscircuit-logo.png" type="image/png" sizes="460x460" />
+-  <link rel="preconnect" href="https://www.googletagmanager.com" />
+-  <link rel="preconnect" href="https://fonts.googleapis.com" />
+-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Roboto:wght@800&display=swap" rel="stylesheet" />
+-  <!-- SEO_START -->
+-  <title>tscircuit - Code Electronics with React</title>
+-  <meta name="description"
+-    content="tscircuit is an open-source electronics design tool that lets you create circuits using React components. Design schematics, generate PCB layouts, export and manufacture PCBs online!" />
+-  <meta name="keywords"
+-    content="electronic design, PCB design, schematic capture, React components, circuit design, electronics CAD, open source EDA" />
+-  <meta property="og:title" content="tscircuit - Design Electronics with React Components" />
+-  <meta property="og:description"
+-    content="Create electronic circuits using React components. Design schematics, generate PCB layouts, and manufacture custom PCBs with this free open-source tool." />
+-  <meta property="og:type" content="website" />
+-  <meta name="twitter:card" content="summary_large_image" />
+-  <meta name="twitter:title" content="tscircuit - Design Electronics with React Components" />
+-  <meta name="twitter:description"
+-    content="Create electronic circuits using React components. Free open-source electronics design tool." />
+-  <meta property="og:image" content="https://tscircuit.com/assets/editor_example_1_more_square-2000w.webp" />
+-  <meta property="og:image:width" content="2000" />
+-  <meta property="og:image:height" content="2000" />
+-  <meta name="twitter:image" content="https://tscircuit.com/assets/editor_example_1_more_square-2000w.webp" />
+-  <link rel="canonical" href="https://tscircuit.com" />
+-  <!-- SEO_END -->
+-
+-  <!-- SSR_START -->
+-  <!-- SSR_END -->
+-
+-  <style>
+-    /* Loader Styles */
+-    .loading-overlay {
+-      position: fixed;
+-      top: 0;
+-      left: 0;
+-      width: 100%;
+-      height: 100%;
+-      background: rgba(255, 255, 255, 0.7);
+-      display: flex;
+-      justify-content: center;
+-      align-items: center;
+-      z-index: 9999;
+-    }
+-
+-    .loading-container {
+-      display: flex;
+-      flex-direction: column;
+-      align-items: center;
+-      gap: 1em;
+-    }
+-
+-    .loading {
+-      background-color: lightgrey;
+-      height: 2px;
+-      overflow: hidden;
+-      position: relative;
+-      width: 12em;
+-      border-radius: 2px;
+-    }
+-
+-    .loading-bar {
+-      animation: side2side 2s ease-in-out infinite;
+-      background-color: dodgerblue;
+-      height: 100%;
+-      position: absolute;
+-      width: 45%;
+-    }
+-
+-    @keyframes side2side {
+-      0%, 100% {
+-        transform: translateX(-50%);
+-      }
+-      50% {
+-        transform: translateX(150%);
+-      }
+-    }
+-  </style>
+-
+-  <script>
+-    window.__hideLoader = function() {
+-      const loader = document.getElementById("loader");
+-      if (loader) {
+-        loader.style.transition = "opacity 0.3s ease";
+-        loader.style.opacity = "0";
+-        setTimeout(function() {
+-          loader.style.display = "none";
+-        }, 300);
+-      }
+-    };
+-  </script>
+-
+-  <script>
+-    window.dataLayer = window.dataLayer || [];
+-    function gtag(){dataLayer.push(arguments);}
+-    gtag('js', new Date());
+-    gtag('config', 'AW-16607843883');
+-    
+-  window.addEventListener('load', function() {
+-      const script = document.createElement('script');
+-      script.src = 'https://www.googletagmanager.com/gtag/js?id=AW-16607843883';
+-      script.async = true;
+-      document.head.appendChild(script);
+-    });
+-  </script>
+-
+-  <script type="text/javascript">
+-    window.$crisp=[];
+-    window.CRISP_WEBSITE_ID="24b58135-86c7-4e4b-bf6e-cca862bc4b26";
+-    (function(){d=document;s=d.createElement("script");s.src="https://client.crisp.chat/l.js";s.async=1;d.getElementsByTagName("head")[0].appendChild(s);})();
+-  </script>
+-</head>
+-
+-<body>
+-  <div class="loaderanimation">
+-    <div id="loader" class="loading-overlay">
+-      <div class="loading-container">
+-        <div class="loading">
+-          <div class="loading-bar"></div>
+-        </div>
+-      </div>
+-    </div>
+-  </div>
+-
+-  <div id="root" class="loaderanimation"></div>
+-
+-  <script type="module" src="./src/main.tsx"></script>
+-</body>
+-
++  <head>
++    <meta charset="UTF-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <title>tscircuit - Code Electronics with React</title>
++  </head>
++
++  <body>
++    <div id="root"></div>
++    <script type="module" src="./src/main.tsx"></script>
++  </body>
+ </html>
+diff --git a/package.json b/package.json
+index 198c50ad..fbd6207d 100644
+--- a/package.json
++++ b/package.json
+@@ -9,9 +9,6 @@
+   "files": [
+     "dist"
+   ],
+-  "trustedDependencies": [
+-    "@tscircuit/fake-stripe"
+-  ],
+   "main": "dist/index.js",
+   "exports": {
+     ".": "./dist/index.js",
+@@ -92,10 +89,10 @@
+     "@tscircuit/create-snippet-url": "^0.0.14",
+     "@tscircuit/drawing-viewer": "https://jscdn.tscircuit.com/@tscircuit/drawing-viewer/0.0.8.tgz",
+     "@tscircuit/eval": "^0.0.1897",
+-    "@tscircuit/fake-stripe": "git+https://github.com/tscircuit/fake-stripe.git#f1a5b40",
+     "@tscircuit/footprinter": "^0.0.450",
+     "@tscircuit/internal-dynamic-import": "^0.0.20",
+     "@tscircuit/layout": "^0.0.29",
++    "@tscircuit/manual-edit-events": "0.0.6",
+     "@tscircuit/math-utils": "^0.0.36",
+     "@tscircuit/mm": "^0.0.8",
+     "@tscircuit/monaco-code-editor": "git+https://github.com/tscircuit/monaco-code-editor.git#67127aaf731b6e06f42ec7afceb1759adbe0ebc0",
+diff --git a/src/ContextProviders.tsx b/src/ContextProviders.tsx
+index 50af09db..6b582354 100644
+--- a/src/ContextProviders.tsx
++++ b/src/ContextProviders.tsx
+@@ -5,37 +5,11 @@ import {
+   QueryClientProvider,
+ } from "react-query"
+ import { HelmetProvider } from "react-helmet-async"
+-import { useEffect } from "react"
+-import { useGlobalStore } from "./hooks/use-global-store"
+-import { posthog } from "./lib/posthog"
+ import { Toaster } from "react-hot-toast"
+ import { populateQueryCacheWithSSRData } from "./lib/populate-query-cache-with-ssr-data"
+ import { trackReactQueryApiFailure } from "./lib/react-query-api-failure-tracking"
+ import { TscircuitHandleRequiredDialog } from "@/components/dialogs/tscircuit-handle-required-dialog"
+-import { decodeTscircuitSessionJwt } from "@/lib/auth/session"
+-import type { Store } from "@/hooks/use-global-store"
+-
+-type CrispSessionDataValue = string | number | boolean
+-type CrispCommand =
+-  | ["set", "user:email", [string]]
+-  | ["set", "user:nickname", [string]]
+-  | ["set", "user:avatar", [string]]
+-  | ["set", "session:data", [Array<[string, CrispSessionDataValue]>]]
+-
+-declare global {
+-  interface Window {
+-    $crisp?: {
+-      push: (command: CrispCommand) => unknown
+-    }
+-  }
+-}
+-
+-const staffGithubUsernames = [
+-  "imrishabh18",
+-  "seveibar",
+-  "testuser",
+-  ...(import.meta.env.VITE_STAFF_GITHUB_USERNAMES?.split(",") || []),
+-]
++import { useGlobalStore } from "./hooks/use-global-store"
+ 
+ const queryClient = new QueryClient({
+   queryCache: new QueryCache({
+@@ -57,143 +31,6 @@ const queryClient = new QueryClient({
+ })
+ populateQueryCacheWithSSRData(queryClient)
+ 
+-const isInternalGithubUser = (githubUsername?: string | null) => {
+-  if (!githubUsername) return false
+-  return staffGithubUsernames.some(
+-    (internalGithubUsername: string) =>
+-      internalGithubUsername.toLowerCase() === githubUsername.toLowerCase(),
+-  )
+-}
+-
+-function PostHogIdentifier() {
+-  const session = useGlobalStore((s) => s.session)
+-
+-  useEffect(() => {
+-    const identifyUser = async () => {
+-      try {
+-        const githubUsername = session?.github_username
+-
+-        if (isInternalGithubUser(githubUsername)) {
+-          posthog.identify(session?.github_username as string, {
+-            is_tscircuit_staff: true,
+-          })
+-        }
+-      } catch (error) {
+-        // Error handling silently fails
+-      }
+-    }
+-
+-    if (!posthog.__loaded) {
+-      const checkInterval = setInterval(() => {
+-        if (posthog.__loaded) {
+-          clearInterval(checkInterval)
+-          identifyUser()
+-        }
+-      }, 100)
+-      return () => clearInterval(checkInterval)
+-    }
+-
+-    identifyUser()
+-  }, [session])
+-
+-  return null
+-}
+-
+-const addCrispSessionData = (
+-  data: Array<[string, CrispSessionDataValue]>,
+-  key: string,
+-  value: unknown,
+-) => {
+-  if (
+-    typeof value === "string" ||
+-    typeof value === "number" ||
+-    typeof value === "boolean"
+-  ) {
+-    data.push([key, value])
+-  }
+-}
+-
+-const getStringClaim = (
+-  claims: Record<string, unknown> | null | undefined,
+-  key: string,
+-) => {
+-  const value = claims?.[key]
+-  return typeof value === "string" && value.trim() ? value : null
+-}
+-
+-const getCrispSessionData = (session: NonNullable<Store["session"]>) => {
+-  const decodedToken = decodeTscircuitSessionJwt(session.token)
+-  const decodedClaims = decodedToken as Record<string, unknown> | null
+-  const githubUsername =
+-    session.github_username ??
+-    decodedToken?.github_username ??
+-    session.tscircuit_handle ??
+-    decodedToken?.tscircuit_handle ??
+-    null
+-  const tscircuitHandle =
+-    session.tscircuit_handle ?? decodedToken?.tscircuit_handle ?? null
+-  const email = session.email ?? decodedToken?.email
+-  const displayName =
+-    getStringClaim(decodedClaims, "name") ??
+-    getStringClaim(decodedClaims, "display_name") ??
+-    tscircuitHandle ??
+-    githubUsername
+-  const isStaff =
+-    session.is_tscircuit_staff ?? decodedToken?.is_tscircuit_staff ?? false
+-
+-  const sessionData: Array<[string, CrispSessionDataValue]> = []
+-  addCrispSessionData(sessionData, "account_id", session.account_id)
+-  addCrispSessionData(sessionData, "session_id", session.session_id)
+-  addCrispSessionData(sessionData, "name", displayName)
+-  addCrispSessionData(sessionData, "github_username", githubUsername)
+-  addCrispSessionData(sessionData, "tscircuit_handle", tscircuitHandle)
+-  addCrispSessionData(sessionData, "email", email)
+-  addCrispSessionData(sessionData, "is_tscircuit_staff", isStaff)
+-  addCrispSessionData(sessionData, "jwt_subject", decodedToken?.sub)
+-
+-  return {
+-    displayName,
+-    email,
+-    githubUsername,
+-    sessionData,
+-  }
+-}
+-
+-function CrispIdentifier() {
+-  const session = useGlobalStore((s) => s.session)
+-
+-  useEffect(() => {
+-    if (!session || typeof window === "undefined") return
+-
+-    const crisp = (window.$crisp ??= [] as unknown as NonNullable<
+-      Window["$crisp"]
+-    >)
+-    const { displayName, email, githubUsername, sessionData } =
+-      getCrispSessionData(session)
+-
+-    try {
+-      if (email) crisp.push(["set", "user:email", [email]])
+-      if (displayName) {
+-        crisp.push(["set", "user:nickname", [displayName]])
+-      }
+-      if (githubUsername) {
+-        crisp.push([
+-          "set",
+-          "user:avatar",
+-          [`https://github.com/${githubUsername}.png`],
+-        ])
+-      }
+-      if (sessionData.length > 0) {
+-        crisp.push(["set", "session:data", [sessionData]])
+-      }
+-    } catch {
+-      // Crisp should not affect app behavior.
+-    }
+-  }, [session])
+-
+-  return null
+-}
+-
+ const GlobalTscircuitHandleDialog = () => {
+   const dialog = useGlobalStore((s) => s.tscircuit_handle_required_dialog)
+   const closeDialog = useGlobalStore(
+@@ -209,12 +46,12 @@ const GlobalTscircuitHandleDialog = () => {
+   )
+ }
+ 
++// Fredo: the upstream PostHog and Crisp identifier components are removed so the
++// editor makes no background analytics or chat-widget requests.
+ export const ContextProviders = ({ children }: any) => {
+   return (
+     <QueryClientProvider client={queryClient}>
+       <HelmetProvider>
+-        <PostHogIdentifier />
+-        <CrispIdentifier />
+         {children}
+         <Toaster position="top-center" />
+         <GlobalTscircuitHandleDialog />
+diff --git a/src/components/Analytics.tsx b/src/components/Analytics.tsx
+index 416b9b7f..97600012 100644
+--- a/src/components/Analytics.tsx
++++ b/src/components/Analytics.tsx
+@@ -1,23 +1,5 @@
+-import { Analytics as VercelAnalytics } from "@vercel/analytics/react"
+-
++// Fredo: the upstream Vercel Web Analytics beacon is removed so the editor makes
++// no background analytics requests and references no external analytics origin.
+ export const Analytics = () => {
+-  return (
+-    <div className="absolute bottom-0 left-0 right-0">
+-      <VercelAnalytics />
+-      {/* <CookieConsent
+-        buttonText="Accept"
+-        cookieName="cookieConsent"
+-        style={{ background: "#2B373B" }}
+-        acceptOnScroll
+-        buttonStyle={{
+-          backgroundColor: "#111",
+-          color: "#fff",
+-          fontSize: "13px",
+-        }}
+-        expires={150}
+-      >
+-        This website uses cookies to enhance the user experience.
+-      </CookieConsent> */}
+-    </div>
+-  )
++  return null
+ }
+diff --git a/src/fredo-posthog-stub.ts b/src/fredo-posthog-stub.ts
+new file mode 100644
+index 00000000..12ec886b
+--- /dev/null
++++ b/src/fredo-posthog-stub.ts
+@@ -0,0 +1,21 @@
++// Fredo: the upstream third-party `posthog-js` analytics client is replaced by
++// this no-op module at build time so the editor bundle ships no analytics or
++// telemetry code and references no PostHog/Sentry endpoint.
++const noop = (..._args: unknown[]) => undefined
++
++const posthogStub = {
++  __loaded: false,
++  init: noop,
++  capture: noop,
++  identify: noop,
++  alias: noop,
++  reset: noop,
++  opt_out_capturing: noop,
++  opt_in_capturing: noop,
++  onFeatureFlags: noop,
++  register: noop,
++  unregister: noop,
++}
++
++export default posthogStub
++export { posthogStub as posthog }
+diff --git a/src/fredo-shims.d.ts b/src/fredo-shims.d.ts
+new file mode 100644
+index 00000000..e41ea23d
+--- /dev/null
++++ b/src/fredo-shims.d.ts
+@@ -0,0 +1,36 @@
++// Fredo build shim: upstream types `@tscircuit/fake-stripe/types` (a dev-only
++// fake checkout service whose git dependency's prepare script cannot run in the
++// offline Fredo build). These types only describe the optional hosted order
++// flow, which is an online-only surface stripped from this package.
++declare module "@tscircuit/fake-stripe/types" {
++  export type CheckoutSessionLineItem = {
++    price_data: {
++      currency: string
++      unit_amount: number
++      product_data: {
++        name: string
++        description?: string
++        metadata?: Record<string, unknown>
++      }
++    }
++    quantity: number
++    metadata?: Record<string, unknown>
++  }
++
++  export type CreateCheckoutSessionRequest = {
++    mode: string
++    client_reference_id?: string
++    line_items: CheckoutSessionLineItem[]
++    success_url: string
++    cancel_url: string
++    [key: string]: unknown
++  }
++
++  export type CheckoutSession = {
++    id?: string
++    url?: string
++    status?: string
++    payment_status?: string
++    [key: string]: unknown
++  }
++}
+diff --git a/src/lib/get-registry-api-base-url.ts b/src/lib/get-registry-api-base-url.ts
+index 22333cbd..9eb11d8e 100644
+--- a/src/lib/get-registry-api-base-url.ts
++++ b/src/lib/get-registry-api-base-url.ts
+@@ -1,12 +1,14 @@
++// Fredo: the hosted `https://api.tscircuit.com` production default is removed so
++// the editor core only ever talks to a same-origin `/api` base. Slice B (#3568)
++// binds this at runtime to the local backend through the host's installed-app
++// backend surface.
+ export function getRegistryApiBaseUrl({
+   configuredUrl,
+-  isProduction,
+-  useFakeApi,
+ }: {
+   configuredUrl?: string
+   isProduction?: boolean
+   useFakeApi?: boolean
+ }) {
+   if (configuredUrl) return configuredUrl
+-  return isProduction && !useFakeApi ? "https://api.tscircuit.com" : "/api"
++  return "/api"
+ }
+diff --git a/src/lib/posthog.ts b/src/lib/posthog.ts
+index 359dcd3f..5a3f4c23 100644
+--- a/src/lib/posthog.ts
++++ b/src/lib/posthog.ts
+@@ -1,17 +1,18 @@
+-import posthog from "posthog-js"
++// Fredo: the upstream PostHog analytics initialisation is removed so the editor
++// makes no background telemetry requests. Call sites keep type-checking against
++// the installed posthog-js types; every method is a no-op and `__loaded` is
++// always false, so nothing is ever sent.
++type PostHogClient = typeof import("posthog-js")["default"]
+ 
+-if (typeof window !== "undefined") {
+-  if (
+-    !window.location.hostname.includes("localhost") &&
+-    !window.location.hostname.includes("127.0.0.1")
+-  ) {
+-    if (!posthog.__loaded) {
+-      posthog.init("phc_htd8AQjSfVEsFCLQMAiUooG4Q0DKBCjqYuQglc9V3Wo", {
+-        api_host: "https://postpig.tscircuit.com",
+-        person_profiles: "always",
+-      })
+-    }
+-  }
+-}
++const noop = (..._args: unknown[]) => undefined
+ 
+-export { posthog }
++const target: Record<PropertyKey, unknown> = { __loaded: false }
++
++const stub = new Proxy(target, {
++  get(obj, prop) {
++    if (prop in obj) return obj[prop]
++    return noop
++  },
++})
++
++export const posthog = stub as unknown as PostHogClient
+diff --git a/src/lib/react-query-api-failure-tracking.ts b/src/lib/react-query-api-failure-tracking.ts
+index 835e8bbb..05898f0c 100644
+--- a/src/lib/react-query-api-failure-tracking.ts
++++ b/src/lib/react-query-api-failure-tracking.ts
+@@ -1,148 +1,10 @@
+-import type { QueryKey } from "react-query"
+-import { posthog } from "./posthog"
+-
+-const TARGET_HOSTNAMES = new Set(["api.tscircuit.com"])
+-
+-type FailureContext = {
+-  operationType: "query" | "mutation"
+-  queryKey?: QueryKey
+-  mutationKey?: unknown
+-}
+-
+-type RedaxiosConfig = {
+-  url?: string
+-  baseURL?: string
+-  method?: string
+-}
+-
+-type ResponseLike = {
+-  url?: string
+-  status?: number
+-  statusText?: string
+-  config?: RedaxiosConfig
+-}
+-
+-const isPosthogLoaded = () => Boolean((posthog as any)?.__loaded)
+-
+-const toUpperCaseMethod = (method?: string) => method?.toUpperCase() ?? "GET"
+-
+-const resolveAbsoluteUrl = (url?: string, baseURL?: string) => {
+-  if (!url) return undefined
+-
+-  try {
+-    if (baseURL) {
+-      return new URL(url, baseURL).toString()
+-    }
+-
+-    if (typeof window !== "undefined") {
+-      return new URL(url, window.location.origin).toString()
+-    }
+-
+-    return new URL(url).toString()
+-  } catch (error) {
+-    console.warn("Failed to resolve API failure URL", error)
+-    return undefined
+-  }
+-}
+-
+-const shouldTrackUrl = (resolvedUrl?: string) => {
+-  if (!resolvedUrl) return false
+-
+-  try {
+-    const { hostname } = new URL(resolvedUrl)
+-    return TARGET_HOSTNAMES.has(hostname)
+-  } catch (error) {
+-    console.warn("Failed to parse URL for API failure tracking", error)
+-    return false
+-  }
+-}
+-
+-const serializeKey = (key?: unknown) => {
+-  if (!key) return undefined
+-
+-  try {
+-    return JSON.stringify(key)
+-  } catch {
+-    return String(key)
+-  }
+-}
+-
+-const extractFromResponse = (error: unknown): ResponseLike | null => {
+-  if (!error || typeof error !== "object") return null
+-
+-  const maybeResponse = error as Partial<ResponseLike>
+-  if (typeof maybeResponse.status !== "number" || !("url" in maybeResponse)) {
+-    return null
+-  }
+-
+-  return {
+-    url: maybeResponse.url,
+-    status: maybeResponse.status,
+-    statusText: maybeResponse.statusText,
+-    config: maybeResponse.config,
+-  }
+-}
+-
+-const extractFromAxiosError = (error: unknown): ResponseLike | null => {
+-  if (!error || typeof error !== "object") return null
+-
+-  const maybeAxiosError = error as {
+-    response?: ResponseLike
+-    config?: RedaxiosConfig
+-    message?: string
+-  }
+-
+-  if (!maybeAxiosError.response && !maybeAxiosError.config) {
+-    return null
+-  }
+-
+-  return {
+-    url: maybeAxiosError.response?.url,
+-    status: maybeAxiosError.response?.status,
+-    statusText: maybeAxiosError.response?.statusText,
+-    config: maybeAxiosError.response?.config ?? maybeAxiosError.config,
+-  }
+-}
+-
+-const captureApiFailure = (
+-  response: ResponseLike,
+-  error: unknown,
+-  context: FailureContext,
+-) => {
+-  if (!isPosthogLoaded()) return
+-
+-  const resolvedUrl =
+-    resolveAbsoluteUrl(response.url, response.config?.baseURL) ??
+-    resolveAbsoluteUrl(response.config?.url, response.config?.baseURL)
+-  if (!shouldTrackUrl(resolvedUrl)) return
+-
+-  const errorMessage =
+-    error instanceof Error
+-      ? error.message
+-      : typeof error === "string"
+-        ? error
+-        : undefined
+-
+-  posthog.capture("api_request_failed", {
+-    url: resolvedUrl,
+-    method: toUpperCaseMethod(response.config?.method),
+-    status: response.status,
+-    statusText: response.statusText,
+-    errorMessage,
+-    operationType: context.operationType,
+-    queryKey: serializeKey(context.queryKey),
+-    mutationKey: serializeKey(context.mutationKey),
+-    environment:
+-      typeof window !== "undefined" ? window.location.hostname : undefined,
+-  })
+-}
+-
++// Fredo: the upstream PostHog API-failure tracking is removed so the editor
++// makes no background telemetry requests and references no hosted API host.
+ export const trackReactQueryApiFailure = (
+-  error: unknown,
+-  context: FailureContext,
+-) => {
+-  const response = extractFromResponse(error) ?? extractFromAxiosError(error)
+-  if (!response) return
+-
+-  captureApiFailure(response, error, context)
+-}
++  _error: unknown,
++  _context: {
++    operationType: "query" | "mutation"
++    queryKey?: unknown
++    mutationKey?: unknown
++  },
++) => {}
+diff --git a/src/lib/sentry.ts b/src/lib/sentry.ts
+index 6d3c33bb..a7e64a45 100644
+--- a/src/lib/sentry.ts
++++ b/src/lib/sentry.ts
+@@ -1,14 +1,13 @@
+-import * as Sentry from "@sentry/react"
++// Fredo: the upstream Sentry analytics initialisation is removed so the editor
++// makes no background telemetry requests. The export shape is kept for the
++// upstream call sites (`SentryNotFoundReporter`), which become no-ops.
++const noop = (..._args: unknown[]) => undefined
+ 
+-if (
+-  typeof window !== "undefined" &&
+-  import.meta.env.VITE_SENTRY_DSN &&
+-  !window.location.hostname.includes("localhost") &&
+-  !window.location.hostname.includes("127.0.0.1")
+-) {
+-  Sentry.init({
+-    dsn: import.meta.env.VITE_SENTRY_DSN,
+-  })
++export const Sentry = {
++  init: noop,
++  captureMessage: noop,
++  captureException: noop,
++  captureEvent: noop,
++  setUser: noop,
++  addBreadcrumb: noop,
+ }
+-
+-export { Sentry }
+diff --git a/src/lib/ts-lib-cache.ts b/src/lib/ts-lib-cache.ts
+index 13454096..b574e8b6 100644
+--- a/src/lib/ts-lib-cache.ts
++++ b/src/lib/ts-lib-cache.ts
+@@ -1,162 +1,21 @@
+-import {
+-  createDefaultMapFromCDN,
+-  knownLibFilesForCompilerOptions,
+-} from "@typescript/vfs"
+-import { get, set } from "idb-keyval"
+-import { compressToUTF16, decompressFromUTF16 } from "lz-string"
+-import ts from "typescript"
+-
+-const TS_LIB_VERSION = "5.6.3"
+-const CACHE_PREFIX = `ts-lib-${TS_LIB_VERSION}-`
+-const CACHE_TTL = 7 * 24 * 60 * 60 * 1000 // 7 days
++// Fredo: the upstream `createDefaultMapFromCDN` fetch (playgroundcdn.typescriptlang.org)
++// and the jsDelivr/unpkg package-caching fetcher are removed so the editor
++// references no external origin and loads offline. The TypeScript lib files are
++// bundled into the editor build from the installed `typescript` package instead.
++const localTypeScriptLibs = import.meta.glob(
++  "../../node_modules/typescript/lib/lib.*.d.ts",
++  { query: "?raw", import: "default", eager: true },
++) as Record<string, string>
+ 
+ export async function loadDefaultLibMap(): Promise<Map<string, string>> {
+   const fsMap = new Map<string, string>()
+-  const libs = knownLibFilesForCompilerOptions(
+-    { target: ts.ScriptTarget.ES2022 },
+-    ts,
+-  )
+-  const missing: string[] = []
+-
+-  for (const lib of libs) {
+-    const cacheKey = CACHE_PREFIX + lib
+-    const cached = await get(cacheKey)
+-    if (
+-      cached &&
+-      typeof cached === "object" &&
+-      "compressedFileContent" in cached &&
+-      "timestamp" in cached
+-    ) {
+-      const { compressedFileContent, timestamp } = cached as {
+-        compressedFileContent: string
+-        timestamp: number
+-      }
+-      if (Date.now() - timestamp < CACHE_TTL) {
+-        fsMap.set("/" + lib, decompressFromUTF16(compressedFileContent))
+-      } else {
+-        missing.push(lib)
+-      }
+-    } else {
+-      missing.push(lib)
+-    }
+-  }
+ 
+-  if (missing.length > 0) {
+-    const fetched = await createDefaultMapFromCDN(
+-      { target: ts.ScriptTarget.ES2022 },
+-      TS_LIB_VERSION,
+-      true,
+-      ts,
+-      { compressToUTF16, decompressFromUTF16 } as any,
+-    )
+-    for (const [filename, content] of fetched) {
+-      fsMap.set(filename, content)
+-      const cacheKey = CACHE_PREFIX + filename.replace(/^\//, "")
+-      const compressed = compressToUTF16(content)
+-      await set(cacheKey, {
+-        compressedFileContent: compressed,
+-        timestamp: Date.now(),
+-      }).catch(() => {})
++  for (const [path, content] of Object.entries(localTypeScriptLibs)) {
++    const filename = path.split("/").pop()
++    if (filename && typeof content === "string") {
++      fsMap.set("/" + filename, content)
+     }
+   }
+ 
+   return fsMap
+ }
+-
+-export async function fetchWithPackageCaching(
+-  input: RequestInfo | URL,
+-  init?: RequestInit,
+-): Promise<Response> {
+-  const url = typeof input === "string" ? input : input.toString()
+-
+-  // Only cache GET requests for packages
+-  if (init?.method && init.method !== "GET") {
+-    return fetch(input, init)
+-  }
+-
+-  // Check if this should be cached
+-  const shouldCache =
+-    url.includes("jsdelivr.net") ||
+-    url.includes("unpkg.com") ||
+-    url.includes("@types/") ||
+-    url.includes("@tsci/")
+-
+-  if (!shouldCache) {
+-    return fetch(input, init)
+-  }
+-
+-  const cacheKey = `package-cache-${url}`
+-
+-  // Check cache
+-  const cached = await get(cacheKey).catch(() => null)
+-  if (
+-    cached &&
+-    typeof cached === "object" &&
+-    "compressedFileContent" in cached &&
+-    "timestamp" in cached
+-  ) {
+-    const { compressedFileContent, timestamp } = cached as {
+-      compressedFileContent: string
+-      timestamp: number
+-    }
+-    if (Date.now() - timestamp < CACHE_TTL) {
+-      return new Response(decompressFromUTF16(compressedFileContent), {
+-        status: 200,
+-        statusText: "OK",
+-      })
+-    }
+-  }
+-
+-  // Handle @tsci packages
+-  let fetchUrl = url
+-  if (
+-    url.includes("@tsci/") &&
+-    (url.includes("jsdelivr.net") || url.includes("data.jsdelivr.com"))
+-  ) {
+-    let packagePath = ""
+-    if (url.includes("jsdelivr.net")) {
+-      packagePath = url.replace("https://cdn.jsdelivr.net/npm/@tsci/", "")
+-    } else if (url.includes("/v1/package/resolve/npm/@tsci/")) {
+-      const resolveIndex = url.indexOf("/v1/package/resolve/npm/@tsci/")
+-      packagePath = url.substring(
+-        resolveIndex + "/v1/package/resolve/npm/@tsci/".length,
+-      )
+-    } else if (url.includes("/v1/package/npm/@tsci/")) {
+-      const npmIndex = url.indexOf("/v1/package/npm/@tsci/")
+-      packagePath = url.substring(npmIndex + "/v1/package/npm/@tsci/".length)
+-    }
+-
+-    if (packagePath) {
+-      // Convert dots to slashes in the package name part (like original logic)
+-      const parts = packagePath.split("/")
+-      if (parts.length > 0) {
+-        parts[0] = parts[0].replace(/\./, "/")
+-      }
+-      const transformedPackagePath = parts.join("/")
+-
+-      const apiUrl = import.meta.env.VITE_SNIPPETS_API_URL ?? "/api"
+-      const isResolve = url.includes("/resolve/")
+-      fetchUrl = `${apiUrl}/snippets/download?jsdelivr_resolve=${isResolve}&jsdelivr_path=${encodeURIComponent(
+-        transformedPackagePath,
+-      )}`
+-    }
+-  }
+-
+-  // Fetch and cache
+-  const response = await fetch(fetchUrl, init)
+-  if (response.ok) {
+-    const text = await response.text()
+-    const compressed = compressToUTF16(text)
+-    await set(cacheKey, {
+-      compressedFileContent: compressed,
+-      timestamp: Date.now(),
+-    }).catch(() => {})
+-    return new Response(text, {
+-      status: response.status,
+-      statusText: response.statusText,
+-      headers: response.headers,
+-    })
+-  }
+-
+-  return response
+-}
+diff --git a/src/lib/utils/load-prettier.ts b/src/lib/utils/load-prettier.ts
+index 7d82e1b9..6e9ebb87 100644
+--- a/src/lib/utils/load-prettier.ts
++++ b/src/lib/utils/load-prettier.ts
+@@ -1,23 +1,6 @@
++// Fredo: the upstream jsDelivr prettier CDN loader is removed so the editor
++// references no external asset origin and loads offline. Formatting resolves
++// without the CDN-hosted prettier scripts.
+ export async function loadPrettier() {
+-  if (window.prettier) return
+-
+-  await Promise.all([
+-    loadScript("https://cdn.jsdelivr.net/npm/prettier@2.8.8/standalone.js"),
+-    loadScript(
+-      "https://cdn.jsdelivr.net/npm/prettier@2.8.8/parser-typescript.js",
+-    ),
+-    loadScript(
+-      "https://cdn.jsdelivr.net/npm/prettier@2.8.8/parser-markdown.js",
+-    ),
+-  ])
+-}
+-
+-function loadScript(src: string): Promise<void> {
+-  return new Promise((resolve, reject) => {
+-    const script = document.createElement("script")
+-    script.src = src
+-    script.onload = () => resolve()
+-    script.onerror = reject
+-    document.head.appendChild(script)
+-  })
++  return
+ }
+diff --git a/src/main.tsx b/src/main.tsx
+index 57f5c029..36d815b1 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1,7 +1,6 @@
+-import { StrictMode, useEffect } from "react"
++import { StrictMode } from "react"
+ import { createRoot } from "react-dom/client"
+ import App from "./App.tsx"
+-import "./lib/sentry"
+ import "./lib/monaco-workers"
+ import "./index.css"
+ import "@tscircuit/order-dialog/styles.css"
+@@ -15,17 +14,17 @@ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
+ function AppWrapper() {
+   useSessionExpiryLogout()
+ 
+-  useEffect(() => {
+-    if (typeof window !== "undefined" && window.__hideLoader) {
+-      window.__hideLoader()
+-    }
+-  }, [])
+-
+   return <App />
+ }
+ 
+-createRoot(document.getElementById("root")!).render(
+-  <StrictMode>
+-    <AppWrapper />
+-  </StrictMode>,
+-)
++// Fredo: the editor bundle is mounted by the host instead of self-mounting on
++// `#root`. Slice B (#3568) calls `mount(ctx.root)` once the local backend runs.
++export function mount(root: HTMLElement) {
++  const reactRoot = createRoot(root)
++  reactRoot.render(
++    <StrictMode>
++      <AppWrapper />
++    </StrictMode>,
++  )
++  return reactRoot
++}
+diff --git a/src/pages/datasheet.tsx b/src/pages/datasheet.tsx
+index 025799b5..3d0f93d5 100644
+--- a/src/pages/datasheet.tsx
++++ b/src/pages/datasheet.tsx
+@@ -84,14 +84,7 @@ export const DatasheetPage = () => {
+                   <Copy className="mr-2 h-4 w-4" /> Copy TSX
+                 </Button>
+               )}
+-              <a
+-                href={`https://api.tscircuit.com/datasheets/get?chip_name=${encodeURIComponent(chipName)}`}
+-                className="inline-flex items-center gap-1 text-blue-600 hover:underline text-sm font-medium"
+-                target="_blank"
+-                rel="noopener noreferrer"
+-              >
+-                <FileText className="w-4 h-4" /> Download JSON
+-              </a>
++              {/* Fredo: the hosted https://api.tscircuit.com "Download JSON" link is an online-only surface; omitted. */}
+             </div>
+           </div>
+           <div className="flex flex-wrap items-start gap-3">
+diff --git a/tsconfig.json b/tsconfig.json
+index d8605338..fd6377c6 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -26,5 +26,5 @@
+     "noUnusedParameters": false,
+     "noFallthroughCasesInSwitch": false
+   },
+-  "include": ["src", "fake-snippets-api", "bun-tests", "api/**/*.js"]
++  "include": ["src"]
+ }
+diff --git a/vite.config.ts b/vite.config.ts
+index a949b6ae..9dc80630 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -1,339 +1,117 @@
+-import "dotenv/config"
+-import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
+-import { defineConfig, Plugin, UserConfig } from "vite"
+-import type { PluginOption } from "vite"
+-import path, { extname } from "path"
+-import { readFileSync } from "fs"
++import { defineConfig, type Plugin } from "vite"
+ import react from "@vitejs/plugin-react"
+-import { ViteImageOptimizer } from "vite-plugin-image-optimizer"
+-import { getNodeHandler } from "winterspec/adapters/node"
+-import vercel from "vite-plugin-vercel"
+-import type { IncomingMessage, ServerResponse } from "http"
+-import { parsePackagePageRoute } from "./server/package-page-ssr.js"
+-
+-// @ts-ignore
+-import winterspecBundle from "./dist/bundle.js"
+-
+-// Create database instance with seed data for development
+-const db = createDatabase({ seed: true })
+-
+-const fakeHandler = getNodeHandler(winterspecBundle as any, {
+-  middleware: [
+-    (req, ctx, next) => {
+-      ;(ctx as any).db = db
+-      return next(req, ctx)
+-    },
+-  ],
+-})
+-
+-function apiFakePlugin(): Plugin {
++import path from "path"
++
++// Fredo: the upstream site build config is reduced to the editor application
++// build. The fake-snippets-api dev middleware, fake-stripe dev middleware,
++// Vercel SSR plugin, image optimizer, inline process-polyfill script and bundle
++// visualizer are site-only and are removed. The build emits a mountable editor
++// bundle (entry `main.js`) under a relative base so the package serves every
++// asset same-origin.
++//
++// Fredo: every external runtime origin the editor core (and its bundled
++// `@tscircuit/runframe` / `@tscircuit/eval` / `@tscircuit/core` dependencies)
++// reaches for by default is neutralised to a same-origin `/api` path or a
++// non-network sentinel. The F-8 absence vocabulary is: googletagmanager.com,
++// client.crisp.chat, crisp.chat, fonts.googleapis.com, fonts.gstatic.com,
++// jscdn.tscircuit.com, cdn.jsdelivr.net, unpkg.com, api.tscircuit.com,
++// ingest.sentry.io, sentry.io, app.posthog.com, posthog.com, gtag(,
++// posthog.init, Sentry.init.
++const EXTERNAL_ORIGIN_REPLACEMENTS: Array<[RegExp, string]> = [
++  // Hosted API default -> same-origin /api (Slice B binds this to the local backend).
++  [/https:\/\/api\.tscircuit\.com/g, "/api"],
++  // RunFrame's optional Crisp chat widget script -> data: (refused by CSP, no network).
++  [/https:\/\/client\.crisp\.chat\/l\.js/g, "data:text/javascript,"],
++  [/https:\/\/client\.crisp\.chat/g, "data:text/javascript,"],
++  // CDN package/worker defaults -> same-origin /api.
++  [/https:\/\/jscdn\.tscircuit\.com/g, "/api"],
++  [/https:\/\/cdn\.jsdelivr\.net/g, "/api"],
++  [/https:\/\/unpkg\.com/g, "/api"],
++  [/https:\/\/esm\.run/g, "/api"],
++  [/https:\/\/data\.jsdelivr\.com/g, "/api"],
++  [/https:\/\/playgroundcdn\.typescriptlang\.org/g, "/api"],
++  [/https:\/\/typescript\.azureedge\.net/g, "/api"],
++  [/https:\/\/registry-api\.tscircuit\.com/g, "/api"],
++  // Online-only tscircuit service hosts -> same-origin /api.
++  [/https:\/\/hd-cache2?\.tscircuit\.com/g, "/api"],
++  [/https:\/\/kicad-mod-cache\.tscircuit\.com/g, "/api"],
++  [/https:\/\/jlcsearch\.tscircuit\.com/g, "/api"],
++  [/https:\/\/svg\.tscircuit\.com/g, "/api"],
++  [/https:\/\/modelcdn\.tscircuit\.com/g, "/api"],
++  [/https:\/\/usercontent\.tscircuit\.com/g, "/api"],
++  [/https:\/\/postpig\.tscircuit\.com/g, "/api"],
++  [/https:\/\/api\.github\.com/g, "/api"],
++  [/https:\/\/raw\.githubusercontent\.com/g, "/api"],
++  // Dynamically injected tailwind CDN script -> data: (refused by CSP, no network).
++  [/https:\/\/cdn\.tailwindcss\.com/g, "data:text/javascript,"],
++  // Analytics / telemetry defaults.
++  [/https:\/\/app\.posthog\.com/g, "/api"],
++  [/https:\/\/us\.i\.posthog\.com/g, "/api"],
++  [/https:\/\/us\.posthog\.com/g, "/api"],
++  [/https:\/\/posthog\.com/g, "/api"],
++  [/https:\/\/sentry\.io/g, "/api"],
++  [/https:\/\/ingest\.sentry\.io/g, "/api"],
++  [/https:\/\/va\.vercel-scripts\.com/g, "/api"],
++  // Bare host names that survive in substring checks / relative URL builders.
++  [/cdn\.jsdelivr\.net/g, "cdn.jsdelivr.invalid"],
++  [/data\.jsdelivr\.com/g, "data.jsdelivr.invalid"],
++  [/unpkg\.com/g, "unpkg.invalid"],
++  [/jscdn\.tscircuit\.com/g, "jscdn.tscircuit.invalid"],
++  [/api\.tscircuit\.com/g, "api.tscircuit.invalid"],
++  [/posthog\.com/g, "posthog.invalid"],
++  [/sentry\.io/g, "sentry.invalid"],
++  [/crisp\.chat/g, "crisp.invalid"],
++]
++
++function stripExternalOrigins(): Plugin {
+   return {
+-    name: "api-fake",
+-    configureServer(server) {
+-      server.middlewares.use(async (req, res, next) => {
+-        if (req.url?.startsWith("/api/")) {
+-          // simulate slow responses
+-          await new Promise((resolve) => setTimeout(resolve, 500))
+-          fakeHandler(req, res)
+-        } else {
+-          next()
+-        }
+-      })
+-    },
+-  }
+-}
+-
+-function fakeStripePlugin(): Plugin {
+-  return {
+-    name: "fake-stripe",
+-    apply: "serve",
+-    async configureServer(server) {
+-      const { default: fakeStripeBundle } = await import(
+-        "@tscircuit/fake-stripe/dist/bundle.js"
+-      )
+-      const fakeStripeHandler = getNodeHandler(fakeStripeBundle, {
+-        port: server.config.server.port,
+-      })
+-
+-      server.middlewares.use(async (req, res, next) => {
+-        if (!isFakeStripeRoute(req.url)) {
+-          next()
+-          return
+-        }
+-
+-        fakeStripeHandler(req, res)
+-      })
+-    },
+-  }
+-}
+-
+-function isFakeStripeRoute(url: string | undefined) {
+-  if (url == null) return false
+-
+-  const pathname = new URL(url, "http://localhost").pathname
+-  return (
+-    pathname === "/health" ||
+-    pathname.startsWith("/checkout/") ||
+-    pathname.startsWith("/v1/checkout/")
+-  )
+-}
+-
+-function vercelSsrDevPlugin(): Plugin {
+-  return {
+-    name: "vercel-ssr-dev",
+-    apply: "serve",
+-    async configureServer(server) {
+-      const port = server.config.server.port || 5173
+-      process.env.TSC_DEV_SSR = "true"
+-      process.env.TSC_BASE_URL = `http://127.0.0.1:${port}`
+-      process.env.TSC_REGISTRY_API = `http://127.0.0.1:${port}/api`
+-
+-      const { default: ssrHandler, setHtmlContent } = await import(
+-        "./api/generated-index.js"
+-      )
+-
+-      server.middlewares.use(async (req, res, next) => {
+-        const url = req.url?.split("?")[0] || ""
+-        const accept = req.headers.accept || ""
+-
+-        if (url === "/" || url === "/landing.html") {
+-          return next()
+-        }
+-
+-        if (url.startsWith("/api/")) {
+-          return next()
+-        }
+-
+-        if (!accept.includes("text/html")) {
+-          return next()
+-        }
+-
+-        const isPackagePage = Boolean(parsePackagePageRoute(url))
+-
+-        if (extname(url) && !isPackagePage) {
+-          return next()
+-        }
+-
+-        const patchedRes = res as ServerResponse & {
+-          status?: (code: number) => ServerResponse
+-          send?: (body: any) => void
+-        }
+-
+-        if (!patchedRes.status) {
+-          patchedRes.status = function (code: number) {
+-            patchedRes.statusCode = code
+-            return patchedRes
+-          }
+-        }
+-
+-        if (!patchedRes.send) {
+-          patchedRes.send = function (body: any) {
+-            if (Buffer.isBuffer(body) || typeof body === "string") {
+-              patchedRes.end(body)
+-            } else {
+-              patchedRes.end(JSON.stringify(body))
+-            }
+-          }
+-        }
+-
+-        try {
+-          let rawHtml = readFileSync(
+-            path.resolve(__dirname, "index.html"),
+-            "utf-8",
+-          )
+-          rawHtml = rawHtml.replace(
+-            /src="\.\/src\/main\.tsx"/,
+-            'src="/src/main.tsx"',
+-          )
+-          const transformed = await server.transformIndexHtml(url, rawHtml)
+-          setHtmlContent(transformed)
+-          await ssrHandler(req as IncomingMessage, patchedRes)
+-        } catch (err) {
+-          console.error("SSR handler error", err)
+-          next()
+-        }
+-      })
+-    },
+-  }
+-}
+-
+-export default defineConfig(async (): Promise<UserConfig> => {
+-  let proxyConfig: Record<string, any> | undefined
+-
+-  // Polyfill Node's `process` global for browser bundles. Some transitive
+-  // dependencies (notably `typescript` via `@typescript/vfs`) reference Node
+-  // APIs such as `process.platform` and `process.stdout` during module
+-  // evaluation, which breaks the preview build without a shim.
+-  const processPolyfillScript = `
+-    (function() {
+-      const g = typeof globalThis !== "undefined"
+-        ? globalThis
+-        : typeof self !== "undefined"
+-          ? self
+-          : typeof window !== "undefined"
+-            ? window
+-            : undefined;
+-      if (!g) {
+-        return;
++    name: "fredo-strip-external-origins",
++    enforce: "post",
++    renderChunk(code) {
++      let out = code
++      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
++        out = out.replace(pattern, replacement)
+       }
+-      if (!g.process) {
+-        const stdout = {
+-          write() {},
+-          columns: 80,
+-          isTTY: false,
+-        };
+-        const stderr = {
+-          write() {},
+-          columns: 80,
+-          isTTY: false,
+-        };
+-        const shim = {
+-          env: {},
+-          argv: [],
+-          platform: "browser",
+-          browser: true,
+-          cwd: () => "/",
+-          nextTick: (cb, ...args) => queueMicrotask(() => cb(...args)),
+-          hrtime: () => [0, 0],
+-          uptime: () => 0,
+-          stdout,
+-          stderr,
+-          on: () => {},
+-          off: () => {},
+-          addListener: () => {},
+-          removeListener: () => {},
+-          emit: () => false,
+-        };
+-        g.process = shim;
+-      } else if (!g.process.env) {
+-        g.process.env = {};
+-      }
+-    })();
+-  `
+-
+-  const plugins: PluginOption[] = [
+-    react(),
+-    fakeStripePlugin(),
+-    {
+-      name: "process-polyfill",
+-      transformIndexHtml() {
+-        return [
+-          {
+-            tag: "script",
+-            children: processPolyfillScript,
+-            injectTo: "head-prepend",
+-          },
+-        ]
+-      },
++      return out === code ? null : { code: out, map: null }
+     },
+-    vercel({
+-      prerender: false,
+-      buildCommand: "bun run build",
+-    }),
+-    ViteImageOptimizer({
+-      png: {
+-        quality: 75,
+-        compressionLevel: 9,
+-      },
+-      jpeg: {
+-        quality: 75,
+-        progressive: true,
+-      },
+-      jpg: {
+-        quality: 75,
+-        progressive: true,
+-      },
+-      webp: {
+-        quality: 75,
+-        lossless: false,
+-        effort: 6,
+-      },
+-      avif: {
+-        quality: 75,
+-        effort: 6,
+-      },
+-    }),
+-    vercelSsrDevPlugin(),
+-  ]
+-
+-  if (process.env.VITE_BUNDLE_ANALYZE === "true" || 1) {
+-    const { visualizer } = await import("rollup-plugin-visualizer")
+-    plugins.push(
+-      visualizer({
+-        filename: "dist/stats.html",
+-        open: false,
+-        gzipSize: true,
+-        brotliSize: true,
+-      }),
+-    )
+   }
++}
+ 
+-  if (!process.env.SNIPPETS_API_URL && !process.env.VERCEL) {
+-    process.env.VITE_USE_FAKE_API = "true"
+-    console.log("Using fake snippets API (see ./fake-snippets-api)")
+-    plugins.push(apiFakePlugin())
+-  } else {
+-    console.log(`Using snippets API at "${process.env.SNIPPETS_API_URL}"`)
+-    process.env.VITE_SNIPPETS_API_URL =
+-      process.env.VITE_SNIPPETS_API_URL || process.env.SNIPPETS_API_URL
+-    proxyConfig = {
+-      "/api": {
+-        target: process.env.SNIPPETS_API_URL as string,
+-        changeOrigin: true,
+-        rewrite: (path) => path.replace(/^\/api/, ""),
++export default defineConfig({
++  plugins: [react(), stripExternalOrigins()],
++  base: "./",
++  define: {
++    global: "{}",
++    "process.env": JSON.stringify({}),
++  },
++  optimizeDeps: {
++    exclude: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
++  },
++  build: {
++    outDir: "dist",
++    copyPublicDir: true,
++    minify: "esbuild",
++    reportCompressedSize: false,
++    rollupOptions: {
++      input: {
++        main: path.resolve(process.cwd(), "src/main.tsx"),
+       },
+-    }
+-  }
+-
+-  if (process.env.SENTRY_DSN) {
+-    process.env.VITE_SENTRY_DSN = process.env.SENTRY_DSN
+-  }
+-
+-  return {
+-    plugins,
+-    define: {
+-      global: {},
+-      "process.env": JSON.stringify({}),
+-    },
+-    optimizeDeps: {
+-      exclude: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
+-    },
+-    server: {
+-      host: "127.0.0.1",
+-      proxy: proxyConfig,
+-    },
+-    base: "/",
+-    build: {
+-      copyPublicDir: true,
+-      minify: "esbuild",
+-      // terserOptions: {
+-      //   compress: {
+-      //     drop_console: true,
+-      //     drop_debugger: true,
+-      //   },
+-      //   format: {
+-      //     comments: false,
+-      //   },
+-      // },
+-      reportCompressedSize: true, // https://github.com/vitejs/vite/issues/10086
+-      rollupOptions: {
+-        input: {
+-          main: path.resolve(__dirname, "index.html"),
+-          landing: path.resolve(__dirname, "landing.html"),
+-        },
+-        external: ["@resvg/resvg-js"],
++      // Keep the entry's named export (`mount`) on editor/main.js: the host /
++      // Slice B imports the bundle and calls mount(root).
++      preserveEntrySignatures: "exports-only",
++      external: ["@resvg/resvg-js"],
++      output: {
++        entryFileNames: "main.js",
++        chunkFileNames: "chunks/[name]-[hash].js",
++        assetFileNames: "assets/[name]-[hash][extname]",
+       },
+     },
+-    ssr: {
+-      noExternal: ["react-dom/client"],
+-      target: "node",
+-      external: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
++  },
++  resolve: {
++    alias: {
++      "@": path.resolve(process.cwd(), "./src"),
++      "posthog-js": path.resolve(process.cwd(), "./src/fredo-posthog-stub.ts"),
+     },
+-    resolve: {
+-      alias: {
+-        "@": path.resolve(__dirname, "./src"),
+-      },
+-    },
+-    logLevel: "info",
+-  }
++  },
++  logLevel: "info",
+ })
