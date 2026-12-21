@@ -12,14 +12,14 @@
 
 ## A. The turn composition and the bridge facade are untouched when no app mode is supplied
 
-- [ ] **R-1 (legacy turn byte-identity).** `pnpm --filter @fredo/ui test:run
+- [x] **R-1 (legacy turn byte-identity).** `pnpm --filter @fredo/ui test:run
   src/shared/components/companion/__tests__/companionDispatch.test.ts` — the existing
   `[persona, user]` / `[grounding?, screen?, persona, user]` / `[grounding?, screen?, catalogue?,
   persona, user]` byte-identity controls stay green unchanged; with no `appMode` supplied,
   `buildCompanionTurnMessages` adds NO message; `companionAppModeContent({})` is `null`.
   **FAIL if:** an empty app-mode message appears when none was supplied, or a legacy message changes.
 
-- [ ] **R-2 (`snapshot()` and the four query kinds).** `pnpm --filter @fredo/ui test:run
+- [x] **R-2 (`snapshot()` and the four query kinds).** `pnpm --filter @fredo/ui test:run
   src/shared/app-agent/__tests__/agentBridge.test.ts src/shared/app-agent/__tests__/snapshotFilter.test.ts`
   — the `agent-bridge` F-1…F-6 pins stay green: `snapshot()` is exactly `{ appId, components,
   catalogue, observeOnly }` with NO `appMode` member; `catalogue`, `components`, `grounding` and
@@ -28,19 +28,19 @@
   **FAIL if:** `snapshot()` gains an `appMode` key, a query arm changes, or the blank-id check is
   missing for the new kind.
 
-- [ ] **R-3 (purity of `companionDispatch.ts`).** Read the imports of
+- [x] **R-3 (purity of `companionDispatch.ts`).** Read the imports of
   `apps/ui/src/shared/components/companion/companionDispatch.ts`: `AppModeTurnData` is imported
   TYPE-only; no value import of `apps/ui/src/shared/app-agent/appMode.ts`; no React / DOM / IPC /
   registry value read. **FAIL if:** a value import of the app-mode registry (or any React/DOM/IPC
   module) appears.
 
-- [ ] **R-4 (home, unbound, mention and geometry turns).** `pnpm --filter @fredo/ui test:run
+- [x] **R-4 (home, unbound, mention and geometry turns).** `pnpm --filter @fredo/ui test:run
   src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx` — the ungrounded,
   mention and geometry paths stay green and carry no `appMode` option; the home-seat ask path
   (`askActiveCompanion`) passes no options; the built message lists stay legacy.
   **FAIL if:** a non-binding turn gains an `appMode` option or an app-mode message.
 
-- [ ] **R-5 (built-in apps with no app-mode data and the screen/description slots).**
+- [x] **R-5 (built-in apps with no app-mode data and the screen/description slots).**
   `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderCatalogue.test.ts
   src/shared/app-intelligibility/__tests__/screenSnapshot.test.ts
   src/shared/app-intelligibility/__tests__/screenContext.snapshot.test.ts` — the catalogue message,
@@ -50,7 +50,7 @@
 
 ## B. The order safety gate, risk vocabulary and offer schema are untouched
 
-- [ ] **R-6 (gate, decision, undo, fingerprint, classification).** `pnpm --filter @fredo/ui test:run
+- [x] **R-6 (gate, decision, undo, fingerprint, classification).** `pnpm --filter @fredo/ui test:run
   src/shared/order/__tests__/confirmGate.test.ts src/shared/order/__tests__/orderDispatchPaths.test.ts
   src/shared/order/__tests__/useOrderSkillDispatch.test.tsx src/shared/order/__tests__/orderDecision.test.ts
   src/shared/order/__tests__/orderClassification.test.ts src/shared/order/__tests__/orderRun.test.ts
@@ -62,7 +62,7 @@
   plus terminal 2 = 16 action ids). **FAIL if:** any truth-table arm, the census, or a fingerprint
   pin moves.
 
-- [ ] **R-7 (order modules and offer schema diff).** `git diff origin/main --
+- [x] **R-7 (order modules and offer schema diff).** `git diff origin/main --
   apps/ui/src/shared/order apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs
   apps/tauri/src-tauri/src/applications/llm_server/skills.rs
   apps/tauri/src-tauri/src/applications/llm_server/order_lever.rs` is empty;
@@ -73,13 +73,13 @@
 
 ## C. No new host surface; the installed tier is unchanged
 
-- [ ] **R-8 (the only Rust change is the span mirror).** `git diff --name-only origin/main --
+- [x] **R-8 (the only Rust change is the span mirror).** `git diff --name-only origin/main --
   apps/tauri/src-tauri` names exactly
   `apps/tauri/src-tauri/src/applications/llm_server/injection.rs`; no new Tauri command in
   `lib.rs`, no change to `runtime/command_manifest.rs` or `runtime/capability_guard.rs`.
   **FAIL if:** a second Rust path appears or a command/capability is added.
 
-- [ ] **R-9 (installed tier byte-identical).** `git diff origin/main --
+- [x] **R-9 (installed tier byte-identical).** `git diff origin/main --
   apps/tauri/src-tauri/src/applications/installed_apps apps/tauri/src-tauri/capabilities
   apps/tauri/src-tauri/src/runtime apps/tauri/src-tauri/src/lib.rs
   apps/ui/src/shared/app-agent/index.ts docs/authoring-applications.md` is empty;
@@ -90,20 +90,20 @@
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib capability_guard` stay
   green. **FAIL if:** any diff line appears in the named scope or an installed-tier pin fails.
 
-- [ ] **R-10 (no new dependency, transport, chord, or SDK importer).** `git diff origin/main --
+- [x] **R-10 (no new dependency, transport, chord, or SDK importer).** `git diff origin/main --
   apps/ui/package.json pnpm-lock.yaml` is empty; `platformChords.ts` is unchanged (exactly three
   chords); `pnpm --filter @fredo/ui build` exits 0 and `sdk-pin-guard` reports one importer of
   `@ui-sdk/*` (`shared/app-agent/index.ts`). **FAIL if:** a dependency, transport, chord or SDK
   importer changes.
 
-- [ ] **R-11 (no persistence).** Read `apps/ui/src/shared/app-agent/appMode.ts`: no `localStorage`,
+- [x] **R-11 (no persistence).** Read `apps/ui/src/shared/app-agent/appMode.ts`: no `localStorage`,
   no settings key, no backend/IPC write; the registry is module-scoped per webview; the turn option
   is per-turn and carried only across a FIFO wait (`QueuedCompanionSend`). A webview reload drops
   the registry and the `WireframeEditor` mount effect re-registers it (re-run F-1 after a reload as
   the live control). **FAIL if:** any storage or persistence call appears, or a reload keeps the old
   registry alive.
 
-- [ ] **R-12 (documented contracts kept).** Read `docs/ARCHITECTURE.md` (App intelligibility) and
+- [x] **R-12 (documented contracts kept).** Read `docs/ARCHITECTURE.md` (App intelligibility) and
   `docs/SECURITY.md` (Companion orders): the pre-existing documented contracts (grounding,
   description, screen-context pair, catalogue turn context, the order gate/risk vocabulary) are
   still present and not contradicted; `docs/authoring-applications.md` is unchanged.
@@ -137,3 +137,26 @@
 
 > **Verification-policy note:** these rows sit inside the `live` plan; static/structural pins are
 > controls, never the verdict's live receipt.
+
+---
+
+## Tester run — round 1 (2026-12-21, tested commit fad8aee, env 3508)
+
+All 12 regression rows PASS on the served spec tip (`fad8aeecbc1bd13cb948faafd40909a9130852d8`).
+
+| Row | Result | Evidence |
+|---|---|---|
+| R-1 | PASS | `companionDispatch.test.ts` 91 tests — legacy `[persona, user]` / `[grounding?, screen?, persona, user]` / `[grounding?, screen?, catalogue?, persona, user]` byte-identity controls green; `companionAppModeContent({})` null; no app-mode message when absent. |
+| R-2 | PASS | `agentBridge.test.ts` 21 + `snapshotFilter.test.ts` 5 — `snapshot()` exactly `{appId, components, catalogue, observeOnly}` (no `appMode`); four existing query arms byte-unchanged; blank appId `not-bound` for every kind incl. `app-mode`; hidden/secret exclusion unchanged. |
+| R-3 | PASS | `companionDispatch.ts` imports `AppModeTurnData` type-only from `../../app-agent/appMode` (pin Q-15 in `companionDispatch.test.ts`); no value import, no registry symbol, no React/DOM/IPC. |
+| R-4 | PASS | `CompanionEntity.dispatch.test.tsx` 42 tests — ungrounded, mention, geometry paths green and carry no `appMode`; home-seat ask passes no options; legacy message lists. |
+| R-5 | PASS | `orderCatalogue.test.ts` 19, `screenSnapshot.test.ts` 12, `screenContext.snapshot.test.ts` 4 — catalogue message, markers, `RULE:` line, snapshot projections unchanged. |
+| R-6 | PASS | Order suites 12 files / 259 tests: `confirmGate` 34 (`confirmOrder call sites: 1 over 397 scanned`), `orderDispatchPaths` 8, `useOrderSkillDispatch` 51, `orderDecision` 16, `orderClassification` 32 (census `apps=wireframe,terminal declared=16 classified=16 unclassified=0 orphans=0`), `orderRun` 47, `orderActions` 15, `orderUndo` 15, `orderUndoWireframe` 6. |
+| R-7 | PASS | `git diff origin/main -- apps/ui/src/shared/order …/order_offer.rs …/skills.rs …/order_lever.rs` empty; `--lib order_offer` 4 passed; `--lib with_order_support` 2 passed. |
+| R-8 | PASS | `git diff --name-only origin/main -- apps/tauri/src-tauri` → exactly `apps/tauri/src-tauri/src/applications/llm_server/injection.rs`; no change in `lib.rs` / `runtime/` (preservation diff empty). |
+| R-9 | PASS | Installed-tier + preservation diff empty (installed_apps, capabilities, runtime, lib.rs, app-agent/index.ts, authoring-applications.md); `installedOrder.test.ts` 10, `installedRunOrdering.test.ts` 16, `orderInstalledCrossing.test.ts` 9 passed; `--lib capability_guard` 23 passed. |
+| R-10 | PASS | `apps/ui/package.json` + `pnpm-lock.yaml` diff empty; `platformChords.ts` unchanged; `pnpm --filter @fredo/ui build` exit 0, `sdk-pin-guard: 1 importer(s) of @ui-sdk/*`. |
+| R-11 | PASS | `appMode.ts` read: module-scoped `Map`, no `localStorage`/settings/IPC/persistence (import pin Q-12); the registry is dropped with the webview and the `WireframeEditor` mount effect re-registers it — the lever-armed boot 2 (fresh app process, fresh `app-wireframe` window) produced a bound turn span `a86647a4-…` with `appModePromptBytes=363`, `appModeContextBytes=345` (F-1 re-run after the fresh mount). |
+| R-12 | PASS | `docs/ARCHITECTURE.md` App intelligibility + `docs/SECURITY.md` Companion orders read: pre-existing contracts (grounding, description, screen-context pair, catalogue turn context, order gate/risk vocabulary) remain present and uncontradicted; `docs/authoring-applications.md` unchanged (preservation diff empty). |
+
+*Authored by Tester (round 1)*
