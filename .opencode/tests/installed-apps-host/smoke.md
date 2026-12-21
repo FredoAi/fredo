@@ -87,3 +87,48 @@ S-8 blocks the guard rows (AC-3). Record the failing step and mark the dependent
 - S-6 PASS — captures under `.opencode/tmp/3502/e2e/` (`r2-f1-host.png`, `r2-f6-companion-host.png`, `r2-f4-fallback-mainroute.png`, `r2-f17-before-theme.png`, `r2-f17-after-theme.png`, `r2-f20-companion-app-wireframe.png`, `r2-f20-turn-reply2.png`, `r2-f8-refusal.png`).
 - S-7 PASS — `pnpm --filter @fredo/ui build` → `EXITCODE=0`; `cargo-isolated.ps1 -Verb check` → `EXITCODE=0`, zero `warning:` lines.
 - S-8 PASS — `pnpm --filter @fredo/ui test:run` → 368 files / 5745 tests passed; targeted 6 files / 102 tests passed; filtered cargo pins: `capability_guard` 23, `applications::installed_apps` 525 (1 ignored), `companion_binding` 17, `command_manifest` 2, `infrastructure::app_window` 17 — 584 passed, 0 failed (the declared UI-only-round method; the full 2473-test suite was NOT attempted, per the round-2 brief/Fix Plan).
+
+---
+
+## Spec #3564 smoke — the host→frame eval-seam relay
+
+Prerequisites: the round's isolated env for `spec/3564`; `tauri_driver_session start` at its MCP port;
+fixture generator run once (`node .opencode/tests/installed-apps-host/fixtures/build-relay-fixture.mjs`);
+screenshot dir `.opencode/tmp/3564/e2e/`.
+
+- [ ] **S-9 — App window renders and frames the relay fixture.** Install + open `qa3564-relay`; a11y
+  (`window-a11y.ps1 -TitleLike "QA3564" -NamesOnly`) shows the host document and the framed `QA3564 Relay`
+  document with the four mirror Text nodes (`QA3564 Frame Only`, `QA3564-THEME ... events=0`, `QA3564-LOG
+  steps=0 last=none source=none`, `QA3564-MARK note=none`); the host log carries a current-boot `fredoapp`
+  serve line for `qa3564-relay`. EXPECT: host root + one full-viewport frame + the four mirror nodes + the
+  serve line; no `installed-app-host-unknown`.
+
+- [ ] **S-10 — No console errors on the theme change.** `tauri_read_logs(source="console", lines=50)` on
+  `main` before and after a theme change with `qa3564-relay` open shows no `Error:`, `Uncaught`, or
+  `__FREDO_HOST_RELAY__` / `__FREDO_APPLY_THEME__` exception.
+
+- [ ] **S-11 — Theme change reaches the frame.** Change the theme preset in `main`; poll the a11y tree for
+  the framed theme mirror: `--body-bg`/`colorScheme` take the pushed values and `events=1`; no new
+  `fredoapp` serve line appears (no reload). EXPECT: the mirror updates live inside the framed document.
+
+- [ ] **S-12 — Read leg answers.** With the companion hosted in the host window, send a turn; the reply
+  surface settles with a model reply (not the typed `beaconUnavailable` copy); `telemetry_spans` shows
+  `installed.beacon.ingress` `reason='accepted'`, `kind='agent-snapshot'`, `payloadBytes>0` for
+  `session_id='qa3564-relay'` and `companion.injection` with `structuredLegSource='snapshot'`,
+  `snapshotComponentCount=5`, `fellBackForAppId=''`. EXPECT: accepted ingress + injection snapshot leg.
+
+- [ ] **S-13 — Act leg answers and the frame changes.** Drive one confirmed `relay.mark` run from `main`
+  (lever `qa3564-order-lever.json`); after the confirm the frame mirror reads `QA3564-MARK note=alpha`,
+  `QA3564-LOG steps=1 last=relay.mark source=agent`; the reply carries `outcomes` `[performed]` and
+  `snapshotBound=24`. EXPECT: the step ran in the framed document.
+
+- [ ] **S-14 — Build gates and pin suites green.** `pnpm --filter @fredo/ui build` -> `EXITCODE=0`;
+  `cargo-isolated.ps1 -Verb check` -> `EXITCODE=0` with zero `warning:` lines;
+  `pnpm --filter @fredo/ui test:run` -> `EXITCODE=0`; the targeted cargo filters
+  (`applications::installed_apps`, `capability_guard`, `command_manifest`) -> 0 failed; the relay VM
+  harness -> `RESULT: PASS`, `EXITCODE=0`. EXPECT: all green.
+
+## Expected outcome (Spec #3564)
+
+S-9..S-14 PASS on the spec tip. A failing S-9 blocks the whole AC-1/AC-2 live group; a failing S-14 blocks
+the guard rows (AC-3). Record the failing step and mark the dependent rows `UNVERIFIED (blocked by S-n)`.
