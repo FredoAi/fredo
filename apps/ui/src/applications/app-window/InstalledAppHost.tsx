@@ -30,10 +30,11 @@
  * The route authors no motion: the framed document paints in place over
  * `bg.canvas` and the unknown-id fallback is a static resting state.
  */
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Box, Heading, Icon, Text } from '@chakra-ui/react';
 import { LuTriangleAlert } from 'react-icons/lu';
 
+import { refreshInstalledApps } from '../../shared/installed-apps/store';
 import { useInstalledApps } from '../../shared/installed-apps/useInstalledApps';
 import { tint } from '../../shared/utils/colorTint';
 
@@ -151,12 +152,25 @@ InstalledAppHostUnknown.displayName = 'InstalledAppHostUnknown';
  * (resolved from the installed-apps store, falling back to the raw id while the
  * list is unresolved or the app is not listed).
  *
+ * Spec #3502 ST-2-FIX-2 (F-1) — the installed-apps registry is a per-webview
+ * mirror, so a cold host window has an EMPTY store and the frame title would be
+ * the raw id. This route is a user-opened window (never startup work — R-5.5), so
+ * it refreshes the list ONCE on mount (the launcher's shipped pattern); the store
+ * notifies `useInstalledApps()` and the title resolves the displayName.
+ *
  * Invalid/absent id → the static `installed-app-host-unknown` card INSTEAD of
  * the frame.
  */
 export const InstalledAppHost: React.FC = () => {
   const id = readInstalledAppHostId();
   const entries = useInstalledApps();
+
+  // Spec #3502 ST-2-FIX-2 (F-1) — one refresh per mount, no polling/timer. The
+  // list read is the user's open action (R-5.5); `refreshInstalledApps` never
+  // throws (the store records a failure and keeps the previous entries).
+  useEffect(() => {
+    void refreshInstalledApps();
+  }, []);
 
   if (!id) {
     return <InstalledAppHostUnknown />;

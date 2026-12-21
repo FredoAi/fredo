@@ -27,7 +27,7 @@ import { act, cleanup, waitFor } from '@testing-library/react';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider, useCompanion } from '@/shared/contexts/CompanionContext';
 import { CompanionEntity, FredoCompanion } from '@/shared/components/companion';
-import { ANIM_DURATION } from '@/shared/components/companion/CompanionEntity';
+import { ANIM_DURATION, computeTeleportTarget } from '@/shared/components/companion/CompanionEntity';
 import { getActiveCompanionEntity } from '@/shared/components/companion/CompanionEntity';
 import {
   COMPANION_COMPOSER_INPUT_TESTID,
@@ -35,7 +35,7 @@ import {
 } from '@/shared/components/companion/CompanionComposer';
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
-import { AVATAR_HOME_SEAT } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { AVATAR_HOME_SEAT, AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
 import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
 
 // Force the Tauri branch BEFORE the companion modules are evaluated — with a
@@ -750,5 +750,127 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c, 
 
     const unlisten = await realEvent.listen('companion-presence', () => {});
     await expect(unlisten()).resolves.toBeUndefined();
+  });
+});
+
+describe('FredoCompanion cross-window arrival — destination-side clamp (Spec #3502 ST-2-FIX-1 / F-6 / S-4)', () => {
+  // The harness viewport (module-scope pins above): 1024×768; AVATAR_SM is 80×80.
+  it('clamps an off-window cross-window arrival fully inside the destination viewport (80x80 box)', async () => {
+    // The destination is the installed-app host window (an allowed destination).
+    setIdentity('installed-qa3147-valid');
+    const { container } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    // The F-6 repro payload: the launcher's landing computed from a 1920×1017
+    // `main` window — far outside this 1024×768 destination.
+    act(() => {
+      cb({ payload: { toWindow: 'installed-qa3147-valid', x: 1896, y: 993 } });
+    });
+
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    // computeTeleportTarget(1896 + 40, 993 + 40, AVATAR_SM) → (944, 688) =
+    // (innerWidth - 80, innerHeight - 80): the avatar box sits flush in-viewport.
+    expect(overlay.style.left).toBe('944px');
+    expect(overlay.style.top).toBe('688px');
+    expect(overlay.getAttribute('data-state')).toBe('teleport-in');
+
+    const left = Number.parseFloat(overlay.style.left);
+    const top = Number.parseFloat(overlay.style.top);
+    expect(left).toBe(window.innerWidth - AVATAR_SM.width);
+    expect(top).toBe(window.innerHeight - AVATAR_SM.height);
+    // The FULL 80×80 box lies inside the destination viewport (offscreen=0).
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(left + AVATAR_SM.width).toBeLessThanOrEqual(window.innerWidth);
+    expect(top + AVATAR_SM.height).toBeLessThanOrEqual(window.innerHeight);
+
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('clamps a negative / off-top-left arrival to the viewport origin', async () => {
+    setIdentity('app-wireframe');
+    const { container } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: -500, y: -300 } });
+    });
+
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    // computeTeleportTarget(-460, -260, AVATAR_SM) → (0, 0).
+    expect(overlay.style.left).toBe('0px');
+    expect(overlay.style.top).toBe('0px');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('green-green control: an already-clamped gesture point arrives byte-identical (idempotent)', async () => {
+    setIdentity('app-wireframe');
+    const { container } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    // The Ctrl+right-click emitter's payload: computeTeleportTarget(300, 250) =
+    // top-left (260, 210) — already clamped with AVATAR_SM by the emitter.
+    const gesturePoint = computeTeleportTarget(300, 250, AVATAR_SM);
+    expect(gesturePoint).toEqual({ x: 260, y: 210 });
+    // The ONE clamp re-applied to an already-clamped top-left is a no-op — the
+    // destination-side clamp cannot move a gesture landing.
+    expect(
+      computeTeleportTarget(
+        gesturePoint.x + AVATAR_SM.width / 2,
+        gesturePoint.y + AVATAR_SM.height / 2,
+        AVATAR_SM,
+      ),
+    ).toEqual(gesturePoint);
+
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: gesturePoint.x, y: gesturePoint.y } });
+    });
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    expect(overlay.style.left).toBe('260px');
+    expect(overlay.style.top).toBe('210px');
+    expect(overlay.getAttribute('data-state')).toBe('teleport-in');
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('the same-window branch is untouched: a same-window teleport passes the payload VERBATIM to the active entity (no clamp)', async () => {
+    setIdentity('app-wireframe');
+    await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    // First arrival takes the cross-window branch (this window becomes the host).
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 260, y: 150 } });
+    });
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    const entity = getActiveCompanionEntity();
+    expect(entity?.surface).toBe('overlay');
+    const teleportToSpy = vi.spyOn(entity!, 'teleportTo').mockImplementation(() => {});
+
+    // A same-window payload (isInThisWindowRef true) reaches `teleportTo` with the
+    // payload coordinates UNCHANGED — the destination clamp lives ONLY in the
+    // cross-window arrival branch.
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 1896, y: 993 } });
+    });
+    expect(teleportToSpy).toHaveBeenCalledTimes(1);
+    expect(teleportToSpy).toHaveBeenCalledWith({ x: 1896, y: 993 });
+    expect(consoleError).not.toHaveBeenCalled();
   });
 });

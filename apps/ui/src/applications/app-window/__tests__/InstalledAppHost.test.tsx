@@ -15,6 +15,12 @@
  *     full-viewport `<iframe data-testid="installed-app-frame">` at the document
  *     URL, titled with the app's display name (raw id while the installed-apps
  *     list is unresolved or the app is not listed), with NO `sandbox` attribute;
+ *   - Spec #3502 ST-2-FIX-2 (F-1): mounting the host route refreshes the
+ *     installed-apps registry ONCE (the list is a per-webview mirror, so a cold
+ *     host window's store is empty and the frame title would stay the raw id);
+ *     the title resolves the displayName once the list is populated; the raw-id
+ *     fallback stays while the list is unresolved or the app is unlisted; no
+ *     polling/timer and no module-load refresh;
  *   - an invalid/absent id renders the static `installed-app-host-unknown` card
  *     INSTEAD of the frame — no iframe, no button, no focusable control — with
  *     the two exact copy sentences;
@@ -35,10 +41,15 @@ import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 
 const storeMock = vi.hoisted(() => ({
   entries: [] as readonly InstalledAppEntry[],
+  refresh: vi.fn(async () => {}),
 }));
 
 vi.mock('@/shared/installed-apps/useInstalledApps', () => ({
   useInstalledApps: () => storeMock.entries,
+}));
+
+vi.mock('@/shared/installed-apps/store', () => ({
+  refreshInstalledApps: () => storeMock.refresh(),
 }));
 
 import {
@@ -91,6 +102,7 @@ function entry(id: string, displayName: string): InstalledAppEntry {
 
 beforeEach(() => {
   storeMock.entries = [];
+  storeMock.refresh = vi.fn(async () => {});
   setSearch('');
 });
 
@@ -207,6 +219,61 @@ describe('InstalledAppHost — valid id renders the host root and the full-viewp
     expect(screen.getByTestId(INSTALLED_APP_HOST_ROOT_TESTID)).toBeTruthy();
     expect(screen.getByTestId(INSTALLED_APP_FRAME_TESTID)).toBeTruthy();
     expect(screen.queryByTestId(INSTALLED_APP_HOST_UNKNOWN_TESTID)).toBeNull();
+  });
+});
+
+describe('InstalledAppHost — mount refresh (Spec #3502 ST-2-FIX-2 / F-1)', () => {
+  it('calls refreshInstalledApps exactly once on mount — one refresh, no polling/timer', () => {
+    storeMock.entries = [];
+    setSearch('?view=installed-app&id=qa3147-valid');
+
+    const view = renderWithChakra(<InstalledAppHost />);
+
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+    // A re-render is not a mount: the `[]` effect does not re-fire.
+    view.rerender(<InstalledAppHost />);
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('the frame title resolves the displayName once the list is populated after the mount refresh', () => {
+    // Cold host window: the per-webview store is empty at mount → raw-id title.
+    storeMock.entries = [];
+    setSearch('?view=installed-app&id=qa3147-valid');
+    const view = renderWithChakra(<InstalledAppHost />);
+    expect(screen.getByTestId(INSTALLED_APP_FRAME_TESTID).getAttribute('title')).toBe(
+      'qa3147-valid',
+    );
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+
+    // The mount refresh settles and the store notifies → the title is the displayName.
+    storeMock.entries = [entry('qa3147-valid', 'QA3147 Valid')];
+    view.rerender(<InstalledAppHost />);
+    expect(screen.getByTestId(INSTALLED_APP_FRAME_TESTID).getAttribute('title')).toBe(
+      'QA3147 Valid',
+    );
+    // The re-render is the store notification, NOT a second refresh.
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('the unknown-id fallback still renders INSTEAD of the frame with the refresh effect mounted', () => {
+    setSearch('?view=installed-app&id=BAD%20ID');
+    renderWithChakra(<InstalledAppHost />);
+    expect(screen.getByTestId(INSTALLED_APP_HOST_UNKNOWN_TESTID)).toBeTruthy();
+    expect(screen.queryByTestId(INSTALLED_APP_FRAME_TESTID)).toBeNull();
+    expect(storeMock.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('source pin: one mount refresh, no timer/polling, no module-load refresh', () => {
+    const source = readFileSync(HOST_SOURCE, 'utf8');
+    // One call site of refreshInstalledApps, inside a `[]` mount effect.
+    expect(source.match(/refreshInstalledApps\(\)/g)).toHaveLength(1);
+    expect(source).toMatch(/useEffect\(\(\) => \{\s*void refreshInstalledApps\(\);\s*\}, \[\]\)/);
+    // No polling/timer drives the refresh.
+    expect(source).not.toMatch(/\bsetInterval\b/);
+    expect(source).not.toMatch(/\bsetTimeout\b/);
+    // Non-vacuity: the detector matches a planted timer.
+    expect('setInterval(() => {}, 1000)').toMatch(/\bsetInterval\b/);
   });
 });
 
