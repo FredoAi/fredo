@@ -1077,7 +1077,7 @@ diff --git a/vite.config.ts b/vite.config.ts
 index a949b6a..e8e294b 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,226 @@
+@@ -1,339 +1,256 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -1409,6 +1409,36 @@ index a949b6a..e8e294b 100644
 +      if (/\bimport\.meta\b/.test(source)) {
 +        this.error(
 +          "fredo-eval-worker: the emitted eval worker still uses import.meta",
++        )
++      }
++      // Fredo: the worker top-level must not compile WebAssembly. The worker
++      // script response carries the installed-app document's policy
++      // (`script-src 'self'`, no `'wasm-unsafe-eval'` / `'unsafe-eval'`), and
++      // Chromium refuses `new WebAssembly.Module(...)` under it. The entrypoint
++      // eagerly initialises the `@tscircuit/krt-wasm` grid router at its top
++      // level (`var gridRouter=__toESM(require_grid_router(),1)`), whose module
++      // body compiles an embedded base64 wasm module; that refusal throws
++      // before `expose(webWorkerApi)`, so the RunFrame preload's Comlink RPCs
++      // never settle and `Run` never enables. Rewrite the eager initializer to
++      // a lazy accessor: the grid router module is required on first property
++      // read (the autorouter's `solveSync`), not at worker init.
++      const EAGER_GRID_ROUTER_INIT = "var gridRouter=__toESM(require_grid_router(),1)"
++      const LAZY_GRID_ROUTER_INIT =
++        'var __fredoLazyModule=(load)=>{let cached=null;return new Proxy({},{get(_target,prop){cached||(cached=load());const value=cached[prop];return typeof value==="function"?value.bind(cached):value}})};var gridRouter=__fredoLazyModule(()=>__toESM(require_grid_router(),1))'
++      const eagerGridRouterInits =
++        source.split(EAGER_GRID_ROUTER_INIT).length - 1
++      if (eagerGridRouterInits !== 1) {
++        this.error(
++          `fredo-eval-worker: expected exactly 1 eager grid-router initializer to rewrite, found ${eagerGridRouterInits}`,
++        )
++      }
++      source = source.replace(EAGER_GRID_ROUTER_INIT, LAZY_GRID_ROUTER_INIT)
++      if (
++        source.includes(EAGER_GRID_ROUTER_INIT) ||
++        !source.includes("var __fredoLazyModule=")
++      ) {
++        this.error(
++          "fredo-eval-worker: the eager grid-router initializer is still present (or the lazy accessor is missing) in the emitted eval worker",
 +        )
 +      }
 -    })();
