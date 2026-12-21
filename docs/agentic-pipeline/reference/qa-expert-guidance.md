@@ -150,7 +150,10 @@ is real, because a row that can sample before the effect is a race that passes l
 CI, and the agent who meets it will loosen the assertion instead of ordering the read. A row over a
 promise-returning shared writer (G-647) names the settled state the promise completes, never the
 call's invocation, and the durable test awaits the returned promise inside an async act (a synchronous
-act expression returns the thenable un-awaited, leaving the state unflushed — #3488 round 1).
+act expression returns the thenable un-awaited, leaving the state unflushed — #3488 round 1). A row
+whose key or click rides a focus-dependent handler names the focus precondition it awaits before the
+key (G-667), and a durable test that repairs such a race sweeps its sibling tests in the same suite
+for the same missing await.
 
 **Unblocked properties (G-529).** When a capsule adds a grant, a seam or a re-point that makes
 something observable for the first time, the row that observes it belongs to that capsule's

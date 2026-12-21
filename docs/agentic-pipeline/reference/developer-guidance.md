@@ -219,7 +219,13 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   full local run green on the same head does not excuse the red. Prove the ordering from the source
   and leave the assertions unchanged rather than loosening or retrying (#3488: `ui-validate` red on an
   Escape-dismiss `waitFor` timeout while the suite passed locally 5378/5378 on the same head; the
-  test-only CI fix awaited the Cancel focus before the Escape key).
+  test-only CI fix awaited the Cancel focus before the Escape key). **The repair's scope is the suite
+  family, not the failing file:** when the race is fixed in one test, sweep the sibling tests in the
+  same suite that open a surface and dispatch a dismiss or focus key without awaiting the focus
+  precondition, and add the await there in the same change — a one-file repair leaves the siblings
+  racy and the next spec inherits a chronic unrelated red on its required check (#3508: the same
+  Escape-dismiss race in `PostgresSettings.functional.test.tsx` failed `ui-validate` four days after
+  the #3488 repair, forcing a test-only CI-fix commit, a re-serve and a superseding verdict).
 - **G-657 (a confirmation primitive's close-focus restore outruns a deferred hand-off).** When you pass
   a row's own control to a shared confirm dialog as the focus-restore trigger and the confirmed action
   removes that row, the control you handed over is gone by the time the dialog closes. The dialog reads
@@ -237,18 +243,15 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   callback never runs and let the passive effect be the only writer, then assert the settled element;
   prove it reddens when the re-point is reverted and quote that red beside the green.
 - **G-663 (a loading/transition control and its child loading indicator both own the reduced-motion suppression).**
-  A capsule that renders or reuses a control carrying a loading or transition state owns the `prefers-reduced-motion`
-  suppression on the CONTROL and on the CHILD loading indicator it renders, plus a committed pin. Read the shipped
-  recipe for both: the framework's button recipe declares an unconditional default transition, and its loading
-  indicator is a SEPARATE child spinner element with its own class and stock spin animation, so a suppression prop
-  on the parent does not inherit to the child — set the suppression on the control (its transition) and on the
-  indicator (its animation) with the none values, and prove both with a committed static/unit pin asserting the
-  suppression on both elements with non-vacuity controls (a synthetic unsuppressed control reads zero; the stripped
-  real block reads zero). A design record that claims a reused control carries no unhandled motion is a
-  consumed-property claim read at the recipe or rendered source, never assumed from the control's name (#3504
-  round 1: the consent row's Allow/Revoke button rendered the stock transition and spinner animation under the
-  reduce rule with no pin; round 2 suppressed both and passed live; the planning-exit census is routed as
-  M-MOTION-PLAN-CENSUS in the `#3504` machine-batch note).
+  Worked case: the framework's button recipe declares an unconditional default transition and its loading
+  indicator is a separate child spinner with its own class and stock spin animation, so a suppression prop
+  on the parent never reaches the child. Suppress the control's transition and the spinner's animation,
+  then pin both elements with a committed static/unit check plus a synthetic unsuppressed control (reads
+  zero) and the stripped real block (reads zero). A design record that says a reused control has no
+  unhandled motion is a consumed-property claim read at the recipe or rendered source, never assumed from
+  the control's name. #3504 round 1: the consent row's Allow/Revoke button rendered the stock transition
+  and spinner animation under the reduce rule with no pin; round 2 suppressed both and passed live
+  (M-MOTION-PLAN-CENSUS in the `#3504` machine-batch note).
 - **G-664 (a cross-window geometric payload is clamped in the destination's viewport).** When you
   wire a payload carrying geometry (a landing point, a position, a size) from one window into another,
   clamp it in the DESTINATION window's coordinate space before use — at the one arrival boundary,
@@ -259,12 +262,12 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   red-then-green for the cross-window emitter (#3502 round 1: the launcher computed the landing from
   its own viewport and the destination applied it verbatim, so the companion mounted off-screen in
   the smaller host window; round 2 clamped at the arrival boundary with the one helper).
-- **G-665 (a fresh window's route refreshes its per-webview store on mount).** A module-scoped store
-  is per webview and starts EMPTY in a fresh window: a route that reads a store another window
-  populates triggers that store's refresh on mount — one refresh per mount, no polling, the store's
-  own non-throwing refresh path — and keeps the raw fallback while the list is unresolved or the
-  item is unlisted. Pin the mount refresh (one refresh on mount, the resolved value after it
-  settles) beside the existing fallback pins, and check the store's refresh call sites for which
-  windows they cover before assuming a fresh window is populated (#3502 round 1: the host route
+- **G-665 (a fresh window's route refreshes its per-webview store on mount).** Worked case: the
+  installed-apps store is module-scoped, one per webview, empty in a brand-new window. A route that
+  resolves a display name from it (the host frame title) must kick the store's own non-throwing
+  refresh in a mount effect — one call per mount, no polling — and keep the raw-id fallback while
+  the list is still unresolved or the id is unlisted; pin the single mount refresh and the settled
+  resolved value beside the existing fallback pins, and census the store's refresh call sites for
+  which windows each one covers before trusting a cold window's read. #3502 round 1: the host route
   read the installed-apps store without refreshing, so a cold host window's frame title fell back
-  to the raw id; round 2 added the mount effect).
+  to the raw id; round 2 added the mount effect.
