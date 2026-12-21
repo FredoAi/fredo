@@ -181,20 +181,36 @@
     fresh port.
   - FAIL IF: a window is built, the tampered entry is launched, or the restored control still fails.
 
-- [ ] **F-16 (R-2.4) [structural]** — the per-document policy is the baseline plus ONE exact port,
-  and only the declaring app's own entry document gets it.
-  Steps: `cargo test` the `scheme.rs` / `capability_guard.rs` pins; quote the assertions.
-  - EXPECTED: `installed_app_csp_for(None)` equals `INSTALLED_APP_CSP` byte-for-byte;
-    `installed_app_csp_for(Some(54321))` equals the baseline with ONLY `connect-src` changed to
-    `connect-src ipc: http://ipc.localhost http://127.0.0.1:54321` (never `:*`, never a second
-    origin, no other directive touched); `audit_installed_csp_with_port(policy, 54321)` returns `[]`
-    and returns a non-empty violation for each of a wildcard port, a second origin, a widened
-    `default-src`, a missing exact port and a reordered directive; the serve path resolves the
-    requesting app's own `running_port(&app_id)` so a non-declaring app, another app's document,
-    `/__fredo/bootstrap.js` and the beacon get `installed_app_csp_for(None)`; guard test
-    `the_csp_is_the_baseline_plus_one_exact_port` green; `INSTALLED_APP_CSP` unchanged.
-  - FAIL IF: any reddening control returns empty, the port policy touches another directive, a
-    non-declaring route gets a port-bearing policy, or the constant drifts.
+- [ ] **F-16 (R-2.4) [structural] — RE-CUT by Spec #3568** — the per-document policy is the baseline
+  plus ONE exact port (and, conditional on the ST-4 probe, the PO-authorized `'unsafe-eval'`
+  allowance in `script-src`), and it reaches every `Route::App` response of the declaring app's own
+  running document.
+  Steps: `cargo test` the `scheme.rs` / `capability_guard.rs` pins; quote the assertions; read the
+  posted `## Developer ST-4 — verification` comment (Spec #3568) for the probe reading that selects
+  the allowance branch.
+  - EXPECTED: `installed_app_csp_for(None)` equals `INSTALLED_APP_CSP` byte-for-byte (the 8-directive
+    baseline unchanged); `installed_app_csp_for(Some(54321))` equals the baseline with `connect-src`
+    changed to `connect-src ipc: http://ipc.localhost http://127.0.0.1:54321` (never `:*`, never a
+    second origin) AND, IF the ST-4 probe proved the shipped policy refuses the editor's
+    circuit-evaluation path, `script-src 'self' 'unsafe-eval'` (plus `'wasm-unsafe-eval'` ONLY if the
+    probe's reading proves a core path needs it) — every OTHER directive unchanged, all 8 directives
+    in order; IF the probe proved no allowance is needed, `script-src 'self'` and no allowance; the
+    `Some(port)` arm reaches every `Route::App` response of the running app id (entry document,
+    module, chunks, eval-worker script), not only the entry document; `audit_installed_csp_with_port(policy, 54321)`
+    returns `[]` on the port policy and returns a non-empty violation for each of a wildcard port, a
+    second origin, a widened `default-src`, a missing exact port, a reordered directive,
+    `'unsafe-inline'` in the port policy's `script-src`, `'unsafe-eval'` in a non-script directive
+    (`default-src`/`connect-src`), `'unsafe-eval'` on the BASELINE policy (`audit_installed_csp`,
+    test-local, unchanged), and `'wasm-unsafe-eval'` when that arm is not enabled; the serve path
+    resolves the requesting app's own `running_port(&app_id)` so a non-declaring app, another app's
+    document, `/__fredo/bootstrap.js` and the beacon get `installed_app_csp_for(None)`; guard test
+    `the_csp_is_the_baseline_plus_one_exact_port` green (re-cut); `INSTALLED_APP_CSP` unchanged.
+  - FAIL IF: any reddening control returns empty; the port policy touches a directive other than
+    `connect-src` / `script-src` (or adds `'unsafe-inline'` to `script-src`); the allowance is
+    present with no probe refusal recorded (or absent with a refusal recorded); `'wasm-unsafe-eval'`
+    appears without the probe proving it; a non-declaring route gets a port-bearing policy; the port
+    policy reaches only the entry document while another served file of the running app keeps the
+    baseline; or the constant drifts.
 
 - [ ] **F-17 (R-2.4) [live]** — no other document carries a loopback origin or a token.
   Steps: open `qa3504-backend` and `qa3504-addon-backend` at the same time; read both mirrors'
