@@ -69,3 +69,17 @@
   hosted in it, open a built-in app in its own `app-<id>` window and teleport the companion there:
   does the built-in window behave as before (R-1) and the host window return to the away state with
   its frame intact?
+
+---
+
+## Round 1 probes — tester, 2026-12-21 (tip `aacc0155c61e8feeb8b563553cfcc0fe021da19c`)
+
+- E-1 (partial) — `installed-qa3147-valid` and `installed-qa3504-addon-backend` open together: each window's a11y tree shows its own framed document (QA3147 Valid fixture vs QA3504 Addon Backend fixture), no cross-wiring of `data-app-id`/title observed at the a11y level; host log serves each app's own URL. Not driven: teleport-to-one + other-away check and close-one-keeps-other.
+- E-2 PASS — the folder-sourced app `qa3504-addon-backend` renders the same host route (window URL `view=installed-app&id=qa3504-addon-backend`), its own framed `fredoapp` document and serve lines, identical shape to the registry package.
+- E-5 PASS (partial) — theme preset switched `light-default` while the host window was open: main canvas re-tinted (`--body-bg` rgb(17,24,39)→#ffffff), the framed document kept its served dark theme (capture byte-identical before/after), main console clean; the host canvas re-tint itself is unobservable (behind the frame; JS channel unreachable) — see F-17.
+- E-6 PASS (substitution) — malformed ids (space-bearing, blank) render the unknown fallback in the same shipped route in `main`; the remaining shapes are pinned by the committed `InstalledAppHost.test.tsx`.
+- E-8 PASS — host-window companion with voice enabled shows no `Hold Space to speak` promise and no order-confirmation control; built-in `app-wireframe` offers both (see F-11).
+- E-10 driven — the `https://example.com/` frame appended to the host-route document was NOT refused: the dev-served document carries no CSP (no header, no meta) — recorded as F-29's named blocker; the shipped `installed-app-frame` kept painting.
+- E-11 PASS — `installed_app_open` on the already-open `qa3147-valid`: `"opened"`, window count unchanged (5), existing `installed-qa3147-valid` became focused.
+- E-13 PASS — with host windows open and the companion teleported to `app-wireframe`, the built-in window mounted the companion on-screen and answered a turn; main stayed in the away state; the host windows' framed documents were intact.
+- Not driven this round: E-3 (rapid close/reopen with companion hosted), E-4 (teleport away mid-turn), E-7 (frame load failure), E-9 (consent-revoke with the companion hosted), E-12 (ack-store corruption; committed tests cover the fail-closed read).
