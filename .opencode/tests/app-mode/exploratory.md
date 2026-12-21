@@ -106,3 +106,51 @@
 
 - Unarmed lever control (G-469): with `FREDO_ORDER_SKILL_LEVER` unset, call `order_skill_lever_take`
   — does it read `armed:false` and emit nothing? (Every lever-driven row depends on this.)
+
+---
+
+## Tester run — round 1 (2026-12-21, tested commit fad8aee, env 3508) — observations
+
+- **Unarmed lever control (probe 4, first):** boot 1 (lever unset) `order_skill_lever_take` →
+  `{"armed":false,"selection":null}`; boot 2 (armed, script `.opencode/tmp/3508/order-lever-script.json`)
+  → `{"armed":true,"selection":{"appId":"wireframe","action":"wireframe.element.explode","arguments":null}}`
+  then `{"armed":true,"selection":{"appId":"wireframe","action":"wireframe.element.fill","arguments":{"elementId":"el-1","fill":"accent"}}}`
+  — one entry consumed per call, then the script is exhausted. Consistent with the lever contract.
+- **Mention turn naming a registered app while bound over a DIFFERENT app (probe: "While bound over
+  Mission Monitor, submit a message that names Wireframe"):** the mention wins for the turn, but from
+  the `app-mission-monitor` webview (where Wireframe is not mounted) the turn is REFUSED BEFORE
+  DISPATCH by the pre-existing screen-context path (`beaconUnavailable` → typed notice on the reply
+  surface, input retained, no `llm-done`, NO `companion.injection` span). The same mention phrasing
+  submitted from the `app-wireframe` webview (where Wireframe IS registered) produced span
+  `847291d9-78bd-4a0f-a2e3-35cf720525ea`: `appId='wireframe'`, `boundHostingId=''`,
+  `appModePromptBytes=0`, `appModeContextBytes=0`, `appModeContextDigest=''`,
+  `appModeContextOmitted=false` — zero app mode despite Wireframe registering it in that webview
+  (bound turns there read 363/345). The app-mode contract holds; the Mission-Monitor-window variant
+  cannot produce a span for an app not mounted in the dispatching webview (recorded, not a #3508
+  defect — the refusal is the shipped screen-context path).
+- **Bound-turn prompt discipline:** a bound turn whose text NAMES the bound app (e.g. "What is on the
+  Wireframe canvas right now?") takes the MENTION branch (mention precedence) and therefore carries
+  NO app-mode (span `847291d9-…`, `boundHostingId=''`, 0/0/''/false). To exercise the whole-binding
+  app-mode leg the prompt must avoid every app name (e.g. "What is on the canvas right now?").
+- **Idle auto-return preserves the binding record:** after the default idle timeout the away overlay
+  unmounts and Fredo returns to the `main` seat, while `companion_binding_get` stays
+  `{wireframe, app-wireframe}` (observed in boot 1 after the Q-01 turn and again with
+  `{mission-monitor, app-mission-monitor}` in boot 2) — matching the docs ("returning home clears app
+  mode by construction … does NOT clear the host binding"). A pending `fredo-order-confirmation`
+  dialog unmounts with the away overlay on auto-return (nothing was confirmed; document hooks stayed
+  0/0).
+- **Cross-window re-teleport gesture observation (boot 1, disclosed):** once, after Fredo had been
+  hosted in `app-mission-monitor` and auto-returned home, a Ctrl+right-click gesture in
+  `app-wireframe` recorded the binding `{wireframe, app-wireframe}` but the companion did not arrive
+  in `app-wireframe` until the shipped `companion-teleport {toWindow:'app-wireframe'}` event was
+  emitted explicitly (then the avatar + composer appeared). The gesture path arrived directly in the
+  other three re-bindings (boot 2). Recorded as an observation outside #3508's scope (pre-existing
+  teleport flow); the binding record and all app-mode evidence are unaffected.
+- **Freshness control observed live:** three bound Wireframe turns with NO state change (spans
+  `fb466979-…`, `a86647a4-…`, `2cbf5a3d-…`) share the content-addressed digest `13c40e59f29832`
+  with distinct span_ids; the turn after the live state change (zoom 32→42, page preset desktop→phone
+  → 390×844) reads digest `18c3d95cd0987c` and context bytes 342 (was 345) — content-addressed and
+  fresh per turn.
+- No finding promoted to `functional.md` in this round.
+
+*Authored by Tester (round 1)*
