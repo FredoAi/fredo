@@ -40,6 +40,7 @@
 | Addon folder | the repo's own `third-party-apps/` folder (`<repo>/third-party-apps`) |
 | Absence scan | `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tmp/3505/tokens.txt"` |
 | Rust gate pins | `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'` from `apps/tauri/src-tauri` (disclose the `cargo test` substitution for `nextest`, G-282) |
+| UI suite (credits staleness gate) | `pnpm --filter @fredo/ui test:run` — green; quote the `creditsGenerator.test.ts` pass lines (`is byte-identical to a fresh generation`, `pins its header hash to the doc content`) and the exit code |
 | Static reads | `Read` / `Grep` on the tested commit; `git diff origin/main HEAD -- <path>` for the no-change rows |
 
 > **Pre-state for the live cases:** point the addon folder at the repo's `third-party-apps/` folder
@@ -310,23 +311,36 @@
   - EXPECTED: five identical 40-hex values, zero disagreements.
   - FAIL IF: any two differ, or any value is absent, short or a tag (for example `main`).
 
-- [ ] **F-16 (NFR-1, ST-1, ST-2, ST-3) [structural]** — no host file, no `apps/ui` file and no new
-  command, capability or permission; the installed-tier guard pins stay green.
+- [ ] **F-16 (NFR-1, ST-1, ST-2, ST-3) [structural]** — no host file changed, the regenerated
+  credits artifact is the one allowed `apps/ui` diff, and no new command, capability or permission;
+  the installed-tier guard pins stay green.
   Steps: `git diff origin/main HEAD --stat` over
-  `apps/tauri/src-tauri/src/applications/installed_apps/`, `apps/tauri/src-tauri/capabilities/`,
-  `apps/tauri/src-tauri/tauri.conf.json` and `apps/ui/`; run the named `cargo test --lib --locked`
-  pins; Read `capabilities/installed-app-commands.json` and `tauri.conf.json` (`app.security.csp`,
-  `app.security.devCsp`).
-  - EXPECTED: the diff is empty (zero changed files); the named pins are green
+  `apps/tauri/src-tauri/src/applications/installed_apps/`, `apps/tauri/src-tauri/capabilities/` and
+  `apps/tauri/src-tauri/tauri.conf.json` (host paths — must be empty), and separately over `apps/ui/`
+  (must name exactly `apps/ui/src/applications/settings-app/credits/credits.generated.ts`); Read the
+  regenerated `credits.generated.ts` header line and its `CREDITS_SOURCE.docSha256`; run the named
+  `cargo test --lib --locked` pins; run `pnpm --filter @fredo/ui test:run` (the credits staleness
+  gate); Read `capabilities/installed-app-commands.json` and `tauri.conf.json` (`app.security.csp`,
+  `app.security.devCsp`, `app.withGlobalTauri`).
+  - EXPECTED: the host diff is empty (zero changed host files); the `apps/ui/` diff is **exactly**
+    `apps/ui/src/applications/settings-app/credits/credits.generated.ts` (the regenerated credits
+    artifact co-changed with `docs/THIRD_PARTY_NOTICES.md` §8 — no other `apps/ui` path changed);
+    the artifact's header `sha256` value and `CREDITS_SOURCE.docSha256` are the same value and equal
+    the current EOL-normalised `docs/THIRD_PARTY_NOTICES.md` SHA-256; `pnpm --filter @fredo/ui
+    test:run` is green with the credits staleness gate passing (`is byte-identical to a fresh
+    generation`, `pins its header hash to the doc content`); the named pins are green
     (`exactly_one_capability_reaches_the_installed_tier`,
     `every_other_capability_matches_no_installed_label`,
     `the_host_csp_frames_only_the_fredoapp_origin`,
     `the_local_backend_adds_no_command_no_capability_no_permission`,
     `the_csp_is_the_baseline_plus_one_exact_port`); `installed-app-commands.json` is still the
     ordered 8-entry named set; both CSPs still carry the one appended
-    `frame-src http://fredoapp.localhost fredoapp:`.
-  - FAIL IF: any host file or `apps/ui` file changed (e.g. a per-document CSP allowance or a
-    capability entry added for this app); a guard pin fails; or a new command or capability appears.
+    `frame-src http://fredoapp.localhost fredoapp:`; `app.withGlobalTauri` is `false`.
+  - FAIL IF: any host file changed; any `apps/ui` path other than `credits.generated.ts` changed
+    (e.g. a per-document CSP allowance, a capability entry, a settings/launcher edit); the artifact's
+    header hash or `CREDITS_SOURCE.docSha256` does not match the current EOL-normalised
+    `docs/THIRD_PARTY_NOTICES.md` SHA-256; the credits gate is red; a guard pin fails; or a new
+    command or capability appears.
 
 - [ ] **F-17 (NFR-2, ST-1) [seam]** — the built bundle is measured against the zip budgets (4,096
   entries, 256 MiB total, 64 MiB per file); the addon-folder route is the primary install route if a
@@ -374,22 +388,35 @@
     boundary, never a PASS.
 
 - [ ] **F-19 (R-1.4, ST-2) [live] — `SHELL-TOKENS-1`** — the shell paints only from the published
-  theme token names and follows the active theme in light and dark and across a live theme change
-  without a reload.
-  Steps: native captures in the light preset and the dark preset; with the app open, switch the
-  theme preset in `main` (light → dark), capture again, and read the host log for new
-  entry-document serve lines; Read `main.js` for the colour expressions.
-  - EXPECTED: the light and dark captures show the panel and text repainted (a light panel over the
-    light body in light; a dark panel over the dark body in dark — vision read); after the theme
-    switch the capture's panel and text colours change and the host log gains zero new
-    `installed-app serve` line for the entry document (no reload); `main.js` writes only
-    `var(--body-bg)`, `var(--card-bg)`, `var(--border-strong)` and `var(--text-primary)`
-    expressions; zero hex, rgb, rgba, hsl or named colour literals; zero `colorScheme` or
-    `matchMedia` palette branch; zero paint from `ctx.theme`.
+  theme token names and follows the active theme at **open** in both presets; a **fresh reopen**
+  after a preset switch takes the current theme.
+  Steps: STRUCTURAL — Read `main.js` for the colour expressions. RENDERED — native captures of
+  `installed-tscircuit-editor` at open in the light preset and at open in the dark preset (set the
+  preset in `main` before opening; close + reopen between presets so each open serves the current
+  theme); then with the app open, switch the preset in `main` (light → dark), close and reopen the
+  app (`installed_app_close` + `installed_app_open`), and capture the reopened shell.
+  - EXPECTED: `main.js` writes only `var(--body-bg)`, `var(--card-bg)`, `var(--border-strong)` and
+    `var(--text-primary)` expressions; zero hex, rgb, rgba, hsl or named colour literals; zero
+    `colorScheme` or `matchMedia` palette branch; zero paint from `ctx.theme`; the light-open and
+    dark-open captures DIFFER (a light panel over the light body in light; a dark panel over the dark
+    body in dark — vision read; the token names resolve at serve time); after the preset switch, the
+    reopened shell takes the current theme (its capture matches the new preset, not the stale one);
+    the heading and note stay legible in both presets.
   - FAIL IF: `main.js` contains a hand-written colour value, a `colorScheme`/media-query palette
     branch, or a paint from `ctx.theme`; the two preset captures show the same colours (the token
-    names did not resolve); the capture does not change after the theme switch; or a new
-    entry-document serve line shows a reload.
+    names did not resolve); the shell shows a stale preset at open; or a reopen does not take the
+    current theme.
+  - NAMED LIMITATION (live theme change without reload — #3564): the #3502 framed model has no
+    host→frame theme relay — `installed_apps_push_theme` evals
+    `window.__FREDO_APPLY_THEME__(…)` into the top-level host-bundle webview (`InstalledAppHost.tsx`,
+    which defines no `__FREDO_APPLY_THEME__` and has no listener/postMessage), the function is
+    defined only inside the framed `fredoapp` document's bootstrap (`bootstrap.js`), and
+    `docs/SECURITY.md:305` records "live theme push is a no-op" as the accepted interim degradation
+    until **#3564** (the host→frame relay); #3502's own suite
+    (`.opencode/tests/installed-apps-host/functional.md`) already reconciles this (the framed
+    document keeps its served theme). A live switch therefore does NOT re-tint the open frame; a
+    reopen does. The row no longer requires the open capture to change after a switch; a live switch
+    is not an F-19 failure, and the gap is routed to #3564.
 
 - [ ] **F-20 (R-1.4, ST-2) [live] — `SHELL-STATE-1`** — the shell renders under the baseline CSP
   with both hooks and `data-backend-state="none"`, zero interactive controls, no editor-bundle DOM,
