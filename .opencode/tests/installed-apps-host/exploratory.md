@@ -92,3 +92,49 @@
 - E-5 / E-6 / E-8 / E-10 re-observed in r2 on the round-2 tip: theme preset switch `light-default` re-tints the main canvas and leaves the framed document's capture byte-identical; malformed-id fallback in the same shipped route in `main`; host-window companion offers no `Hold Space to speak` while the built-in `app-wireframe` offers it; the dev-served document still carries no CSP (F-29 named limitation).
 - E-14 (NEW observation, round 2 — the on-screen composer exposes it): a turn typed in the host window (F-8) settles with the typed screen-read outcome sentence (`boundInstanceGone` — the beacon read leg times out, snapshot null) and the composer keeps the text; no capability/ACL refusal; the beacon ingress span records `reason:"timeout", nonceAgeMs:2000, kind:"agent-snapshot"`. This is R-1.8's accepted interim degradation (#3564) — recorded under F-8/F-18, not a new defect.
 - E-13 re-observed r2: built-in `app-wireframe` turn answers a model reply (`Hi!`) with the host windows open; main away; host frames intact.
+
+---
+
+## Spec #3564 probes — the host→frame eval-seam relay
+
+> Unscripted edge and failure probes for #3564. Run after F-38..F-59, on the spec tip. A confirmed finding
+> **promotes** to `functional.md` as a new `F-` row (keep the origin note).
+
+- [ ] **E-15 — Theme change while the frame is still loading.** Open `qa3564-relay` and change the theme in
+  `main` immediately (before the framed document's first paint). Does the frame end up with the LATEST theme
+  once loaded (the host relay's latest-per-type queue flushed on the iframe `load`), or with the served
+  theme? Does a SECOND change before load replace the first? Any console error in `main`?
+
+- [ ] **E-16 — Two host windows open at once.** Open `qa3564-relay` and `qa3564-silent` together; change the
+  theme twice. Does each framed document receive the theme through its OWN window's relay (no cross-wiring
+  of `postMessage` targets)? Close one; does the other keep receiving theme changes? Does the closed
+  window's `__FREDO_HOST_RELAY__` cleanup leave anything behind that posts to a detached frame?
+
+- [ ] **E-17 — Close the host window mid-read / mid-run.** Start a turn (read leg) or a confirmed run (act
+  leg) against `qa3564-relay` and close the host window before the settle. Does the leg settle on the typed
+  `not-open` (liveness checked before the nonce mint) or `timeout` — never a hang, never a new token? What
+  does the ingress span record?
+
+- [ ] **E-18 — Rapid close / reopen with the companion hosted.** With the companion in the host window,
+  close and immediately reopen the app: does the fresh host bundle mount re-install the relay, is the frame
+  re-themed with the current theme (served or relayed), and is there exactly one companion and one
+  `__FREDO_HOST_RELAY__` (no stale global from the previous mount)?
+
+- [ ] **E-19 — A hostile theme token / step argument through the relay.** Change the accent to a value
+  containing quotes/backslashes (or drive an order step whose `note` carries `'); alert('x'); (`): does the
+  value reach the framed document byte-exactly (the theme mirror / mark node text), with no script
+  execution and no console error in either document?
+
+- [ ] **E-20 — The frame opened top-level / a document with no referrer.** Navigate a `fredoapp` document
+  directly (or simulate a missing referrer): the relay listener must stay INERT (no parent, no host origin
+  — a message must execute nothing). Does the document still load its own theme and behave normally?
+
+- [ ] **E-21 — Consent-revoke reload with the companion hosted.** Revoke a local-backend app's consent while
+  the companion is hosted in the host window: does the host window reload, re-create the iframe, stop the
+  backend, re-install the relay on the fresh host bundle, and leave the companion hosted (one companion, no
+  error)? (Complements F-52, which does not host the companion.)
+
+- [ ] **E-22 — An order step whose app handler throws or answers a non-performed status.** With
+  `qa3564-relay` open, drive a run whose handler throws (a scratch variant) or responds
+  `{status:'failed'}`: does the seam map it to a `failed` outcome and halt the run (later steps `not-run`),
+  and does the reply still carry the `outcomes`? (Establishes the halt is unchanged through the relay.)
