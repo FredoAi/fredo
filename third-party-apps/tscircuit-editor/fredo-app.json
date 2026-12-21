@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 4,
+  "id": "tscircuit-editor",
+  "displayName": "tscircuit Editor",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.2.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "description": "Self-hosted tscircuit circuit editor package: shell and assets served offline from the package; no local backend declared in this slice."
+}
