@@ -993,9 +993,13 @@ fn releases_update(request: &Request, store: &mut Store) -> HttpResponse {
         ready_to_build: body.get("ready_to_build").and_then(Json::as_bool),
     };
     match store.update_release(&update) {
+        // The editor's `use-update-package-release-mutation` reads `data.ok`
+        // and throws "Failed to update package release" when it is falsy, so
+        // the 200 body carries `"ok":true` alongside the existing
+        // `package_release` object (additive; no key removed).
         Ok(release) => json_body(
             200,
-            format!("{{\"package_release\":{}}}", release_json(release)),
+            format!("{{\"ok\":true,\"package_release\":{}}}", release_json(release)),
         ),
         Err(error) => store_error(error),
     }

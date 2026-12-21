@@ -456,7 +456,8 @@ impl Store {
     }
 
     /// Resolve a release from any of the selector shapes the editor core sends:
-    /// `package_release_id`, `package_name_with_version`, a package name (its
+    /// `package_release_id`, `package_name_with_version` (including the
+    /// `@latest` form the editor sends after a save), a package name (its
     /// latest release), or a `package_id` (its latest release).
     pub fn resolve_release(
         &self,
@@ -473,7 +474,13 @@ impl Store {
         if let Some(combined) = non_empty(package_name_with_version) {
             if let Some((name, version)) = split_name_with_version(combined) {
                 if let Some(package) = self.package_by_name(name) {
-                    if let Some(release) = self.release_by_package_version(&package.package_id, version) {
+                    if is_latest_version(version) {
+                        if let Some(release) = self.latest_release_for(&package.package_id) {
+                            return Some(release);
+                        }
+                    } else if let Some(release) =
+                        self.release_by_package_version(&package.package_id, version)
+                    {
                         return Some(release);
                     }
                 }
@@ -858,7 +865,20 @@ impl Store {
         if let Some(combined) = non_empty(package_name_with_version) {
             if let Some((name, version)) = split_name_with_version(combined) {
                 if let Some(package) = self.package_by_name(name) {
-                    if let Some(index) = self.releases.iter().position(|release| {
+                    if is_latest_version(version) {
+                        let latest_id = self
+                            .latest_release_for(&package.package_id)
+                            .map(|release| release.package_release_id.clone());
+                        if let Some(latest_id) = latest_id {
+                            if let Some(index) = self
+                                .releases
+                                .iter()
+                                .position(|release| release.package_release_id == latest_id)
+                            {
+                                return Some(index);
+                            }
+                        }
+                    } else if let Some(index) = self.releases.iter().position(|release| {
                         release.package_id == package.package_id && release.version == version
                     }) {
                         return Some(index);
@@ -920,6 +940,13 @@ fn split_name_with_version(combined: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, version))
+}
+
+/// A `package_name_with_version` selector with version `latest` (e.g.
+/// `user/demo@latest` — what the editor sends after a save, `iwe` and `nwe`)
+/// selects the package's latest release rather than a literal `latest` version.
+fn is_latest_version(version: &str) -> bool {
+    version.eq_ignore_ascii_case("latest")
 }
 
 fn resolve_version(
