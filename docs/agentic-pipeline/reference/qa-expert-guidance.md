@@ -213,6 +213,15 @@ excluded and hit counts plus the exit: an abandoned scan and a complete zero-hit
 nothing, so "not measured" must never become "not present". A suppression row reads the trace the
 suppression leaves; "nothing happened" is satisfied equally by a hang and by a silent refusal.
 
+**Against the requirement, not only the sub-task (G-374).** Cross-check each row's expected
+observable against the REQUIREMENT it maps to as well as the sub-task that satisfies it: a row that
+adds a claim the requirement does not carry — an accepted degradation recorded as a no-op while the
+row expects a live effect — is a plan defect. Read the mapped requirement's own clause and the
+accepted dispositions it names; a row whose expected value contradicts the requirement it cites is
+re-cut to the requirement's real mechanism before staffing (#3502 round 1: a row expected the host
+canvas to re-tint live while the plan's accepted degradation said the live theme push is a no-op
+while framed; the QA Expert re-cut it in round 2).
+
 ## Drivability
 
 An individually plausible row set can be collectively undrivable, and the executor pays the
@@ -228,6 +237,18 @@ precondition a row demands is compatible with every other row sharing that envir
 needing opposite values of one seam are two environments or two sequential boots, never one. Re-read
 each row's stated mechanism against its stated expected value, because a mechanism that performs the
 action its own expectation forbids is a defect in the prose.
+
+**The window class's capability set is part of the reach (G-440).** A driver tool available in the
+main window does not imply the bridge reaches a child window: a window's named capability set governs
+which commands its documents may invoke, and a bridge invoke outside that set times out. At
+authoring, read the target window class's capability set for the row's receipt producer — a row
+whose evidence names the dev bridge's JS/DOM/log channel inside an installed-app child window
+whose named set excludes the bridge is undrivable as written. Re-cut the row to the reachable
+instruments on that window class (the same shipped route rendered in the main window, committed
+tests, native accessibility/capture, the host log) and record the channel boundary as a named
+limitation; never widen the capability set to let the bridge in, because a named-set boundary is
+what the AC's isolation clause protects (#3502 round 1: four rows named the child-window bridge and
+came back UNVERIFIED; round 2 re-cut them).
 
 **Count it at a seam that exists (G-613).** A row asserting an INVOCATION COUNT — "nothing was read",
 "no command ran", "exactly one call" — is an observation row, so its instrument is named like any

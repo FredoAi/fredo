@@ -242,3 +242,22 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   round 1: the consent row's Allow/Revoke button rendered the stock transition and spinner animation under the
   reduce rule with no pin; round 2 suppressed both and passed live; the planning-exit census is routed as
   M-MOTION-PLAN-CENSUS in the `#3504` machine-batch note).
+- **G-664 (a cross-window geometric payload is clamped in the destination's viewport).** When you
+  wire a payload carrying geometry (a landing point, a position, a size) from one window into another,
+  clamp it in the DESTINATION window's coordinate space before use — at the one arrival boundary,
+  reusing the existing clamp helper and the box the destination renders, never a second clamp and
+  never the emitter's coordinates verbatim. The emitter sends a HINT; the destination owns its
+  viewport. Keep the clamp idempotent for a payload already clamped in the destination's own space
+  and ship a green-green control proving the built-in gesture path's landing is unchanged beside the
+  red-then-green for the cross-window emitter (#3502 round 1: the launcher computed the landing from
+  its own viewport and the destination applied it verbatim, so the companion mounted off-screen in
+  the smaller host window; round 2 clamped at the arrival boundary with the one helper).
+- **G-665 (a fresh window's route refreshes its per-webview store on mount).** A module-scoped store
+  is per webview and starts EMPTY in a fresh window: a route that reads a store another window
+  populates triggers that store's refresh on mount — one refresh per mount, no polling, the store's
+  own non-throwing refresh path — and keeps the raw fallback while the list is unresolved or the
+  item is unlisted. Pin the mount refresh (one refresh on mount, the resolved value after it
+  settles) beside the existing fallback pins, and check the store's refresh call sites for which
+  windows they cover before assuming a fresh window is populated (#3502 round 1: the host route
+  read the installed-apps store without refreshing, so a cold host window's frame title fell back
+  to the raw id; round 2 added the mount effect).
