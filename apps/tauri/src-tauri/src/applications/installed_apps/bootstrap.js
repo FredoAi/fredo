@@ -522,8 +522,14 @@
       (loadingPanel && typeof loadingPanel.contains === "function" && loadingPanel.contains(focusBefore));
 
     if (focusWasOnPanel) {
+      // Focus the root WITHOUT scrolling the document. When a host-authored
+      // no-backend note was rendered (`renderBackendNote`), it is a direct body
+      // child placed BEFORE the root, and the root carries `min-height: 100dvh`
+      // (`PANEL_CSS`). A plain `focus()` scrolls the root's top to the viewport
+      // top, which pushes the note out of the window above it; `preventScroll`
+      // keeps the note visible alongside the root's content.
       try {
-        root.focus();
+        root.focus({ preventScroll: true });
       } catch (error) {
         // A non-focusable app root is not a load failure.
       }
