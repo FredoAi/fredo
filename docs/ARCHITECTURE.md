@@ -806,7 +806,7 @@ enablement work in Fredo**.
   is built for a bound application, the companion turn message list includes that app's **declared
   action catalogue** as **one additional `system` message** — `buildCompanionTurnMessages` emits it
   from `companionCatalogueContent` (the pure `shared/order/orderCatalogue.ts` projection
-  `buildOrderCatalogueContext`), at the fixed message order `[grounding?, screen-context?, catalogue?, persona, user]`.
+  `buildOrderCatalogueContext`), at the fixed message order `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` (the optional `app-mode` slot after the persona is Spec #3508's — see the next bullet).
   The message carries the header `APP ACTION CATALOGUE (<appName> / <appId>):`, one
   line per declared action **in declaration order** (`id`, `label`, `risk`, `undoable`, `consequence`
   or `none`, the `args` schema, and `description`), and the closing `RULE:` line that only a listed id
@@ -825,6 +825,41 @@ enablement work in Fredo**.
   message. The **`order` offer schema is unchanged**: still exactly `action` plus optional `arguments`,
   with no confirmation-shaped property — the catalogue tells the model which declared ids exist and
   grants it nothing.
+- **The bound application's app mode is a turn-context message added alongside the global persona (Spec #3508).**
+  A built-in application declares, in its own webview, the **control prompt** the companion adopts
+  when it is bound to that app and an optional **live context provider**, through ONE registration
+  seam in `shared/app-agent/appMode.ts`: `registerAppMode(appId, declaration)` stores one entry per
+  app id in a per-webview, module-scoped registry (the last registration for an id wins; the returned
+  disposer is idempotent and never removes a newer registration), and `readAppModeTurnData(appId)`
+  resolves the per-turn `AppModeTurnData` (`{appId, appName, prompt, context, contextOmitted}`)
+  FRESH on every call — the context provider is invoked on every read (never cached) and a read
+  never throws. The companion reads it through the shipped agent-bridge facade,
+  `agentBridgeFor(appId).query({ kind: 'app-mode' })`; `snapshot()` and the four existing query
+  kinds are unchanged. `companionDispatch.ts` receives the resolved data as the `appMode` option
+  (type-only import — the registry is never read as a value) and `buildCompanionTurnMessages` emits
+  **exactly ONE** additional `system` message at the fixed bound-turn order
+  `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` — after the global Fredo
+  persona (`FREDO_CHAT_PERSONA`, byte-identical and in its existing position) and before the user
+  message. The app-mode prompt is **added alongside** the global Fredo persona, never replacing it.
+  The `\n`-joined message opens with the header `APP MODE (<appName> / <appId>):`, then the
+  `PROMPT:` label line and the prompt, then the `CONTEXT:` label line and the serialized, filtered
+  context; when the context is absent, empty, malformed or unreadable the `CONTEXT:` block is
+  omitted entirely (the prompt-only message), and when the provider's filtered context exceeds the
+  cap the last line is exactly `CONTEXT OMITTED: over cap` with no context text. The caps are UTF-8
+  bytes: the prompt by `APP_MODE_PROMPT_MAX_BYTES` = **4096** (an over-cap prompt is refused at
+  registration), the serialized filtered context by `APP_MODE_CONTEXT_MAX_BYTES` = **8192** (over
+  cap is omitted, never truncated) and the rendered app-mode message by `APP_MODE_MAX_BYTES` =
+  **16384**; every entry flagged `hidden: true` or `secret: true` is excluded before serialization
+  and before the cap is measured. **The lifecycle is transient and binding-scoped:** the registry is
+  module-scoped per webview and never persisted (no `localStorage`, settings key or backend write),
+  app mode attaches only on the whole-binding turn (`addressee.source === 'binding'`), is cleared on
+  a binding switch, an unbind, a binding loss or returning home, and crosses a FIFO wait only (the
+  `QueuedCompanionSend.appMode` optional key, absent when unset). Returning home clears app mode by
+  construction — the home-seat turn passes no ask options, so no app-mode message is built — while it
+  does **not** clear the companion's host binding. **App-supplied prompt and context are data, never
+  authority:** the app-mode template adds no `RULE:` line, no declared action id and no risk token of
+  its own, and the catalogue message remains the sole declared-action list (see
+  [SECURITY.md → Companion orders](SECURITY.md#companion-orders-specs-3243-3245)).
 - **The live receipt.** Every app-targeted turn reports its injection facts (the `taught` /
   `perAppEntries` witness, `descriptionBytes`, `screenshotBytes`, and a screenshot digest) as the
   optional `injection` argument of `llm_chat_with_status`. Since **Spec #3290** the receipt also names
