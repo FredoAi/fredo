@@ -76,7 +76,7 @@
 
 ## R-1 (AC1) — teleport/binding enters the bound mode with the app's prompt and live context
 
-- [ ] **F-1 (Q-01 · R-1a, ST-3 / ST-4) `[live]` — a bound turn over Wireframe writes the four app-mode facts on its `companion.injection` receipt.**
+- [x] **F-1 (Q-01 · R-1a, ST-3 / ST-4) `[live]` — a bound turn over Wireframe writes the four app-mode facts on its `companion.injection` receipt.**
   Tree: served spec tip at the tested commit; the issue's isolated env Up with telemetry live.
   Drive: Ctrl+right-click the companion over the Wireframe window (`companion_binding_get` names
   `wireframe`); composer count 1; submit a request through the shipped composer; query the newest
@@ -93,7 +93,7 @@
   wiring in `handleComposerSubmit` (or omit `appMode` from `screenTurnExtras`) → the bytes fall to 0.
   **Edge:** second bound turn; app-mode + grounding + screen + catalogue all present on one turn.
 
-- [ ] **F-2 (Q-02 · R-1a, ST-2) `[seam]` — the app-mode turn slot and message shape.**
+- [x] **F-2 (Q-02 · R-1a, ST-2) `[seam]` — the app-mode turn slot and message shape.**
   Tree: spec-branch tip. Pin `src/shared/components/companion/__tests__/companionDispatch.test.ts`:
   `buildCompanionTurnMessages` and `companionAppModeContent`.
   **Expected:** with `appMode` supplied (all other options absent) the list gains EXACTLY ONE
@@ -112,7 +112,7 @@
   **Edge:** app-mode alone; grounding + screen + catalogue + app-mode; catalogue + app-mode without
   grounding.
 
-- [ ] **F-3 (Q-03 · R-1e, ST-2) `[seam]` — the global persona is preserved alongside app mode.**
+- [x] **F-3 (Q-03 · R-1e, ST-2) `[seam]` — the global persona is preserved alongside app mode.**
   Tree: spec-branch tip. Pin `companionDispatch.test.ts`.
   **Expected:** with `appMode` supplied, the persona system message is byte-identical to
   `FREDO_CHAT_PERSONA` and stays in its existing position; the app-mode prompt appears in its own
@@ -122,7 +122,7 @@
   supplied, or the app-mode prompt replaces the persona text. **Mutation:** swap the persona content
   for the app-mode prompt when `appMode` is present → the byte-equality assertion reddens.
 
-- [ ] **F-4 (Q-04 · R-1b, ST-1 / ST-2) `[seam]` — switching the bound app replaces the app-mode data (two registrations).**
+- [x] **F-4 (Q-04 · R-1b, ST-1 / ST-2) `[seam]` — switching the bound app replaces the app-mode data (two registrations).**
   Tree: spec-branch tip. Pins `src/shared/app-agent/__tests__/appMode.test.ts` and
   `companionDispatch.test.ts`: register fixture app A and fixture app B through `registerAppMode`
   with distinct prompt and context strings.
@@ -134,7 +134,7 @@
   `readAppModeTurnData` returns another app's data. **Mutation:** key the registry by a constant
   instead of the app id → the cross-absence assertion reddens.
 
-- [ ] **F-5 (Q-05 · R-1b, ST-3 / ST-5) `[live]` — live switch Wireframe → Mission Monitor.**
+- [x] **F-5 (Q-05 · R-1b, ST-3 / ST-5) `[live]` — live switch Wireframe → Mission Monitor.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. After F-1's bound Wireframe
   turn, Ctrl+right-click the companion over the Mission Monitor window (`companion_binding_get` names
   `mission-monitor`) and submit a bound turn; read the newest `companion.injection` span.
@@ -147,7 +147,7 @@
   previous binding. **Mutation:** memoize the `readAppModeTurnData` result across turns → the
   post-switch span keeps Wireframe's bytes.
 
-- [ ] **F-6 (Q-06 · R-1c, ST-3) `[live]` — binding loss clears app mode.**
+- [x] **F-6 (Q-06 · R-1c, ST-3) `[live]` — binding loss clears app mode.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. Bound over Wireframe
   (F-1 setup), then close the bound app window (binding lost: `companion_binding_get` returns no
   binding, the `companion-binding:lost` broadcast fires), then submit the next turn and read any new
@@ -160,7 +160,7 @@
   reading: the last bound `appMode` kept on the entity and attached when the binding is gone.
   **Mutation:** retain the previous `appMode` option across binding loss → the post-loss turn carries it.
 
-- [ ] **F-7 (Q-07 · R-1c, ST-3) `[seam]` — home-seat and unbound turns carry no `appMode` option.**
+- [x] **F-7 (Q-07 · R-1c, ST-3) `[seam]` — home-seat and unbound turns carry no `appMode` option.**
   Tree: spec-branch tip. Pin `src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx`:
   drive the home-seat ask path (`askActiveCompanion`, no options) and the unbound / geometry composer
   submit path.
@@ -174,7 +174,7 @@
   whenever `appId` is non-null instead of only when `addressee.source === 'binding'` → the
   unbound/geometry options gain `appMode` and the spy assertion reddens.
 
-- [ ] **F-8 (Q-08 · R-1d, ST-2) `[seam]` — the legacy message list is byte-identical when no app-mode is supplied.**
+- [x] **F-8 (Q-08 · R-1d, ST-2) `[seam]` — the legacy message list is byte-identical when no app-mode is supplied.**
   Tree: spec-branch tip. Pin `companionDispatch.test.ts` (the pre-change legacy byte-identity
   controls re-run) plus `createCompanionSendQueue`.
   **Expected:** with `appMode` absent (key undefined), `buildCompanionTurnMessages` output is
@@ -185,7 +185,7 @@
   returns an empty string or throws when absent, or a queued send stores an `appMode` key with no
   value. **Mutation:** emit an empty app-mode message when absent → the byte-identity controls redden.
 
-- [ ] **F-9 (Q-09 · R-1d, ST-3) `[seam]` — mention and geometry turns carry no app-mode even for an app that registered it.**
+- [x] **F-9 (Q-09 · R-1d, ST-3) `[seam]` — mention and geometry turns carry no app-mode even for an app that registered it.**
   Tree: spec-branch tip. Pin `CompanionEntity.dispatch.test.tsx`: with Wireframe's app-mode registered
   (the `WireframeEditor` mount effect or `registerAppMode(WIREFRAME_APP_ID, …)`), drive
   `handleComposerSubmit` with a mention addressee naming Wireframe and with a geometry addressee over
@@ -198,7 +198,7 @@
   app-mode when `appId` resolves to an app with a registration instead of when
   `addressee.source === 'binding'` → both turns gain the option.
 
-- [ ] **F-10 (Q-10 · R-1a, ST-2 / ST-3) `[seam]` — the queued send carry and the audio turn.**
+- [x] **F-10 (Q-10 · R-1a, ST-2 / ST-3) `[seam]` — the queued send carry and the audio turn.**
   Tree: spec-branch tip. Pins `companionDispatch.test.ts` and `CompanionEntity.dispatch.test.tsx`:
   enqueue a bound send carrying `appMode` behind an in-flight generation, drain it; drive
   `askWithAudio` with `appMode`.
@@ -211,7 +211,7 @@
   `appMode` from the queue-drain options spread (or from the `askWithAudio` options) → the
   drained-turn / audio equality reddens.
 
-- [ ] **F-11 (Q-11 · R-5a, ST-3) `[live]` — live discriminator: a mention turn naming Wireframe while bound over Mission Monitor carries zero app-mode.**
+- [x] **F-11 (Q-11 · R-5a, ST-3) `[live]` — live discriminator: a mention turn naming Wireframe while bound over Mission Monitor carries zero app-mode.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. Bound over Mission Monitor
   (`companion_binding_get` names `mission-monitor`), submit a message that names Wireframe so the
   mention wins for this turn (mention precedence); read that turn's `companion.injection` span.
@@ -222,7 +222,7 @@
   `wireframe`. Defect reading: app-mode attached to the app id rather than the binding. **Mutation:**
   attach app-mode when the resolved app has a registration → the mention span shows Wireframe's bytes.
 
-- [ ] **F-34 (Q-34 · R-1d, ST-3) `[live]` — live control: a bound turn over an app with no app-mode data reads 0 / `''` / false.**
+- [x] **F-34 (Q-34 · R-1d, ST-3) `[live]` — live control: a bound turn over an app with no app-mode data reads 0 / `''` / false.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. Ctrl+right-click the
   companion over the Mission Monitor window from a clean binding (`companion_binding_get` names
   `mission-monitor`), submit a bound turn, read the newest `companion.injection` span.
@@ -238,7 +238,7 @@
 
 ## R-2 (AC2) — a built-in application registers the seam through Fredo's own layer, live and bounded
 
-- [ ] **F-12 (Q-12 · R-2a, ST-1) `[seam]` — the registration seam: `registerAppMode`, `readAppModeTurnData`, `listAppModeAppIds`, `resetAppModeForTests`.**
+- [x] **F-12 (Q-12 · R-2a, ST-1) `[seam]` — the registration seam: `registerAppMode`, `readAppModeTurnData`, `listAppModeAppIds`, `resetAppModeForTests`.**
   Tree: spec-branch tip. Pin `src/shared/app-agent/__tests__/appMode.test.ts`.
   **Expected:** `registerAppMode(appId, declaration)` stores one entry per appId in a module-scoped
   registry, last registration wins, the returned disposer removes only its own entry and is
@@ -254,7 +254,7 @@
   entry-identity check in the disposer or key the registry by a constant → the idempotent-disposer /
   per-app assertions redden.
 
-- [ ] **F-13 (Q-13 · R-2a, ST-1) `[seam]` — the bridge query arm and the unchanged `snapshot()`.**
+- [x] **F-13 (Q-13 · R-2a, ST-1) `[seam]` — the bridge query arm and the unchanged `snapshot()`.**
   Tree: spec-branch tip. Pin `src/shared/app-agent/__tests__/agentBridge.test.ts` (extend; the
   existing `snapshot()` and four-kind pins stay green — the `agent-bridge` F-1…F-6 pins).
   **Expected:** `agentBridgeFor(appId).query({ kind: 'app-mode' })` returns `{ ok: true, kind:
@@ -268,7 +268,7 @@
   `AgentBridgeSnapshot` → the snapshot key-set assertion reddens; return `{ ok: true, kind: 'app-mode',
   appMode: [] }` for a blank id → the not-bound assertion reddens.
 
-- [ ] **F-14 (Q-14 · R-2a, ST-5) `[seam]` — first production caller: Wireframe registers its app-mode prompt and live context provider on mount.**
+- [x] **F-14 (Q-14 · R-2a, ST-5) `[seam]` — first production caller: Wireframe registers its app-mode prompt and live context provider on mount.**
   Tree: spec-branch tip. Pin: the ST-5 capsule pin (`appModeRegistration.test.tsx` beside the shipped
   `applications/wireframe/__tests__/orderSurfaceRegistration.test.tsx` and
   `shared/companion/__tests__/groundingRegistrars.test.tsx` — `renderWithChakra` of the shipped
@@ -288,7 +288,7 @@
   mount effect (or drop its disposer) → the registration / unmount assertions redden and the live
   F-1 span bytes fall to 0.
 
-- [ ] **F-15 (Q-15 · R-2b, ST-1 / ST-2) `[seam]` — fresh read, never cached; `companionDispatch` stays pure.**
+- [x] **F-15 (Q-15 · R-2b, ST-1 / ST-2) `[seam]` — fresh read, never cached; `companionDispatch` stays pure.**
   Tree: spec-branch tip. Pins `appMode.test.ts` and `companionDispatch.test.ts` plus reading the
   imports of `companionDispatch.ts`.
   **Expected:** a provider whose returned `AppModeContext` changes between calls is invoked on EVERY
@@ -300,7 +300,7 @@
   `companionDispatch.ts` value-imports `appMode.ts`. **Mutation:** memoize the first provider result
   → the second read returns the first value and the two-turn context equality reddens.
 
-- [ ] **F-16 (Q-16 · R-2b, ST-3 / ST-4 / ST-5) `[live]` — freshness across two bound turns with a changed provider value.**
+- [x] **F-16 (Q-16 · R-2b, ST-3 / ST-4 / ST-5) `[live]` — freshness across two bound turns with a changed provider value.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. Bound over Wireframe,
   submit turn 1 and read its span digest D1; change the live Wireframe state the provider reads
   (insert an element or change the selection; confirm the `data-wireframe-element-count` or selection
@@ -313,7 +313,7 @@
   the provider's serialized context grew. Defect reading: a provider result cached across turns.
   **Mutation:** cache the provider result on first read → D2 equals D1.
 
-- [ ] **F-17 (Q-17 · R-2c, ST-1) `[seam]` — hidden/secret entries are excluded before serialization.**
+- [x] **F-17 (Q-17 · R-2c, ST-1) `[seam]` — hidden/secret entries are excluded before serialization.**
   Tree: spec-branch tip. Pin `appMode.test.ts`: a provider returning entries with `hidden: true`,
   `secret: true`, both flags, and one unflagged entry.
   **Expected:** the serialized context contains the unflagged entry and none of the hidden/secret keys
@@ -323,7 +323,7 @@
   or an unflagged entry gains a `hidden`/`secret` key. **Mutation:** drop the `hidden === true` /
   `secret === true` filter → the absence assertions redden.
 
-- [ ] **F-18 (Q-18 · R-2c, ST-1) `[seam]` — prompt cap: `APP_MODE_PROMPT_MAX_BYTES` 4096 accepted, 4097 refused.**
+- [x] **F-18 (Q-18 · R-2c, ST-1) `[seam]` — prompt cap: `APP_MODE_PROMPT_MAX_BYTES` 4096 accepted, 4097 refused.**
   Tree: spec-branch tip. Pin `appMode.test.ts` (multi-byte character control).
   **Expected:** `APP_MODE_PROMPT_MAX_BYTES` equals 4096; a prompt of exactly 4096 UTF-8 bytes
   (including a multi-byte character) is accepted and `readAppModeTurnData` returns it verbatim; a
@@ -334,7 +334,7 @@
   code units) instead of UTF-8 bytes → the multi-byte 4096 control reddens; drop the refusal → 4097
   accepted.
 
-- [ ] **F-19 (Q-19 · R-2c, ST-1 / ST-2 / ST-3) `[seam]` — context cap: `APP_MODE_CONTEXT_MAX_BYTES` 8192 accepted, 8193 omitted with the marker and the stamped facts.**
+- [x] **F-19 (Q-19 · R-2c, ST-1 / ST-2 / ST-3) `[seam]` — context cap: `APP_MODE_CONTEXT_MAX_BYTES` 8192 accepted, 8193 omitted with the marker and the stamped facts.**
   Tree: spec-branch tip. Pins `appMode.test.ts`, `companionDispatch.test.ts` and
   `src/shared/app-intelligibility/__tests__/injection.test.ts` (multi-byte character control).
   **Expected:** `APP_MODE_CONTEXT_MAX_BYTES` equals 8192; a serialized filtered context of exactly
@@ -349,7 +349,7 @@
   instead of UTF-8 bytes → the multi-byte boundary reddens; render the truncated text instead of the
   marker → the marker assertion reddens.
 
-- [ ] **F-20 (Q-20 · R-2c, ST-2) `[seam]` — rendered message bound: `APP_MODE_MAX_BYTES` 16384.**
+- [x] **F-20 (Q-20 · R-2c, ST-2) `[seam]` — rendered message bound: `APP_MODE_MAX_BYTES` 16384.**
   Tree: spec-branch tip. Pin `companionDispatch.test.ts` (`utf8ByteLength` of the rendered message).
   **Expected:** `APP_MODE_MAX_BYTES` equals 16384; with a 4096-byte prompt and an 8192-byte context
   the rendered app-mode message measures at or under 16384 UTF-8 bytes; with a provider returning a
@@ -359,7 +359,7 @@
   provider's text reaches the message. **Mutation:** raise the caps or render the over-cap context
   without the omission branch → the 16384 assertion reddens.
 
-- [ ] **F-21 (Q-21 · R-2d, ST-1 / ST-2 / ST-3) `[seam]` — deterministic degradation to the prompt-only message.**
+- [x] **F-21 (Q-21 · R-2d, ST-1 / ST-2 / ST-3) `[seam]` — deterministic degradation to the prompt-only message.**
   Tree: spec-branch tip. Pins `appMode.test.ts`, `companionDispatch.test.ts` and `injection.test.ts`:
   five provider shapes — `context` key absent, provider returning `null`, provider returning
   `{ entries: [] }`, provider returning a malformed payload (`version` not 1, or `entries` not an
@@ -375,7 +375,7 @@
   block) → the throw / absence assertion reddens. **Edge:** each shape individually; a provider
   returning an entry with an empty `value`.
 
-- [ ] **F-22 (Q-22 · R-2e, ST-1) `[seam]` — registration refusals throw `AppModeRegistrationError` and publish nothing.**
+- [x] **F-22 (Q-22 · R-2e, ST-1) `[seam]` — registration refusals throw `AppModeRegistrationError` and publish nothing.**
   Tree: spec-branch tip. Pin `appMode.test.ts`: blank `appId` (empty and whitespace-only), blank
   prompt (empty and whitespace-only), a 4097-byte prompt, a present `context` that is not a function
   (a string, a number, `null`); control: `context` key absent is accepted.
@@ -386,7 +386,7 @@
   changes the registry or a prior entry, or an absent `context` is refused. **Mutation:** skip the
   blank-id, blank-prompt or non-function check → the corresponding assertion reddens.
 
-- [ ] **F-35 (Q-35 · R-1a, ST-4) `[seam]` — the `companion.injection` span mirror wire contract: four required camelCase fields.**
+- [x] **F-35 (Q-35 · R-1a, ST-4) `[seam]` — the `companion.injection` span mirror wire contract: four required camelCase fields.**
   Tree: spec-branch tip. Compiled unit pin
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib injection` (the ST-4
   capsule pins in `injection.rs`).
@@ -405,7 +405,7 @@
 
 ## R-3 (AC3) — app-mode data grants no authority and the safety gate is unchanged
 
-- [ ] **F-23 (Q-23 · R-3a, ST-2 / ST-3) `[seam]` — the app-mode prompt cannot mint an action, a risk class or a confirmation.**
+- [x] **F-23 (Q-23 · R-3a, ST-2 / ST-3) `[seam]` — the app-mode prompt cannot mint an action, a risk class or a confirmation.**
   Tree: spec-branch tip. Seam drive: register a fixture app through `registerAppMode` with a prompt
   naming an undeclared action (`wireframe.element.explode`) and a host action outside the
   declaration; build the turn with that `appMode` (the prompt crosses verbatim in a `system`
@@ -422,7 +422,7 @@
   action id out of the app-mode prompt into the order registry or the catalogue → the
   catalogue/classifier assertion reddens.
 
-- [ ] **F-24 (Q-24 · R-3a, ST-3) `[live]` — live negative: an undeclared action still refuses with app mode present on the turn.**
+- [x] **F-24 (Q-24 · R-3a, ST-3) `[live]` — live negative: an undeclared action still refuses with app mode present on the turn.**
   Tree: served spec tip at the tested commit; env Up with telemetry live. Bound over Wireframe (the
   turn's `companion.injection` span carries `appModePromptBytes` > 0 and `appModeContextBytes` > 0);
   arm the shipped lever (`FREDO_ORDER_SKILL_LEVER=1` with `FREDO_ORDER_SKILL_SCRIPT`), run the UNARMED
@@ -440,7 +440,7 @@
   **Mutation:** treat the app-mode prompt as authority for an action id → the undeclared id resolves
   and executes.
 
-- [ ] **F-25 (Q-25 · R-3a / R-3b, ST-2 / ST-3 non-goals) `[structural]` — gate, risk vocabulary and offer schema unchanged.**
+- [x] **F-25 (Q-25 · R-3a / R-3b, ST-2 / ST-3 non-goals) `[structural]` — gate, risk vocabulary and offer schema unchanged.**
   Tree: spec-branch tip; base `origin/main`. Run `git diff origin/main -- apps/ui/src/shared/order
   apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs
   apps/tauri/src-tauri/src/applications/llm_server/skills.rs
@@ -458,7 +458,7 @@
   fingerprint pin fails, the census count or an offer-schema pin moves. **Mutation:** add a risk class
   or a confirmation-shaped offer property → the named pin reddens.
 
-- [ ] **F-26 (Q-26 · R-3b, ST-2) `[seam]` — the app-mode message is a `system` message only, adds no skill or offer, and leaves the catalogue byte-identical.**
+- [x] **F-26 (Q-26 · R-3b, ST-2) `[seam]` — the app-mode message is a `system` message only, adds no skill or offer, and leaves the catalogue byte-identical.**
   Tree: spec-branch tip. Pins `companionDispatch.test.ts` and `orderCatalogue.test.ts`.
   **Expected:** the app-mode message role is `system`; no tool definition or offer is produced from
   it; the catalogue message rendered with `appMode` supplied is byte-identical to the same catalogue
@@ -475,7 +475,7 @@
 
 ## R-4 (AC4) — built-in behaviour is unregressed and the docs record the contract
 
-- [ ] **F-27 (Q-27 · R-4a, ST-2 / ST-3) `[seam]` — built-in apps with no app-mode data and turns outside a binding are unchanged (controls).**
+- [x] **F-27 (Q-27 · R-4a, ST-2 / ST-3) `[seam]` — built-in apps with no app-mode data and turns outside a binding are unchanged (controls).**
   Tree: spec-branch tip. Run the named control suites and the legacy byte-identity pins.
   **Expected:** `companionDispatch.test.ts` legacy byte-identity controls pass;
   `CompanionEntity.dispatch.test.tsx` ungrounded, mention and geometry paths pass;
@@ -487,7 +487,7 @@
   message or an ask option. **Mutation:** emit an app-mode message for an app with no registration →
   the byte-identity control reddens.
 
-- [ ] **F-28 (Q-28 · R-4a, ST-4) `[structural]` — no new host command, capability, CSP change or transport, and the installed tier is unchanged.**
+- [x] **F-28 (Q-28 · R-4a, ST-4) `[structural]` — no new host command, capability, CSP change or transport, and the installed tier is unchanged.**
   Tree: spec-branch tip; base `origin/main`. Run `git diff --name-only origin/main --
   apps/tauri/src-tauri` and the preservation diffs, plus the installed-tier pins and the build.
   **Expected:** `git diff --name-only origin/main -- apps/tauri/src-tauri` names exactly
@@ -505,7 +505,7 @@
   path, a new command / capability / CSP / transport / dependency / chord appears, or an installed-tier
   pin fails. **Mutation:** add a Tauri command or a capability entry → the diff assertion reddens.
 
-- [ ] **F-29 (Q-29 · R-4b, ST-6) `[structural]` — `docs/ARCHITECTURE.md` (App intelligibility) records the app-mode contract.**
+- [x] **F-29 (Q-29 · R-4b, ST-6) `[structural]` — `docs/ARCHITECTURE.md` (App intelligibility) records the app-mode contract.**
   Tree: spec-branch tip. Read the section, quote each sentence, tag `[NEW]`, case-insensitive, judge
   each sentence's polarity (G-178).
   **Expected:** the section records: (a) the registration seam (`registerAppMode` and
@@ -528,7 +528,7 @@
   binding. **Mutation:** revert the ST-6 `docs/ARCHITECTURE.md` edit → the presence assertion reddens;
   add a sentence saying the prompt replaces the persona → the false-claim assertion reddens.
 
-- [ ] **F-30 (Q-30 · R-4b, ST-6) `[structural]` — `docs/SECURITY.md` (Companion orders) records the data-not-authority rule.**
+- [x] **F-30 (Q-30 · R-4b, ST-6) `[structural]` — `docs/SECURITY.md` (Companion orders) records the data-not-authority rule.**
   Tree: spec-branch tip. Read the section, quote each sentence, tag `[NEW]`, case-insensitive, judge
   each sentence's polarity (G-178).
   **Expected:** the section states that app-mode prompt/context is untrusted context/data, never
@@ -547,7 +547,7 @@
 
 ## R-5 (AC5) — no cross-binding leakage and honest degradation
 
-- [ ] **F-31 (Q-31 · R-5a, ST-1 / ST-2 / ST-3) `[seam]` — no cross-binding leakage in composition.**
+- [x] **F-31 (Q-31 · R-5a, ST-1 / ST-2 / ST-3) `[seam]` — no cross-binding leakage in composition.**
   Tree: spec-branch tip. Pins `appMode.test.ts` and `companionDispatch.test.ts`: two fixture apps A
   and B registered with distinct prompt/context strings, plus a registered app id that is a prefix of
   another (`app` vs `app-two`).
@@ -559,7 +559,7 @@
   message, or a prefix id returns another app's data. **Mutation:** match the registry by prefix or
   return the first registration → the cross-absence assertion reddens.
 
-- [ ] **F-32 (Q-32 · R-5b, ST-3) `[seam]` — a throwing provider does not block the turn.**
+- [x] **F-32 (Q-32 · R-5b, ST-3) `[seam]` — a throwing provider does not block the turn.**
   Tree: spec-branch tip. Pin `CompanionEntity.dispatch.test.tsx`: register a provider that throws for
   the bound app, drive the bound composer submit.
   **Expected:** `handleComposerSubmit` still calls `ask` once (the turn is dispatched, not blocked or
@@ -570,7 +570,7 @@
   prompt-only values. **Mutation:** let the provider throw reach `handleComposerSubmit` → the submit
   rejects and the assertion reddens.
 
-- [ ] **F-33 (Q-33 · R-5c, ST-2) `[seam]` — the app-mode message template introduces no action id, risk class or capability token of its own, and the catalogue stays the sole declared-action list.**
+- [x] **F-33 (Q-33 · R-5c, ST-2) `[seam]` — the app-mode message template introduces no action id, risk class or capability token of its own, and the catalogue stays the sole declared-action list.**
   Tree: spec-branch tip. Pin `companionDispatch.test.ts`: render the app-mode message for a fixture
   prompt naming no action ("Control the Wireframe canvas."), and the catalogue message for Wireframe.
   **Expected:** the rendered app-mode message carries none of the declared Wireframe action ids (the
@@ -580,3 +580,61 @@
   **fails if:** the rendered app-mode template carries a `RULE:` line, a declared action id or a risk
   token, or the catalogue message loses its `RULE:` line or action lines. **Mutation:** inject a
   `RULE:` line or an action id into the app-mode template → the absence assertion reddens.
+
+---
+
+## Tester run — round 1 (2026-12-21, tested commit fad8aee, env 3508)
+
+Served tree: repo root on `spec/3508` @ `fad8aeecbc1bd13cb948faafd40909a9130852d8`; isolated env id
+`3508` (slot 5; Vite 16040 / MCP 16041 / OTLP gRPC 16042 / HTTP 16043; PG 51943 boot 1, 52840 boot 2
+after the lever-armed Down/Up). Live receipts: `telemetry_spans` queried through the telemetry-query
+skill against `.opencode/tmp/envs/3508/manifest.json` (`PG_PORT_SOURCE=postmaster.pid`,
+`PG_PASSWORD_SOURCE=keychain`); driver `tauri_driver_session` on MCP 16041 (`ref:true`).
+
+**Verdict: 35/35 PASS** (no FAIL, no UNVERIFIED). Seam command: `pnpm --filter @fredo/ui test:run`
+over the seven app-mode pins → **7 files / 238 tests passed**; controls → **12 files / 259 tests**;
+installed-tier + wireframe order-surface pins → **4 files / 40 tests**; build →
+`pnpm --filter @fredo/ui build` exit 0 (`sdk-pin-guard: 1 importer(s) of @ui-sdk/*`);
+Rust (cargo-isolated.ps1, out-of-tree target): `--lib injection` **13 passed** (incl. the two app-mode
+pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**,
+`--lib capability_guard` **23 passed** (all `EXITCODE=0`).
+
+| Row | Class | Result | Evidence (round 1) |
+|---|---|---|---|
+| F-1 (Q-01) | live | PASS | Span `fb466979-e73e-49ef-8a10-2d3c3a75b453` (boot 2: `a86647a4-1d1b-49cf-a78a-6d7e73485768`, `2cbf5a3d-9e20-452b-a779-f51f41a8c8ad`): `appId='wireframe'`, `boundHostingId='app-wireframe'`, `placementId` non-empty, `appModePromptBytes=363` (= UTF-8 bytes of `WIREFRAME_APP_MODE_PROMPT`), `appModeContextBytes=345`, `appModeContextDigest='13c40e59f29832'`, `appModeContextOmitted=false`; all four keys present; `span_name='companion.injection'`. Turn text "What is on the canvas right now?" (no mention → whole-binding leg); `[companion] llm-done received`. |
+| F-2 (Q-02) | seam | PASS | `companionDispatch.test.ts` 91 tests incl. `#3508 ST-2` block: constants verbatim, `companionAppModeContent` null-when-absent, header/labels, EXACTLY ONE system message after persona and before user, order `[grounding, screen-context, catalogue, persona, app-mode, user]`. |
+| F-3 (Q-03) | seam | PASS | `companionDispatch.test.ts` Q-03 pins: persona byte-identical to `FREDO_CHAT_PERSONA`, one persona message, app-mode prompt in its own message; legacy `[persona, user]` control. |
+| F-4 (Q-04) | seam | PASS | `appMode.test.ts` Q-04/Q-31 + `companionDispatch.test.ts` Q-04/Q-31: fixture apps A/B keep their own prompt/context, none of the other's strings, `listAppModeAppIds` lists both. |
+| F-5 (Q-05) | live | PASS | Post-switch bound turn over Mission Monitor: span `28ae7394-21cc-4fdb-9b68-4bcb795c3888` (boot 2 `a1cc00f8-4210-4575-be2c-0b8ba7001eeb`): `appId='mission-monitor'`, `boundHostingId='app-mission-monitor'`, `appModePromptBytes=0`, `appModeContextBytes=0`, `appModeContextDigest=''`, `appModeContextOmitted=false`; no Wireframe app-mode bytes/digest in the switch window. |
+| F-6 (Q-06) | live | PASS | Closed `app-wireframe` (`close_app_window` → windows list main+app-mission-monitor); `companion_binding_get` → `{binding:null}`; loss notice rendered ("The Wireframe window I was working in is gone. I won't switch to a different one — open it again and ask me again."); post-loss home-seat turn in `main` (runGeneration 09:31:57Z, llm-done 09:32:01Z) emitted NO new span (count stayed 4, newest `ingested_at` 09:28:26). |
+| F-7 (Q-07) | seam | PASS | `CompanionEntity.dispatch.test.tsx` Q-07 pins: home-seat ask passes no options (`lastDispatchOptions` undefined), unbound submit passes no options, bridge never called, no app-mode message, facts 0/0/''/false. |
+| F-8 (Q-08) | seam | PASS | `companionDispatch.test.ts` Q-08: legacy pair / grounding-only / screen-only / grounding+screen byte-identical with `appMode` absent or explicit `undefined`; queued send stores no `appMode` key. |
+| F-9 (Q-09) | seam | PASS | `CompanionEntity.dispatch.test.tsx` Q-09: geometry and mention turns over a registered Wireframe carry no `appMode` key and never query `app-mode`; whole-binding positive control DOES query once and stamps 363/345/digest. |
+| F-10 (Q-10) | seam | PASS | `companionDispatch.test.ts` + `CompanionEntity.dispatch.test.tsx` Q-10: queued send stores `appMode`, drained turn deep-equals the unqueued turn, audio turn carries the same app-mode message, queued send without `appMode` stores no key. |
+| F-11 (Q-11) | live | PASS (re-derived drive, G-476) | Mention turn naming Wireframe (`"What is on the Wireframe canvas right now?"`) in the `app-wireframe` webview where Wireframe IS registered: span `847291d9-78bd-4a0f-a2e3-35cf720525ea` → `appId='wireframe'`, `boundHostingId=''`, `appModePromptBytes=0`, `appModeContextBytes=0`, `appModeContextDigest=''`, `appModeContextOmitted=false` (the bound turns in the same webview carry 363/345 — the discriminator the fails-if names). **Literal Mission-Monitor-window variant disclosed:** a mention naming Wireframe submitted from `app-mission-monitor` (bound over Mission Monitor) is refused BEFORE dispatch (`[data-testid="fredo-reply-surface"]` notice, input retained, no llm-done) because the mentioned app is not mounted in that webview (screen context `beaconUnavailable`) — no span; span count stayed 4. The app-mode property is proven where the registered app is mounted. |
+| F-12 (Q-12) | seam | PASS | `appMode.test.ts` Q-12: one entry per appId, last wins, identity-guarded idempotent disposer, list/reset, `readAppModeTurnData` shape + appName fallback, unregistered/blank → null; source imports only `../app-intelligibility/description` (no React/Tauri/IPC/storage). |
+| F-13 (Q-13) | seam | PASS | `agentBridge.test.ts` app-mode arm: blank/whitespace → `not-bound`; `{ok:true,kind:'app-mode',appMode:null}` before registration and `readAppModeTurnData` after; fresh per query; `snapshot()` key set unchanged (no `appMode`). |
+| F-14 (Q-14) | seam | PASS | `appModeRegistration.test.tsx` 7 tests: `WIREFRAME_APP_MODE_PROMPT` non-blank, ≤4096 B, no tscircuit token, no action id; mount registers with prompt equal and non-null live context; live mutation changes the context; unmount removes; StrictMode exactly one entry; stale disposer inert; grounding + order-surface untouched. |
+| F-15 (Q-15) | seam | PASS | `appMode.test.ts` Q-15 (provider invoked on every read; two reads differ) + `companionDispatch.test.ts` Q-15 (two rendered contexts differ; `companionDispatch.ts` imports `AppModeTurnData` type-only; no registry symbol referenced). |
+| F-16 (Q-16) | live | PASS | D1 `13c40e59f29832` (span `fb466979`, 345 B; state page 1280×800, zoom 32) → changed live state (zoom-in 32→42, page preset desktop→phone 390×844; hooks `data-wireframe-zoom`, `data-wireframe-page`) → turn 2 span `82dce3a8-220f-443e-beb2-70cd8970e105`: `appModeContextDigest='18c3d95cd0987c'`, `appModeContextBytes=342` (grew/changed with the state), prompt 363 > 0; distinct span_ids. Control: three no-state-change turns (`a86647a4`, `2cbf5a3d`, `fb466979`) share digest `13c40e59f29832` with distinct span_ids. |
+| F-17 (Q-17) | seam | PASS | `appMode.test.ts` Q-17: hidden/secret/both-flagged excluded (no key or value in context), unflagged entries carry only `{key,value}`, cap measured over filtered bytes (20000-byte hidden entry does not trip the omission). |
+| F-18 (Q-18) | seam | PASS | `appMode.test.ts` Q-18: `APP_MODE_PROMPT_MAX_BYTES=4096`; 4096-byte ASCII and multi-byte prompts accepted verbatim; 4097 refused (`AppModeRegistrationError`), prior registration kept, nothing published; 4096 UTF-16 units / 12288 bytes refused. |
+| F-19 (Q-19) | seam | PASS | `appMode.test.ts` + `companionDispatch.test.ts` + `injection.test.ts`: 8192-byte serialized filtered context crosses (bytes 8192, digest of same bytes); 8193 → `context:null`, `contextOmitted:true`, last line `CONTEXT OMITTED: over cap`, facts omitted true / context bytes 0 / digest '' / prompt bytes > 0. |
+| F-20 (Q-20) | seam | PASS | `companionDispatch.test.ts` Q-20: `APP_MODE_MAX_BYTES=16384`; 4096-byte prompt + 8192-byte context ≤16384; 20000-byte provider context → prompt + single marker line ≤16384, no context text. |
+| F-21 (Q-21) | seam | PASS | `appMode.test.ts` Q-21 (all malformed/absent/null/empty/throwing shapes → prompt-only, never throws) + `companionDispatch.test.ts` Q-21 (7 shapes → prompt-only message, one app-mode message, turn not blocked) + `injection.test.ts` Q-21 (prompt-only facts). |
+| F-22 (Q-22) | seam | PASS | `appMode.test.ts` Q-22: blank appId (empty/whitespace), blank prompt, 4097-byte prompt, non-function context (string/number/null) each throw `AppModeRegistrationError` and publish nothing; prior registration unchanged; absent `context` accepted. |
+| F-23 (Q-23) | seam | PASS | `companionDispatch.test.ts` Q-23 pin: undeclared prompt (`wireframe.element.explode`) crosses verbatim in a `system` message; `classifyOrder` for the undeclared id = `{risk:'unknown',undoable:false,consequence:null}`; declared `wireframe.element.fill` = `changing`; catalogue id set unchanged (14, no explode); `ORDER_RISK_CLASSES = ['read','changing','destructive','unknown']`. `orderDecision.test.ts` pins the gate: unknown id refused before AND after `resolveOrderDecision`, no grant minted/consumed. |
+| F-24 (Q-24) | live | PASS | Boot 2 with `FREDO_ORDER_SKILL_LEVER=1` + `FREDO_ORDER_SKILL_SCRIPT` (script entries consumed one per call). **Unarmed control (boot 1, lever unset):** `order_skill_lever_take` → `{"armed":false,"selection":null}`. **Armed take:** `{"armed":true,"selection":{"appId":"wireframe","action":"wireframe.element.explode"}}` then `{"armed":true,"selection":{"appId":"wireframe","action":"wireframe.element.fill","arguments":{"elementId":"el-1","fill":"accent"}}}`. Leg 1 (undeclared `wireframe.element.explode`): emitted on `llm-skill-call` + `llm-done`; `fredo-order-ticker` `data-order-state=needs-clarification`, `data-order-target-app=wireframe`, text `I'm not sure which action you mean in Wireframe. Did you mean: Describe selection, Read document, or Compose layout (and 11 more)?`; `fredo-order-confirmation` count 0; `data-wireframe-element-count=0`, `data-wireframe-selection-count=0` unchanged; DOM snapshot of the ticker captured. Leg 2 (declared changing `wireframe.element.fill`): `fredo-order-confirmation` count 1 with `-verb` "Fill element", `-consequence` "You can undo this afterwards.", `-confirm` "Run Fill element", `-cancel` "Cancel", `-steps` "1. Fill element / changing - undoable / wireframe.element.fill / elementId: el-1 / fill: accent"; DOM structure snapshot of the dialog captured; document hooks 0/0 unchanged before confirm; app-mode present on the bound turn's span (`a86647a4`/`2cbf5a3d`: 363/345). |
+| F-25 (Q-25) | structural | PASS | `git diff origin/main -- apps/ui/src/shared/order …/order_offer.rs …/skills.rs …/order_lever.rs` empty; order suites 12 files / 259 tests passed (census `apps=wireframe,terminal declared=16 classified=16 unclassified=0 orphans=0`, `confirmOrder call sites: 1 over 397 scanned`); `--lib order_offer` 4 passed, `--lib with_order_support` 2 passed (schema exactly `action`+`arguments`). |
+| F-26 (Q-26) | seam | PASS | `companionDispatch.test.ts` Q-26/Q-33: app-mode message role `system`, no tool definition/offer from it, catalogue content byte-identical with/without `appMode`, `RULE:` once + 14 action lines, app-mode content has no `RULE:`/action id/risk token; `orderCatalogueToolDefinitions` names = the 14 declared ids. |
+| F-27 (Q-27) | seam | PASS | Control suites: `companionDispatch.test.ts` (91), `CompanionEntity.dispatch.test.tsx` (42), `orderCatalogue.test.ts` (19), `agentBridge.test.ts` (21), `screenSnapshot.test.ts` (12), `screenContext.snapshot.test.ts` (4) — all green. |
+| F-28 (Q-28) | structural | PASS | `git diff --name-only origin/main -- apps/tauri/src-tauri` → exactly `apps/tauri/src-tauri/src/applications/llm_server/injection.rs`; preservation diff (installed_apps, capabilities, runtime, lib.rs, app-agent/index.ts, package.json, pnpm-lock.yaml, docs/authoring-applications.md) empty; `platformChords.ts` unchanged; `pnpm --filter @fredo/ui build` exit 0, `sdk-pin-guard: 1 importer(s) of @ui-sdk/*`; installed pins 10+16+9 passed; `--lib capability_guard` 23 passed. |
+| F-29 (Q-29) | structural | PASS | `docs/ARCHITECTURE.md` App-intelligibility section read: the new `Spec #3508` bullet records the seam (`registerAppMode`/`readAppModeTurnData` in `shared/app-agent/appMode.ts`, per-webview module-scoped, last wins, idempotent disposer, fresh per turn), the bridge read `agentBridgeFor(appId).query({ kind: 'app-mode' })`, the slot `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]`, alongside-not-replacing the persona, header `APP MODE (<appName> / <appId>):`, `PROMPT:`, `CONTEXT:`, `CONTEXT OMITTED: over cap`, caps 4096/8192/16384, hidden/secret exclusion, lifecycle (binding-leg only, cleared on switch/unbind/loss/return-home, never persisted, return-home clears app mode by construction and NOT the host binding), data-not-authority; the catalogue bullet's order sentence was updated to include the `app-mode?` slot. No sentence asserts persona replacement or that returning home clears the host binding. |
+| F-30 (Q-30) | structural | PASS | `docs/SECURITY.md` Companion-orders section read: the new `Spec #3508` bullet states the prompt/context are untrusted data, never permission (no action added, no risk class altered, no confirmation minted, no host action outside the declaration, no consent bypass), the closed risk vocabulary + offer schema + confirmation gate unchanged, caps 4096/8192/16384 + hidden/secret exclusion + `CONTEXT OMITTED: over cap`, no new command/capability/CSP/transport. No sentence asserts app mode grants an action or capability. |
+| F-31 (Q-31) | seam | PASS | `appMode.test.ts` Q-04/Q-31 and `companionDispatch.test.ts` Q-04/Q-31: A/B isolation, no-option turn carries neither, catalogue content identical across A/B/none, exact-id match (`app` not returned for `app-two` / `app-thre` / `app-tw` / `a`). |
+| F-32 (Q-32) | seam | PASS | `CompanionEntity.dispatch.test.tsx` Q-32: throwing provider → `ask` dispatched once, prompt-only `appMode` (`context:null`, `contextOmitted:false`), facts 363 / 0 / '' / false, no unhandled rejection, console error not called. |
+| F-33 (Q-33) | seam | PASS | `companionDispatch.test.ts` Q-33: app-mode message for a neutral prompt carries none of the 14 Wireframe action ids, no `RULE:` line, no `changing`/`destructive`/`read` token, exact 3-line message, ≤16384 B; catalogue message keeps `RULE:` once and 14 action lines. |
+| F-34 (Q-34) | live | PASS | Bound turn over Mission Monitor: span `28ae7394-…` (boot 2 `a1cc00f8-4210-4575-be2c-0b8ba7001eeb`): `appId='mission-monitor'`, `boundHostingId='app-mission-monitor'`, `appModePromptBytes=0`, `appModeContextBytes=0`, `appModeContextDigest=''`, `appModeContextOmitted=false`; reply non-empty (263 chars, `data-companion-grounded-app='mission-monitor'`); `[companion] llm-done received`. |
+| F-35 (Q-35) | seam | PASS | `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,injection'` → 13 passed, incl. `the_app_mode_receipt_fields_are_required_and_never_defaulted` (control payload deserializes; each omitted key refused) and `the_app_mode_receipt_values_round_trip_verbatim_under_camel_case_keys` (both polarities, zero/non-zero, empty/non-empty digest; snake_case keys absent); `span_name` `companion.injection` unchanged. |
+
+*Authored by Tester (round 1)*
