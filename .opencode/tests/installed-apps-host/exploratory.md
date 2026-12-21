@@ -83,3 +83,12 @@
 - E-11 PASS — `installed_app_open` on the already-open `qa3147-valid`: `"opened"`, window count unchanged (5), existing `installed-qa3147-valid` became focused.
 - E-13 PASS — with host windows open and the companion teleported to `app-wireframe`, the built-in window mounted the companion on-screen and answered a turn; main stayed in the away state; the host windows' framed documents were intact.
 - Not driven this round: E-3 (rapid close/reopen with companion hosted), E-4 (teleport away mid-turn), E-7 (frame load failure), E-9 (consent-revoke with the companion hosted), E-12 (ack-store corruption; committed tests cover the fail-closed read).
+
+---
+
+## Round 2 probes — tester, 2026-12-21 (tip `45c477b0d0dad358141a34c70cb64b12fd5aa3a1`)
+
+- E-11 PASS (r2) — `installed_app_open` on the already-open app keeps one window (singleton) and focuses it.
+- E-5 / E-6 / E-8 / E-10 re-observed in r2 on the round-2 tip: theme preset switch `light-default` re-tints the main canvas and leaves the framed document's capture byte-identical; malformed-id fallback in the same shipped route in `main`; host-window companion offers no `Hold Space to speak` while the built-in `app-wireframe` offers it; the dev-served document still carries no CSP (F-29 named limitation).
+- E-14 (NEW observation, round 2 — the on-screen composer exposes it): a turn typed in the host window (F-8) settles with the typed screen-read outcome sentence (`boundInstanceGone` — the beacon read leg times out, snapshot null) and the composer keeps the text; no capability/ACL refusal; the beacon ingress span records `reason:"timeout", nonceAgeMs:2000, kind:"agent-snapshot"`. This is R-1.8's accepted interim degradation (#3564) — recorded under F-8/F-18, not a new defect.
+- E-13 re-observed r2: built-in `app-wireframe` turn answers a model reply (`Hi!`) with the host windows open; main away; host frames intact.
