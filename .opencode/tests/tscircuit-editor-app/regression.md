@@ -125,3 +125,77 @@
 - `.opencode/tests/settings/regression.md` — the Third-party apps pane.
 - `.opencode/tests/theming/regression.md` and `.opencode/tests/a11y-row-discipline/regression.md` —
   the theme tokens the shell paints from.
+
+---
+
+## Slice B (Spec #3568) — the "must not change" baseline
+
+> The Slice B spec changes: the package (`fredo-app.json` declaration, `main.js` bridge, the
+> regenerated `editor/**`), the std-only backend crate + its committed exe, the probe-conditional
+> per-document CSP allowance in `scheme.rs` (+ the `capability_guard.rs` re-cut), and three product
+> docs. Everything else is the no-change baseline below. A regression case asserts the BEHAVIOUR; a
+> byte comparison is a control beside it, never the proof (G-585).
+
+- [ ] **R-14 — the installed-tier baseline `INSTALLED_APP_CSP` is byte-identical.** Read
+  `scheme.rs` `INSTALLED_APP_CSP` and `installed_app_csp_for(None)`; `cargo test --lib --locked` the
+  constant pin and `the_csp_is_the_baseline_plus_one_exact_port`.
+  - EXPECTED: the 8-directive baseline (`default-src 'none'; script-src 'self'; style-src 'self'
+    'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc:
+    http://ipc.localhost; base-uri 'none'; form-action 'none'`); `installed_app_csp_for(None) ==
+    INSTALLED_APP_CSP`; a non-declaring / non-running document still gets the baseline (F-35).
+  - FAIL IF: the baseline constant differs by a byte (e.g. `'unsafe-eval'` or a port-bearing
+    `connect-src` added to the CONSTANT), or a non-declaring document gets a different policy.
+- [ ] **R-15 — `capabilities/installed-app-commands.json` is the ordered 8-entry named set.** Read
+  the file and `tauri.conf.json`; `cargo test` the installed-tier pins
+  (`exactly_one_capability_reaches_the_installed_tier`,
+  `every_other_capability_matches_no_installed_label`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
+  `the_host_csp_frames_only_the_fredoapp_origin`,
+  `the_local_backend_adds_no_command_no_capability_no_permission`).
+  - EXPECTED: `windows: ["installed-*"]`, no `webviews`/`remote`, the ordered 8-entry permission set
+    unchanged; both CSPs in `tauri.conf.json` carry the one appended `frame-src
+    http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; no new command/capability/
+    permission/event.
+  - FAIL IF: a permission outside the ordered set appears, a second capability matches an installed
+    label, a new command or capability is added, or `tauri.conf.json` changes.
+- [ ] **R-16 — no `apps/ui` diff; notices/credits stay in step (the zero-dependency backend).**
+  `git diff origin/main HEAD --stat -- apps/ui docs/THIRD_PARTY_NOTICES.md` empty; Read
+  `scripts/tscircuit-app/backend/Cargo.toml` (no `[dependencies]`); `pnpm --filter @fredo/ui
+  test:run` green (the credits staleness gate).
+  - EXPECTED: zero changed `apps/ui` paths and `docs/THIRD_PARTY_NOTICES.md` unchanged (the crate
+    adds no third-party dependency, so `NOTICE` and §8 are unchanged); the credits gate green.
+  - FAIL IF: an `apps/ui` path or `docs/THIRD_PARTY_NOTICES.md` changed, a third-party dependency is
+    added, or the credits gate is red.
+- [ ] **R-17 — the shipped docs keep the retained baseline claims beyond the re-cut sentences.**
+  Read `docs/SECURITY.md`, `docs/authoring-applications.md`, `docs/ARCHITECTURE.md`; quote the
+  retained sentences (the declared local-backend contract, the no-OS-sandbox disclosure, the exact
+  port / never `:*` / never a second origin rule, the declaration pin rule).
+  - EXPECTED: the retained sentences survive unedited; the re-cut sentences (the "only `connect-src`
+    changed" / "own entry document" claims) are rewritten in the same commit as the policy change
+    (F-38); `docs/FAQ.md` unmodified.
+  - FAIL IF: a retained baseline sentence was removed or rewritten, or a falsified sentence survives.
+- [ ] **R-18 — the prior durable suites' overlapping rows stay green.** Run the full suites named
+  below (or their named pins inside `cargo test --lib` and `pnpm --filter @fredo/ui test:run`).
+  - EXPECTED: `local-backend` F-16 (re-cut by #3568) green; `installed-order` F-16 (re-cut by
+    #3568) green; the installed-tier pins green; the `webview-security-boundary` host-policy rows
+    green; `settings` Third-party apps pane green; `theming`/`a11y-row-discipline` green.
+  - FAIL IF: any prior suite's row reddens on the Slice B tip.
+- [ ] **R-19 — the host lifecycle is unchanged for the new declaring app.** With the editor open
+  and the backend running: the singleton re-open focuses the one window (no second instance); the
+  acknowledgement gate (#3463) still applies; the folder declaration pin is recorded at consent
+  grant and verified on open; revoke stops the backend and reloads into `consent_required`; the
+  `Destroyed` hook pin (`the_destroyed_hook_stops_the_local_backend_on_the_built_window`) is green.
+  - EXPECTED: the #3504/#3502/#3463 behaviours hold for `tscircuit-editor` exactly as for the
+    fixture apps; no orphan on close/disable/remove/exit.
+  - FAIL IF: a second window or instance is created, the acknowledgement gate is bypassed, the
+    declaration pin is skipped, or a backend survives.
+- [ ] **R-20 — the Slice A shell/provenance baseline holds where Slice B did not change it.** The
+  entry document is CSP-clean (F-6); the package ships no background analytics/telemetry/CDN token
+  (F-8 absence scan `HITS: 0`); the 40-hex upstream commit is one value across build script,
+  `provenance.json`, `NOTICE`, §8 and the ST-1 record; the editor bundle still exports `mount`
+  (F-42).
+  - EXPECTED: every Slice A no-change row still reads green on the Slice B tip; the Slice B rows
+    that supersede Slice A's "no capabilities key / no local backend / no editor mount" claims are
+    the re-cut F-4/F-5/F-6/F-18/F-20.
+  - FAIL IF: an external analytics/CDN token returns to the shipped package, the provenance commit
+    drifts, or the Slice A re-cut rows still assert the retired absence copy.
