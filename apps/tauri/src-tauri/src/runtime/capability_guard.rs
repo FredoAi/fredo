@@ -2050,7 +2050,9 @@ fn the_local_backend_spawn_is_direct_and_path_free() {
     assert_eq!(audit_local_backend_spawn(source), Vec::<String>::new());
 }
 
-/// R-2.4 — the per-document CSP is the baseline plus ONE exact port.
+/// R-2.4 / R-4.3 — the per-document CSP is the baseline plus the PROVEN
+/// `'unsafe-eval'` allowance in `script-src` and ONE exact port (Spec #3568
+/// ST-4 branch A; the `'wasm-unsafe-eval'` arm is not enabled).
 #[test]
 fn the_csp_is_the_baseline_plus_one_exact_port() {
     // None is byte-identical to the baseline.
@@ -2060,17 +2062,29 @@ fn the_csp_is_the_baseline_plus_one_exact_port() {
         INSTALLED_APP_CSP.as_bytes(),
         "a non-declaring document's policy is the baseline byte-for-byte"
     );
+    assert!(
+        !INSTALLED_APP_CSP.contains("'unsafe-eval'"),
+        "the baseline keeps script-src 'self': the allowance is port-bearing only"
+    );
 
     let port: u16 = 54321;
-    let expected = INSTALLED_APP_CSP.replace(
-        "connect-src ipc: http://ipc.localhost",
-        "connect-src ipc: http://ipc.localhost http://127.0.0.1:54321",
-    );
+    let expected = INSTALLED_APP_CSP
+        .replace("script-src 'self'", "script-src 'self' 'unsafe-eval'")
+        .replace(
+            "connect-src ipc: http://ipc.localhost",
+            "connect-src ipc: http://ipc.localhost http://127.0.0.1:54321",
+        );
     assert_ne!(expected, INSTALLED_APP_CSP, "the port policy must differ from the baseline");
     let port_policy = installed_app_csp_for(Some(port));
     assert_eq!(
         port_policy, expected,
-        "only connect-src changes, and it names exactly http://127.0.0.1:54321"
+        "the port policy is the baseline with ONLY the proven 'unsafe-eval' allowance in \
+         script-src and the exact http://127.0.0.1:54321 in connect-src"
+    );
+    assert_eq!(
+        port_policy.split("; ").count(),
+        8,
+        "the port policy is still exactly eight directives"
     );
     assert_eq!(
         audit_installed_csp_with_port(&port_policy, port),
@@ -2078,6 +2092,10 @@ fn the_csp_is_the_baseline_plus_one_exact_port() {
         "the exact-port policy passes the audit"
     );
     assert!(!port_policy.contains(":*"), "never a wildcard port");
+    assert!(
+        !port_policy.contains("'wasm-unsafe-eval'"),
+        "the 'wasm-unsafe-eval' arm is not enabled: reading (ii) did not prove it"
+    );
 
     // CONTROL (a): a wildcard port reddens.
     let wildcard = port_policy.replace("127.0.0.1:54321", "127.0.0.1:*");
@@ -2124,6 +2142,51 @@ fn the_csp_is_the_baseline_plus_one_exact_port() {
     assert!(
         !audit_installed_csp_with_port(&wrong_port, port).is_empty(),
         "a policy naming a different port must redden"
+    );
+
+    // CONTROL (e): 'unsafe-eval' in a directive OTHER than script-src reddens
+    // with the named violation.
+    let eval_in_connect = port_policy.replace(
+        "http://127.0.0.1:54321",
+        "http://127.0.0.1:54321 'unsafe-eval'",
+    );
+    assert_ne!(eval_in_connect, port_policy, "the mutation must land");
+    let violations = audit_installed_csp_with_port(&eval_in_connect, port);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation == "the CSP carries 'unsafe-eval' outside script-src"),
+        "'unsafe-eval' outside script-src must redden, got {violations:?}"
+    );
+
+    // CONTROL (f): an inline-script escape in the port policy's script-src
+    // reddens with the named violation.
+    let inline_script = port_policy.replace(
+        "script-src 'self' 'unsafe-eval'",
+        "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+    );
+    assert_ne!(inline_script, port_policy, "the mutation must land");
+    let violations = audit_installed_csp_with_port(&inline_script, port);
+    assert!(
+        violations.iter().any(|violation| violation.contains(
+            "script-src must be 'self' with only the allowance 'unsafe-eval'"
+        )),
+        "an inline-script escape must redden, got {violations:?}"
+    );
+
+    // CONTROL (g): 'wasm-unsafe-eval' in the port policy reddens — the arm is
+    // not enabled (reading (ii) did not prove it).
+    let wasm_arm = port_policy.replace(
+        "script-src 'self' 'unsafe-eval'",
+        "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
+    );
+    assert_ne!(wasm_arm, port_policy, "the mutation must land");
+    let violations = audit_installed_csp_with_port(&wasm_arm, port);
+    assert!(
+        violations.iter().any(|violation| violation.contains(
+            "script-src must be 'self' with only the allowance 'unsafe-eval'"
+        )),
+        "'wasm-unsafe-eval' without its proven arm must redden, got {violations:?}"
     );
 }
 

@@ -618,10 +618,17 @@ An unset optional key is **absent**, never `null`. `LocalBackendRefusalCode` is 
 explaining the state; for `running` no note renders. A non-declaring app's document carries no
 `backend` key and no note.
 
-**The per-document Content-Security-Policy.** While your backend runs, your own entry document's
-policy is the baseline with **only** `connect-src` changed: `connect-src ipc: http://ipc.localhost
+**The per-document Content-Security-Policy.** While your backend runs, **every `Route::App`
+response of the running app id** — your entry document, your module, your chunks and your
+eval-worker script — gets the port-bearing policy: the baseline's eight directives in the same
+order, with exactly two changes. `connect-src` gains `connect-src ipc: http://ipc.localhost
 http://127.0.0.1:<port>` — the exact host-chosen port, never a wildcard port (`:*`) and never a
-second origin; no other directive changes. Every other document keeps `INSTALLED_APP_CSP`
+second origin — and `script-src` gains the **conditional `'unsafe-eval'` allowance**: it is present
+iff the live probe in a running installed-app window proved the shipped baseline `script-src 'self'`
+refuses the circuit-evaluation path (`Function()`); when a probe proves no allowance is needed, the
+port-bearing policy is the baseline with only `connect-src` gaining the exact port.
+`'wasm-unsafe-eval'` is added only if the probe separately proves a core path needs it. No other
+directive is widened. Every other document keeps `INSTALLED_APP_CSP`
 byte-identically: a non-declaring app, another application's document, the bootstrap and the beacon.
 Your document therefore fetches your backend with the token header, for example
 `fetch('http://127.0.0.1:' + backend.port + '/probe', { headers: { Authorization: 'Bearer ' + backend.token } })`.

@@ -5,5 +5,9 @@
   "version": "1.0.0",
   "engines": { "fredo": ">=0.2.0" },
   "entry": { "document": "index.html", "module": "main.js" },
-  "description": "Self-hosted tscircuit circuit editor package: shell and assets served offline from the package; no local backend declared in this slice."
+  "description": "Self-hosted tscircuit circuit editor package with its own local backend: the editor core runs offline against the backend the host starts from this package.",
+  "capabilities": {
+    "version": 1,
+    "localBackend": { "entry": "backend/tscircuit-backend.exe" }
+  }
 }

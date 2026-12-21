@@ -1,0 +1,15 @@
+[package]
+name = "tscircuit-backend"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Local HTTP/1.1 backend for the self-hosted tscircuit Editor third-party app (Spec #3568)."
+
+# Zero third-party dependencies by design (Spec #3568 ST-1, QA row F-41): the
+# crate is `std` only, so there is NO `[dependencies]` table. Do not add one -
+# a bundled crate would drift `docs/THIRD_PARTY_NOTICES.md` and the generated
+# credits artifact.
+
+[profile.release]
+strip = true
