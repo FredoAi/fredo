@@ -249,8 +249,11 @@ document's root, before your code runs. Your application writes the **name**; th
 **value**. Light and dark appearances are different values of the same names, so an application that
 writes names once follows both. <!-- claim:C-17 -->
 
-A theme change updates those properties in an open window without reloading it. `ctx.theme` is a
-**mount-time snapshot**; the live colour state is the CSS variables. Do not paint from `ctx.theme`. <!-- claim:C-18 -->
+A theme change updates those properties in an open window without reloading it — including a
+third-party app framed in a Fredo-app window, where the change reaches the framed document live
+through the host→frame relay (a `window.postMessage` exchange from the host bundle document to the
+framed `fredoapp` document). `ctx.theme` is a **mount-time snapshot**; the live colour state is the
+CSS variables. Do not paint from `ctx.theme`. <!-- claim:C-18 -->
 
 The kit's `cssVar(name)` returns the CSS `var()` expression for a token name, or the published
 `color-mix()` expression for the five name-only aliases. `theme.css` is a convenience stylesheet of
