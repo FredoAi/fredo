@@ -11,10 +11,14 @@
 //! `runtime/capability_guard.rs`).
 //!
 //! The missing **child→host result channel is not a command** — it is the host's
-//! **own `fredoapp` scheme handler**. The host `eval`s a reporter (built exactly
-//! like [`super::theme_push::apply_theme_statement`]: data serialized into a JS
-//! string position, never concatenated into source) into the target
-//! `installed-<id>` window; the reporter projects the live DOM with the shared
+//! **own `fredoapp` scheme handler**. The host `eval`s a reporter statement (built
+//! exactly like [`super::theme_push::apply_theme_statement`]: data serialized
+//! into a JS string position, never concatenated into source) into the target
+//! `installed-<id>` window. Since Spec #3564 the statement calls the host relay
+//! (`window.__FREDO_HOST_RELAY__`, owned by the host-bundle document), which
+//! posts the envelope to the framed `fredoapp` document where the frame-side
+//! listener (`relay.js`) dispatches it to the injected reporter
+//! ([`AGENT_SEAM_SOURCE`]). The reporter projects the live DOM with the shared
 //! projector and loads a **same-origin sub-resource**,
 //! `new Image().src = "/__fredo/beacon?nonce=<n>&d=<base64(json)>"`; the handler
 //! ([`super::scheme`], `Route::Beacon`) observes that request and decodes it.
@@ -63,9 +67,13 @@
 //! * [`BeaconIngressSpan`] carries the `kind` discriminator (`"agent-snapshot"`)
 //!   on an accepted read, so a receipt names the body it accepted.
 //! * [`report_agent_statement`] / [`request_agent_snapshot`] are the reporter
-//!   statement and the correlation seam; the injected reporter is
-//!   [`AGENT_SEAM_SOURCE`] and it REUSES the shared projector
-//!   ([`OUTLINE_PROJECTOR_SOURCE`]) shipped in the same statement.
+//!   statement and the correlation seam; since Spec #3564 the statement calls the
+//!   host relay (`window.__FREDO_HOST_RELAY__.reportAgent`), which posts the
+//!   report envelope to the framed document where the frame-side listener
+//!   (`relay.js`) dispatches it to [`REPORT_AGENT_FUNCTION`]. The injected
+//!   reporter is [`AGENT_SEAM_SOURCE`] and it REUSES the shared projector
+//!   ([`OUTLINE_PROJECTOR_SOURCE`]); both ship in the composed
+//!   `__fredo/bootstrap.js` response (`scheme.rs`), not in the statement.
 //!
 //! **Spec #3350 ST-6 RETIRED the parallel outline read** — its frontend
 //! request/reply event pair, its `{ nodes, truncated }` ingress body and its
@@ -85,12 +93,15 @@
 //! the one child→host channel a `default-src 'none'` document has. So the run rides
 //! the SAME carrier, not a second one:
 //!
-//! * [`run_order_statement`] ships the shared projector + [`AGENT_SEAM_SOURCE`] and
-//!   ONE call to [`RUN_ORDER_FUNCTION`], carrying the nonce and the **serialized
-//!   step instructions**. Both values are placed at a JS **string position** through
-//!   [`js_string_literal`] (the read leg's own rule), so a step label carrying a
-//!   quote, a backslash, a newline or `</script>` round-trips byte-exactly and can
-//!   never land in SOURCE.
+//! * [`run_order_statement`] makes ONE guarded call to the host relay
+//!   (`window.__FREDO_HOST_RELAY__.runOrder`), carrying the nonce and the
+//!   **serialized step instructions**; the relay posts the run envelope to the
+//!   framed document where the frame-side listener (`relay.js`) dispatches it to
+//!   [`RUN_ORDER_FUNCTION`] (defined by [`AGENT_SEAM_SOURCE`], shipped in the
+//!   composed `__fredo/bootstrap.js` response). Both values are placed at a JS
+//!   **string position** through [`js_string_literal`] (the read leg's own rule),
+//!   so a step label carrying a quote, a backslash, a newline or `</script>`
+//!   round-trips byte-exactly and can never land in SOURCE.
 //! * The seam hands each instruction to the application's OWN code on ONE bubbling
 //!   [`ORDER_STEP_EVENT`] `CustomEvent` (`mode: "invoke"` → the app relays the
 //!   declared host action; `mode: "local"` → the app applies it), then reports the
@@ -100,8 +111,8 @@
 //!   `components` are still required, so a body carrying `outcomes` but no
 //!   `components` is still `malformed`, and there is no second payload kind.
 //! * The route, the nonce store, [`BEACON_MAX_BYTES`], the nonce TTL and
-//!   [`BEACON_NONCE_STORE_CAP`] are reused verbatim; the READ leg's statement and
-//!   reply are byte-identical (the run's two reply keys are absent on a read).
+//!   [`BEACON_NONCE_STORE_CAP`] are reused verbatim; the READ leg's reply is
+//!   byte-identical (the run's two reply keys are absent on a read).
 //! * The report projects at most [`RUN_REPORT_MAX_NODES`] components and the reply
 //!   states that bound (`snapshotBound`), so a bounded observation is readable
 //!   instead of claimed. Outcomes are NEVER truncated.
@@ -124,6 +135,7 @@ use crate::infrastructure::telemetry::TelemetrySpan;
 
 use super::manifest::order_actions::{read_installed_order_actions, InstalledOrderAction};
 use super::scheme::{self, ServedResponse};
+use super::theme_push::HOST_RELAY_GLOBAL;
 use super::window;
 use super::InstalledAppError;
 
@@ -181,14 +193,27 @@ pub const AGENT_REQUEST_EVENT: &str = "fredo:installed-agent:request";
 /// The host→frontend correlated reply event for an agent-snapshot request.
 pub const AGENT_REPLY_EVENT: &str = "fredo:installed-agent:reply";
 
-/// The agent-snapshot reporter function the agent statement calls (defined in
-/// [`AGENT_SEAM_SOURCE`], Spec #3345 ST-4).
+/// The agent-snapshot reporter function the frame-side relay dispatches to
+/// (defined in [`AGENT_SEAM_SOURCE`], Spec #3345 ST-4; reached through the host
+/// relay's `reportAgent` since Spec #3564 — the statement calls the relay, never
+/// this global directly).
 pub const REPORT_AGENT_FUNCTION: &str = "__FREDO_REPORT_AGENT__";
 
-/// The RUN entry point the run statement calls (defined in [`AGENT_SEAM_SOURCE`],
-/// Spec #3433 ST-5). One host-authored function per leg, both shipped from the ONE
-/// seam source.
+/// The RUN entry point the frame-side relay dispatches to (defined in
+/// [`AGENT_SEAM_SOURCE`], Spec #3433 ST-5; reached through the host relay's
+/// `runOrder` since Spec #3564). One host-authored function per leg, both shipped
+/// from the ONE seam source.
 pub const RUN_ORDER_FUNCTION: &str = "__FREDO_RUN_ORDER__";
+
+/// The host relay's agent-snapshot method (Spec #3564) — `installedAppRelay.ts`'s
+/// `HOST_RELAY_REPORT_AGENT` (the Binding Names Block value). The report statement
+/// calls it exactly once, guarded by [`HOST_RELAY_GLOBAL`].
+pub const HOST_RELAY_REPORT_AGENT: &str = "reportAgent";
+
+/// The host relay's order-run method (Spec #3564) — `installedAppRelay.ts`'s
+/// `HOST_RELAY_RUN_ORDER` (the Binding Names Block value). The run statement calls
+/// it exactly once, guarded by [`HOST_RELAY_GLOBAL`].
+pub const HOST_RELAY_RUN_ORDER: &str = "runOrder";
 
 /// The ONE added key on the accepted beacon body: the per-step outcomes a RUN
 /// report carries back (Spec #3433 ST-5). The body KIND is unchanged — `appId` +
@@ -227,18 +252,23 @@ pub const STEP_SOURCE: &str = "agent";
 /// never a silently-admitted value.
 pub const ORDER_STEP_OUTCOMES: [&str; 4] = ["performed", "unchanged", "failed", "refused"];
 
-/// The projector global the eval statement defines (the installed-tier carrier).
+/// The projector global the composed `__fredo/bootstrap.js` response defines (the
+/// installed-tier carrier; `outline_projector.js` — Spec #3564 moved it out of the
+/// eval statement).
 pub const PROJECTOR_GLOBAL: &str = "__FREDO_SIMPLIFY_DOM__";
 
 /// The installed-tier projector source, embedded at compile time and shipped
-/// INSIDE the eval statement. Host-authored, so its bytes are trusted by
-/// construction (like [`super::scheme::BOOTSTRAP_SCRIPT`]).
+/// inside the composed `__fredo/bootstrap.js` response
+/// ([`super::scheme::served_bootstrap_script`]; Spec #3564 moved it out of the
+/// eval statement). Host-authored, so its bytes are trusted by construction (like
+/// [`super::scheme::BOOTSTRAP_SCRIPT`]).
 pub const OUTLINE_PROJECTOR_SOURCE: &str = include_str!("outline_projector.js");
 
 /// The installed-tier AGENT-SNAPSHOT reporter source (Spec #3345 ST-4),
-/// embedded at compile time and shipped INSIDE the agent eval statement beside
-/// the shared projector — exactly like [`OUTLINE_PROJECTOR_SOURCE`].
-/// Host-authored, so its bytes are trusted by construction.
+/// embedded at compile time and shipped inside the composed
+/// `__fredo/bootstrap.js` response beside the shared projector — exactly like
+/// [`OUTLINE_PROJECTOR_SOURCE`] (Spec #3564). Host-authored, so its bytes are
+/// trusted by construction.
 pub const AGENT_SEAM_SOURCE: &str = include_str!("agent_seam.js");
 
 /// A 1×1 transparent GIF — the tiny image the ingress answers a beacon with, so
@@ -647,19 +677,26 @@ fn base64_decode(value: &str) -> Option<Vec<u8>> {
 // The eval statement (built exactly like `theme_push`'s: data at a string position)
 // ---------------------------------------------------------------------------
 
-/// Build the AGENT-SNAPSHOT reporter statement (Spec #3345 ST-4) — the ONE
-/// reporter statement the host `eval`s into one `installed-*` window.
+/// Build the AGENT-SNAPSHOT reporter statement (Spec #3345 ST-4; re-pointed at
+/// the host relay by Spec #3564 ST-3) — the ONE reporter statement the host
+/// `eval`s into one `installed-*` window.
 ///
-/// The SHARED projector source is shipped FIRST (so the agent seam's call to
-/// `window.__FREDO_SIMPLIFY_DOM__` resolves), then [`AGENT_SEAM_SOURCE`], then the
-/// reporter call. The nonce is **serialized into a JS string position** — never
-/// concatenated raw into source — exactly as
+/// The eval lands in the host-bundle document (`InstalledAppHost` route), which
+/// owns `window.__FREDO_HOST_RELAY__`; the relay posts the report envelope to the
+/// framed `fredoapp` document, where the frame-side listener (`relay.js`)
+/// dispatches it to [`REPORT_AGENT_FUNCTION`] (defined by [`AGENT_SEAM_SOURCE`],
+/// shipped in the composed `__fredo/bootstrap.js` response). The call is GUARDED
+/// (`window.__FREDO_HOST_RELAY__ && ...`), so an absent relay is a no-op — the
+/// leg settles as its existing typed `timeout`.
+///
+/// The nonce is **serialized into a JS string position** — never concatenated raw
+/// into source — through [`js_string_literal`] (the ONE escaping rule), exactly as
 /// [`super::theme_push::apply_theme_statement`] does; the hostile-nonce guarantee
 /// lives in [`js_string_literal`], not re-implemented per statement.
 pub fn report_agent_statement(nonce: &str) -> Result<String, InstalledAppError> {
     let literal = js_string_literal(nonce)?;
     Ok(format!(
-        "{OUTLINE_PROJECTOR_SOURCE}\n{AGENT_SEAM_SOURCE}\n;window.{REPORT_AGENT_FUNCTION}({literal}, {BEACON_MAX_NODES});"
+        "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}({literal}, {BEACON_MAX_NODES})"
     ))
 }
 
@@ -755,15 +792,21 @@ pub struct InstalledOrderStepOutcome {
     pub detail: Option<String>,
 }
 
-/// Build the RUN statement (Spec #3433 ST-5) — the ONE statement that carries an
-/// ordered step list into one `installed-*` window.
+/// Build the RUN statement (Spec #3433 ST-5; re-pointed at the host relay by
+/// Spec #3564 ST-3) — the ONE statement that carries an ordered step list into
+/// one `installed-*` window.
 ///
-/// The shared projector ships FIRST (so the seam's projector reuse resolves), then
-/// [`AGENT_SEAM_SOURCE`], then ONE call to [`RUN_ORDER_FUNCTION`]. **Both** the nonce
-/// and the serialized step list are placed at a JS **string position** through
-/// [`js_string_literal`] — the read leg's own rule — so a step label or argument
-/// carrying `'`, `\`, a newline or `</script>` round-trips byte-exactly and can
-/// never land in a SOURCE position.
+/// The eval lands in the host-bundle document (`InstalledAppHost` route), which
+/// owns `window.__FREDO_HOST_RELAY__`; the relay posts the run envelope to the
+/// framed `fredoapp` document, where the frame-side listener (`relay.js`)
+/// dispatches it to [`RUN_ORDER_FUNCTION`] (defined by [`AGENT_SEAM_SOURCE`],
+/// shipped in the composed `__fredo/bootstrap.js` response). The call is GUARDED
+/// (`window.__FREDO_HOST_RELAY__ && ...`), so an absent relay is a no-op — the leg
+/// settles as its existing typed `timeout`. **Both** the nonce and the serialized
+/// step list are placed at a JS **string position** through [`js_string_literal`]
+/// — the read leg's own rule — so a step label or argument carrying `'`, `\`, a
+/// newline or `</script>` round-trips byte-exactly and can never land in a SOURCE
+/// position.
 pub fn run_order_statement(
     nonce: &str,
     steps_json: &str,
@@ -772,7 +815,7 @@ pub fn run_order_statement(
     let nonce_literal = js_string_literal(nonce)?;
     let steps_literal = js_string_literal(steps_json)?;
     Ok(format!(
-        "{OUTLINE_PROJECTOR_SOURCE}\n{AGENT_SEAM_SOURCE}\n;window.{RUN_ORDER_FUNCTION}({nonce_literal}, {steps_literal}, {max_nodes});"
+        "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_RUN_ORDER}({nonce_literal}, {steps_literal}, {max_nodes})"
     ))
 }
 
@@ -1608,14 +1651,14 @@ mod tests {
     /// This is the reader half the round-2 pin lacked: the contract is what the
     /// literal EVALUATES to, not how it is spelled.
     fn nonce_literal_raw_body(statement: &str) -> String {
-        let call = ["window.", REPORT_AGENT_FUNCTION, "("].concat();
-        let open = statement.find(&call).expect("the reporter call") + call.len();
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}(");
+        let open = statement.find(&call).expect("the host-relay reporter call") + call.len();
         assert_eq!(
             statement.as_bytes()[open],
             b'\'',
             "the nonce must sit in a single-quoted JS string literal"
         );
-        let suffix = format!("', {BEACON_MAX_NODES});");
+        let suffix = format!("', {BEACON_MAX_NODES})");
         assert!(
             statement.ends_with(&suffix),
             "the call must end exactly `{suffix}`: {statement}"
@@ -1629,6 +1672,59 @@ mod tests {
     /// is exactly what the child's `JSON.parse` does at runtime.
     fn nonce_literal_json_text(raw_body: &str) -> String {
         raw_body.replace("\\\\", "\\").replace("\\'", "'")
+    }
+
+    /// The host-relay statement surface's Binding Names Block values (Spec #3564):
+    /// the global is ST-2's `theme_push.rs` constant imported here, the two method
+    /// names are beacon.rs's constants, and both statements build their calls from
+    /// them through the ONE escaping rule.
+    #[test]
+    fn the_host_relay_statement_constants_are_the_binding_names_block_values() {
+        assert_eq!(HOST_RELAY_GLOBAL, "__FREDO_HOST_RELAY__");
+        assert_eq!(HOST_RELAY_REPORT_AGENT, "reportAgent");
+        assert_eq!(HOST_RELAY_RUN_ORDER, "runOrder");
+        assert_eq!(REPORT_AGENT_FUNCTION, "__FREDO_REPORT_AGENT__");
+        assert_eq!(RUN_ORDER_FUNCTION, "__FREDO_RUN_ORDER__");
+        assert_eq!(BEACON_MAX_NODES, 120);
+        assert_eq!(RUN_REPORT_MAX_NODES, 24);
+
+        let source = include_str!("beacon.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+        // The guarded call shapes are built from the constants — never a
+        // hand-written relay method name in a statement format string.
+        assert!(
+            product.contains(
+                "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}({literal}, {BEACON_MAX_NODES})"
+            ),
+            "the report statement is built from the host-relay constants"
+        );
+        assert!(
+            product.contains(
+                "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_RUN_ORDER}({nonce_literal}, {steps_literal}, {max_nodes})"
+            ),
+            "the run statement is built from the host-relay constants"
+        );
+        // The product never calls the frame's globals directly — the relay's
+        // frame-side listener owns that dispatch (inverted pin, G-526).
+        assert!(
+            !product.contains("window.{REPORT_AGENT_FUNCTION}("),
+            "the report statement must call the host relay, never the frame global"
+        );
+        assert!(
+            !product.contains("window.{RUN_ORDER_FUNCTION}("),
+            "the run statement must call the host relay, never the frame global"
+        );
+        // ONE escaping rule, shared by both statements.
+        assert_eq!(
+            product.matches("fn js_string_literal(").count(),
+            1,
+            "one escaping rule for both statements"
+        );
+        assert!(product.contains("js_string_literal(nonce)"));
+        assert!(product.contains("js_string_literal(steps_json)"));
     }
 
     /// The nonce carrier's CONTRACT: the statement's literal, evaluated, is the
@@ -1646,15 +1742,39 @@ mod tests {
         let nonce = "abc-123";
         let statement = report_agent_statement(nonce).expect("statement");
 
-        // The projector is shipped INSIDE the statement (one algorithm, two carriers).
-        assert!(statement.contains(PROJECTOR_GLOBAL));
-        assert!(statement.contains("simplifyDom"));
-        // ...and the reporter is called once, with the node cap, in the shipped shape.
-        let call = ["window.", REPORT_AGENT_FUNCTION, "("].concat();
+        // The statement is ONLY the guarded host-relay call: the projector and the
+        // agent seam ship in the composed `__fredo/bootstrap.js` response (Spec
+        // #3564; the composed-body pin lives in `scheme.rs`), never in the
+        // statement.
+        assert!(
+            !statement.contains(PROJECTOR_GLOBAL),
+            "the statement must not ship the projector — the composed bootstrap does: {statement}"
+        );
+        assert!(
+            !statement.contains("simplifyDom"),
+            "the statement must not ship the projector source: {statement}"
+        );
+        // ...and the host-relay reporter is called once, with the node cap, in the
+        // shipped shape.
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}('");
         assert_eq!(
             statement.matches(&call).count(),
             1,
-            "exactly ONE reporter call, never a second uplink path"
+            "exactly ONE host-relay reporter call, never a second uplink path"
+        );
+        // The frame's reporter global is reached THROUGH the relay, never called
+        // directly from the statement (inverted pin, G-526).
+        let calls_frame_directly =
+            |candidate: &str| candidate.contains(&format!("window.{REPORT_AGENT_FUNCTION}("));
+        assert!(
+            !calls_frame_directly(&statement),
+            "the statement must reach the frame through the host relay: {statement}"
+        );
+        assert!(
+            calls_frame_directly(&format!(
+                "window.{REPORT_AGENT_FUNCTION}('{nonce}', {BEACON_MAX_NODES});"
+            )),
+            "the detector reports the superseded direct-call shape (non-vacuity)"
         );
 
         // THE CONTRACT: the literal's body IS the JSON-quoted nonce, so a reader
@@ -1986,35 +2106,73 @@ mod tests {
         );
     }
 
-    /// The agent statement ships the SHARED projector (so the seam's reuse
-    /// resolves), the agent seam, and exactly ONE reporter call; the nonce still
-    /// round-trips through the shared literal rule.
+    /// The agent statement is ONE guarded host-relay `reportAgent` call with the
+    /// nonce literal and the node cap; it ships neither the projector nor the
+    /// seam — both live in the composed `__fredo/bootstrap.js` response (Spec
+    /// #3564; the composed-body pin is ST-1's in `scheme.rs`).
     #[test]
-    fn the_report_agent_statement_ships_the_projector_the_seam_and_one_call() {
+    fn the_report_agent_statement_calls_the_host_relay_once_with_the_literal_nonce() {
         let nonce = "abc-123";
         let statement = report_agent_statement(nonce).expect("statement");
 
-        // The shared projector is shipped FIRST, then the agent seam.
-        assert!(statement.contains(PROJECTOR_GLOBAL), "the shared projector must ship");
-        let projector_at = statement.find(PROJECTOR_GLOBAL).expect("projector");
-        let seam_at = statement
-            .find("window.__FREDO_REPORT_AGENT__ = function")
-            .expect("the agent seam must be shipped");
-        assert!(projector_at < seam_at, "the projector must precede the seam");
+        let guard = format!("window.{HOST_RELAY_GLOBAL} && ");
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}('");
+        let prefix = format!("{guard}window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}(");
+        assert!(
+            statement.starts_with(&prefix),
+            "the statement is the guarded host-relay reportAgent call: {statement}"
+        );
+        assert!(
+            statement.ends_with(')'),
+            "the call closes with its paren: {statement}"
+        );
 
-        // Exactly ONE reporter call, with the node cap. The token includes the
-        // opening quote of the nonce literal, so a doc-comment mention of the
-        // function name can never be mistaken for the call.
-        let call = ["window.", REPORT_AGENT_FUNCTION, "('"].concat();
+        // Exactly ONE host-relay reporter call, with the node cap. The token
+        // includes the opening quote of the nonce literal, so a doc-comment mention
+        // of the method name can never be mistaken for the call.
         assert_eq!(
             statement.matches(&call).count(),
             1,
-            "exactly ONE agent reporter call, never a second uplink path"
+            "exactly ONE host-relay reporter call, never a second uplink path"
+        );
+        // The guard and the call read the ONE relay global — an absent relay is a
+        // no-op, never a TypeError.
+        assert_eq!(
+            statement
+                .matches(&format!("window.{HOST_RELAY_GLOBAL}"))
+                .count(),
+            2,
+            "the guard and the call read the one relay global: {statement}"
+        );
+
+        // The frame's reporter global is reached THROUGH the relay, never called
+        // directly from the statement (inverted pin, G-526).
+        let calls_frame_directly =
+            |candidate: &str| candidate.contains(&format!("window.{REPORT_AGENT_FUNCTION}("));
+        assert!(
+            !calls_frame_directly(&statement),
+            "the statement must reach the frame through the host relay: {statement}"
+        );
+        assert!(
+            calls_frame_directly(&format!(
+                "window.{REPORT_AGENT_FUNCTION}('{nonce}', {BEACON_MAX_NODES});"
+            )),
+            "the detector reports the superseded direct-call shape (non-vacuity)"
+        );
+        // The projector and the agent seam are NOT in the statement — the composed
+        // bootstrap serves them (Spec #3564).
+        assert!(
+            !statement.contains(OUTLINE_PROJECTOR_SOURCE),
+            "the statement must not carry the projector source"
+        );
+        assert!(
+            !statement.contains(AGENT_SEAM_SOURCE),
+            "the statement must not carry the agent seam source"
         );
 
         // The nonce carrier's contract, through the SHARED literal rule.
         let call_at = statement.find(&call).expect("call") + call.len();
-        let suffix = format!("', {BEACON_MAX_NODES});");
+        let suffix = format!("', {BEACON_MAX_NODES})");
         assert!(statement.ends_with(&suffix), "the call must end `{suffix}`: {statement}");
         let raw = &statement[call_at..statement.len() - suffix.len()];
         let json_text = nonce_literal_json_text(raw);
@@ -2044,9 +2202,9 @@ mod tests {
     fn a_hostile_nonce_cannot_escape_the_agent_string_literal() {
         let nonce = "a'\\\u{2028}</script>\"b";
         let statement = report_agent_statement(nonce).expect("statement");
-        let call = ["window.", REPORT_AGENT_FUNCTION, "('"].concat();
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_REPORT_AGENT}('");
         let open = statement.find(&call).expect("call") + call.len();
-        let suffix = format!("', {BEACON_MAX_NODES});");
+        let suffix = format!("', {BEACON_MAX_NODES})");
         let raw = &statement[open..statement.len() - suffix.len()];
         let characters: Vec<char> = raw.chars().collect();
         for (index, character) in characters.iter().enumerate() {
@@ -2315,39 +2473,68 @@ mod tests {
         );
     }
 
-    /// F-18 (first half): the run statement ships the shared projector, the seam and
-    /// exactly ONE run call, and BOTH payload arguments sit at a JS string position
-    /// through the read leg's own literal rule.
+    /// F-18 (first half; re-pointed at the host relay by Spec #3564 ST-3): the run
+    /// statement is ONE guarded host-relay `runOrder` call carrying the nonce
+    /// literal, the steps literal and the node bound; it ships neither the
+    /// projector nor the seam (the composed `__fredo/bootstrap.js` response does —
+    /// the composed-body pin is ST-1's in `scheme.rs`). BOTH payload arguments sit
+    /// at a JS string position through the read leg's own literal rule.
     #[test]
-    fn the_run_order_statement_ships_the_projector_the_seam_and_one_run_call() {
+    fn the_run_order_statement_calls_the_host_relay_once_with_both_literals() {
         let nonce = "run-nonce";
         let steps_json = "[{\"actionId\":\"notes.create\"}]";
         let statement =
             run_order_statement(nonce, steps_json, RUN_REPORT_MAX_NODES).expect("statement");
 
-        assert!(statement.contains(PROJECTOR_GLOBAL), "the shared projector must ship");
-        let projector_at = statement.find(PROJECTOR_GLOBAL).expect("projector");
-        let seam_at = statement
-            .find("window.__FREDO_RUN_ORDER__ = function")
-            .expect("the run entry point must be shipped by the seam");
-        assert!(projector_at < seam_at, "the projector must precede the seam");
+        let guard = format!("window.{HOST_RELAY_GLOBAL} && ");
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_RUN_ORDER}(");
+        let prefix = format!("{guard}{call}");
+        assert!(
+            statement.starts_with(&prefix),
+            "the statement is the guarded host-relay runOrder call: {statement}"
+        );
+        assert!(
+            statement.ends_with(')'),
+            "the call closes with its paren: {statement}"
+        );
 
-        // Exactly ONE run call. The token includes the opening quote of the nonce
-        // literal, so the seam's own definition can never be counted as a call.
-        let call = ["window.", RUN_ORDER_FUNCTION, "('"].concat();
+        // Exactly ONE host-relay run call.
         assert_eq!(
             statement.matches(&call).count(),
             1,
-            "exactly ONE run call, never a second uplink path"
+            "exactly ONE host-relay run call, never a second uplink path"
         );
-        let suffix = format!(");");
+        // The guard and the call read the ONE relay global.
+        assert_eq!(
+            statement
+                .matches(&format!("window.{HOST_RELAY_GLOBAL}"))
+                .count(),
+            2,
+            "the guard and the call read the one relay global: {statement}"
+        );
+
+        // The frame's run global is reached THROUGH the relay, never called
+        // directly from the statement (inverted pin, G-526).
+        let calls_frame_directly =
+            |candidate: &str| candidate.contains(&format!("window.{RUN_ORDER_FUNCTION}("));
         assert!(
-            statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")),
-            "the call states the projection bound it was given: {statement}"
+            !calls_frame_directly(&statement),
+            "the statement must reach the frame through the host relay: {statement}"
         );
         assert!(
-            statement.len() > suffix.len(),
-            "the call carries its two arguments"
+            calls_frame_directly(&format!(
+                "window.{RUN_ORDER_FUNCTION}('{nonce}', '{steps_json}', {RUN_REPORT_MAX_NODES});"
+            )),
+            "the detector reports the superseded direct-call shape (non-vacuity)"
+        );
+        // The projector and the agent seam are NOT in the statement.
+        assert!(
+            !statement.contains(OUTLINE_PROJECTOR_SOURCE),
+            "the statement must not carry the projector source"
+        );
+        assert!(
+            !statement.contains(AGENT_SEAM_SOURCE),
+            "the statement must not carry the agent seam source"
         );
 
         // BOTH arguments are literals produced by the SAME escaping rule.
@@ -2361,7 +2548,7 @@ mod tests {
             statement.contains(&steps_literal),
             "the step list is a string-position literal, never raw source"
         );
-        let tail = format!("{nonce_literal}, {steps_literal}, {RUN_REPORT_MAX_NODES});");
+        let tail = format!("{nonce_literal}, {steps_literal}, {RUN_REPORT_MAX_NODES})");
         assert!(
             statement.ends_with(&tail),
             "the call's argument order is (nonce, steps, maxNodes): {statement}"
@@ -2395,10 +2582,18 @@ mod tests {
         );
         assert!(statement.contains(&nonce_literal));
         assert_eq!(
-            statement.matches(&format!("window.{RUN_ORDER_FUNCTION}('")).count(),
-            1
+            statement
+                .matches(&format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_RUN_ORDER}('"))
+                .count(),
+            1,
+            "exactly ONE host-relay run call"
         );
-        assert!(statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")));
+        // The frame's run global is never called directly from the statement.
+        assert!(
+            !statement.contains(&format!("window.{RUN_ORDER_FUNCTION}(")),
+            "the hostile statement still reaches the frame through the host relay"
+        );
+        assert!(statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES})")));
 
         // The round trip is byte-exact, and the hostile text survives it.
         let decoded = eval_js_string_literal(&steps_literal);
@@ -2471,8 +2666,8 @@ mod tests {
     fn the_run_report_states_its_node_bound_and_never_truncates_outcomes() {
         let statement = run_order_statement("n", "[]", RUN_REPORT_MAX_NODES).expect("statement");
         assert!(
-            statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")),
-            "the statement hands the seam the node bound explicitly"
+            statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES})")),
+            "the statement hands the host relay the node bound explicitly"
         );
 
         // More outcomes than the NODE bound: every entry survives the read.
