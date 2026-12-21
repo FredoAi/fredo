@@ -453,6 +453,11 @@ describe('#3488 ST-5 — Reset database confirmation (R-1.4, R-2.1–R-2.4)', ()
     // Escape path.
     await user.click(trigger);
     await screen.findByRole('alertdialog');
+    // G-528: the dialog's deferred activation registers the dismissable
+    // layer (Escape listener) first, then lands initial focus on Cancel;
+    // await that focus precondition before dispatching the key.
+    const escapeCancel = screen.getByTestId('settings-postgres-reset-cancel');
+    await waitFor(() => expect(escapeCancel).toHaveFocus());
     await user.keyboard('{Escape}');
     expect(resetPostgresDatabaseMock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
