@@ -1,8 +1,9 @@
 # tscircuit-editor-app — Smoke Test Cases
 
-> Quick sanity for the tscircuit editor app package (Spec #3505, Slice A): the app boots, the
-> feature's surfaces are reachable, and the cheapest live paths read correctly. Run these BEFORE the
-> functional cases (they catch a dead env or a dead driver in minutes).
+> Quick sanity for the tscircuit editor app package (Spec #3505 Slice A; **EXTENDED by Spec #3568
+> Slice B** — `S-11`..`S-16` are the Slice B quick paths): the app boots, the feature's surfaces are
+> reachable, and the cheapest live paths read correctly. Run these BEFORE the functional cases (they
+> catch a dead env or a dead driver in minutes).
 
 ## Boilerplate
 
@@ -18,13 +19,18 @@
   `installed_apps_addon_folder_set { folderPath: "<repo>/third-party-apps" }`; `installed_apps_list`;
   quote the `tscircuit-editor` entry (`origin: addon-folder`, `displayName: tscircuit Editor`). A
   folder reported invalid (`entry_missing` / a frozen code) is a named blocker for every live case.
-- [ ] **S-7: The app opens in its own window and serves the package shell** — `installed_app_open { appId: "tscircuit-editor", acknowledge: true }`
-  resolves `"opened"`; `tauri_manage_window action="list"` shows `installed-tscircuit-editor` titled
-  `tscircuit Editor`; the host log carries current-boot `installed-app serve` lines for the entry
-  document and `main.js` (status 200) and zero `/editor/` line; close the window afterwards.
-- [ ] **S-8: The framed shell shows the honest no-backend state** — with the app open,
-  `window-a11y.ps1 -TitleLike "tscircuit" -NamesOnly` shows the heading `tscircuit Editor` and the
-  pinned note text; a native capture shows the shell (not the editor). Close the window.
+- [ ] **S-7: The app opens in its own window and serves the package shell (RE-CUT by Spec #3568)** —
+  `installed_app_open { appId: "tscircuit-editor", acknowledge: true }` resolves `"opened"`;
+  `tauri_manage_window action="list"` shows `installed-tscircuit-editor` titled `tscircuit Editor`;
+  the host log carries current-boot `installed-app serve` lines for the entry document and `main.js`
+  (status 200). With the consent GRANTED the running app also serves `/tscircuit-editor/editor/…`
+  (F-22/S-12); with the consent NOT granted there is zero `/editor/` line (S-13). Close the window
+  afterwards.
+- [ ] **S-8: The framed shell shows the honest no-backend state under `consent_required` (RE-CUT by
+  Spec #3568)** — with the consent ungranted and the app open, `window-a11y.ps1 -TitleLike
+  "tscircuit" -NamesOnly` shows the host note's shipped consent sentence and the package shell note;
+  a native capture shows the shell (not the editor). The Slice A absence copy is retired. Close the
+  window.
 - [ ] **S-9: The absence scan is clean** — write the token file (see `functional.md` F-8) and run
   `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tmp/3505/tokens.txt`
   through `run-exitcode.ps1`: `HITS: 0`, `EXITCODE=0`, quote `SCANNED:` / `EXCLUDED:`.
@@ -32,6 +38,43 @@
   (`third-party-apps/tscircuit-editor/fredo-app.json`, `index.html`, `main.js`, `provenance.json`,
   `NOTICE`, `editor/main.js`) and read `docs/THIRD_PARTY_NOTICES.md` §8; all present and non-empty.
 
-> **After the smoke run:** close the `installed-tscircuit-editor` window; there is no backend process
-> to stop (the package declares no local backend) — a spawned `installed-app backend` line for the
-> id is an F-4 FAIL, not a smoke cleanup step.
+## Slice B (Spec #3568) — the editor's own local backend quick paths
+
+> Pre-state: addon folder → `<repo>/third-party-apps`; consent granted on
+> `installed-apps-consent-row[data-app-id="tscircuit-editor"]`; probe first-green leg
+> `tscircuit-backend-probe.ps1 -Action SelfTest` → `SELFTEST=pass … EXITCODE=0` (D12).
+
+- [ ] **S-11: the package declares the local backend and the addon scan lists it** — from `main`
+  execute_js `installed_apps_addon_folder_set { folderPath: "<repo>/third-party-apps" }`;
+  `installed_apps_list`; Read `third-party-apps/tscircuit-editor/fredo-app.json` and
+  `Test-Path third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`. Expected: zero
+  `invalidFolders`; the `tscircuit-editor` entry lists (`origin: addon-folder`, `capabilities`
+  declared); `fredo-app.json` carries `capabilities.localBackend.entry =
+  "backend/tscircuit-backend.exe"`; the exe exists. A folder reported `entry_missing` is a named
+  blocker for every live case.
+- [ ] **S-12: consent grant + open starts the backend and mounts the editor** — `installed_app_open
+  { appId: "tscircuit-editor", acknowledge: true }` → `"opened"`; read the current-boot host log for
+  `installed-app backend started app_id=tscircuit-editor port=<P>`; probe `-Action Listeners -ExeLike
+  'tscircuit-backend.exe'` → `LISTENERS=1`, `local=127.0.0.1:<P>`; probe `-Action Http -Port <P>
+  -Path /api/health` (no token) → `HTTP=401`; UIA `window-a11y.ps1 -TitleLike "tscircuit"` +
+  capture show the editor's own UI (not the honest shell). Close the window afterwards.
+- [ ] **S-13: the honest `consent_required` state (no grant)** — with the consent revoked /
+  ungranted: open → window opens, UIA shows the host note's shipped consent sentence + the package
+  shell note; host log `installed-app backend consent required app_id=tscircuit-editor`; `-Action
+  Processes` → `PROCESSES=0`. Close the window.
+- [ ] **S-14: the backend access log is loopback-only** — with the editor open (S-12), read `probe
+  -Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`:
+  `ACCESS_LINES` non-zero, `ACCESS_EXTERNAL=0`, `ACCESS_NON_API=0`, `TOKEN_HITS=unchecked`.
+- [ ] **S-15: close leaves no orphan** — `installed_app_close { appId: "tscircuit-editor" }`; probe
+  `-Action Processes -ExeLike 'tscircuit-backend.exe'` → `PROCESSES=0`; `-Action Listeners` →
+  `LISTENERS=0`; `-Action Http -Port <P> -Path /api/health` → `HTTP=connect-failed`.
+- [ ] **S-16: the absence scan is clean on the regenerated package** — write
+  `.opencode/tmp/3568/tokens.txt` (see `functional.md` F-34) and run `guard-universe.ps1 -Root
+  third-party-apps/tscircuit-editor -Tokens .opencode/tmp/3568/tokens.txt` through
+  `run-exitcode.ps1`: `HITS: 0`, `EXITCODE=0`, quote `SCANNED:` / `EXCLUDED:`.
+
+> **After the smoke run (RE-CUT by Spec #3568):** close the `installed-tscircuit-editor` window and
+> confirm the backend stopped (`PROCESSES=0 LISTENERS=0` via the probe) — a surviving
+> `tscircuit-backend.exe` process or a leftover `installed-app backend` line with no stop line is a
+> smoke FAIL (F-29), not a cleanup step. The Slice A note "there is no backend process to stop" is
+> retired: the package now declares a local backend.
