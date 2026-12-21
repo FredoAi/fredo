@@ -1014,10 +1014,10 @@ index d8605338..fd6377c6 100644
 +  "include": ["src"]
  }
 diff --git a/vite.config.ts b/vite.config.ts
-index a949b6ae..c5475a0b 100644
+index a949b6ae..9dc80630 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,114 @@
+@@ -1,339 +1,117 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -1433,6 +1433,9 @@ index a949b6ae..c5475a0b 100644
 -          landing: path.resolve(__dirname, "landing.html"),
 -        },
 -        external: ["@resvg/resvg-js"],
++      // Keep the entry's named export (`mount`) on editor/main.js: the host /
++      // Slice B imports the bundle and calls mount(root).
++      preserveEntrySignatures: "exports-only",
 +      external: ["@resvg/resvg-js"],
 +      output: {
 +        entryFileNames: "main.js",

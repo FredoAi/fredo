@@ -1,1 +1,0 @@
-import{b as r}from"../main.js";import{u as t}from"./Header-DxMqMV4S.js";const u=e=>{const a=t();return r(["package",e],async()=>{if(!e)return;const{data:s}=await a.get("/packages/get",{params:{package_id:e}});return s.package},{retry:!1,enabled:!!e,refetchOnWindowFocus:!1})};export{u};

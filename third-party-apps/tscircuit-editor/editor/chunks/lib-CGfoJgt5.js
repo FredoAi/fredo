@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./render-drawing-pages-De8exZIn.js","../main.js","../assets/main-C17URIQf.css","./index-DJ8DroHK.js"])))=>i.map(i=>d[i]);
-import{_ as a}from"../main.js";import{bF as s}from"../main.js";const o=async(r,e={})=>(await a(()=>import("./render-drawing-pages-De8exZIn.js"),__vite__mapDeps([0,1,2,3]),import.meta.url)).renderDrawingPages(r,e);export{s as DrawingViewer,o as renderDrawingPages};

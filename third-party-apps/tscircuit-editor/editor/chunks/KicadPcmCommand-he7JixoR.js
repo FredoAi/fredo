@@ -1,6 +1,0 @@
-import{d as t,j as e}from"../main.js";import{T as o,a as i,b as n,c}from"./tooltip-BPDlR0Ny.js";/**
- * @license lucide-react v0.488.0 - ISC
- *
- * This source code is licensed under the ISC license.
- * See the LICENSE file in the root directory of this source tree.
- */const a=[["circle",{cx:"12",cy:"12",r:"10",key:"1mglay"}],["path",{d:"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3",key:"1u773s"}],["path",{d:"M12 17h.01",key:"p32p05"}]],l=t("circle-help",a),d="https://docs.tscircuit.com/command-line/tsci-dev#adding-the-pcm-repository-to-kicad";function x({url:r}){return e.jsxs("div",{className:"flex items-center gap-2",children:[e.jsxs("a",{href:r,target:"_blank",rel:"noopener noreferrer",className:"flex items-center gap-2 text-sm text-blue-600 group cursor-pointer",children:[e.jsx("span",{className:"inline-flex items-center justify-center h-4 w-4 font-bold text-sm text-blue-600 flex-shrink-0",children:"K"}),e.jsx("span",{className:"group-hover:underline",children:"KiCad PCM URL"})]}),e.jsx(o,{children:e.jsxs(i,{children:[e.jsx(n,{asChild:!0,children:e.jsx("a",{href:d,target:"_blank",rel:"noopener noreferrer",className:"text-gray-400 hover:text-gray-600 transition-colors",onClick:s=>s.stopPropagation(),children:e.jsx(l,{className:"w-3.5 h-3.5"})})}),e.jsx(c,{children:e.jsx("p",{children:"Learn how to use this URL in KiCad"})})]})})]})}export{x as K};
