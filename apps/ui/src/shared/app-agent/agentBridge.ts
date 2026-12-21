@@ -9,7 +9,7 @@
  *     webview holds no app source for the id; `components` is the hidden/secret
  *     filtered projection;
  *   - `query(request)` — the typed read answer for `catalogue` / `components` /
- *     `grounding` / `act-allowed`; reads change NOTHING;
+ *     `grounding` / `act-allowed` / `app-mode`; reads change NOTHING;
  *   - `act(steps)` — converts each `{ actionId, args }` to the shipped selection
  *     shape `{ action, arguments }` and delegates to the ONE dispatcher
  *     (`dispatchOrderSelections(..., { source: 'agent', observeOnly })`). There
@@ -30,6 +30,7 @@ import { readCompanionGrounding, type CompanionGrounding } from '../companion/gr
 import { buildOrderCatalogue, type OrderCatalogue } from '../order/orderCatalogue';
 import { dispatchOrderSelections, type OrderDispatchOutcome } from '../order/orderDispatch';
 import { locateAppDescriptionSource } from '../app-intelligibility/description';
+import { readAppModeTurnData, type AppModeTurnData } from './appMode';
 
 /** The Vite build-time observe-only lever's env key (`'1'` enables observe-only). */
 export const AGENT_BRIDGE_OBSERVE_ONLY_FLAG = 'VITE_FREDO_AGENT_BRIDGE_OBSERVE_ONLY';
@@ -65,12 +66,13 @@ export interface AgentBridgeSnapshot extends AppSnapshot {
   readonly observeOnly: boolean;
 }
 
-/** The four typed read requests. */
+/** The typed read requests. */
 export type AgentBridgeQueryRequest =
   | { readonly kind: 'catalogue' }
   | { readonly kind: 'components' }
   | { readonly kind: 'grounding' }
-  | { readonly kind: 'act-allowed' };
+  | { readonly kind: 'act-allowed' }
+  | { readonly kind: 'app-mode' };
 
 /**
  * The typed read answers. `reason` is present ONLY on the observe-only
@@ -91,6 +93,11 @@ export type AgentBridgeQueryResult =
       readonly grounding: CompanionGrounding | null;
     }
   | { readonly ok: true; readonly kind: 'act-allowed'; readonly allowed: boolean; readonly reason?: 'observe-only' }
+  | {
+      readonly ok: true;
+      readonly kind: 'app-mode';
+      readonly appMode: AppModeTurnData | null;
+    }
   | { readonly ok: false; readonly reason: 'not-bound' };
 
 /** The act channel's outcome is the ONE dispatcher's outcome, unchanged. */
@@ -156,6 +163,9 @@ export function agentBridgeFor(appId: string, options?: AgentBridgeOptions): Age
       return observeOnly
         ? { ok: true, kind: 'act-allowed', allowed: false, reason: 'observe-only' }
         : { ok: true, kind: 'act-allowed', allowed: true };
+    }
+    if (kind === 'app-mode') {
+      return { ok: true, kind: 'app-mode', appMode: readAppModeTurnData(key) };
     }
     // Structural fail-closed for a malformed runtime request: never throw.
     return { ok: false, reason: 'not-bound' };
