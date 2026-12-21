@@ -8,6 +8,7 @@
  * | Q-02 | `query` all four kinds + `not-bound` for blank/whitespace ids + `act-allowed` absent-key normal vs `reason:'observe-only'` observe-only |
  * | Q-06 | `observeOnly` from the explicit option and from `vi.stubEnv(AGENT_BRIDGE_OBSERVE_ONLY_FLAG, '1')`; `readAgentBridgeObserveOnly()` true ONLY for `'1'`; explicit option overrides the flag |
  * | Q-09 | `act` delegates to `dispatchOrderSelections(selections, { source:'agent', observeOnly })` and returns its outcome unchanged |
+ * | #3508 Q-13 | the `{ kind: 'app-mode' }` arm (`readAppModeTurnData` in the `appMode` member), blank-id `not-bound`, fresh per query, and no `appMode` member on `snapshot()` |
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +40,13 @@ import {
   resetCompanionGroundingForTests,
   type CompanionGrounding,
 } from '../../companion/grounding';
+import {
+  listAppModeAppIds,
+  readAppModeTurnData,
+  registerAppMode,
+  resetAppModeForTests,
+  type AppModeContext,
+} from '../appMode';
 
 const APP_ID = 'wireframe';
 const APP_NAME = 'Wireframe';
@@ -65,6 +73,7 @@ beforeEach(() => {
   resetCompanionSpeechForTests();
   resetCompanionComposerBridgeForTests();
   resetCompanionGroundingForTests();
+  resetAppModeForTests();
   registerWireframeSource();
 });
 
@@ -78,6 +87,7 @@ afterEach(() => {
   resetCompanionSpeechForTests();
   resetCompanionComposerBridgeForTests();
   resetCompanionGroundingForTests();
+  resetAppModeForTests();
   vi.restoreAllMocks();
 });
 
@@ -311,5 +321,97 @@ describe('act(steps) — delegates to the ONE dispatcher (R-1e / Q-09)', () => {
       allowed: false,
       reason: 'observe-only',
     });
+  });
+});
+
+/**
+ * Spec #3508 ST-1 — the ONE new query kind `{ kind: 'app-mode' }` (R-2a / Q-13).
+ *
+ * The existing pins above (the `snapshot()` exact key set and the four existing
+ * query arms) stay green untouched; these rows pin the added arm, the blank-id
+ * `not-bound` answer, the fresh read, and the absent `appMode` member on
+ * `AgentBridgeSnapshot`.
+ */
+describe('app-mode query arm — { kind: "app-mode" } (Spec #3508 ST-1 / Q-13)', () => {
+  function appModeContext(appId: string, value: string): AppModeContext {
+    return { version: 1, appId, entries: [{ key: 'state', value }] };
+  }
+
+  it('a blank or whitespace appId is not-bound for app-mode (and never throws)', () => {
+    for (const appId of ['', '   ']) {
+      expect(agentBridgeFor(appId).query({ kind: 'app-mode' })).toEqual({
+        ok: false,
+        reason: 'not-bound',
+      });
+    }
+  });
+
+  it('returns { ok:true, kind:"app-mode", appMode:null } when the app registered no app-mode data', () => {
+    const result = agentBridgeFor(APP_ID).query({ kind: 'app-mode' });
+    expect(result).toEqual({ ok: true, kind: 'app-mode', appMode: null });
+    expect(JSON.stringify(result)).toBe('{"ok":true,"kind":"app-mode","appMode":null}');
+  });
+
+  it('returns readAppModeTurnData(appId) in the appMode member once the app registers', () => {
+    const dispose = registerAppMode(APP_ID, {
+      prompt: 'Control the Wireframe canvas.',
+      context: () => appModeContext(APP_ID, 'one-element'),
+    });
+    try {
+      const result = agentBridgeFor(APP_ID).query({ kind: 'app-mode' });
+      expect(Object.keys(result).sort()).toEqual(['appMode', 'kind', 'ok']);
+      expect(result.ok).toBe(true);
+      if (!result.ok || result.kind !== 'app-mode') throw new Error('expected app-mode');
+      expect(result.appMode).toEqual(readAppModeTurnData(APP_ID));
+      expect(result.appMode).not.toBeNull();
+      expect(result.appMode?.appId).toBe(APP_ID);
+      expect(result.appMode?.appName).toBe(APP_NAME);
+      expect(result.appMode?.prompt).toBe('Control the Wireframe canvas.');
+      expect(result.appMode?.context).toContain('one-element');
+      expect(result.appMode?.contextOmitted).toBe(false);
+    } finally {
+      dispose();
+    }
+    expect(agentBridgeFor(APP_ID).query({ kind: 'app-mode' })).toEqual({
+      ok: true,
+      kind: 'app-mode',
+      appMode: null,
+    });
+  });
+
+  it('reads the context provider FRESH per query (never cached on the bridge)', () => {
+    let calls = 0;
+    registerAppMode(APP_ID, {
+      prompt: 'Control the Wireframe canvas.',
+      context: () => {
+        calls += 1;
+        return appModeContext(APP_ID, `read-${calls}`);
+      },
+    });
+
+    const bridge = agentBridgeFor(APP_ID);
+    const first = bridge.query({ kind: 'app-mode' });
+    const second = bridge.query({ kind: 'app-mode' });
+    if (!first.ok || first.kind !== 'app-mode' || !second.ok || second.kind !== 'app-mode') {
+      throw new Error('expected app-mode results');
+    }
+    expect(first.appMode?.context).toContain('read-1');
+    expect(second.appMode?.context).toContain('read-2');
+    expect(first.appMode?.context).not.toBe(second.appMode?.context);
+    expect(listAppModeAppIds()).toContain(APP_ID);
+  });
+
+  it('snapshot() carries no appMode member (exact key set unchanged)', () => {
+    registerAppMode(APP_ID, {
+      prompt: 'Control the Wireframe canvas.',
+      context: () => appModeContext(APP_ID, 'one-element'),
+    });
+    const snapshot = agentBridgeFor(APP_ID).snapshot();
+    expect(snapshot).not.toBeNull();
+    if (snapshot === null) throw new Error('expected a snapshot');
+    expect(Object.keys(snapshot).sort()).toEqual(
+      ['appId', 'components', 'catalogue', 'observeOnly'].sort(),
+    );
+    expect(Object.prototype.hasOwnProperty.call(snapshot, 'appMode')).toBe(false);
   });
 });

@@ -455,6 +455,11 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
       // that was read (a bound turn) or `''` (an unbound / mention / geometry
       // turn). Without this every bound-path failure is unattributable.
       boundHostingId: options?.bindingHostingId ?? '',
+      // Spec #3508 ST-3 — the app-mode data the turn carried rides the facts from
+      // the turn's OWN option (never a registry read): an absent `appMode` lands
+      // the four app-mode facts at their real zero values (`0` / `0` / `''` /
+      // `false`).
+      ...(options?.appMode !== undefined ? { appMode: options.appMode } : {}),
     }),
   };
 }
@@ -1857,6 +1862,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         // Spec #3466 ST-3 — a queued bound turn keeps the catalogue it carried,
         // absent when the send carried none (G-413 absent-key rule).
         ...(next.catalogue !== undefined ? { catalogue: next.catalogue } : {}),
+        // Spec #3508 ST-3 — a queued bound turn keeps its app-mode data, so the
+        // drained turn emits the same app-mode message as an unqueued turn and
+        // stamps the same receipt facts; absent when the send carried none.
+        ...(next.appMode !== undefined ? { appMode: next.appMode } : {}),
       };
       const hasOptions = Object.keys(options).length > 0;
       runGeneration(
@@ -2559,10 +2568,22 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         // SAME agent-bridge facade: `query({ kind: 'catalogue' })` feeds the
         // catalogue into the ask options (a not-bound answer carries no catalogue
         // and leaves the key ABSENT, G-413).
-        const catalogueQuery = agentBridgeFor(appId).query({ kind: 'catalogue' });
+        const bridge = agentBridgeFor(appId);
+        const catalogueQuery = bridge.query({ kind: 'catalogue' });
         const catalogue =
           catalogueQuery.ok && catalogueQuery.kind === 'catalogue'
             ? catalogueQuery.catalogue
+            : undefined;
+        // Spec #3508 ST-3 — the bound app's app-mode data is read ONLY on the
+        // whole-binding leg (`source: 'binding'`): a mention, geometry, partial-
+        // binding, unbound or home turn carries NO `appMode` key and the app-mode
+        // query is not even issued for it. A `null` app-mode answer (the bound app
+        // registered none) omits the key too (G-413).
+        const appModeQuery =
+          addressee.source === 'binding' ? bridge.query({ kind: 'app-mode' }) : undefined;
+        const appMode =
+          appModeQuery !== undefined && appModeQuery.ok && appModeQuery.kind === 'app-mode'
+            ? appModeQuery.appMode ?? undefined
             : undefined;
         return ask(text, {
           ...(context ?? {}),
@@ -2570,6 +2591,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           description: screenContext.description,
           ...(bindingHostingId !== undefined ? { bindingHostingId } : {}),
           ...(catalogue !== undefined ? { catalogue } : {}),
+          ...(appMode !== undefined ? { appMode } : {}),
         });
       } catch (fault) {
         // The SYNCHRONOUS prelude (the resolver, the grounding/region reads) and any

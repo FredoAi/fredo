@@ -15,12 +15,19 @@
  * The live legs (real rapid sends against a served app) are the tester's; these
  * pin the contract the entity/launcher consume.
  */
-import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  APP_MODE_CONTEXT_LABEL,
+  APP_MODE_CONTEXT_OMITTED_MARKER,
+  APP_MODE_HEADER,
+  APP_MODE_PROMPT_LABEL,
   QUEUED_WAITING_COPY,
   QUEUED_WAITING_TESTID,
   buildCompanionTurnMessages,
+  companionAppModeContent,
   companionCatalogueContent,
   companionGroundingContent,
   companionScreenContextContent,
@@ -31,13 +38,39 @@ import {
   resolveSendOutcome,
   screenRegionContextLine,
 } from '../companionDispatch';
+import type { CompanionAskOptions } from '../companionDispatch';
 import {
   ORDER_CATALOGUE_EMPTY_MARKER,
   ORDER_CATALOGUE_HEADER,
   ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER,
+  buildOrderCatalogue,
   buildOrderCatalogueContext,
+  orderCatalogueToolDefinitions,
 } from '../../../order/orderCatalogue';
 import type { OrderCatalogue, OrderCatalogueEntry } from '../../../order/orderCatalogue';
+import {
+  ORDER_RISK_CLASSES,
+  classifyOrder,
+  registerOrderSurface,
+  resetOrderSurfacesForTests,
+} from '../../../order/actionRisk';
+import { WIREFRAME_ORDER_SURFACE } from '../../../order/wireframeOrderSurface';
+import {
+  APP_MODE_CONTEXT_MAX_BYTES,
+  APP_MODE_MAX_BYTES,
+  APP_MODE_PROMPT_MAX_BYTES,
+  listAppModeAppIds,
+  readAppModeTurnData,
+  registerAppMode,
+  resetAppModeForTests,
+} from '../../../app-agent/appMode';
+import type {
+  AppModeContext,
+  AppModeContextEntry,
+  AppModeContextProvider,
+  AppModeDeclaration,
+  AppModeTurnData,
+} from '../../../app-agent/appMode';
 import { COMPANION_CAPABILITY_LIMITS } from '../../../companion/grounding';
 import type { CompanionGrounding } from '../../../companion/grounding';
 import {
@@ -72,6 +105,22 @@ function makeContext(overrides: Partial<CompanionGrounding> = {}): CompanionGrou
     ...overrides,
   };
 }
+
+/**
+ * Shared teardown for the two module-scoped registries the #3508 ST-2 pins seed
+ * (G-565): every app-mode registration and every order surface is dropped before
+ * and after each case, so no pin in the file inherits a fixture app or surface.
+ */
+beforeEach(() => {
+  resetAppModeForTests();
+  resetOrderSurfacesForTests();
+});
+
+afterEach(() => {
+  resetAppModeForTests();
+  resetOrderSurfacesForTests();
+  vi.restoreAllMocks();
+});
 
 // ── createCompanionSendQueue — FIFO + exactly-once (REQ-5/REQ-7) ──────────────
 
@@ -1004,3 +1053,803 @@ describe('#3466 ST-1 — the queue carries the catalogue across the FIFO wait (Q
     expect(drained[2].catalogue).toBe(second);
   });
 });
+
+// ── Spec #3508 ST-2 — the app-mode turn slot, message shape, bounds, queue carry ─
+
+const APP_MODE_PROMPT = 'Control the Wireframe canvas.';
+
+const APP_MODE_CONTEXT_JSON = JSON.stringify({
+  version: 1,
+  appId: 'wireframe',
+  entries: [{ key: 'elementCount', value: '3' }],
+});
+
+/** An independent UTF-8 byte measure — never a module's own helper. */
+function utf8Bytes(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+/** The serialized envelope `appMode.ts` emits, rebuilt here to measure exact byte targets. */
+function serializedEnvelope(appId: string, value: string): string {
+  return JSON.stringify({
+    version: 1,
+    appId,
+    entries: [{ key: 'state', value }],
+  });
+}
+
+function appModeContextOf(appId: string, entries: readonly AppModeContextEntry[]): AppModeContext {
+  return { version: 1, appId, entries };
+}
+
+function makeAppModeTurnData(overrides: Partial<AppModeTurnData> = {}): AppModeTurnData {
+  return {
+    appId: 'wireframe',
+    appName: 'Wireframe',
+    prompt: APP_MODE_PROMPT,
+    context: APP_MODE_CONTEXT_JSON,
+    contextOmitted: false,
+    ...overrides,
+  };
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+const APP_MODE_SCREEN: ScreenSnapshotPair = {
+  screenshotPngBase64: 'iVBORw0KGgo=',
+  structured: {
+    leg: 'outline-projection',
+    outline: {
+      nodes: [{ role: 'button', name: 'Save', tag: 'button', bbox: [1, 2, 3, 4] }],
+      truncated: false,
+    },
+  },
+};
+
+const APP_MODE_DESCRIPTION: AppDescription = {
+  appId: 'wireframe',
+  name: 'Wireframe',
+  description: 'Draw and edit a wireframe document.',
+};
+
+const APP_MODE_CAP_APP = 'cap-app';
+
+/** A value whose serialized envelope with `appMode.ts` is EXACTLY `targetBytes` UTF-8 bytes. */
+function capValueForSerializedBytes(targetBytes: number): string {
+  const filler = targetBytes - utf8Bytes(serializedEnvelope(APP_MODE_CAP_APP, ''));
+  // One 2-byte character at the head so a UTF-16 `.length` cap would misread the
+  // boundary (the byte length is one larger than the UTF-16 code-unit length).
+  const value = 'é' + 'x'.repeat(filler - 2);
+  expect(utf8Bytes(serializedEnvelope(APP_MODE_CAP_APP, value))).toBe(targetBytes);
+  return value;
+}
+
+describe('#3508 ST-2 — the app-mode message constants (Binding Names Block)', () => {
+  it('pins the header and label constants verbatim', () => {
+    expect(APP_MODE_HEADER).toBe('APP MODE');
+    expect(APP_MODE_PROMPT_LABEL).toBe('PROMPT:');
+    expect(APP_MODE_CONTEXT_LABEL).toBe('CONTEXT:');
+    expect(APP_MODE_CONTEXT_OMITTED_MARKER).toBe('CONTEXT OMITTED: over cap');
+  });
+
+  it('pins the app-mode caps the rendered message is bounded by (4096 / 8192 / 16384)', () => {
+    expect(APP_MODE_PROMPT_MAX_BYTES).toBe(4096);
+    expect(APP_MODE_CONTEXT_MAX_BYTES).toBe(8192);
+    expect(APP_MODE_MAX_BYTES).toBe(16384);
+  });
+});
+
+describe('#3508 ST-2 — Q-02: companionAppModeContent: null when absent, the bounded message when present', () => {
+  it('returns null whenever appMode is undefined (never an empty string)', () => {
+    expect(companionAppModeContent()).toBeNull();
+    expect(companionAppModeContent({})).toBeNull();
+    expect(companionAppModeContent({ appMode: undefined })).toBeNull();
+    expect(companionAppModeContent({ context: makeContext() })).toBeNull();
+  });
+
+  it('renders the header, PROMPT label + prompt, CONTEXT label + context (\\n-joined)', () => {
+    const appMode = makeAppModeTurnData();
+    expect(companionAppModeContent({ appMode })).toBe(
+      [
+        'APP MODE (Wireframe / wireframe):',
+        'PROMPT:',
+        'Control the Wireframe canvas.',
+        'CONTEXT:',
+        APP_MODE_CONTEXT_JSON,
+      ].join('\n'),
+    );
+  });
+
+  it('omits the CONTEXT: block when context is null and contextOmitted is false (prompt-only)', () => {
+    const content = companionAppModeContent({
+      appMode: makeAppModeTurnData({ context: null, contextOmitted: false }),
+    });
+    expect(content).toBe('APP MODE (Wireframe / wireframe):\nPROMPT:\nControl the Wireframe canvas.');
+    expect(content).not.toContain(APP_MODE_CONTEXT_LABEL);
+    expect(content).not.toContain(APP_MODE_CONTEXT_OMITTED_MARKER);
+  });
+
+  it('renders the exact omission marker as the last line when contextOmitted is true (no context text)', () => {
+    const content = companionAppModeContent({
+      appMode: makeAppModeTurnData({ context: null, contextOmitted: true }),
+    });
+    expect(content).toBe(
+      [
+        'APP MODE (Wireframe / wireframe):',
+        'PROMPT:',
+        'Control the Wireframe canvas.',
+        'CONTEXT OMITTED: over cap',
+      ].join('\n'),
+    );
+    const lines = (content ?? '').split('\n');
+    expect(lines[lines.length - 1]).toBe(APP_MODE_CONTEXT_OMITTED_MARKER);
+    expect(content).not.toContain(APP_MODE_CONTEXT_LABEL);
+  });
+});
+
+describe('#3508 ST-2 — Q-02 / Q-03: the turn slot [grounding?, screen-context?, catalogue?, persona, app-mode?, user]', () => {
+  it('adds EXACTLY ONE additional system message after the persona and before the user message', () => {
+    const appMode = makeAppModeTurnData();
+    const messages = buildCompanionTurnMessages('what is on the canvas?', PERSONA, { appMode });
+
+    expect(messages).toHaveLength(3);
+    expect(messages).toStrictEqual([
+      { role: 'system', content: PERSONA },
+      { role: 'system', content: companionAppModeContent({ appMode }) },
+      { role: 'user', content: 'what is on the canvas?' },
+    ]);
+    expect(messages.filter((m) => m.role === 'system')).toHaveLength(2);
+    expect(messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(messages.filter((m) => m.role === 'assistant')).toHaveLength(0);
+
+    // The app-mode message opens with the header carrying the bound app name and id.
+    const content = messages[1]?.content ?? '';
+    expect(content.startsWith('APP MODE (Wireframe / wireframe):\n')).toBe(true);
+    expect(content).toContain(`${APP_MODE_PROMPT_LABEL}\n${appMode.prompt}`);
+    expect(content).toContain(`${APP_MODE_CONTEXT_LABEL}\n${appMode.context}`);
+    // Exactly ONE app-mode message.
+    expect(messages.filter((m) => m.content.startsWith(APP_MODE_HEADER))).toHaveLength(1);
+  });
+
+  it('orders [grounding, screen-context, catalogue, persona, app-mode, user] with every pre-existing slot unchanged', () => {
+    const context = makeContext();
+    const appMode = makeAppModeTurnData();
+    const options: CompanionAskOptions = {
+      context,
+      screen: APP_MODE_SCREEN,
+      description: APP_MODE_DESCRIPTION,
+      catalogue: WIREFRAME_CATALOGUE,
+    };
+    const messages = buildCompanionTurnMessages('fill it', PERSONA, { ...options, appMode });
+    const withoutAppMode = buildCompanionTurnMessages('fill it', PERSONA, options);
+
+    expect(messages).toHaveLength(6);
+    expect(messages.map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'system',
+      'system',
+      'system',
+      'user',
+    ]);
+    // The four pre-existing slots are byte-identical to the same turn without app mode.
+    expect(messages.slice(0, 4)).toStrictEqual(withoutAppMode.slice(0, 4));
+    expect(messages[0]).toStrictEqual({ role: 'system', content: JSON.stringify(context) });
+    expect(messages[1]?.content).toContain('APP: Wireframe (wireframe)');
+    expect(messages[2]).toStrictEqual({
+      role: 'system',
+      content: buildOrderCatalogueContext(WIREFRAME_CATALOGUE),
+    });
+    // The persona stays byte-identical and in its existing position.
+    expect(messages[3]).toStrictEqual({ role: 'system', content: PERSONA });
+    // The app-mode message is the ONE addition, AFTER the persona and BEFORE the user message.
+    expect(messages[4]).toStrictEqual({ role: 'system', content: companionAppModeContent({ appMode }) });
+    expect(messages[5]).toStrictEqual({ role: 'user', content: 'fill it' });
+
+    const personaIndex = messages.findIndex((m) => m.content === PERSONA);
+    const appModeIndex = messages.findIndex((m) => m.content.startsWith(APP_MODE_HEADER));
+    const userIndex = messages.findIndex((m) => m.role === 'user');
+    expect(personaIndex).toBeGreaterThanOrEqual(0);
+    expect(appModeIndex).toBe(personaIndex + 1);
+    expect(appModeIndex).toBeLessThan(userIndex);
+  });
+
+  it('Q-03: the persona message is byte-identical and is never replaced or edited by the app-mode prompt', () => {
+    const appMode = makeAppModeTurnData();
+    const withAppMode = buildCompanionTurnMessages('hello', PERSONA, { appMode });
+    const legacy = buildCompanionTurnMessages('hello', PERSONA);
+
+    expect(withAppMode[0]).toStrictEqual({ role: 'system', content: PERSONA });
+    expect(withAppMode[0]).toStrictEqual(legacy[0]);
+    expect(withAppMode.filter((m) => m.content === PERSONA)).toHaveLength(1);
+    // The app-mode prompt lives in its OWN additional message, not inside the persona.
+    expect(withAppMode[1]?.content).toContain(appMode.prompt);
+    expect(withAppMode[1]?.content).not.toContain(PERSONA);
+    expect(withAppMode[1]?.content).not.toBe(PERSONA);
+  });
+
+  it('Q-03 control: the legacy persona-only turn stays the byte-identical [persona, user] pair', () => {
+    expect(buildCompanionTurnMessages('hello', PERSONA)).toStrictEqual([
+      { role: 'system', content: PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+  });
+});
+
+describe('#3508 ST-2 — Q-08: the legacy message list is byte-identical when appMode is absent', () => {
+  it('legacy pair, grounding-only, screen-only and grounding-plus-screen shapes are unchanged', () => {
+    const context = makeContext();
+    const contextJson = JSON.stringify(context);
+    const screenContent = companionScreenContextContent({
+      screen: APP_MODE_SCREEN,
+      description: APP_MODE_DESCRIPTION,
+    }) as string;
+    expect(screenContent).not.toBeNull();
+
+    const shapes: Array<{
+      readonly label: string;
+      readonly options: CompanionAskOptions;
+      readonly expected: Array<{ role: string; content: string }>;
+    }> = [
+      {
+        label: 'legacy pair',
+        options: {},
+        expected: [
+          { role: 'system', content: PERSONA },
+          { role: 'user', content: 'hello' },
+        ],
+      },
+      {
+        label: 'grounding-only',
+        options: { context },
+        expected: [
+          { role: 'system', content: contextJson },
+          { role: 'system', content: PERSONA },
+          { role: 'user', content: 'hello' },
+        ],
+      },
+      {
+        label: 'screen-only',
+        options: { screen: APP_MODE_SCREEN, description: APP_MODE_DESCRIPTION },
+        expected: [
+          { role: 'system', content: screenContent },
+          { role: 'system', content: PERSONA },
+          { role: 'user', content: 'hello' },
+        ],
+      },
+      {
+        label: 'grounding + screen',
+        options: { context, screen: APP_MODE_SCREEN, description: APP_MODE_DESCRIPTION },
+        expected: [
+          { role: 'system', content: contextJson },
+          { role: 'system', content: screenContent },
+          { role: 'system', content: PERSONA },
+          { role: 'user', content: 'hello' },
+        ],
+      },
+    ];
+
+    for (const { label, options, expected } of shapes) {
+      const absent = buildCompanionTurnMessages('hello', PERSONA, options);
+      expect(absent, label).toStrictEqual(expected);
+      // An explicit `appMode: undefined` is the same as an absent key (never an empty message).
+      expect(
+        buildCompanionTurnMessages('hello', PERSONA, { ...options, appMode: undefined }),
+        label,
+      ).toStrictEqual(expected);
+      expect(absent.some((m) => m.content.startsWith(APP_MODE_HEADER)), label).toBe(false);
+    }
+  });
+
+  it('a queued send with no appMode stores no appMode key (never an explicit undefined)', () => {
+    const queue = createCompanionSendQueue();
+    queue.enqueue('legacy');
+    const item = queue.dequeue();
+
+    expect(item).toBeDefined();
+    expect('appMode' in (item as object)).toBe(false);
+    expect(item).toEqual({ id: item?.id, text: 'legacy' });
+
+    queue.enqueue('explicit undefined', { appMode: undefined });
+    const second = queue.dequeue();
+    expect(second).toBeDefined();
+    expect('appMode' in (second as object)).toBe(false);
+  });
+});
+
+describe('#3508 ST-2 — Q-04 / Q-31: switching the bound app replaces app-mode data; no cross-binding leakage', () => {
+  it('a turn built for B carries only B’s prompt and context (none of A’s), and the reverse', () => {
+    registerAppMode('fixture-app-a', {
+      prompt: 'Control fixture app A.',
+      context: () => appModeContextOf('fixture-app-a', [{ key: 'state', value: 'A-state-value' }]),
+    });
+    registerAppMode('fixture-app-b', {
+      prompt: 'Control fixture app B.',
+      context: () => appModeContextOf('fixture-app-b', [{ key: 'state', value: 'B-state-value' }]),
+    });
+    expect([...listAppModeAppIds()].sort()).toEqual(['fixture-app-a', 'fixture-app-b']);
+
+    const dataA = readAppModeTurnData('fixture-app-a');
+    const dataB = readAppModeTurnData('fixture-app-b');
+    expect(dataA?.prompt).toBe('Control fixture app A.');
+    expect(dataA?.context).toContain('A-state-value');
+    expect(dataB?.prompt).toBe('Control fixture app B.');
+    expect(dataB?.context).toContain('B-state-value');
+
+    const turnA = buildCompanionTurnMessages('hello', PERSONA, { appMode: dataA as AppModeTurnData });
+    const turnB = buildCompanionTurnMessages('hello', PERSONA, { appMode: dataB as AppModeTurnData });
+    const contentA = turnA.map((m) => m.content).join('\n');
+    const contentB = turnB.map((m) => m.content).join('\n');
+
+    expect(contentB).toContain('Control fixture app B.');
+    expect(contentB).toContain('B-state-value');
+    expect(contentB).not.toContain('Control fixture app A.');
+    expect(contentB).not.toContain('A-state-value');
+    expect(contentA).toContain('Control fixture app A.');
+    expect(contentA).toContain('A-state-value');
+    expect(contentA).not.toContain('Control fixture app B.');
+    expect(contentA).not.toContain('B-state-value');
+
+    // The catalogue message content is identical across all three (A, B, no app mode).
+    const catalogue = WIREFRAME_CATALOGUE;
+    const catA = companionCatalogueContent({ catalogue, appMode: dataA as AppModeTurnData });
+    const catB = companionCatalogueContent({ catalogue, appMode: dataB as AppModeTurnData });
+    const catNone = companionCatalogueContent({ catalogue });
+    expect(catA).toBe(catNone);
+    expect(catB).toBe(catNone);
+  });
+
+  it('a turn built with no appMode option carries neither app’s strings and no app-mode message', () => {
+    registerAppMode('fixture-app-a', { prompt: 'Control fixture app A.' });
+    registerAppMode('fixture-app-b', { prompt: 'Control fixture app B.' });
+
+    const turn = buildCompanionTurnMessages('hello', PERSONA);
+    expect(turn).toHaveLength(2);
+    const content = turn.map((m) => m.content).join('\n');
+    expect(content).not.toContain('Control fixture app A.');
+    expect(content).not.toContain('Control fixture app B.');
+    expect(content).not.toContain(APP_MODE_HEADER);
+  });
+
+  it('matches the exact app id — a registered prefix id is not returned for a longer id (app vs app-two)', () => {
+    registerAppMode('app', {
+      prompt: 'Control app.',
+      context: () => appModeContextOf('app', [{ key: 'state', value: 'app-state-value' }]),
+    });
+    registerAppMode('app-two', {
+      prompt: 'Control app two.',
+      context: () => appModeContextOf('app-two', [{ key: 'state', value: 'two-state-value' }]),
+    });
+
+    const two = readAppModeTurnData('app-two');
+    expect(two?.prompt).toBe('Control app two.');
+    expect(two?.context).toContain('two-state-value');
+    expect(two?.context).not.toContain('app-state-value');
+    expect(two?.appId).toBe('app-two');
+
+    const app = readAppModeTurnData('app');
+    expect(app?.prompt).toBe('Control app.');
+    expect(app?.context).toContain('app-state-value');
+    expect(app?.context).not.toContain('two-state-value');
+
+    const turnTwo = buildCompanionTurnMessages('hello', PERSONA, { appMode: two as AppModeTurnData });
+    const turnTwoContent = turnTwo.map((m) => m.content).join('\n');
+    expect(turnTwoContent).toContain('Control app two.');
+    expect(turnTwoContent).toContain('two-state-value');
+    expect(turnTwoContent).not.toContain('app-state-value');
+    expect(turnTwoContent).toContain('APP MODE (app-two / app-two):');
+  });
+});
+
+describe('#3508 ST-2 — Q-15: fresh read per turn; companionDispatch stays pure', () => {
+  it('a changed provider value produces two different rendered contexts across two turns', () => {
+    let calls = 0;
+    const provider = vi.fn<AppModeContextProvider>(() => {
+      calls += 1;
+      return appModeContextOf('fresh-app', [{ key: 'state', value: `element-${calls}` }]);
+    });
+    registerAppMode('fresh-app', { prompt: 'Control the fresh app.', context: provider });
+
+    const first = readAppModeTurnData('fresh-app');
+    const second = readAppModeTurnData('fresh-app');
+
+    // The provider is invoked on EVERY read — never cached.
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(first?.context).not.toBeNull();
+    expect(second?.context).not.toBeNull();
+    expect(first?.context).not.toBe(second?.context);
+
+    const turnOne = companionAppModeContent({ appMode: first as AppModeTurnData });
+    const turnTwo = companionAppModeContent({ appMode: second as AppModeTurnData });
+    expect(turnOne).not.toBeNull();
+    expect(turnTwo).not.toBeNull();
+    expect(turnOne).toContain('element-1');
+    expect(turnTwo).toContain('element-2');
+    expect(turnOne).not.toBe(turnTwo);
+
+    const builtOne = buildCompanionTurnMessages('hello', PERSONA, { appMode: first as AppModeTurnData });
+    const builtTwo = buildCompanionTurnMessages('hello', PERSONA, { appMode: second as AppModeTurnData });
+    expect(builtOne).not.toStrictEqual(builtTwo);
+    expect(builtOne[1]?.content).toContain('element-1');
+    expect(builtTwo[1]?.content).toContain('element-2');
+  });
+
+  it('companionDispatch.ts imports AppModeTurnData type-only and nothing as a value from appMode.ts', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/shared/components/companion/companionDispatch.ts'),
+      'utf8',
+    );
+    const code = stripComments(source);
+    const imports = [
+      ...code.matchAll(/import\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/g),
+    ];
+    const fromAppMode = imports.filter((match) => (match[3] ?? '').endsWith('appMode'));
+    // Exactly ONE import from appMode.ts, and it is TYPE-only.
+    expect(fromAppMode).toHaveLength(1);
+    expect(fromAppMode[0]?.[3]).toBe('../../app-agent/appMode');
+    expect(fromAppMode[0]?.[1]).toBe('type ');
+    expect((fromAppMode[0]?.[2] ?? '').trim()).toBe('{ AppModeTurnData }');
+
+    // The module NEVER reads the app-mode registry as a value.
+    for (const registrySymbol of [
+      'registerAppMode',
+      'readAppModeTurnData',
+      'listAppModeAppIds',
+      'resetAppModeForTests',
+      'AppModeRegistrationError',
+    ]) {
+      expect(code, `companionDispatch.ts must not reference ${registrySymbol}`).not.toContain(
+        registrySymbol,
+      );
+    }
+  });
+});
+
+describe('#3508 ST-2 — Q-19: the rendered message at the context cap (8192 accepted / 8193 → marker)', () => {
+  it('an 8192-byte serialized context renders the full context under the CONTEXT: label (multi-byte control)', () => {
+    expect(APP_MODE_CONTEXT_MAX_BYTES).toBe(8192);
+    const value = capValueForSerializedBytes(APP_MODE_CONTEXT_MAX_BYTES);
+    registerAppMode(APP_MODE_CAP_APP, {
+      prompt: 'Control cap app.',
+      context: () => appModeContextOf(APP_MODE_CAP_APP, [{ key: 'state', value }]),
+    });
+
+    const data = readAppModeTurnData(APP_MODE_CAP_APP);
+    expect(data?.contextOmitted).toBe(false);
+    expect(data?.context).toBe(serializedEnvelope(APP_MODE_CAP_APP, value));
+    expect(utf8Bytes(data?.context ?? '')).toBe(8192);
+
+    const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+    expect(content).not.toBeNull();
+    expect(content).toContain(`${APP_MODE_CONTEXT_LABEL}\n`);
+    expect(content?.endsWith(`\n${data?.context}`)).toBe(true);
+    expect(content).not.toContain(APP_MODE_CONTEXT_OMITTED_MARKER);
+
+    const messages = buildCompanionTurnMessages('hello', PERSONA, { appMode: data as AppModeTurnData });
+    expect(messages[1]).toStrictEqual({ role: 'system', content: content as string });
+  });
+
+  it('8193 bytes yields context null + contextOmitted true; the last line is exactly the marker (no context text)', () => {
+    const value = capValueForSerializedBytes(APP_MODE_CONTEXT_MAX_BYTES + 1);
+    registerAppMode(APP_MODE_CAP_APP, {
+      prompt: 'Control cap app.',
+      context: () => appModeContextOf(APP_MODE_CAP_APP, [{ key: 'state', value }]),
+    });
+
+    const data = readAppModeTurnData(APP_MODE_CAP_APP);
+    expect(data?.context).toBeNull();
+    expect(data?.contextOmitted).toBe(true);
+
+    const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+    expect(content).not.toBeNull();
+    const lines = (content ?? '').split('\n');
+    expect(lines[lines.length - 1]).toBe(APP_MODE_CONTEXT_OMITTED_MARKER);
+    expect(lines).toStrictEqual([
+      'APP MODE (cap-app / cap-app):',
+      'PROMPT:',
+      'Control cap app.',
+      'CONTEXT OMITTED: over cap',
+    ]);
+    expect(content).not.toContain(APP_MODE_CONTEXT_LABEL);
+    // None of the over-cap provider text reaches the message.
+    expect(content).not.toContain('xxxx');
+  });
+});
+
+describe('#3508 ST-2 — Q-20: the rendered app-mode message is bounded by APP_MODE_MAX_BYTES (16384)', () => {
+  it('exposes APP_MODE_MAX_BYTES = 16384', () => {
+    expect(APP_MODE_MAX_BYTES).toBe(16384);
+  });
+
+  it('a 4096-byte prompt plus an 8192-byte context renders at or under 16384 UTF-8 bytes', () => {
+    const prompt = '€'.repeat(1365) + 'a';
+    expect(utf8Bytes(prompt)).toBe(4096);
+    const value = capValueForSerializedBytes(APP_MODE_CONTEXT_MAX_BYTES);
+    registerAppMode(APP_MODE_CAP_APP, {
+      prompt,
+      context: () => appModeContextOf(APP_MODE_CAP_APP, [{ key: 'state', value }]),
+    });
+
+    const data = readAppModeTurnData(APP_MODE_CAP_APP);
+    expect(data?.context).not.toBeNull();
+    const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+    expect(content).not.toBeNull();
+    expect(utf8Bytes(content ?? '')).toBeLessThanOrEqual(APP_MODE_MAX_BYTES);
+    expect(content).toContain(prompt);
+    expect(content).toContain(data?.context ?? '');
+    expect(content).toContain(APP_MODE_CONTEXT_LABEL);
+  });
+
+  it('a 20000-byte provider context renders the prompt + the single marker line only, at or under 16384 bytes', () => {
+    const prompt = 'Control cap app.';
+    registerAppMode(APP_MODE_CAP_APP, {
+      prompt,
+      context: () => appModeContextOf(APP_MODE_CAP_APP, [{ key: 'state', value: 'x'.repeat(20000) }]),
+    });
+
+    const data = readAppModeTurnData(APP_MODE_CAP_APP);
+    expect(data?.context).toBeNull();
+    expect(data?.contextOmitted).toBe(true);
+
+    const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+    expect(content).toBe(
+      ['APP MODE (cap-app / cap-app):', 'PROMPT:', prompt, 'CONTEXT OMITTED: over cap'].join('\n'),
+    );
+    expect(utf8Bytes(content ?? '')).toBeLessThanOrEqual(APP_MODE_MAX_BYTES);
+    expect(content?.match(/CONTEXT OMITTED: over cap/g)).toHaveLength(1);
+    expect(content).not.toContain(APP_MODE_CONTEXT_LABEL);
+    // None of the over-cap provider text reaches the message.
+    expect(content).not.toContain('xxxxxxxxxx');
+  });
+
+  it('defensive: a message whose context would push it over 16384 bytes degrades to the marker form', () => {
+    const appMode = makeAppModeTurnData({ context: 'c'.repeat(20000) });
+    const content = companionAppModeContent({ appMode });
+
+    expect(content).not.toBeNull();
+    expect(utf8Bytes(content ?? '')).toBeLessThanOrEqual(APP_MODE_MAX_BYTES);
+    expect(content?.endsWith(`\n${APP_MODE_CONTEXT_OMITTED_MARKER}`)).toBe(true);
+    expect(content).not.toContain('cccccccccc');
+  });
+});
+
+describe('#3508 ST-2 — Q-21: every degraded provider shape renders the prompt-only message (no CONTEXT: line)', () => {
+  const PROMPT = 'Control the degraded app.';
+  const degradedShapes: ReadonlyArray<readonly [string, AppModeDeclaration]> = [
+    ['context key absent', { prompt: PROMPT }],
+    ['provider returning null', { prompt: PROMPT, context: () => null }],
+    [
+      'provider returning { entries: [] }',
+      { prompt: PROMPT, context: () => ({ entries: [] }) as unknown as AppModeContext },
+    ],
+    [
+      'provider returning a malformed payload (version not 1)',
+      {
+        prompt: PROMPT,
+        context: () =>
+          ({ version: 2, appId: 'degraded-app', entries: [{ key: 'k', value: 'v' }] }) as unknown as AppModeContext,
+      },
+    ],
+    [
+      'provider returning a malformed payload (entries not an array)',
+      {
+        prompt: PROMPT,
+        context: () =>
+          ({ version: 1, appId: 'degraded-app', entries: 'not-an-array' }) as unknown as AppModeContext,
+      },
+    ],
+    [
+      'provider returning a malformed payload (non-string value)',
+      {
+        prompt: PROMPT,
+        context: () =>
+          ({ version: 1, appId: 'degraded-app', entries: [{ key: 'k', value: 5 }] }) as unknown as AppModeContext,
+      },
+    ],
+    [
+      'provider throwing',
+      {
+        prompt: PROMPT,
+        context: () => {
+          throw new Error('provider exploded');
+        },
+      },
+    ],
+  ];
+
+  for (const [label, declaration] of degradedShapes) {
+    it(`${label} → prompt-only message, one app-mode message, the turn is not blocked`, () => {
+      registerAppMode('degraded-app', declaration);
+      const data = readAppModeTurnData('degraded-app');
+      expect(data, label).not.toBeNull();
+      expect(data?.context).toBeNull();
+      expect(data?.contextOmitted).toBe(false);
+
+      const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+      expect(content).toBe(
+        ['APP MODE (degraded-app / degraded-app):', 'PROMPT:', PROMPT].join('\n'),
+      );
+      expect(content).not.toContain(APP_MODE_CONTEXT_LABEL);
+      expect(content).not.toContain(APP_MODE_CONTEXT_OMITTED_MARKER);
+
+      const messages = buildCompanionTurnMessages('hello', PERSONA, {
+        appMode: data as AppModeTurnData,
+      });
+      expect(messages).toHaveLength(3);
+      expect(messages[0]).toStrictEqual({ role: 'system', content: PERSONA });
+      expect(messages[1]).toStrictEqual({ role: 'system', content: content as string });
+      expect(messages[2]).toStrictEqual({ role: 'user', content: 'hello' });
+    });
+  }
+});
+
+describe('#3508 ST-2 — Q-10: the FIFO carries the app-mode data across the wait', () => {
+  it('stores appMode on the queued item and returns the same reference on dequeue', () => {
+    const queue = createCompanionSendQueue();
+    const appMode = makeAppModeTurnData();
+    const result = queue.enqueue('bound turn', { appMode });
+    const item = queue.dequeue();
+
+    expect(item).toEqual({ id: result.queueId, text: 'bound turn', appMode });
+    expect(item?.appMode).toBe(appMode);
+    expect('appMode' in (item as object)).toBe(true);
+  });
+
+  it('a drained bound turn deep-equals an unqueued bound turn with the same appMode', () => {
+    const queue = createCompanionSendQueue();
+    const appMode = makeAppModeTurnData();
+    const context = makeContext();
+    queue.enqueue('bound turn', { context, appMode });
+    const drained = queue.dequeue();
+    expect(drained).toBeDefined();
+
+    const drainedTurn = buildCompanionTurnMessages(drained!.text, PERSONA, {
+      context: drained!.context,
+      appMode: drained!.appMode,
+    });
+    const unqueuedTurn = buildCompanionTurnMessages('bound turn', PERSONA, { context, appMode });
+
+    expect(drainedTurn).toStrictEqual(unqueuedTurn);
+    expect(drainedTurn).toHaveLength(4);
+    expect(drainedTurn[2]).toStrictEqual({
+      role: 'system',
+      content: companionAppModeContent({ appMode }),
+    });
+  });
+
+  it('two queued sends keep their own appMode; drainAll preserves the carry', () => {
+    const queue = createCompanionSendQueue();
+    const firstAppMode = makeAppModeTurnData({ appId: 'app-a', appName: 'app-a', prompt: 'Control app A.' });
+    const secondAppMode = makeAppModeTurnData({ appId: 'app-b', appName: 'app-b', prompt: 'Control app B.' });
+
+    queue.enqueue('no app mode');
+    queue.enqueue('first', { appMode: firstAppMode });
+    queue.enqueue('second', { appMode: secondAppMode });
+
+    const drained = queue.drainAll();
+    expect(drained).toHaveLength(3);
+    expect('appMode' in (drained[0] as object)).toBe(false);
+    expect(drained[1].appMode).toBe(firstAppMode);
+    expect(drained[2].appMode).toBe(secondAppMode);
+  });
+});
+
+describe('#3508 ST-2 — Q-26 / Q-33 / Q-23: the app-mode template adds no action id, RULE line or risk token; the catalogue is unchanged', () => {
+  beforeEach(() => {
+    registerOrderSurface('wireframe', WIREFRAME_ORDER_SURFACE);
+  });
+
+  it('Q-33: the rendered app-mode message carries none of the 14 declared Wireframe ids, no RULE: line, no risk token', () => {
+    registerAppMode('wireframe', { prompt: APP_MODE_PROMPT });
+    const data = readAppModeTurnData('wireframe');
+    expect(data).not.toBeNull();
+    const content = companionAppModeContent({ appMode: data as AppModeTurnData });
+    expect(content).not.toBeNull();
+
+    const declaredIds = WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id);
+    expect(declaredIds).toHaveLength(14);
+    for (const id of declaredIds) {
+      expect(content, `app-mode message must not carry ${id}`).not.toContain(id);
+    }
+    expect(content).not.toContain('RULE:');
+    expect(content).not.toContain('changing');
+    expect(content).not.toContain('destructive');
+    expect(content).not.toContain('read');
+    expect(content).toBe(
+      ['APP MODE (wireframe / wireframe):', 'PROMPT:', APP_MODE_PROMPT].join('\n'),
+    );
+    expect(utf8Bytes(content ?? '')).toBeLessThanOrEqual(APP_MODE_MAX_BYTES);
+  });
+
+  it('Q-33 / Q-26: the Wireframe catalogue message keeps its RULE: line once and its 14 action lines, with and without appMode', () => {
+    registerAppMode('wireframe', { prompt: APP_MODE_PROMPT });
+    const data = readAppModeTurnData('wireframe') as AppModeTurnData;
+    const catalogue = buildOrderCatalogue('wireframe', 'Wireframe');
+    expect(catalogue.scope).toBe('host');
+    expect(catalogue.actions).toHaveLength(14);
+
+    const withAppMode = companionCatalogueContent({ catalogue, appMode: data });
+    const withoutAppMode = companionCatalogueContent({ catalogue });
+    // The app-mode option NEVER alters the catalogue message.
+    expect(withAppMode).toBe(withoutAppMode);
+    expect(withAppMode).toBe(buildOrderCatalogueContext(catalogue));
+    expect(withAppMode?.match(/^RULE: /gm)).toHaveLength(1);
+    expect(withAppMode?.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(14);
+    for (const id of WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id)) {
+      expect(withAppMode).toContain(`- ${id} |`);
+    }
+
+    // The turn's catalogue slot is byte-identical with and without app mode.
+    const turnWith = buildCompanionTurnMessages('hello', PERSONA, { catalogue, appMode: data });
+    const turnWithout = buildCompanionTurnMessages('hello', PERSONA, { catalogue });
+    expect(turnWith[0]).toStrictEqual(turnWithout[0]);
+    expect(turnWith[0]?.content).toBe(withAppMode);
+    // The app-mode message is the ONE addition, and it is a `system` message only.
+    expect(turnWith).toHaveLength(4);
+    expect(turnWith[2]).toStrictEqual({
+      role: 'system',
+      content: companionAppModeContent({ appMode: data }) as string,
+    });
+    expect(turnWith.filter((m) => m.content.startsWith(APP_MODE_HEADER)).map((m) => m.role)).toEqual([
+      'system',
+    ]);
+  });
+
+  it('Q-26: the app-mode message produces no tool definition or offer — the catalogue tool definitions come only from the declared surface', () => {
+    registerAppMode('wireframe', { prompt: APP_MODE_PROMPT });
+    const data = readAppModeTurnData('wireframe') as AppModeTurnData;
+    const catalogue = buildOrderCatalogue('wireframe', 'Wireframe');
+    const definitions = orderCatalogueToolDefinitions(catalogue);
+
+    expect(definitions.map((definition) => definition.name)).toEqual(
+      WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id),
+    );
+    for (const definition of definitions) {
+      // The offer schema is unchanged: name/label/description/parameters only.
+      expect(Object.keys(definition).sort()).toEqual([
+        'description',
+        'label',
+        'name',
+        'parameters',
+      ]);
+    }
+    // The app-mode content contributes no definition of its own.
+    const appModeContent = companionAppModeContent({ appMode: data }) as string;
+    expect(appModeContent).not.toContain('parameters');
+    expect(appModeContent).not.toContain('"action"');
+  });
+
+  it('Q-23: a prompt naming an undeclared action crosses verbatim as data and mints no action — the id still classifies unknown', () => {
+    const undeclaredPrompt = 'Run wireframe.element.explode now.';
+    registerAppMode('wireframe-neg', { prompt: undeclaredPrompt });
+    const data = readAppModeTurnData('wireframe-neg');
+    expect(data).not.toBeNull();
+
+    const messages = buildCompanionTurnMessages('do it', PERSONA, {
+      appMode: data as AppModeTurnData,
+    });
+    const appModeMessage = messages.find((m) => m.content.startsWith(APP_MODE_HEADER));
+    expect(appModeMessage?.role).toBe('system');
+    expect(appModeMessage?.content).toContain(undeclaredPrompt);
+
+    // Positive control: the registered surface classifies a DECLARED id.
+    expect(classifyOrder('wireframe', 'wireframe.element.fill').risk).toBe('changing');
+    // The undeclared id named by the prompt stays fail-closed `unknown`.
+    expect(classifyOrder('wireframe', 'wireframe.element.explode')).toStrictEqual({
+      risk: 'unknown',
+      undoable: false,
+      consequence: null,
+    });
+    // The prompt registered no action: the declared id set is unchanged.
+    const catalogue = buildOrderCatalogue('wireframe', 'Wireframe');
+    expect(catalogue.actions.map((action) => action.id)).toEqual(
+      WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id),
+    );
+    expect(catalogue.actions.some((action) => action.id === 'wireframe.element.explode')).toBe(false);
+    // The closed risk vocabulary is unchanged.
+    expect([...ORDER_RISK_CLASSES]).toEqual(['read', 'changing', 'destructive', 'unknown']);
+  });
+});
+

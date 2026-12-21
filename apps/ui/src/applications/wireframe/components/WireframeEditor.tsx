@@ -27,6 +27,7 @@ import {
   COMPANION_GROUNDING_VERSION,
   registerCompanionGrounding,
 } from '../../../shared/companion/grounding';
+import { APP_MODE_VERSION, registerAppMode } from '../../../shared/app-agent/appMode';
 import { registerWireframeOrderSurface } from '../../../shared/order/wireframeOrderSurface';
 import { getApplications } from '../../applicationRegistry';
 import { formatGeometry } from '../model/geometry';
@@ -49,6 +50,20 @@ import { WireframeNewDocumentDialog } from './WireframeNewDocumentDialog';
 import { WireframePropertyPanel } from './WireframePropertyPanel';
 import { WireframeStatusBar } from './WireframeStatusBar';
 import { WireframeViewControls } from './WireframeViewControls';
+
+/**
+ * Spec #3508 ST-5 — the generic Wireframe app-mode control prompt.
+ *
+ * Deliberately generic Wireframe control content: it names the canvas, the live
+ * context and the shipped confirmation gate, never an individual action id and
+ * never a third-party/engine token (the rendered prompt is the same string).
+ */
+export const WIREFRAME_APP_MODE_PROMPT =
+  'You are in Wireframe app mode. Control the Wireframe canvas through its declared actions: ' +
+  'read the live document, page, selection and view from the context below before acting, ' +
+  'make small precise edits, and rely on the confirmation gate for every changing or ' +
+  'destructive step. The context is live state, not permission — only the declared actions ' +
+  'are available.';
 
 export function WireframeEditor(): React.ReactElement {
   return <WireframeShell />;
@@ -95,6 +110,50 @@ function WireframeShell(): React.ReactElement {
           },
           dirty: snapshot.dirty,
         };
+      }),
+    [],
+  );
+
+  // #3508 ST-5 — the FIRST production caller of the app-mode seam (G-525). This
+  // shell owns the live Wireframe state, so it registers the app's control prompt
+  // and a live context provider on mount (beside the grounding registration
+  // above) and disposes it in the cleanup. The provider reads the store
+  // SYNCHRONOUSLY at turn time (`getSnapshot()`), so the context is always the
+  // live document/selection — never a captured render snapshot — and no entry is
+  // flagged hidden/secret. `registerAppMode`'s disposer carries an identity
+  // guard, so a StrictMode remount replaces the entry and a stale cleanup never
+  // clears a newer mount's registration. This is the ONE production call site.
+  // #3508 ST-5 — the FIRST production caller of the app-mode seam (G-525). This
+  // shell owns the live Wireframe state, so it registers the app's control prompt
+  // and a live context provider on mount (beside the grounding registration
+  // above) and disposes it in the cleanup. The provider reads the store
+  // SYNCHRONOUSLY at turn time (`getSnapshot()`), so the context is always the
+  // live document/selection — never a captured render snapshot — and no entry is
+  // flagged hidden/secret. `registerAppMode`'s disposer carries an identity
+  // guard, so a StrictMode remount replaces the entry and a stale cleanup never
+  // clears a newer mount's registration. This is the ONE production call site.
+  useEffect(
+    () =>
+      registerAppMode(WIREFRAME_APP_ID, {
+        prompt: WIREFRAME_APP_MODE_PROMPT,
+        context: () => {
+          const snapshot = getSnapshot();
+          const { page, elements, groups } = snapshot.document;
+          return {
+            version: APP_MODE_VERSION,
+            appId: WIREFRAME_APP_ID,
+            entries: [
+              { key: 'elements.count', value: String(elements.length) },
+              { key: 'groups.count', value: String(groups.length) },
+              { key: 'selection.count', value: String(snapshot.selectedIds.length) },
+              { key: 'selection.ids', value: snapshot.selectedIds.join(',') },
+              { key: 'page.preset', value: page.preset },
+              { key: 'page.size', value: `${page.width}x${page.height}` },
+              { key: 'view.scale', value: String(snapshot.view.scale) },
+              { key: 'document.dirty', value: String(snapshot.dirty) },
+            ],
+          };
+        },
       }),
     [],
   );

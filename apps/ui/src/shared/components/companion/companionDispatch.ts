@@ -58,6 +58,12 @@ import type { LlmMessage } from '../../../app/adapters/HostAdapter';
 // read from here — the catalogue object arrives as an ask option.
 import { buildOrderCatalogueContext } from '../../order/orderCatalogue';
 import type { OrderCatalogue } from '../../order/orderCatalogue';
+// Spec #3508 ST-2 — the app-mode turn data arrives as an ask option and renders
+// as ONE additional `system` message AFTER the persona. The import is TYPE-only
+// (`AppModeTurnData`) and NOTHING is imported from `appMode.ts` as a value: this
+// module stays pure and NEVER reads the app-mode registry — the resolved turn
+// data arrives as an option, exactly like the catalogue object above.
+import type { AppModeTurnData } from '../../app-agent/appMode';
 
 /** What actually happened to a send. `rejected` is the ONLY non-accepting outcome. */
 export type CompanionSendOutcome = 'dispatched' | 'queued' | 'rejected';
@@ -105,6 +111,13 @@ export interface CompanionAskOptions {
    * catalogue builds the byte-identical legacy message list.
    */
   readonly catalogue?: OrderCatalogue;
+  /**
+   * Spec #3508 ST-2 — the bound application's resolved app-mode data (its
+   * control prompt and fresh bounded context), when the turn is addressed
+   * through a whole binding. ABSENT KEY when not supplied (G-413), so a turn
+   * without app mode builds the byte-identical legacy message list.
+   */
+  readonly appMode?: AppModeTurnData;
 }
 
 export interface QueuedCompanionSend {
@@ -139,6 +152,12 @@ export interface QueuedCompanionSend {
    * when it drains. ABSENT KEY when the send carried none (G-413).
    */
   readonly catalogue?: OrderCatalogue;
+  /**
+   * Spec #3508 ST-2 — the queued turn's app-mode data, so a bound send queued
+   * behind an in-flight generation still carries its control prompt and context
+   * when it drains. ABSENT KEY when the send carried none (G-413).
+   */
+  readonly appMode?: AppModeTurnData;
 }
 
 export interface CompanionSendQueue {
@@ -174,6 +193,7 @@ export function createCompanionSendQueue(): CompanionSendQueue {
       const description = options?.description;
       const bindingHostingId = options?.bindingHostingId;
       const catalogue = options?.catalogue;
+      const appMode = options?.appMode;
       // #3120 ST-3 — carry the grounding context across the wait. Spec #3246
       // (R-1.6) — carry the PAIR and its description too: a region turn queued
       // behind an in-flight generation must still be region-scoped when it drains
@@ -193,6 +213,9 @@ export function createCompanionSendQueue(): CompanionSendQueue {
         // Spec #3466 ST-1 — a queued BOUND turn keeps its catalogue so the
         // drained turn emits the same catalogue message as an unqueued turn.
         ...(catalogue !== undefined ? { catalogue } : {}),
+        // Spec #3508 ST-2 — a queued BOUND turn keeps its app-mode data so the
+        // drained turn emits the same app-mode message as an unqueued turn.
+        ...(appMode !== undefined ? { appMode } : {}),
       });
       return { outcome: 'queued', queuePosition: items.length, queueId: id };
     },
@@ -385,6 +408,75 @@ export function companionCatalogueContent(options?: CompanionAskOptions): string
 }
 
 /**
+ * Spec #3508 ST-2 — the rendered app-mode message's header token; the header
+ * line is `APP MODE (<appName> / <appId>):`.
+ */
+export const APP_MODE_HEADER = 'APP MODE';
+
+/** Spec #3508 ST-2 — the line label introducing the app's control prompt. */
+export const APP_MODE_PROMPT_LABEL = 'PROMPT:';
+
+/** Spec #3508 ST-2 — the line label introducing the app's serialized live context. */
+export const APP_MODE_CONTEXT_LABEL = 'CONTEXT:';
+
+/** Spec #3508 ST-2 — the explicit over-cap marker, rendered INSTEAD of any context text. */
+export const APP_MODE_CONTEXT_OMITTED_MARKER = 'CONTEXT OMITTED: over cap';
+
+/**
+ * The rendered app-mode message's bound, in UTF-8 bytes. Mirrors
+ * `APP_MODE_MAX_BYTES` in `shared/app-agent/appMode.ts` — repeated here as a
+ * literal because this module imports NOTHING from that module as a value (it
+ * stays pure and never reads the app-mode registry). The ST-2 pin asserts the
+ * two constants agree and that the rendered message measures at or under it.
+ */
+const APP_MODE_MESSAGE_MAX_BYTES = 16384;
+
+/** The app-mode header line: `APP MODE (<appName> / <appId>):`. */
+function appModeHeaderLine(appMode: AppModeTurnData): string {
+  return `${APP_MODE_HEADER} (${appMode.appName} / ${appMode.appId}):`;
+}
+
+/**
+ * Spec #3508 ST-2 — the ONE app-mode decision: the content for the single
+ * additional `system` message carrying the bound app's control prompt and its
+ * fresh bounded context, or `null` when no app-mode data was supplied.
+ *
+ * `null` (no `appMode`) is the legacy case: the message list is untouched.
+ * Deterministic, `\n`-joined, bounded by `APP_MODE_MAX_BYTES` UTF-8 bytes:
+ *
+ *   APP MODE (<appName> / <appId>):
+ *   PROMPT:
+ *   <prompt>
+ *   CONTEXT:
+ *   <context>                     (when `context !== null`)
+ *
+ * When `context` is null and `contextOmitted` is false, the `CONTEXT:` block is
+ * omitted entirely (prompt-only). When `contextOmitted` is true, the last line
+ * is exactly `CONTEXT OMITTED: over cap` — never truncated context text. A
+ * message whose context would push it over the bound degrades to that same
+ * marker form.
+ *
+ * The prompt and context are DATA: this template adds no `RULE:` line, no
+ * declared action id and no risk token of its own — the catalogue message
+ * remains the sole declared-action list and its `RULE:` line the sole action
+ * rule.
+ */
+export function companionAppModeContent(options?: CompanionAskOptions): string | null {
+  const appMode = options?.appMode;
+  if (appMode === undefined) return null;
+  const head = [appModeHeaderLine(appMode), APP_MODE_PROMPT_LABEL, appMode.prompt];
+  if (appMode.context !== null) {
+    const withContext = [...head, APP_MODE_CONTEXT_LABEL, appMode.context].join('\n');
+    if (utf8ByteLength(withContext) <= APP_MODE_MESSAGE_MAX_BYTES) return withContext;
+    return [...head, APP_MODE_CONTEXT_OMITTED_MARKER].join('\n');
+  }
+  if (appMode.contextOmitted) {
+    return [...head, APP_MODE_CONTEXT_OMITTED_MARKER].join('\n');
+  }
+  return head.join('\n');
+}
+
+/**
  * #3120 ST-3 — build the ONE fresh turn a companion ask sends. When a bounded
  * `context` is present, exactly ONE grounding `system` message carrying
  * `JSON.stringify(context)` is PREPENDED before the existing `FREDO_CHAT_PERSONA`
@@ -398,6 +490,16 @@ export function companionCatalogueContent(options?: CompanionAskOptions): string
  * message: it rides as the turn's single image attachment
  * (`LlmChatWithStatusOptions.imageBase64`). With no `screen` supplied, nothing is
  * added — a supplied pair adds exactly ONE message.
+ *
+ * Spec #3466 ST-1 — when a `catalogue` is supplied, exactly ONE ADDITIONAL
+ * `system` message (the bound app's declared action catalogue) sits after the
+ * screen-context message and before the persona.
+ *
+ * Spec #3508 ST-2 — when `appMode` data is supplied, exactly ONE ADDITIONAL
+ * `system` message (the bound app's control prompt and fresh bounded context)
+ * sits AFTER the persona and BEFORE the user message. The full order is
+ * `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]`; an
+ * absent `appMode` adds nothing, keeping the legacy list byte-identical.
  *
  * `text` is `''` for an audio turn — the captured clip (attached by the backend
  * renderer) remains the turn's input; the seam never fabricates a transcript.
@@ -418,6 +520,13 @@ export function buildCompanionTurnMessages(
   const catalogue = companionCatalogueContent(options);
   if (catalogue !== null) messages.push({ role: 'system', content: catalogue });
   messages.push({ role: 'system', content: persona });
+  // Spec #3508 ST-2 — the app-mode system message sits AFTER the persona and
+  // BEFORE the user turn: [grounding?, screen?, catalogue?, persona, app-mode?, user].
+  // Absent app mode adds nothing, keeping the legacy list byte-identical; the
+  // global persona message stays byte-identical and in place (app mode is added
+  // alongside it, never replacing it).
+  const appMode = companionAppModeContent(options);
+  if (appMode !== null) messages.push({ role: 'system', content: appMode });
   messages.push({ role: 'user', content: text });
   return messages;
 }

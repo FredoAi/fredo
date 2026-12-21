@@ -73,11 +73,29 @@
  * Pure by construction: no React, no DOM, no IPC, no side effects. The only state
  * it reads is the run's own module-scoped state — the placement store and the
  * declared order-surface registry.
+ *
+ * # The app-mode receipt facts (Spec #3508 ST-3)
+ *
+ * Four REQUIRED fields prove what the bound turn's app-mode option actually
+ * carried (G-511) — derived from the turn's OWN `appMode` option, never from a
+ * registry read:
+ *
+ *   - `appModePromptBytes` — UTF-8 bytes of the control prompt that crossed; `0`
+ *     when the turn carried no app mode;
+ *   - `appModeContextBytes` — UTF-8 bytes of the serialized context that crossed;
+ *     `0` when none or omitted;
+ *   - `appModeContextDigest` — `contentDigest` of the same context bytes; `''`
+ *     when none or omitted;
+ *   - `appModeContextOmitted` — true iff the over-cap omission marker crossed.
+ *
+ * REQUIRED on the wire with no `serde(default)` on the Rust side: a defaulted
+ * `0` would make an app-mode-bearing turn read as one with no app mode.
  */
 
 import { readPlacement } from '../placement/placementStore';
 import { readOrderSurface } from '../order/actionRisk';
 import { locateAppDescriptionSource } from './description';
+import type { AppModeTurnData } from '../app-agent/appMode';
 import type { RegionScope } from './regionSelection';
 import { contentDigest, utf8ByteLength } from './screenOutline';
 import {
@@ -236,6 +254,30 @@ export interface CompanionInjectionFacts {
    * populates it. REQUIRED, never an absent key.
    */
   readonly boundHostingId: string;
+  /**
+   * Spec #3508 ST-3 — UTF-8 bytes of the app-mode control prompt that crossed
+   * this turn's app-mode system message; `0` when the turn carried no app mode.
+   * REQUIRED on the wire, never defaulted.
+   */
+  readonly appModePromptBytes: number;
+  /**
+   * Spec #3508 ST-3 — UTF-8 bytes of the serialized app-mode context that
+   * crossed; `0` when none or when the over-cap omission marker crossed instead.
+   * REQUIRED on the wire, never defaulted.
+   */
+  readonly appModeContextBytes: number;
+  /**
+   * Spec #3508 ST-3 — `contentDigest` of the same context bytes; `''` when none
+   * or omitted. The freshness witness: a changed provider value yields a new
+   * digest across turns. REQUIRED on the wire, never defaulted.
+   */
+  readonly appModeContextDigest: string;
+  /**
+   * Spec #3508 ST-3 — true iff the over-cap omission marker crossed (the turn's
+   * `contextOmitted` flag). REQUIRED on the wire, never defaulted: a defaulted
+   * `false` would make an omitted turn read as a context-bearing one (G-511).
+   */
+  readonly appModeContextOmitted: boolean;
 }
 
 
@@ -282,6 +324,14 @@ export interface CompanionInjectionInput {
    * "not bound" value — never a `null`).
    */
   readonly boundHostingId?: string;
+  /**
+   * Spec #3508 ST-3 — the app-mode data the turn carried, from the turn's OWN
+   * ask option (never a registry read). ABSENT when the turn carried no app
+   * mode (an unbound / mention / geometry / home turn, or a bound turn over an
+   * app that registered none), which lands the four app-mode facts at their
+   * real zero values (`0` / `0` / `''` / `false`).
+   */
+  readonly appMode?: AppModeTurnData;
 }
 
 /**
@@ -322,6 +372,15 @@ export function buildCompanionInjectionFacts(
     orderSurfaceScope === 'host' ? readOrderSurface(input.appId) : null;
   const regionRect = input.regionRect;
 
+  // Spec #3508 ST-3 — the four app-mode facts derive from the turn's OWN
+  // `appMode` option (never a registry read): the prompt bytes and the context
+  // bytes/digest of exactly what crossed, and whether the over-cap omission
+  // marker crossed instead of any context text.
+  const appMode = input.appMode;
+  const appModeContext = appMode === undefined ? null : appMode.context;
+  const appModeContextOmitted = appMode !== undefined && appMode.contextOmitted === true;
+  const appModeContextCrossed = appModeContext !== null && !appModeContextOmitted;
+
   return {
     appId: input.appId,
     taught: pairPathTaught(),
@@ -360,5 +419,13 @@ export function buildCompanionInjectionFacts(
     // an unbound / mention / geometry turn lands `''` (the wire's real "not bound"
     // value). #3350's seam declared this field; slice 1 IS its producer.
     boundHostingId: input.boundHostingId ?? '',
+    // Spec #3508 ST-3 — the app-mode receipt: `0` / `0` / `''` / `false` are the
+    // real "no app mode" values, derived from the turn's own option.
+    appModePromptBytes: appMode === undefined ? 0 : utf8ByteLength(appMode.prompt),
+    appModeContextBytes:
+      appModeContextCrossed && appModeContext !== null ? utf8ByteLength(appModeContext) : 0,
+    appModeContextDigest:
+      appModeContextCrossed && appModeContext !== null ? contentDigest(appModeContext) : '',
+    appModeContextOmitted,
   };
 }
