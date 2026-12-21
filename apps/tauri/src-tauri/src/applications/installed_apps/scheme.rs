@@ -39,7 +39,11 @@
 //! 4. **The served document** — the app's HTML with the host-authored
 //!    `<style>` block (theme custom properties + the panel styles) and the
 //!    `__fredo/bootstrap.js` script injected, so the loading → usable /
-//!    loading → failure lifecycle lives at the same origin as the app.
+//!    loading → failure lifecycle lives at the same origin as the app. The
+//!    `/__fredo/bootstrap.js` RESPONSE BODY is composed (Spec #3564 ST-1): the
+//!    bootstrap, the shared outline projector, the agent seam and the frame
+//!    relay listener ([`RELAY_SCRIPT`]) — the document markup is unchanged, no
+//!    new `<script>` tag and no new config key.
 //! 5. **The outline uplink** (Spec #3244 ST-7) — the `__fredo/beacon` INGRESS: a
 //!    same-origin sub-resource load from the child document carrying its screen
 //!    outline, observed here and handed to [`super::beacon`] (which treats it as
@@ -88,6 +92,32 @@ pub const RESERVED_SEGMENT: &str = RESERVED_PATH_SEGMENT;
 /// The bootstrap, embedded at compile time. It is host-authored code, so its
 /// bytes are trusted by construction and are not in an install record.
 pub const BOOTSTRAP_SCRIPT: &str = include_str!("bootstrap.js");
+
+/// The frame-side relay listener (Spec #3564 ST-1), embedded at compile time.
+///
+/// Host-authored code, like [`BOOTSTRAP_SCRIPT`]: its bytes are trusted by
+/// construction and are not in an install record. [`served_bootstrap_script`]
+/// composes it into the `/__fredo/bootstrap.js` response beside the bootstrap,
+/// the shared outline projector and the agent seam it dispatches to.
+pub const RELAY_SCRIPT: &str = include_str!("relay.js");
+
+/// The composed body served at [`Route::Bootstrap`] (`/__fredo/bootstrap.js`).
+///
+/// Spec #3564 ST-1 — the framed `fredoapp` document receives the frame-side
+/// relay listener beside the pieces it dispatches to: the bootstrap (theme
+/// apply + lifecycle), the shared outline projector and the agent seam
+/// (report / run). Each part appears exactly once, in this order. The served
+/// HTML document markup ([`render_document`]) is UNCHANGED — no new `<script>`
+/// tag and no new config key.
+pub fn served_bootstrap_script() -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        BOOTSTRAP_SCRIPT,
+        super::beacon::OUTLINE_PROJECTOR_SOURCE,
+        super::beacon::AGENT_SEAM_SOURCE,
+        RELAY_SCRIPT
+    )
+}
 
 /// The child document's Content-Security-Policy — **the exact string**, pinned
 /// verbatim by `the_csp_string_is_the_plans_and_the_tauri_config_is_untouched`.
@@ -1085,9 +1115,10 @@ pub fn serve_request_with_backend(
     manager: Option<&LocalBackendManager>,
 ) -> ServedResponse {
     match route(path) {
-        Ok(Route::Bootstrap) => {
-            ServedResponse::ok(JAVASCRIPT_CONTENT_TYPE, BOOTSTRAP_SCRIPT.as_bytes().to_vec())
-        }
+        Ok(Route::Bootstrap) => ServedResponse::ok(
+            JAVASCRIPT_CONTENT_TYPE,
+            served_bootstrap_script().into_bytes(),
+        ),
         // The beacon ingress is STATEFUL (a nonce store + the ingress receipt),
         // so the real serve happens in `handle_uri_request`, which holds the app
         // handle. This pure helper answers only so routing stays unit-testable.
@@ -2064,6 +2095,175 @@ mod tests {
         assert!(
             !source.contains("var(--accent-primary)2"),
             "alpha-append onto a var() reference is invalid CSS"
+        );
+    }
+
+    // ── 6b. The composed served bootstrap and the frame relay (Spec #3564 ST-1) ──
+
+    /// The composed `/__fredo/bootstrap.js` body carries the bootstrap, the
+    /// shared outline projector, the agent seam and the frame relay listener —
+    /// each exactly once, in that order (QA-1.4).
+    #[test]
+    fn served_bootstrap_script_composes_bootstrap_projector_seam_and_relay_once_each() {
+        let composed = served_bootstrap_script();
+        let expected = format!(
+            "{}\n{}\n{}\n{}",
+            BOOTSTRAP_SCRIPT,
+            super::super::beacon::OUTLINE_PROJECTOR_SOURCE,
+            super::super::beacon::AGENT_SEAM_SOURCE,
+            RELAY_SCRIPT
+        );
+        assert_eq!(
+            composed, expected,
+            "the composed body is the four parts joined by newlines"
+        );
+
+        // Non-vacuity: every part is a real, non-empty source.
+        for (name, part) in [
+            ("bootstrap", BOOTSTRAP_SCRIPT),
+            ("projector", super::super::beacon::OUTLINE_PROJECTOR_SOURCE),
+            ("agent seam", super::super::beacon::AGENT_SEAM_SOURCE),
+            ("relay", RELAY_SCRIPT),
+        ] {
+            assert!(!part.is_empty(), "the {name} part must be a real source");
+            assert_eq!(
+                composed.matches(part).count(),
+                1,
+                "the composed body must carry the {name} part exactly once"
+            );
+        }
+        assert_eq!(
+            composed.len(),
+            BOOTSTRAP_SCRIPT.len()
+                + super::super::beacon::OUTLINE_PROJECTOR_SOURCE.len()
+                + super::super::beacon::AGENT_SEAM_SOURCE.len()
+                + RELAY_SCRIPT.len()
+                + 3,
+            "no bytes beyond the four parts and the three joining newlines"
+        );
+
+        // Composition order: bootstrap -> projector -> agent seam -> relay.
+        let mut previous = 0usize;
+        for part in [
+            BOOTSTRAP_SCRIPT,
+            super::super::beacon::OUTLINE_PROJECTOR_SOURCE,
+            super::super::beacon::AGENT_SEAM_SOURCE,
+            RELAY_SCRIPT,
+        ] {
+            let at = composed.find(part).expect("part present");
+            assert!(at >= previous, "parts must appear in composition order");
+            previous = at + part.len();
+        }
+        assert_ne!(
+            composed, BOOTSTRAP_SCRIPT,
+            "the composed body must actually add the projector, seam and relay"
+        );
+    }
+
+    /// `relay.js` carries the three envelope type literals, the parent/source/
+    /// origin guards and the three existing frame-global calls (QA-1.4, QA-3.6).
+    #[test]
+    fn the_relay_source_carries_the_three_types_the_guard_checks_and_the_three_global_calls() {
+        let source = RELAY_SCRIPT;
+
+        for message_type in [
+            "\"fredo-relay:theme\"",
+            "\"fredo-relay:report-agent\"",
+            "\"fredo-relay:run-order\"",
+        ] {
+            assert!(
+                source.contains(message_type),
+                "relay.js must carry the {message_type} envelope type literal"
+            );
+        }
+
+        // The frame-only, source and origin guards (R-1.4, R-3.5).
+        assert!(
+            source.contains("window.parent !== window"),
+            "relay.js must require a framed document at install"
+        );
+        assert!(
+            source.contains("event.source === window.parent"),
+            "relay.js must accept only the parent window as the message source"
+        );
+        assert!(
+            source.contains("document.referrer"),
+            "relay.js must derive the host origin from document.referrer"
+        );
+        assert!(
+            source.contains("new URL(document.referrer)"),
+            "relay.js must parse the referrer as a URL for its origin"
+        );
+        assert!(
+            source.contains("event.origin === hostOrigin"),
+            "relay.js must accept only the derived host origin"
+        );
+
+        // The three existing frame-global dispatches, with their exact arguments.
+        assert!(
+            source.contains("window.__FREDO_APPLY_THEME__(data.payload)"),
+            "relay.js must dispatch the theme envelope to __FREDO_APPLY_THEME__"
+        );
+        assert!(
+            source.contains("window.__FREDO_REPORT_AGENT__(data.nonce, data.maxNodes)"),
+            "relay.js must dispatch the report envelope to __FREDO_REPORT_AGENT__"
+        );
+        assert!(
+            source.contains("window.__FREDO_RUN_ORDER__(data.nonce, data.stepsJson, data.maxNodes)"),
+            "relay.js must dispatch the run envelope to __FREDO_RUN_ORDER__"
+        );
+
+        // No frame->host message channel is added: the beacon remains the
+        // frame->host result path.
+        assert!(
+            !source.contains("window.parent.postMessage("),
+            "relay.js must not post back to the host"
+        );
+    }
+
+    /// `/__fredo/bootstrap.js` serves the COMPOSED body — in the pure serve
+    /// helper and in the registered handler that delegates to it (QA-1.4).
+    #[test]
+    fn the_bootstrap_route_serves_the_composed_script_body() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let response = serve_request(
+            directory.path(),
+            "/__fredo/bootstrap.js",
+            &fallback_theme(),
+        );
+        assert_eq!(response.status, StatusCode::OK.as_u16());
+        assert_eq!(response.content_type, JAVASCRIPT_CONTENT_TYPE);
+        let body = String::from_utf8(response.body).expect("utf8");
+        assert_eq!(
+            body,
+            served_bootstrap_script(),
+            "the bootstrap route serves the composed body"
+        );
+        assert_ne!(
+            body, BOOTSTRAP_SCRIPT,
+            "the served body must be more than the bare bootstrap"
+        );
+        assert!(
+            body.contains("\"fredo-relay:theme\""),
+            "the served body must carry the relay listener"
+        );
+
+        // The registered handler (`handle_uri_request`) serves the same
+        // composed body through its ONE call site, `serve_request_with_backend`.
+        let source = include_str!("scheme.rs");
+        let handler_start = source
+            .find("pub fn handle_uri_request(")
+            .expect("the registered handler exists");
+        let tests_start = source[handler_start..]
+            .find("#[cfg(test)]")
+            .map(|offset| handler_start + offset)
+            .expect("the test module follows the handler");
+        let handler_region = &source[handler_start..tests_start];
+        assert!(
+            handler_region.contains(
+                "serve_request_with_backend(&data_dir, &path, &theme, manager.as_deref())"
+            ),
+            "the registered handler must serve the bootstrap through serve_request_with_backend"
         );
     }
 
