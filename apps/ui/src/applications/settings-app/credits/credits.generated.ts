@@ -1,4 +1,4 @@
-// GENERATED FILE — do not edit. Regenerate with "pnpm credits:generate". Source: docs/THIRD_PARTY_NOTICES.md @ sha256:5f14a2a61f1359989053ec82c81cf8dd6dd9641aa6958664dd853edb224e48fd
+// GENERATED FILE — do not edit. Regenerate with "pnpm credits:generate". Source: docs/THIRD_PARTY_NOTICES.md @ sha256:d8ae631084a06219c4421c68039e86ba213544058cae0874aade503a1b7c2793
 
 export interface CreditField {
   readonly label: string;
@@ -340,6 +340,6 @@ export const DOOM_TRADEMARK: TrademarkNotice = {
 
 export const CREDITS_SOURCE: CreditsSource = {
   "docPath": "docs/THIRD_PARTY_NOTICES.md",
-  "docSha256": "5f14a2a61f1359989053ec82c81cf8dd6dd9641aa6958664dd853edb224e48fd",
+  "docSha256": "d8ae631084a06219c4421c68039e86ba213544058cae0874aade503a1b7c2793",
   "generatorVersion": 1
 };
