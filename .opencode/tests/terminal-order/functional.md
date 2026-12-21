@@ -382,14 +382,18 @@
   **Blind spot:** a NEW file added under `capabilities/`/`permissions/` is not a change to a named
   file (F-32 catches the installed tier only).
 
-- [ ] **F-32 (REQ-W21) [structural] — the installed tier: one capability, one permission, no
-  `core:*`.**
+- [ ] **F-32 (REQ-W21) [structural] (RE-CUT by Spec #3502) — the installed tier: one capability, the
+  ordered 8-entry named companion-host permission set, every `core:*` inside the 3-entry `core:event`
+  allowlist.**
   `cargo test -p fredo capability_guard` and `cargo test -p fredo command_manifest` (from
   `apps/tauri/src-tauri`).
   **Expected:** all six named instruments green; the census's file count quoted (a zero-file read
   FAILS).
-  **FAIL if:** any test fails, the permission set is not exactly `allow-installed-app-invoke`, a
-  `core:*` entry appears, or the census reads zero files.
+  **FAIL if:** any test fails, the permission set is not exactly the ordered 8-entry named
+  companion-host set (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+  `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+  `allow-llm-chat-with-status`, `allow-installed-app-invoke`), a `core:*` outside the 3-entry
+  `core:event` allowlist appears, or the census reads zero files.
 
 - [ ] **F-33 (REQ-W22a) [structural] — no component action, exactly one order action.**
   **Expected:** `new TerminalFeature().agentComponents()` is `[]`; `readOrderSurface('terminal')` is
@@ -852,17 +856,24 @@
 - [ ] **F-59 (R-4) [structural] — the artifacts are BYTE-UNCHANGED and the declared set is exact.**
   Run the committed pin and the two cargo censuses; hash the seven pinned artifacts; read
   `TerminalFeature.agentComponents()` and the terminal's declared ids.
-  **Expected:** 7 of 7 digests equal their baselines (`permissions/app/default.toml`,
-  `capabilities/app-commands.json`, `capabilities/installed-app-commands.json`,
+  **Expected:** the seven pinned artifacts are byte-unchanged BY THE #3291 TERMINAL-ORDER SLICE —
+  attribute every hunk: `capabilities/installed-app-commands.json` carries the Spec #3502 ordered
+  8-entry named companion-host re-cut (quote the per-path diffstat and attribute each hunk; the
+  pre-widening "byte-unchanged" for that file is superseded, never deleted) and every other path is
+  byte-equal to its baseline (`permissions/app/default.toml`, `capabilities/app-commands.json`,
   `capabilities/overlay-commands.json`, `src/runtime/command_manifest.rs`, `src/lib.rs`, `Cargo.toml`
-  — all under `apps/tauri/src-tauri/`), and `git diff origin/main HEAD --` over the same seven is
-  empty; the installed tier reaches `installed-*` from exactly ONE file
-  (`installed-app-commands.json`, identifier `installed-app-commands`, windows `['installed-*']`) whose
-  permissions are EXACTLY `['allow-installed-app-invoke']` with 0 `core:*` entries; the capabilities
+  — all under `apps/tauri/src-tauri/`); the installed tier reaches `installed-*` from exactly ONE file
+  (`installed-app-commands.json`, identifier `installed-app-commands`, windows `['installed-*']`, no
+  `webviews`, no `remote`) whose permissions are EXACTLY the ordered 8-entry named companion-host set
+  (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+  `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+  `allow-llm-chat-with-status`, `allow-installed-app-invoke`) with every `core:*` entry inside the
+  3-entry `core:event` allowlist; the capabilities
   census's file count is printed and non-zero; `agentComponents()` is `[]`; the terminal declares
   exactly the 2 ids its own declarations name.
-  **FAIL if:** a digest differs; the diff is non-empty; the installed tier gains a capability, a
-  permission or a `core:*` entry; the census reads ZERO files (a failed instrument); `agentComponents()`
+  **FAIL if:** a digest differs on a path the #3291 slice touched; the diff is non-empty beyond the
+  attributed Spec #3502 re-cut; the installed tier gains a capability, a permission outside the ordered
+  named set or a `core:*` outside the 3-entry `core:event` allowlist; the census reads ZERO files (a failed instrument); `agentComponents()`
   is non-empty; or a boundary control passes on its mutated input (a command added to the manifest; a
   grant added to `app-commands.json`; a THIRD terminal declaration).
   **Population (G-593):** each capability entry is bound by its FILE, and `allow-get-pty-buffer` — now

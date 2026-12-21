@@ -116,56 +116,51 @@
 
 ## AC-2 — the companion is drawn over the target
 
-- [ ] **F-1 [live] The shipped IPC channel re-addresses the arrival onto the overlay.**
+- [ ] **F-1 [live] (RE-CUT by Spec #3502 — the re-address is retired) An arrival at `installed-<id>` mounts the companion in the `installed-<id>` HOST window and creates NO `companion-overlay` window.**
       From `main`: `invoke('companion_binding_teleport', {targetLabel:'installed-<id>', appId:'<id>',
-      anchorX:120, anchorY:80})` (`applications/companion_binding/commands.rs:139-145`). Then read
-      FIVE channels: `tauri_manage_window action="list"`; `invoke('hosting_screen_rect',
-      {hostingId:'installed-<id>'})` and `{hostingId:'companion-overlay'}`; the READY line
-      (`reason="surface-report"`, message "the companion overlay surface reported (the show gate is
-      open)") and, when the box changes, the RESIZED line (same reason, carrying `width=`/`height=`)
-      plus their `rendered=` summary in `telemetry_logs`; a `Capture` of the overlay
-      (`overlay-evidence.ps1 -Action Capture -WindowLabel companion-overlay -OutPath
-      .opencode/tmp/3383/e2e/f1-arrival.png`); and `.fredo-companion-avatar` counts in the windows
-      whose DOM is readable (`main`, the target).
-  - **Expected:** the overlay window `companion-overlay` exists; the AVATAR's screen top-left —
-    the overlay window origin (`hosting_screen_rect`) + the `avatar=` rect in the `rendered=` summary
-    (`x,y,w,h`, logical px) × scale — equals the target's origin + (120, 80) × scale (±2 px); the
-    resting box is **96×96** (`OVERLAY_FLOOR_SIZE`, #3465 re-cut: was 96×116) and the `avatar=` rect
-    is **80×80** (was 80×100); the
-    capture shows the avatar painted in the overlay; the READY line fired (the gate opened); the
-    avatar count in `main`/the target is 0; `invoke('companion_binding_get')` reads
-    `{appId:'<id>', hostingId:'installed-<id>'}`.
-  - **Edge (bind the AVATAR, not the window origin):** the window's origin is
-    `avatarTopLeft − seat`, where the REPORTED seat comes from `overlayAvatarSeat({reply})`
-    (#3465 ST-2: `(8, 8)` resting and composer-open with no reply; `(8, 8 + 22 + replyH)` when a reply
-    is up — e.g. `(8, 150)` for a 240×120 reply; the old `(8, 206)` composer-open seat belongs to the
-    retired bottom-left/side-union box), so a
-    row asserting "the window origin IS the anchor" would redden a correct implementation. The
-    avatar's position is the user-observable and is invariant under either reading — see
-    `## Discussion` for the coordination point the UI/UX section raises against the Architect's §E.3c.
-  - **Edge (the overlay's DOM is not readable):** do NOT call `tauri_webview_dom_snapshot` /
-    `execute_js` with `windowId="companion-overlay"` — that channel times out on this runtime-created
-    webview. The avatar's position comes from the report + the window origin, and the capture is the
-    visual leg; a leg that prescribes a DOM read inside the overlay is undrivable as written.
-  - **Control (FAIL):** on the pre-change tree no overlay exists — the rect read is `null` and the
-    avatar sits in `main`. **The defect this row exists for:** a build that re-addresses with a
-    window-targeted emit instead of the global one leaves the source window's LEAVE branch unrun
-    (`FredoCompanion.tsx:154-171`) → two avatars during; a build that creates the overlay at a
-    default position passes "an overlay exists" and reddens the origin check.
-  - **Edge:** a `null` rect while the window IS listed is a FAILED DRIVE (wrong label), never a PASS.
+      anchorX:120, anchorY:80})` (`applications/companion_binding/commands.rs`). Then read:
+      `tauri_manage_window action="list"`; `invoke('hosting_screen_rect',
+      {hostingId:'installed-<id>'})`; `tauri_webview_dom_snapshot` in the `installed-<id>` host window
+      and in `main`; `invoke('companion_binding_get')`; a screenshot of the host window; and grep the
+      current-boot host log for an overlay create line.
+  - **Expected:** `tauri_manage_window list` shows `installed-<id>` and NO `companion-overlay` label; the
+    companion mounts in the `installed-<id>` HOST window over the framed document —
+    `[data-testid="fredo-companion-surface"]` and exactly one `.fredo-companion-avatar` present, the
+    frame `[data-testid="installed-app-frame"]` still present and viewport-covering; `main` shows the
+    away state (zero `.fredo-companion-avatar`); `invoke('companion_binding_get')` reads
+    `{appId:'<id>', hostingId:'installed-<id>'}`; the host log carries no overlay create line for this
+    boot; `hosting_screen_rect{hostingId:'companion-overlay'}` returns `null`/`None` (no overlay window).
+  - **Control (FAIL):** the pre-#3502 world re-addresses the arrival onto a `companion-overlay` window —
+    the window list shows `companion-overlay` and the host window renders no companion. A build that
+    still re-addresses `installed-*` reddens this row; a build that mounts the companion in BOTH the host
+    window and an overlay reddens it too (two companions).
+  - **Edge:** do NOT call `tauri_webview_dom_snapshot` / `execute_js` with `windowId="companion-overlay"`
+    — that channel times out on a runtime-created webview (and the window should not exist here at all).
   - **Chain (G-583):** user action = the command surface a built-in window may call; chain =
-    `companion_binding_teleport` → `resolve_teleport` → binding recorded → global re-addressed
-    `companion-teleport` → the overlay's membership branch → `teleport()` + `setIsInThisWindow(true)`.
+    `companion_binding_teleport` → `resolve_teleport` → binding recorded → global `companion-teleport`
+    → the destination `installed-<id>` host window's membership branch → `teleport()` +
+    `setIsInThisWindow(true)`.
+  - **NAMED LIMITATION for the overlay-class rows below (Spec #3502, accepted interim — the overlay class
+    stays shipped and untouched pending its retirement, #3563):** the `installed-*` arrival no longer
+    creates a `companion-overlay` window and the retired re-address leaves the overlay window with no
+    production creator, so the overlay-geometry rows that drove the overlay via F-1's arrival (F-3 …
+    F-15, F-50 … F-52 and the A11Y rows) are retained as the shipped class's own record and are recorded
+    `UNVERIFIED (no production creator since Spec #3502 — #3563)` — never a PASS by substitution. The
+    overlay class's own structural rows (F-17's route/label, the capability and G-O/C pins, R-2/R-3/R-4)
+    stay green.
 
-- [ ] **F-2 [live] The ONE user-facing lever reaches the same arrival.**
+- [ ] **F-2 [live] The ONE user-facing lever reaches the same arrival (re-cut by Spec #3502).**
       In `main`, engage the launcher, find `[data-testid="launcher-installed-app"][data-app-id="<id>"]`
-      (`LauncherInstalledAppsSection.tsx:168`) and activate its **"send Fredo over this app"**
-      control BY ACCESSIBLE NAME (text-bearing; never icon-only). Read F-1's four channels.
-  - **Expected:** the same arrival F-1 asserts, reached from a user gesture.
+      (`LauncherInstalledAppsSection.tsx`) and activate its **"send Fredo over this app"**
+      control BY ACCESSIBLE NAME (text-bearing; never icon-only). Read F-1's channels.
+  - **Expected:** the same arrival F-1 asserts, reached from a user gesture: the companion mounts in the
+    `installed-<id>` host window over the framed document and NO `companion-overlay` window appears in
+    `tauri_manage_window action="list"`; the binding reads `{appId:'<id>', hostingId:'installed-<id>'}`.
   - **Control (FAIL):** a build that ships only the IPC channel leaves the row without the action —
     record THIS row FAIL; never substitute F-1's channel (that substitution is exactly the G-583
-    failure this pair exists to prevent).
-  - **Edge:** the installed-app row's own `aria-label` masks its subtree (`:175`), so the new control
+    failure this pair exists to prevent). A build that still re-addresses the arrival onto a
+    `companion-overlay` window reddens it.
+  - **Edge:** the installed-app row's own `aria-label` masks its subtree, so the new control
     must be a SIBLING of that `<button>` with its own name — a nested `<button>` is invalid
     interactive nesting and puts two actions on one hit target.
 
@@ -405,9 +400,10 @@
     `tauri_manage_window list` shows NO `companion-overlay`; the event path records no binding (only
     the gesture emitters call `recordTeleportBinding`); the `toWindow:'main'` emit is INERT — no
     companion moves, no overlay, nothing claims `main` (home is not a teleport destination).
-  - **Control (FAIL):** a build that re-addresses EVERY teleport instead of only `installed-*`
-    creates an overlay for an `app-*` destination — the companion renders in the overlay and the app
-    window stays empty; a build that still accepts `toWindow:'main'` moves Fredo home.
+  - **Control (FAIL):** a build that re-addresses ANY teleport onto an overlay — the pre-#3502
+    `installed-*` re-address is retired (F-1) and no destination label may create a `companion-overlay`
+    window — creates an overlay for an `app-*` destination; the companion renders in the overlay and the
+    app window stays empty; a build that still accepts `toWindow:'main'` moves Fredo home.
   - **Edge:** assert the BEHAVIOUR (the companion arrives in that window), never byte identity — a
     byte-equality claim can be true while the path is broken (G-585).
 
@@ -652,7 +648,9 @@
     with no `webviews`; G-O3 the SEVEN permissions in ORDER (a same-set reorder is a failure,
     G-494); G-O4 no built-in capability matches; G-O5 no file spans both classes; G-O6 every
     non-installed / non-overlay pattern inside the built-in class; G-O7 `app-commands.json`
-    unchanged; G-O8 the installed tier unchanged.
+    unchanged; G-O8 the installed tier is the Spec #3502 re-cut named companion-host boundary (the
+    ordered 8-entry set — the pre-widening "installed tier unchanged / one permission" assertion is
+    superseded, never deleted).
   - **Control (FAIL):** an EIGHTH permission reddens G-O3 — the named example is a RE-ADDED
     `allow-llm-chat`, which has NO production caller (`apps/ui/src` reaches only `llmChatWithStatus`
     at `CompanionEntity.tsx:1713` and `llmChatWithSkills` at `:1869-1872`; `adapterBridge.llmChat` is
@@ -672,25 +670,30 @@
     `setListen`, so the call is `plugin:event|listen` and the host cannot receive on the webview's
     behalf — G-O3's ordered equality is what pins them.
 
-- [ ] **F-21 [structural + live] Nothing of Fredo's is injected into a third-party document.**
+- [ ] **F-21 [structural + live] (RE-CUT by Spec #3502) Nothing of Fredo's is injected into a third-party document.**
       **Structural:** an EMPTY diff over the named installed-tier sources —
       `git diff origin/main -- apps/tauri/src-tauri/src/applications/installed_apps/bootstrap.js
       apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs
-      apps/tauri/src-tauri/capabilities/installed-app-commands.json
-      apps/tauri/src-tauri/capabilities/app-commands.json` — plus G-O7/G-O8, plus a COMMAND CONTROL:
-      the same command over a path this spec DOES touch
-      (`apps/tauri/src-tauri/capabilities/overlay-commands.json`) prints a NON-empty reading.
-      **Live:** with the overlay drawn, capture the installed window's region natively.
-  - **Expected:** the diff is empty over exactly those four paths; the command control prints a
-    non-empty diff (so the instrument can see a change); the installed window's region shows NO
-    companion and NO Fredo chrome; the overlay is a SEPARATE window whose label is not `installed-*`.
-  - **Control (FAIL):** any non-empty diff over those four paths reddens (G-374: an "unchanged" row
-    is the confined-and-justified shape with an empty diff as the FAIL); a build that injects a
-    script or a directive into the installed document also shows a companion INSIDE the third-party
-    window.
-  - **Edge:** the empty diff + command control is the CONSTRUCTION proof (G-544) — no second
-    concurrent environment is needed or permitted. The instrument is a diff over NAMED paths, never a
-    token grep (`installed-` legitimately appears on a correct tree — G-430).
+      apps/tauri/src-tauri/capabilities/app-commands.json` — plus `capabilities/installed-app-commands.json`
+      attributed: since Spec #3502 it carries the ordered 8-entry named companion-host re-cut (quote the
+      diffstat and attribute the hunk — no hunk may add a script directive or inject anything into the
+      document) — plus G-O7/G-O8, plus a COMMAND CONTROL: the same command over a path this spec DOES
+      touch (`apps/tauri/src-tauri/capabilities/overlay-commands.json`) prints a NON-empty reading.
+      **Live (named limitation since Spec #3502):** with the overlay drawn the installed window's region
+      is captured natively — but the retired re-address leaves the overlay window with no production
+      creator (F-1's named limitation), so this live leg is recorded `UNVERIFIED (no production creator
+      since Spec #3502 — #3563)`, never a PASS by substitution.
+  - **Expected:** the diff is empty over `bootstrap.js`, `scheme.rs` and `app-commands.json`;
+    `installed-app-commands.json` shows ONLY the attributed Spec #3502 named-set re-cut; the command
+    control prints a non-empty diff (so the instrument can see a change); the structural legs prove no
+    script or directive is injected into the third-party document; the overlay is a SEPARATE window
+    whose label is not `installed-*`.
+  - **Control (FAIL):** any non-attributed diff over those paths reddens (G-374: an "unchanged" row is
+    the confined-and-justified shape with an empty diff as the FAIL); a build that injects a script or
+    a directive into the installed document also shows a companion INSIDE the third-party window.
+  - **Edge:** the empty diff + command control is the CONSTRUCTION proof (G-544) — no second concurrent
+    environment is needed or permitted. The instrument is a diff over NAMED paths, never a token grep
+    (`installed-` legitimately appears on a correct tree — G-430).
 
 - [ ] **F-22 [structural] The overlay label is not an application id and not a teleport destination.**
       C11: `is_known_window_label("companion-overlay")` and

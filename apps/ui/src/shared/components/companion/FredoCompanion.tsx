@@ -248,13 +248,28 @@ export const FredoCompanion: React.FC = () => {
             else teleport(x, y);
           } else {
             // Cross-window arrival: mark Fredo AWAY + set the landing position
-            // NOW so the overlay is eligible to mount at `{x,y}` (ST-2b gates it
-            // on `isAway`); the queued teleport-in then fires via the effect.
-            // `teleport` also broadcasts the away presence — this window is the
-            // authoritative destination.
+            // NOW so the overlay is eligible to mount at the landing point (ST-2b
+            // gates it on `isAway`); the queued teleport-in then fires via the
+            // effect. `teleport` also broadcasts the away presence — this window is
+            // the authoritative destination.
+            //
+            // Spec #3502 ST-2-FIX-1 (F-6 / S-4) — the DESTINATION owns its own
+            // coordinate space: the payload's `{x, y}` is a point in the EMITTER's
+            // window (the launcher computes it from `main`'s 1920×1017 viewport, the
+            // Ctrl+right-click gesture from its own window), so it is clamped into
+            // THIS window's viewport before queuing/teleporting. The ONE clamp is
+            // `computeTeleportTarget` with the away-overlay box `AVATAR_SM` (80×80),
+            // treating the payload point as the avatar CENTER — the same rule the
+            // gesture's emitter applies, so an already-clamped point is unchanged
+            // (idempotent: the green-green control).
             isInThisWindowRef.current = true;
-            pendingTeleportInRef.current = { x, y };
-            teleport(x, y);
+            const landing = computeTeleportTarget(
+              x + AVATAR_SM.width / 2,
+              y + AVATAR_SM.height / 2,
+              AVATAR_SM,
+            );
+            pendingTeleportInRef.current = landing;
+            teleport(landing.x, landing.y);
             setIsInThisWindow(true);
             setArrivalSeq((n) => n + 1);
           }

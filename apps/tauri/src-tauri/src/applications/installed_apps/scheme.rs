@@ -1745,9 +1745,52 @@ mod tests {
         );
 
         let conf = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"));
+        // Spec #3502 (ST-3): the host CSP legitimately names the `fredoapp`
+        // origin in its `frame-src` (the host bundle frames the installed
+        // document), so the original whole-file `!conf.contains("fredoapp")`
+        // token absence is re-cut — replacement assertion, never a silent
+        // deletion — to the property it was asserting: the CHILD policy is not
+        // mirrored into `tauri.conf.json`. Every `fredoapp` token in the host
+        // config is the host `frame-src` origin, and no child-policy directive
+        // appears there.
+        fn mirrors_child_policy(config: &str) -> bool {
+            const CHILD_DIRECTIVES: [&str; 4] = [
+                "default-src 'none'",
+                "font-src 'self' data:",
+                "base-uri 'none'",
+                "form-action 'none'",
+            ];
+            CHILD_DIRECTIVES
+                .iter()
+                .any(|directive| config.contains(directive))
+                || config
+                    .lines()
+                    .filter(|line| line.contains("fredoapp"))
+                    .any(|line| !line.contains("frame-src http://fredoapp.localhost fredoapp:"))
+        }
         assert!(
-            !conf.contains("fredoapp"),
-            "the child policy belongs in this handler, never in tauri.conf.json"
+            !mirrors_child_policy(conf),
+            "the child policy belongs in this handler, never in tauri.conf.json: a fredoapp \
+             token outside the host frame-src, or a child-policy directive, is a mirror"
+        );
+        // NON-VACUITY CONTROLS (G-509): a config that mirrors a child directive,
+        // or names the origin outside the host frame-src, still FAILS the same
+        // predicate; the host frame-src origin alone passes it.
+        assert!(
+            mirrors_child_policy("{\"app\":{\"security\":{\"csp\":\"default-src 'none'\"}}}"),
+            "a mirrored child directive must fail the predicate"
+        );
+        assert!(
+            mirrors_child_policy(
+                "{\"app\":{\"security\":{\"csp\":\"frame-src http://fredoapp.localhost\"}}}"
+            ),
+            "a fredoapp origin outside the host frame-src must fail the predicate"
+        );
+        assert!(
+            !mirrors_child_policy(
+                "{\"app\":{\"security\":{\"csp\":\"default-src 'self'; frame-src http://fredoapp.localhost fredoapp:\"}}}"
+            ),
+            "the host frame-src origin alone must pass the predicate"
         );
         assert!(
             !conf.contains("connect-src ipc: http://ipc.localhost"),

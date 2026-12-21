@@ -75,16 +75,22 @@ already have durable suites on `main`; run them alongside this file:
   - FAIL IF: a refusal code/order/detail changes, a success sentence changes, or a management
     surface is altered.
 
-- [ ] **R-6 — The installed tier's grants stay byte-identical (only `allow-installed-app-invoke`).**
+- [ ] **R-6 — The installed tier's capability is the Spec #3502 re-cut ordered 8-entry named
+  companion-host set, and no capability grants `allow-installed-app-security-check`.**
   Read `apps/tauri/src-tauri/capabilities/installed-app-commands.json`: `windows`
-  `["installed-*"]`, `permissions` `["allow-installed-app-invoke"]`, no `core:*`; no capability
-  file matching an `installed-*` label grants `allow-installed-app-security-check`.
-  `cargo test --lib --locked` passes
+  `["installed-*"]`, no `webviews`, no `remote`, `permissions` exactly the ordered 8-entry named
+  companion-host set — `core:event:allow-listen`, `core:event:allow-unlisten`,
+  `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+  `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke` — with every
+  `core:*` entry inside the 3-entry `core:event` allowlist; no capability file matching an `installed-*`
+  label grants `allow-installed-app-security-check`. `cargo test --lib --locked` passes
   `runtime::capability_guard::exactly_one_capability_reaches_the_installed_tier`,
-  `runtime::capability_guard::every_other_capability_matches_no_installed_label` and
+  `runtime::capability_guard::every_other_capability_matches_no_installed_label`,
+  `runtime::capability_guard::the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening` and
   `runtime::capability_guard::control_c9_the_installed_tier_widenings_still_redden_g_o8`.
-  - FAIL IF: a second capability matches `installed-*`, the installed capability gains a
-    permission, or a listed test fails.
+  - FAIL IF: a second capability matches `installed-*`, the permission list is not the exact ordered
+    8-entry set, a `core:*` outside the 3-entry allowlist or a `webviews`/`remote` entry appears,
+    `allow-installed-app-security-check` is granted to an installed label, or a listed test fails.
 
 - [ ] **R-7 — The #3491 backend check contract is consumed as published (no backend work).**
   `cargo test --lib --locked` keeps the `security_check.rs` module pins green

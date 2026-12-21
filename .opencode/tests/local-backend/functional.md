@@ -369,17 +369,22 @@
   - FAIL IF: a same-set reorder or a sixth id passes, the refusal set changes, or a reddening control
     stays green.
 
-- [ ] **F-33 (R-4.1) [structural]** — the local backend adds no command, no capability, no
-  permission; `installed-app-commands.json` byte-identical.
+- [ ] **F-33 (R-4.1) [structural] (RE-CUT by Spec #3502)** — the local backend adds no command, no
+  capability, no permission; `installed-app-commands.json` carries the ordered 8-entry named
+  companion-host set and gains nothing for the local backend.
   Steps: `cargo test`; read and quote `capabilities/installed-app-commands.json`; list `capabilities/`.
-  - EXPECTED: the file is the shipped literal (one permission `allow-installed-app-invoke`, `windows:
-    ["installed-*"]`, no `core:*`, no `webviews`) and the guard asserts it byte-identical; `capabilities/`
-    holds the same five files; `COMMAND_MANIFEST` carries no `local_backend` / `installed_app_backend_*`
-    entry; `permissions/app/default.toml` carries no `allow-installed-app-backend*` grant; guard tests
+  - EXPECTED: the file is the Spec #3502 re-cut ordered 8-entry named companion-host set
+    (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`; `windows: ["installed-*"]`, no
+    `webviews`, no `remote`; every `core:*` entry inside the 3-entry `core:event` allowlist; bytes
+    equal `INSTALLED_CAPABILITY_FILE_LITERAL`) and the guard asserts it; `capabilities/` holds the same
+    five files; `COMMAND_MANIFEST` carries no `local_backend` / `installed_app_backend_*` entry;
+    `permissions/app/default.toml` carries no `allow-installed-app-backend*` grant; guard tests
     `the_local_backend_adds_no_command_no_capability_no_permission` and
     `exactly_one_capability_reaches_the_installed_tier` green with their reddening controls.
-  - FAIL IF: the capability file gains or loses a byte, a command or grant is added, or a reddening
-    control stays green.
+  - FAIL IF: a local-backend command or grant is added, a permission outside the ordered named set
+    appears, or a reddening control stays green.
 
 - [ ] **F-34 (R-4.1) [structural]** — `HOST_ONLY_CAPABILITIES` is exactly the one id and every
   `ALL` arm is dispatched or host-only.
@@ -535,22 +540,31 @@
   Steps: F-3's control opens; open an in-build app window; read the mirrors/configs; read
   `tauri.conf.json`; `cargo test` the dispatch table.
   - EXPECTED: `qa3504-control` and `qa3504-addon-control` read the baseline (F-3); the installed tier
-    still reaches exactly one command (`installed_app_invoke`); `spawn_terminal_session` and
-    `DISPATCH_TABLE` are the unchanged 8 rows; an in-build app window opens unaffected and its config
-    carries no `backend` key; `INSTALLED_APP_CSP` byte-identical; `tauri.conf.json` unmodified.
+    holds the ordered 8-entry named companion-host capability set (Spec #3502 re-cut;
+    `installed_app_invoke` is one of its entries); `spawn_terminal_session` and `DISPATCH_TABLE` are
+    the unchanged 8 rows; an in-build app window opens unaffected and its config carries no `backend`
+    key; `INSTALLED_APP_CSP` byte-identical; `tauri.conf.json` carries only the one appended
+    `frame-src http://fredoapp.localhost fredoapp:` on both host policies (Spec #3502 ST-3) and
+    nothing else changed.
   - FAIL IF: a non-declaring app gains a backend key, note or spawn; the dispatch table changes; an
-    in-build app's config gains a backend key; or the constant or conf drifts.
+    in-build app's config gains a backend key; the constant drifts; or `tauri.conf.json` changes
+    beyond the one appended `frame-src`.
 
 - [ ] **F-45 (R-5.2) [structural + live]** — no general file-write or shell capability is added; the
   one file-writing surface is the backend and its data dir.
   Steps: `cargo test`; read the capability/permission/manifest files; read the data-dir path from the
   F-7 marker (`data_dir=…`).
-  - EXPECTED: the installed tier's command set is exactly `installed_app_invoke`
-    (`capabilities/installed-app-commands.json` byte-identical, no `core:*`, no shell or fs plugin
-    grant); `COMMAND_MANIFEST` and `permissions/app/default.toml` gain nothing; the fixture's data
-    marker lands under `<env-root>/data/installed-apps-backend-data/<id>/` and nowhere else.
-  - FAIL IF: a file-write or shell command or grant is added to the installed tier, or the backend
-    data dir is created outside `<app_data_dir>/installed-apps-backend-data/`.
+  - EXPECTED: the installed tier's capability is the ordered 8-entry named companion-host set
+    (`capabilities/installed-app-commands.json` — `core:event:allow-listen`,
+    `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+    `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+    `allow-installed-app-invoke`; no `core:*` outside the 3-entry `core:event` allowlist; no shell or
+    fs plugin grant; no `local_backend` grant); `COMMAND_MANIFEST` and `permissions/app/default.toml`
+    gain nothing; the fixture's data marker lands under
+    `<env-root>/data/installed-apps-backend-data/<id>/` and nowhere else.
+  - FAIL IF: a file-write or shell command or grant is added to the installed tier, a permission
+    outside the ordered named set appears, or the backend data dir is created outside
+    `<app_data_dir>/installed-apps-backend-data/`.
 
 - [ ] **F-46 (R-5.2) [live + structural]** — the manifest-integrity precondition is met in the same
   change (both arms).
@@ -643,13 +657,18 @@
   - FAIL IF: the docs claim the precondition without naming both arms, or claim an unpinned folder
     declaration.
 
-- [ ] **F-55 [RETAINED] [structural]** — the retained sentences and their dispositions: quote and
-  verify `docs/SECURITY.md:245` `The precondition any file-writing capability must meet.`; `:231`
-  `One command, declared capabilities, per-app consent.`; `:251` `The declared surface is the
-  ceiling.`; `docs/ARCHITECTURE.md:1593` `A third-party app reaches exactly one capability.` (plus a
-  clause); `docs/authoring-applications.md` §1.6 folder clauses; `docs/FAQ.md` (no edit; its
-  one-command and no-whole-file-pin answers stay true); polarity TRUE in each.
-  - FAIL IF: a retained sentence was rewritten or removed, or the FAQ was edited or falsified.
+- [ ] **F-55 [RETAINED] [structural] (RE-CUT by Spec #3502)** — the retained sentences and their dispositions: quote and
+  verify `docs/SECURITY.md` `The precondition any file-writing capability must meet.`; the Spec #3502
+  re-cut `Named companion-host capability set, declared capabilities, per-app consent (re-cut by Spec
+  #3502)` (the pre-widening `One command, declared capabilities, per-app consent.` is GONE, rewritten
+  — G-555); `The declared surface is the ceiling.`; `docs/ARCHITECTURE.md` `A third-party app's window
+  holds a named companion-host capability set, and nothing else (Spec #3146, re-cut by Spec #3502)`
+  (the pre-widening `A third-party app reaches exactly one capability.` is GONE, rewritten);
+  `docs/authoring-applications.md` §1.6 folder clauses; `docs/FAQ.md` (no edit by this spec — its
+  one-command answer is the accepted #3565 documentation debt, NOT asserted as current here); polarity
+  TRUE in each.
+  - FAIL IF: a retained sentence was rewritten or removed beyond the Spec #3502 re-cut, or the FAQ was
+    edited or falsified.
 
 - [ ] **F-56 [GUARD] [structural]** — the falsified sentences do not survive verbatim in the docs: an
   executed search over `docs/SECURITY.md`, `docs/authoring-applications.md`, `docs/ARCHITECTURE.md`

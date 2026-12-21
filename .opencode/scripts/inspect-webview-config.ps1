@@ -26,12 +26,19 @@
       `permissions/app/default.toml`, and matches no built-in and no
       `installed-*` label;
     * the installed tier is EXACTLY ONE capability matching exactly the
-      `installed-*` window family, granting exactly one permission
-      (`allow-installed-app-invoke`, for the `installed_app_invoke` command) and
-      NO `core:*` — and every OTHER capability matches no `installed-*` label.
-      This is the POSITIVE form Spec #3146 shipped: it supersedes (never
-      deletes) the #3147 invariant "zero capabilities reach an installed
-      window"; isolation is cardinality plus exact-set;
+      `installed-*` window family (`installed-app-commands.json`), declaring no
+      `webviews` and no `remote` reach, and granting EXACTLY the ordered
+      eight-entry named companion-host permission set — three `core:event`
+      entries (`core:event:allow-listen`, `core:event:allow-unlisten`,
+      `core:event:allow-emit`) plus `allow-companion-binding-get`,
+      `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+      `allow-llm-chat-with-status` and `allow-installed-app-invoke` (the
+      `installed_app_invoke` command). `core:*` is allowed ONLY within the three
+      named `core:event` entries; the framed third-party document shares the
+      window's named companion-host set, and every command outside that named
+      set stays ACL-refused. Every OTHER capability matches no `installed-*`
+      label. This is the POSITIVE form Spec #3146 shipped (cardinality plus
+      exact-set), re-cut by Spec #3502 ST-3 from the single-command shape;
     * the MCP bridge capability is dev-only and its plugin registration is
       `#[cfg(debug_assertions)]`-gated, so it is inert in a release build;
     * product source contains no `__TAURI__` global.
@@ -269,22 +276,34 @@ $releaseBridgeOk = if ($hasExplicitCapabilities) { -not ($explicitCaps -contains
 $releaseDetail = if ($hasExplicitCapabilities) { "explicit=[$($explicitCaps -join ',')]" } else { 'auto-includes the capabilities dir; bridge permission is inert because the plugin is cfg(debug_assertions)-gated' }
 Add-Check 'capabilities.release-set.excludes-bridge' $releaseBridgeOk $releaseDetail
 
-# ---- Installed tier: exactly ONE capability, exactly ONE command --------------
+# ---- Installed tier: exactly ONE capability, the named companion-host set ---
 # The ACL glob-matches a capability's `windows`/`webviews` entries against the
 # window label. An installed app's label always begins with `installed-`
 # (INSTALLED_APP_WINDOW_LABEL_PREFIX), and the built-in family is
 # `main`/`terminal`/`doom`/`app-*` — different prefixes, so no label is both.
 #
 # Spec #3146 SUPERSEDED the #3147 invariant "NO capability may reach an
-# installed-* label" (supersedes, never deletes) with the positive property:
-#   an installed window matches EXACTLY ONE capability, which grants EXACTLY ONE
-#   command (`installed_app_invoke`, via `allow-installed-app-invoke`) and
-#   carries NO `core:*`; every OTHER capability still matches no installed label.
-# The second clause is what makes "exactly one command" true at the ACL: with
-# the app manifest registered, a command reaches a window only through a
-# capability whose permissions grant it, so a second matching capability (or a
-# second permission in the one that matches) is a widening and this check
-# reddens on it.
+# installed-* label" (supersedes, never deletes) with the positive property
+# "an installed window matches EXACTLY ONE capability, which grants EXACTLY ONE
+# command and carries NO core:*". Spec #3502 ST-3 RE-CUT that boundary (the
+# installed-<id> window now loads Fredo's own bundle at the host route and frames
+# the third-party fredoapp document, hosting the companion over it):
+#   an installed window matches EXACTLY ONE capability
+#   (`installed-app-commands.json`), declaring `windows: ["installed-*"]`, no
+#   `webviews` and no `remote` reach, which grants EXACTLY the ordered
+#   eight-entry named companion-host permission set — three `core:event` entries
+#   (`core:event:allow-listen`, `core:event:allow-unlisten`,
+#   `core:event:allow-emit`) plus `allow-companion-binding-get`,
+#   `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+#   `allow-llm-chat-with-status` and `allow-installed-app-invoke`; `core:*` is
+#   allowed ONLY within the three named `core:event` entries; every OTHER
+#   capability still matches no installed label. The framed third-party document
+#   shares the window's named set; every command outside it stays ACL-refused.
+# The second clause is what makes the boundary true at the ACL: with the app
+# manifest registered, a command reaches a window only through a capability
+# whose permissions grant it, so a second matching capability (or a permission
+# outside the named set in the one that matches) is a widening and this check
+# reddens on it. Order is part of the pin (index-by-index), not a set compare.
 #
 # The predicate is the PARSED matcher — never a token grep: the installed
 # capability names the installed namespace BY DESIGN, so a literal `installed-`
@@ -300,6 +319,26 @@ $installedCapabilityFile = 'installed-app-commands.json'
 $installedCapabilityIdentifier = 'installed-app-commands'
 $installedPermission = 'allow-installed-app-invoke'
 $probeLabel = 'installed-fixture'
+# Spec #3502 ST-3 — the ordered eight-entry named companion-host permission set,
+# AUTHORITATIVE: the core allowlist below is derived from its three leading
+# `core:event` entries, and the compare is index-by-index (a same-set reorder
+# FAILS). The last entry is the dispatcher's one grant (`$installedPermission`).
+$installedPermissionSet = @(
+  'core:event:allow-listen',
+  'core:event:allow-unlisten',
+  'core:event:allow-emit',
+  'allow-companion-binding-get',
+  'allow-companion-binding-teleport',
+  'allow-installed-apps-list',
+  'allow-llm-chat-with-status',
+  $installedPermission
+)
+# The ONLY `core:*` permissions the installed tier may carry.
+$installedCoreAllowlist = @(
+  'core:event:allow-listen',
+  'core:event:allow-unlisten',
+  'core:event:allow-emit'
+)
 
 # NON-VACUITY CONTROL, both directions: the built-in class is reachable through
 # `app-*`; an installed label is NOT; `installed-*` matches an installed label;
@@ -318,6 +357,7 @@ $undeclaredReach = @()
 $installedDoc = $null
 $installedWindows = @()
 $installedWebviews = @()
+$installedRemote = @()
 $installedPermissions = @()
 foreach ($file in $capFiles) {
   $doc = $capDocs[$file.Name]
@@ -337,6 +377,10 @@ foreach ($file in $capFiles) {
     $installedDoc = $doc
     $installedWindows = @($windowEntries | ForEach-Object { [string]$_ })
     $installedWebviews = @($webviewEntries | ForEach-Object { [string]$_ })
+    # Spec #3502 ST-3 — no `remote` reach: ANY present `remote` declaration is a
+    # second reach surface (fail closed; the shipped capability declares none).
+    $remoteProp = $doc.PSObject.Properties['remote']
+    if ($null -ne $remoteProp -and $null -ne $remoteProp.Value) { $installedRemote = @('remote-declared') }
     $installedPermissions = @($doc.permissions | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
     continue
   }
@@ -352,6 +396,17 @@ foreach ($file in $capFiles) {
 
 $installedCore = @($installedPermissions | Where-Object { $_ -match '^core:' })
 $installedIdentifier = if ($null -ne $installedDoc) { [string]$installedDoc.identifier } else { '' }
+# Order-sensitive compare (index-by-index): the ordered named companion-host
+# permission set is the pin — a same-set reorder is a FAIL (Spec #3502 ST-3).
+$installedPermissionsExact = ($installedPermissions.Count -eq $installedPermissionSet.Count)
+if ($installedPermissionsExact) {
+  for ($i = 0; $i -lt $installedPermissionSet.Count; $i++) {
+    if ($installedPermissions[$i] -ne $installedPermissionSet[$i]) { $installedPermissionsExact = $false; break }
+  }
+}
+# REPLACEMENT for the "no core:*" clause: a core:* entry is allowed ONLY within
+# the named companion-host event allowlist.
+$installedCoreOutsideAllowlist = @($installedCore | Where-Object { $installedCoreAllowlist -notcontains $_ })
 $installedTierOk =
   $matchControlOk -and
   ($matchedFiles.Count -eq 1) -and
@@ -361,12 +416,13 @@ $installedTierOk =
   ($installedWindows.Count -eq 1) -and
   ($installedWindows[0] -eq 'installed-*') -and
   ($installedWebviews.Count -eq 0) -and
-  ($installedPermissions.Count -eq 1) -and
-  ($installedPermissions[0] -eq $installedPermission) -and
-  ($installedCore.Count -eq 0) -and
+  ($installedRemote.Count -eq 0) -and
+  $installedPermissionsExact -and
+  ($installedPermissions -contains $installedPermission) -and
+  ($installedCoreOutsideAllowlist.Count -eq 0) -and
   ($otherReach.Count -eq 0) -and
   ($undeclaredReach.Count -eq 0)
-$installedTierDetail = "matching=[$($matchedFiles -join ',')] identifier=$installedIdentifier windows=[$($installedWindows -join ',')] webviews=[$($installedWebviews -join ',')] permissions=[$($installedPermissions -join ',')] core=[$($installedCore -join ',')] expectedPermission=$installedPermission matchControl=$matchControlOk probe=$probeLabel otherReach=[$($otherReach -join ' ')] undeclared=[$($undeclaredReach -join ' ')]"
+$installedTierDetail = "matching=[$($matchedFiles -join ',')] identifier=$installedIdentifier windows=[$($installedWindows -join ',')] webviews=[$($installedWebviews -join ',')] remote=[$($installedRemote -join ',')] permissions=[$($installedPermissions -join ',')] core=[$($installedCore -join ',')] expectedSet=[$($installedPermissionSet -join ',')] permissionsExact=$installedPermissionsExact coreOutsideAllowlist=[$($installedCoreOutsideAllowlist -join ',')] grant=$installedPermission matchControl=$matchControlOk probe=$probeLabel otherReach=[$($otherReach -join ' ')] undeclared=[$($undeclaredReach -join ' ')]"
 Add-Check 'capabilities.installed-tier.exact' $installedTierOk $installedTierDetail
 
 # ---- The bridge plugin registration must be debug-only ----------------------

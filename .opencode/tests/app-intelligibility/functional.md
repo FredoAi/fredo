@@ -479,9 +479,13 @@
       `runtime/capability_guard.rs` against the Landing A base; assert `INSTALLED_APP_CSP`
       (`scheme.rs:79`) byte-identical; confirm the seam is host-authored, `include_str!`-embedded and
       injected via `Webview::eval`.
-  - **Expected:** NO new command, NO new capability — the installed tier's grant set is still exactly
-    `allow-installed-app-invoke` (`installed-app-commands.json:7`); `default.json`'s grant set
-    unchanged; `INSTALLED_APP_CSP` byte-identical.
+  - **Expected (RE-CUT by Spec #3502):** NO new command, NO new capability beyond the Spec #3502 re-cut
+    — the installed tier's grant set is the ordered 8-entry named companion-host permission set
+    (`installed-app-commands.json`: `core:event:allow-listen`, `core:event:allow-unlisten`,
+    `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+    `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every
+    `core:*` entry inside the 3-entry `core:event` allowlist); `default.json`'s grant set unchanged;
+    `INSTALLED_APP_CSP` byte-identical.
   - **Control (FAIL, G-408):** add ANY command/capability → the census reddens; the instrument parses
     the capability JSON directly, independent of the claim.
   - **Record:** the direct parse + the committed gate wrapper; live corroboration = the SAME run's
@@ -785,11 +789,16 @@
       CSP pin and ST-8's two pure predicates through `run-exitcode.ps1` (and the committed
       `inspect-webview-config.ps1`, whose `capabilities.installed-tier.exact` assertion already encodes
       this set; the `webview-security-evidence` skill documents both probes).
-  - **Expected:** `capabilities/installed-app-commands.json` PARSES to windows `installed-*` with EXACTLY
-    ONE permission (`allow-installed-app-invoke`) and NO `core:*`; the guard's pinned set names exactly
-    one capability file/identifier; `INSTALLED_APP_CSP` byte-identical to base; and the two pure
-    predicates `audit_capability_set` (ST-8, `runtime/capability_guard.rs`) and `audit_installed_csp`
-    (ST-8, `installed_apps/scheme.rs`) return a NAMED violation for every mutated fixture.
+  - **Expected (RE-CUT by Spec #3502):** `capabilities/installed-app-commands.json` PARSES to windows
+    `installed-*`, no `webviews`, no `remote`, and the ordered 8-entry named companion-host permission
+    set (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`) with every `core:*` entry inside the
+    3-entry `core:event` allowlist (the pre-widening "EXACTLY ONE permission and NO `core:*`" is
+    superseded); the guard's pinned set names exactly one capability file/identifier; `INSTALLED_APP_CSP`
+    byte-identical to base; and the two pure predicates `audit_capability_set` (ST-8,
+    `runtime/capability_guard.rs`) and `audit_installed_csp` (ST-8, `installed_apps/scheme.rs`) return a
+    NAMED violation for every mutated fixture.
   - **Control (the row that proves the control REDDENS):** on a FIXTURE compiled into the test binary —
     never a write to the shipped file (G-447) — (i) add a second permission (`core:default`) → the
     predicate names it; (ii) change `windows` to a `*` pattern → the predicate names it; (iii) add a

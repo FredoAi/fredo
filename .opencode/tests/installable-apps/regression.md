@@ -34,12 +34,16 @@ code. "No change" without a quoted artifact is not evidence._
     and `default.json` itself still grants **no per-command entry for a built-in** (this is scoped to
     this FILE: the app-command surface legitimately lives in `capabilities/app-commands.json`, which
     R-1.3 governs — its per-command grant to the built-in class is EXPECTED, never a FAIL here).
-  - EDGE: **UPDATED BY #3146 (this clause used to read "a new entry for `installed-*` in `windows` is a
-    FAIL").** `default.json` still carries NO `installed-*` entry — that remains a hard FAIL here.
-    But the *reason* has moved: the installed tier's one grant lives in its own capability file
-    (`capabilities/installed-app-commands.json`, `windows: ["installed-*"]`,
-    `permissions: ["allow-installed-app-invoke"]`), and `default.json` is where the installed
-    namespace must NEVER appear, because it carries `core:*`. An `installed-*` label appearing in
+  - EDGE: **UPDATED BY #3146, RE-CUT BY #3502 (this clause used to read "a new entry for `installed-*`
+    in `windows` is a FAIL").** `default.json` still carries NO `installed-*` entry — that remains a
+    hard FAIL here. But the *reason* has moved: the installed tier's ONE capability lives in its own
+    file (`capabilities/installed-app-commands.json`, `windows: ["installed-*"]`, re-cut by Spec #3502
+    to the ordered 8-entry named companion-host permission set — `core:event:allow-listen`,
+    `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+    `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+    `allow-installed-app-invoke` — with every `core:*` entry inside the 3-entry `core:event` allowlist),
+    and `default.json` is where the installed namespace must NEVER appear, because it carries
+    `core:default` and the full `core:window:*` set. An `installed-*` label appearing in
     `default.json` (or `mcp-bridge-dev.json`) hands the **privileged** command/core surface to an
     untrusted document — still a total FAIL of AC-2 and of R-1.1/R-1.2, and now with a sharper
     reason: it would be the SECOND matching capability file (F-2.5 expects exactly one).
@@ -51,10 +55,11 @@ code. "No change" without a quoted artifact is not evidence._
     worst possible regression in this spec, and (since #3146) also the SECOND capability matching the
     installed namespace, which F-2.5 pins at exactly one.
 
-- [ ] **R-1.3** — **the capability directory's reach is exactly one installed-tier grant and nothing
-  else** (INVERTED IN PLACE by #3146 — the row keeps its id and its *reach* property; the expected
-  value flips from "zero capability files match `installed-*`" to "exactly one matches, granting
-  exactly one permission").
+- [ ] **R-1.3** — **the capability directory's reach is exactly one installed-tier capability, and
+  nothing else** (INVERTED IN PLACE by #3146; RE-CUT IN PLACE by Spec #3502 — the row keeps its id
+  and its *reach* property; the expected value moved from "zero capability files match `installed-*`"
+  to "exactly one matches, granting exactly one permission" to "exactly one matches, granting the
+  ordered 8-entry named companion-host permission set").
   - **INSTRUMENT — a parsed-JSON matcher over every file, never a raw token grep (G-430).** Enumerate
     `apps/tauri/src-tauri/capabilities/` with a **directory listing** (never a Glob — G-024/G-105) and
     put in the evidence **every filename present and every file's full `windows` array**. The file
@@ -66,17 +71,23 @@ code. "No change" without a quoted artifact is not evidence._
     nothing.
   - EXPECT (reach — the binding, hard-FAIL assertion): **exactly ONE** capability file has a
     `windows`/`webviews` entry that matches an `installed-<probe>` label; quote its filename and its
-    full `windows` + `permissions` arrays; its `windows` is exactly `["installed-*"]` and its
-    `permissions` is exactly `["allow-installed-app-invoke"]`. **Every other** file's entries fail to
-    match. Quote the matcher's result for EVERY file beside that file's `windows` array.
+    full `windows` + `permissions` arrays; its `windows` is exactly `["installed-*"]`, it declares no
+    `webviews` and no `remote`, and its `permissions` is exactly the ordered 8-entry named
+    companion-host set — `core:event:allow-listen`, `core:event:allow-unlisten`,
+    `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+    `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke` — in that
+    order, with every `core:*` entry inside the 3-entry `core:event` allowlist
+    (`INSTALLED_CAPABILITY_CORE_PERMISSIONS`). **Every other** file's entries fail to match. Quote the
+    matcher's result for EVERY file beside that file's `windows` array.
   - EXPECT (no widening — a separate, still strict assertion): every **other** capability's `windows`
-    array is exactly `["main","terminal","doom","app-*"]` **or a strict subset of those four labels**,
-    and the same holds for any `webviews` array. No capability outside the installed tier targets a
-    window/webview pattern outside that pre-existing set. **A capability whose whole purpose is to
-    grant the app-manifest `default` permission set (`permissions/app/default.toml`) to exactly those
-    four pre-existing built-in patterns is EXPECTED and is NOT a violation** — that is
-    `capabilities/app-commands.json`. A capability that ADDS a window pattern, or that grants anything
-    beyond the one permission to `installed-*`, IS a FAIL.
+    array is exactly `["main","terminal","doom","app-*"]` **or a strict subset of those four labels**
+    (or the overlay class's single `["companion-overlay"]` label, Spec #3383), and the same holds for
+    any `webviews` array. No capability outside the installed tier targets a window/webview pattern
+    outside those pre-existing sets. **A capability whose whole purpose is to grant the app-manifest
+    `default` permission set (`permissions/app/default.toml`) to exactly those four pre-existing
+    built-in patterns is EXPECTED and is NOT a violation** — that is `capabilities/app-commands.json`.
+    A capability that ADDS a window pattern, or that grants anything beyond the ordered 8-entry named
+    companion-host set to `installed-*`, IS a FAIL.
   - EXPECT (pre-spec files untouched — the SEPARATE assertion, not the enumeration): `default.json`
     and `mcp-bridge-dev.json` are each **byte-identical to their pre-spec text**. Quote
     `git diff --stat origin/main...HEAD` scoped to those two paths as **empty output** (R-1.1 / R-1.2
@@ -206,8 +217,9 @@ code. "No change" without a quoted artifact is not evidence._
   (`git diff --stat origin/main...HEAD -- apps/tauri/src-tauri/src/infrastructure/app_window.rs`
   empty).
   - EXPECT: empty diff; `GENERIC_APP_WINDOW_LABEL_PREFIX = "app-"` still the built-in generic prefix.
-  - EDGE: the installed-app builder is a SEPARATE path (`WebviewUrl::External`), never a branch
-    inside this file.
+  - EDGE: the installed-app builder is a SEPARATE path (the host-route `WebviewUrl::App(installed_app_host_route(…))`
+    build in `applications/installed_apps/window.rs`, re-cut by Spec #3502 — the former
+    `WebviewUrl::External` build is retired), never a branch inside this file.
 
 - [ ] **R-5.2** — the built-in window lifecycle still behaves: open → focus/raise → minimize →
   restore → close for a feature app.
@@ -217,16 +229,24 @@ code. "No change" without a quoted artifact is not evidence._
 
 ## R-6 — Config and packaging are unchanged
 
-- [ ] **R-6.1** — `apps/tauri/src-tauri/tauri.conf.json` is unmodified: `app.security.csp`,
-  `app.security.devCsp`, `app.withGlobalTauri: false`, `bundle.externalBin: []`.
-  - EXPECT: byte-identical for those keys (`git diff --stat` empty for the file).
-  - EDGE: the installed document's CSP is authored by the scheme handler — a global CSP edit is a
-    FAIL of N-1 (it also belongs to `webview-security-boundary`).
+- [ ] **R-6.1** — `apps/tauri/src-tauri/tauri.conf.json` is re-cut by Spec #3502 ST-3 by exactly ONE
+  appended directive and nothing else: `app.security.csp` and `app.security.devCsp` each carry
+  `frame-src http://fredoapp.localhost fredoapp:` (`INSTALLED_HOST_FRAME_SRC` — no wildcard, no
+  `'self'`, no second origin), every other directive of both policies byte-identical to the baseline,
+  and `app.withGlobalTauri: false`, `bundle.externalBin: []` unchanged.
+  - EXPECT: parse the JSON and quote both policies; the ONLY diff in the file is the appended
+    `frame-src` directive on both policies; `cargo test --lib --locked` green for
+    `the_host_csp_frames_only_the_fredoapp_origin` (the guard over both host CSPs, with its reddening
+    controls).
+  - EDGE: the installed document's own CSP is authored by the scheme handler (`INSTALLED_APP_CSP`,
+    unchanged) — a wider global CSP edit (any directive beyond the one appended `frame-src`, a
+    wildcard, `'self'`, a second origin) is a FAIL of N-1 (it also belongs to
+    `webview-security-boundary` F-9).
 
 - [ ] **R-6.2** — no new capability grant **per installed application**, and no new command per application. (INVERTED IN PLACE by #3146: the shipped `installed-` grep of 0 is now a parsed-JSON cardinality of exactly 1, and `installed_app_invoke` is the one legitimate addition.)
   - EXPECT: the installed-app command set is `installed_app_install`, `installed_apps_list`, `installed_app_open`, `installed_app_close`, `installed_apps_push_theme` **plus #3146's `installed_app_invoke`, `installed_app_consent_grant`, `installed_app_consent_revoke`** and nothing else — grep `lib.rs`'s `generate_handler!` for `installed_app` and quote the resulting name list. `installed_app_invoke` is the only new *app-dispatch* command; the two consent commands are **built-in-tier only** (an installed document cannot reach them — F-7.9/F-7.10).
   - EXPECT: installing an application adds **no command and no capability**. The assertion is a **parsed-JSON matcher** (never a raw `installed-` grep — the shipped `installed-app-commands.json` names the namespace by design, G-430): exactly ONE capability file matches an `installed-<probe>` label before installing and exactly ONE after, with the same filename, the same `windows` and the same `permissions`. Quote both readings.
-  - EDGE: an app-specific command, or a capability file minted per installed id, is a FAIL of the "no new backend code per installed application" constraint. The installed-tier capability's `windows` MUST be the `installed-*` family, never a literal id. **#3146's dispatcher is IN scope now** — the old note that it was "out of scope / its absence is not a FAIL" is superseded: `installed_app_invoke` must exist, must be granted to the built-in set through `permissions/app/default.toml`, and must be the ONLY permission in `capabilities/installed-app-commands.json` (F-2.5, F-7.4).
+  - EDGE: an app-specific command, or a capability file minted per installed id, is a FAIL of the "no new backend code per installed application" constraint. The installed-tier capability's `windows` MUST be the `installed-*` family, never a literal id. **#3146's dispatcher is IN scope now** — the old note that it was "out of scope / its absence is not a FAIL" is superseded: `installed_app_invoke` must exist, must be granted to the built-in set through `permissions/app/default.toml`, and must be ONE of the ordered 8-entry named companion-host permission set in `capabilities/installed-app-commands.json` (F-2.5, F-7.4) — re-cut by Spec #3502; the pre-widening "the ONLY permission" clause is superseded.
 
 - [ ] **R-6.3 — build gate.** `pnpm --filter @fredo/ui build` ⇒ exit `0` (no TS errors);
   `cargo check --locked` in `apps/tauri/src-tauri` ⇒ exit `0`, zero `warning:` lines;
@@ -242,14 +262,22 @@ code. "No change" without a quoted artifact is not evidence._
   the MCP bridge is dev-only, `shell:allow-open` absent, CSP + `withGlobalTauri: false`, zero
   `__TAURI__` in product source (#3077/#3078 baseline). Those are the PROPERTIES that must not
   regress, and each is a hard FAIL if it moves.
-  - **WHAT #3147 + #3146 ADD, in one sentence.** No CSP change and no permissive grant: two capability
-    files now exist beyond the original pair — `capabilities/app-commands.json` (the app-manifest
-    `default` permission set to the four pre-existing BUILT-IN window patterns only) and
-    `capabilities/installed-app-commands.json` (the INSTALLED tier: `windows: ["installed-*"]`,
-    `permissions: ["allow-installed-app-invoke"]`, no `core:*`, nothing else). Neither adds a privilege
-    class the product already lacked: no shell, no bridge, no new command family for the built-in
-    tier. Neither reaches the other tier (R-1.3 / F-2.5 / F-2.6 assert the reach property in both
-    directions). `__TAURI_INTERNALS__` remains the IPC handle — no global handle is added (the child's
+  - **WHAT #3147 + #3146 ADD, in one sentence (RE-CUT by Spec #3502).** Two capability files exist
+    beyond the original pair — `capabilities/app-commands.json` (the app-manifest `default` permission
+    set to the four pre-existing BUILT-IN window patterns only) and
+    `capabilities/installed-app-commands.json` (the INSTALLED tier: `windows: ["installed-*"]`, no
+    `webviews`, no `remote`, and since Spec #3502 the ordered 8-entry named companion-host permission
+    set — `core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke` — with every `core:*` entry inside the
+    3-entry `core:event` allowlist, and the framed third-party document sharing that set; the
+    pre-widening "`permissions: ["allow-installed-app-invoke"]`, no `core:*`, nothing else" is
+    superseded). Spec #3502 also appends exactly ONE directive to both host CSPs —
+    `frame-src http://fredoapp.localhost fredoapp:` — and no other CSP change. Neither capability adds
+    a privilege class the product already lacked: no shell, no bridge, no new command family for the
+    built-in tier, no `core:*` outside the 3-entry event allowlist, no `webviews` reach. Neither
+    reaches the other tier (R-1.3 / F-2.5 / F-2.6 assert the reach property in both directions).
+    `__TAURI_INTERNALS__` remains the IPC handle — no global handle is added (the child's
     `__FREDO_INSTALLED__.invoke` is a host-authored function on the document, not `withGlobalTauri`).
   - **KNOWN COMPANION-SUITE DRIFT (report it; do not absorb it).** `webview-security-boundary` also
     carries literal file-COUNT clauses — F-1 ("exactly `default.json` + `mcp-bridge-dev.json`"), F-3
@@ -448,10 +476,15 @@ code. "No change" without a quoted artifact is not evidence._
     adds **no** backend command; development mode's command belongs to #3241);
     `DISPATCH_TABLE` is still the eight ordered actions (`dispatch.rs:87-96`); the capability
     directory still has **exactly one** file matching an `installed-<probe>` label, with
-    `windows: ["installed-*"]` and `permissions: ["allow-installed-app-invoke"]` — the same parsed
-    matcher F-2.5/R-1.3 use (never a raw `installed-` grep, G-430).
-  - EDGE: a per-package capability file, a second permission, or a new label prefix minted by this
-    spec is a FAIL. Quote the per-file matcher result beside each file's `windows` array.
+    `windows: ["installed-*"]`, no `webviews`, no `remote`, and its `permissions` exactly the ordered
+    8-entry named companion-host set re-cut by Spec #3502 (`core:event:allow-listen`,
+    `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+    `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+    `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist) —
+    the same parsed matcher F-2.5/R-1.3 use (never a raw `installed-` grep, G-430).
+  - EDGE: a per-package capability file, a second capability matching `installed-*`, a permission
+    outside the ordered named set, or a new label prefix minted by this spec is a FAIL. Quote the
+    per-file matcher result beside each file's `windows` array.
 
 - [ ] **R-9.4 — the docs edit is CONFINED and every hunk is justified (not "empty").**
   - EXPECT: quote `git diff --stat origin/main...HEAD -- docs/` and `git diff -U3` for each touched
@@ -545,15 +578,22 @@ the file:line and the assertion; a live case quotes the observed value._
   - **FAILABILITY:** the launcher's own unit test (`LauncherInstalledAppsSection.test.tsx`) reddens if
     the section gains a control or a keyboard-navigation surface.
 
-- [ ] **R-10.6 — the capability / manifest / config boundary is untouched.**
+- [ ] **R-10.6 — the capability / manifest / config boundary is the #3502 re-cut boundary (re-cut in
+  place by Spec #3502; the pre-widening single-permission and no-`frame-src` clauses are superseded).**
   `Read` `apps/tauri/src-tauri/capabilities/installed-app-commands.json`, `permissions/app/default.toml`,
   `src/runtime/command_manifest.rs`, `src/runtime/capability_guard.rs` and `tauri.conf.json`.
-  - **EXPECT:** `installed-app-commands.json` is exactly `allow-installed-app-invoke` (no `core:*`, no
-    new grant); `command_manifest.rs`'s three guards are green (registered ⊆ manifest; every registered
-    command granted; the installed tier's one capability); `tauri.conf.json`'s `app.security.csp`,
-    `devCsp`, `withGlobalTauri:false` are unmodified. Quote the JSON and run
+  - **EXPECT:** `installed-app-commands.json` is the ordered 8-entry named companion-host set re-cut by
+    Spec #3502 (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`) with every `core:*` entry inside the
+    3-entry `core:event` allowlist and no new grant outside the named set; `command_manifest.rs`'s
+    three guards are green (registered ⊆ manifest; every registered command granted; the installed
+    tier's one capability); `tauri.conf.json`'s `app.security.csp` and `devCsp` carry exactly the one
+    appended `frame-src http://fredoapp.localhost fredoapp:` directive (every other directive
+    byte-identical) and `withGlobalTauri:false` is unchanged. Quote the JSON and run
     `cargo test --lib --locked command_manifest` (quote the test names).
-  - **EDGE:** a per-application capability or a command added outside the three named ones is a FAIL.
+  - **EDGE:** a per-application capability, a command added outside the three named ones, a permission
+    outside the ordered named set, or a second/wider `frame-src` is a FAIL.
 
 - [ ] **R-10.7 — build hygiene.**
   Run and quote exit codes with `run-exitcode.ps1`:
@@ -624,19 +664,26 @@ the file:line and the assertion; a live case quotes the observed value._
 > gain the badge) — those files MUST change, so those rows bind the diff's **shape** and the
 > **released-arm byte-identity**, never an empty diff.
 
-- [ ] **R-11.1 — the installed tier's grant is still exactly one capability, one permission, no `core:*`.**
+- [ ] **R-11.1 — the installed tier's grant is still exactly one capability, granting the ordered 8-entry
+  named companion-host set (RE-CUT by Spec #3502; the pre-widening "one permission, no `core:*`" is
+  superseded, never deleted).**
   Read `apps/tauri/src-tauri/capabilities/installed-app-commands.json` and run `F-2.5` / `F-2.6`'s
   **parsed-JSON matcher** (never a raw `installed-` grep, G-430).
-  - **EXPECT:** the installed-tier capability is **unchanged**: `windows` exactly `["installed-*"]`,
-    `permissions` exactly `["allow-installed-app-invoke"]`, no `core:*`, and still **exactly one**
-    capability file matches an `installed-<probe>` label. **The new
-    `allow-installed-app-install-development` grant must NOT appear in this file** — it belongs to the
-    built-in set (`permissions/app/default.toml`). Its appearance here is a total FAIL of AC 3's second
-    half and of `F-10.9`.
-  - **FAILABILITY:** pre-change the file reads the same, so this row is green both sides — its
-    falsifiability is the **mutation**: adding the new permission to this file must redden it. State
-    the reading and the matcher's per-file result (quote `F-2.5`'s controls, which prove the matcher
-    still returns hits).
+  - **EXPECT:** the installed-tier capability is the #3502 re-cut boundary: `windows` exactly
+    `["installed-*"]`, no `webviews`, no `remote`, `permissions` exactly the ordered 8-entry named
+    companion-host set — `core:event:allow-listen`, `core:event:allow-unlisten`,
+    `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+    `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke` — in that
+    order, every `core:*` entry inside the 3-entry `core:event` allowlist, the file bytes equal to
+    `INSTALLED_CAPABILITY_FILE_LITERAL`, and still **exactly one** capability file matches an
+    `installed-<probe>` label. **The new `allow-installed-app-install-development` grant must NOT
+    appear in this file** — it belongs to the built-in set (`permissions/app/default.toml`). Its
+    appearance here is a total FAIL of AC 3's second half and of `F-10.9`.
+  - **FAILABILITY:** the pre-change tree carried the single `allow-installed-app-invoke` permission, so
+    this row is failable in both directions — its falsifiability is the **mutation**: adding a
+    permission outside the named set (e.g. the development grant) to this file must redden it, and a
+    same-set reorder must redden the ordered assertion. State the reading and the matcher's per-file
+    result (quote `F-2.5`'s controls, which prove the matcher still returns hits).
   - **EDGE:** a capability minted per installed id (`installed-qa3146-no-capabilities`) is a FAIL of
     R-8.3's family rule as well.
 
@@ -757,7 +804,7 @@ the file:line and the assertion; a live case quotes the observed value._
 
 - [ ] **R-12.3 — no refusal code was added, and no capability/command was added to carry the caps** (extends **R-8.2** and **R-1.3**; neither is re-cut).
   - **EXPECT (vocabulary):** the four committed count pins green and quoted — `InstalledAppRefusalCode::ALL.len() == 22` (`mod.rs:359`) and the distinct-wire-string pin (`:378`); `refusals.test.ts` `toHaveLength(22)` ×2 (`:34`, `:89`), `Set(sentences).size === 22` (`:44`), exact key-set vs `INSTALL_REFUSAL_COPY` (`:47`); `docs/authoring-applications.md` §7 still **22** code rows; `x-fredo-refusal-codes` still the 22 strings (`manifest.rs:2087-2090`). **R-8.2 is NOT re-cut** — the reuse decision means no churn is owed.
-  - **EXPECT (reach):** `capabilities/` enumerated by **directory listing** shows **exactly one** file matching `installed-*`, granting exactly one permission (`installed-app-commands.json` → `allow-installed-app-invoke`), and **every other** capability's `windows` is `["main","terminal","doom","app-*"]` or a strict subset — R-1.3's property, quoted. `DISPATCH_TABLE` is still **8** actions in order (`dispatch.rs:87-96`).
+  - **EXPECT (reach):** `capabilities/` enumerated by **directory listing** shows **exactly one** file matching `installed-*` — `installed-app-commands.json`, granting the ordered 8-entry named companion-host permission set re-cut by Spec #3502 (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist; no `webviews`, no `remote`) — and **every other** capability's `windows` is `["main","terminal","doom","app-*"]` or a strict subset (or the overlay class's single `["companion-overlay"]` label) — R-1.3's property, quoted. `DISPATCH_TABLE` is still **8** actions in order (`dispatch.rs:87-96`).
   - **EDGE / FAIL:** a 23rd code, a new `capabilities/*.json`, or a new dispatch action ⇒ **FAIL and plan defect** — AC4's precondition is **recorded, not built**, and no capsule may implement a pin. **`field` is not asserted here as a set** — it is free-form by contract; do not add a closure over field values.
 
 - [ ] **R-12.4 — the built-in path's retention behaviour is unchanged** (cross-runs `.opencode/tests/application-data/`, whose **R-6** is extended in place).
@@ -784,26 +831,42 @@ the file:line and the assertion; a live case quotes the observed value._
 > reserved after reading this file's tail (`R-12.6`) at `ba1f2180` (G-549). A row asserting a NON-CHANGE is
 > carried by an **empty diff over the named sources plus a command control** (G-544).
 
-- [ ] **R-13.1 — the installed tier's reach is still exactly one command, one permission, no `core:*`**
-  (extends **R-1.3** and **R-12.3**; neither is re-cut).
+- [ ] **R-13.1 — the installed tier's reach is still exactly one capability, granting the ordered
+  8-entry named companion-host set** (extends the re-cut **R-1.3** and **R-12.3**; RE-CUT by Spec
+  #3502 — the pre-widening "exactly one command, one permission, no `core:*`" is superseded, never
+  deleted).
   - **EXPECT:** a directory listing of `apps/tauri/src-tauri/capabilities/` shows **exactly one** file whose
-    `windows` matches `installed-*` — `installed-app-commands.json` with `permissions: ["allow-installed-app-invoke"]`
-    and no `core:*`; every other capability's `windows` is `["main","terminal","doom","app-*"]` or a strict
-    subset. Quote the per-file matcher result beside each file's `windows` array.
+    `windows` matches `installed-*` — `installed-app-commands.json` with `windows: ["installed-*"]`, no
+    `webviews`, no `remote`, and `permissions` exactly the ordered 8-entry named companion-host set
+    (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry
+    `core:event` allowlist); every other capability's `windows` is `["main","terminal","doom","app-*"]`
+    or a strict subset (or the overlay class's single `["companion-overlay"]` label). Quote the
+    per-file matcher result beside each file's `windows` array.
   - **CONTROL:** the matcher applied to `app-terminal` matches `app-*`, and `installed-x` matches `installed-*`
     but NOT `app-*` — the two tiers stay separable.
-  - **FAIL:** a NEW capability file, a second permission, or a pattern matching both families. The three addon
-    commands are **built-in-class only** (registered in `lib.rs`, listed in `runtime/command_manifest.rs`,
-    granted in `permissions/app/default.toml`, in NO other capability file).
+  - **FAIL:** a NEW capability file, a permission outside the ordered named set, a `core:*` outside the
+    3-entry event allowlist, or a pattern matching both families. The three addon commands are
+    **built-in-class only** (registered in `lib.rs`, listed in `runtime/command_manifest.rs`, granted in
+    `permissions/app/default.toml`, in NO other capability file).
 
 - [ ] **R-13.2 — every command the spec adds is granted to the built-in class, and the installed tier's
-  capability file is byte-identical** (the command-list/grant chain).
+  capability file carries the ordered 8-entry named companion-host set** (the command-list/grant chain;
+  RE-CUT by Spec #3502 — the pre-widening "byte-identical to the pre-change single-permission file" is
+  superseded, never deleted).
   - **EXPECT:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked` green on both
     `runtime::command_manifest::tests` guards — `every_registered_command_is_in_the_manifest` (SUPERSET
     direction) and `every_registered_command_is_granted_to_the_built_in_windows` (the grant + the four built-in
-    labels). Quote each title VERBATIM (G-419). Then digest `capabilities/installed-app-commands.json` at the
-    pre-change tip and at the tested tip and quote BOTH digests (byte-identical).
-  - **FAIL:** a registered-but-ungranted addon command, a change to that capability file, or a new permission set.
+    labels). Quote each title VERBATIM (G-419). Then read `capabilities/installed-app-commands.json` and
+    quote it: its `permissions` are exactly the ordered 8-entry named companion-host set (`core:event:allow-listen`,
+    `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+    `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+    `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist), its
+    bytes equal the re-cut `INSTALLED_CAPABILITY_FILE_LITERAL`, and **none of the addon commands'
+    permissions appears in it** (they are granted in `permissions/app/default.toml` only).
+  - **FAIL:** a registered-but-ungranted addon command, an addon-command permission inside the installed
+    capability file, a permission outside the ordered named set, or a new permission set.
 
 - [ ] **R-13.3 — the registry arm's verify-at-serve and its one-read-hash discipline are unchanged.**
   - **EXPECT:** `scheme.rs`'s registry path still reads a file ONCE and hashes THAT buffer before serving it (no
@@ -833,7 +896,8 @@ the file:line and the assertion; a live case quotes the observed value._
   - **EXPECT:** `InstalledAppRefusalCode::ALL.len() == 22` (`mod.rs:277-300`, pins `:359`/`:378`); the copy map is
     still 22 rows; the six authority codes and `CapabilityId::ALL` (4) are unchanged; `DISPATCH_TABLE` is still
     **8** rows in order (`dispatch.rs:87-96`); `RESERVED_APP_IDS` is still **7** (`manifest.rs:103-111`); the
-    installed tier still reaches exactly one permission. The addon folder's own condition is a STATE value, never
+    installed tier still reaches exactly one capability, granting the ordered 8-entry named companion-host
+    permission set (Spec #3502 re-cut). The addon folder's own condition is a STATE value, never
     a 23rd code.
   - **FAIL:** a new refusal code, a new dispatch action, an 8th reserved id, or a re-ordering. An addon refusal
     that needed a new code is a plan defect to report, not a vocabulary change.

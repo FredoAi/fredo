@@ -1,8 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability.json",
   "identifier": "installed-app-commands",
-  "description": "Spec #3146: the installed tier's ENTIRE authority surface. Exactly one command (`installed_app_invoke`), granted by exactly one permission (`allow-installed-app-invoke`), to exactly the installed window-label family (`installed-*`) — and no `core:*` permission, so an installed document cannot create a window, listen for events or drag. Every other capability still matches no installed label, so any other registered command stays ACL-refused to an installed window; the dispatcher then decides declared reach, consent and data ownership from the IPC webview's own window label. This file supersedes (does not delete) the #3147 invariant that zero capabilities reach `installed-*`: isolation is now cardinality plus exact-set. runtime::capability_guard pins all of it.",
+  "description": "Spec #3502: the installed tier's named companion-host authority surface. The installed-<id> window loads Fredo's own bundle at the host route (index.html?view=installed-app&id=<id>) and frames the third-party app's own fredoapp document in a full-viewport cross-origin iframe; this capability targets exactly the installed window-label family (installed-*) and grants exactly the ordered eight-entry named companion-host permission set: the three core:event entries (allow-listen, allow-unlisten, allow-emit) plus allow-companion-binding-get, allow-companion-binding-teleport, allow-installed-apps-list, allow-llm-chat-with-status and allow-installed-app-invoke, each justified by a production caller in the companion host path. The framed third-party document shares the window's named companion-host capability set, including core:event:allow-emit; every command outside that named set, and every core:* outside the three named event entries, stays ACL-refused. Every other capability still matches no installed label. This file supersedes (does not delete) the #3146 single-command isolation: the boundary is now cardinality plus the ordered named set, and runtime::capability_guard pins all of it.",
   "platforms": ["linux", "macOS", "windows"],
   "windows": ["installed-*"],
-  "permissions": ["allow-installed-app-invoke"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "allow-companion-binding-get",
+    "allow-companion-binding-teleport",
+    "allow-installed-apps-list",
+    "allow-llm-chat-with-status",
+    "allow-installed-app-invoke"
+  ]
 }

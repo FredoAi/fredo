@@ -181,8 +181,7 @@ explicit ladder, first hit wins, and **records which one it used**:
 
 **Expectation, recorded here as an expectation and NOT as an assumption:** `withGlobalTauri:
 false` only suppresses the bundled `window.__TAURI__` JS-API object. Tauri's init script is still
-injected into every webview it creates — including the `WebviewUrl::External` window this feature
-opens — and that script defines `__TAURI_INTERNALS__`. So mechanism **1** is the expected hit and
+injected into every webview it creates — including the host-route `WebviewUrl::App(installed_app_host_route(…))` window this feature opens (re-cut by Spec #3502; the former `WebviewUrl::External` build is retired) — and that script defines `__TAURI_INTERNALS__`. So mechanism **1** is the expected hit and
 the refusal should then be an ACL/authority denial from the command gate (which is precisely the
 AC-2 proof). Mechanism 3 exists because a wrong expectation must not silently degrade into an
 untested claim: if 1 and 2 are both absent, the probe still issues a real request and records the

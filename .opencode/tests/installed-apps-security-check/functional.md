@@ -338,9 +338,13 @@
        `"allow-installed-app-security-check"` **exactly once**;
     4. `capabilities/app-commands.json` — `windows: ["main","terminal","doom","app-*"]`,
        `permissions: ["default"]` (unchanged);
-    5. `capabilities/installed-app-commands.json` — byte-identical to the spec base: `windows:
-       ["installed-*"]`, `permissions: ["allow-installed-app-invoke"]`, and **no** capability file
-       matching an `installed-*` label grants `allow-installed-app-security-check`.
+    5. `capabilities/installed-app-commands.json` — the Spec #3502 re-cut ordered 8-entry named
+       companion-host set: `windows: ["installed-*"]`, no `webviews`, no `remote`, `permissions`
+       exactly `core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+       `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+       `allow-llm-chat-with-status`, `allow-installed-app-invoke` (every `core:*` entry inside the
+       3-entry `core:event` allowlist), and **no** capability file matching an `installed-*` label
+       grants `allow-installed-app-security-check`.
     Then `cargo test --lib --locked` and quote the passing guards
     `runtime::command_manifest::tests::every_registered_command_is_in_the_manifest` and
     `runtime::command_manifest::tests::every_registered_command_is_granted_to_the_built_in_windows`

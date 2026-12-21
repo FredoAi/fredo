@@ -477,7 +477,7 @@
 
 ## Contract + retirement
 
-- [ ] **F-22 [structural] Three-place command lockstep (TWO binding commands) + `clear` ABSENT + installed-tier ACL unchanged.**
+- [ ] **F-22 [structural] (RE-CUT by Spec #3502) Three-place command lockstep (TWO binding commands) + `clear` ABSENT + installed-tier ACL is the re-cut named companion-host set.**
       Census `runtime/command_manifest.rs`, `lib.rs` `generate_handler![]`,
       `permissions/app/default.toml` and `capabilities/installed-app-commands.json` at the tested tip.
       The registered binding commands are exactly **`companion_binding_get`** and
@@ -485,8 +485,14 @@
       places — the clear is HOST-INTERNAL (`companion_binding/commands.rs:86-121`,
       `permissions/app/default.toml:151` "There is no `clear` grant").
   - **Expected:** `companion_binding_get` + `companion_binding_teleport` appear in all three places;
-    `companion_binding_clear` appears in NONE of them; `installed-app-commands.json` byte-identical;
-    no binding command granted to installed windows.
+    `companion_binding_clear` appears in NONE of them; `installed-app-commands.json` is the Spec #3502
+    re-cut ordered 8-entry named companion-host set (`core:event:allow-listen`,
+    `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+    `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+    `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist; no
+    `companion_binding_clear`). The two binding commands ARE granted to the installed host window
+    through that named set (the pre-widening "no binding command granted to installed windows" is
+    superseded), and no binding command outside the named set is granted.
   - **Guard exit line (T-8):** run `cargo test --lib command_manifest` and record its exit line (this
     is the `every_registered_command_is_granted_to_the_built_in_windows` guard — per-module filter,
     never a full-lib run).
@@ -530,15 +536,18 @@
     `handleComposerSubmit` → `buildTurnScreenContext` → `captureTargetRegion` → `ask` →
     `runGeneration`.
 
-- [ ] **F-25 [structural] `hosting_screen_rect` is registered in the three places, read-only, and the installed tier is unchanged.**
+- [ ] **F-25 [structural] (RE-CUT by Spec #3502) `hosting_screen_rect` is registered in the three places, read-only, and the installed tier's capability is the re-cut named companion-host set (which does NOT include it).**
       Census `runtime/command_manifest.rs`, `lib.rs` `generate_handler![]`,
       `permissions/app/default.toml` for `hosting_screen_rect`; read
       `applications/screenshot/target.rs` for the read-only contract (a live-window read via
       `get_webview_window` → `inner_position` + `inner_size`; NO window build, focus or mutation);
-      confirm `capabilities/installed-app-commands.json` is byte-identical. Run
+      read `capabilities/installed-app-commands.json` and confirm it is the Spec #3502 ordered 8-entry
+      named companion-host set and does NOT contain `hosting_screen_rect`. Run
       `cargo test --lib screenshot` and record its exit line (T-8).
   - **Expected:** `hosting_screen_rect` appears in all three places; the Rust read is read-only; the
-    installed tier gains nothing; the module pin is GREEN with its exit line quoted.
+    installed tier gains nothing for this command — `hosting_screen_rect` is outside the ordered
+    8-entry named companion-host set (`capabilities/installed-app-commands.json`), so it stays
+    ACL-refused in an `installed-<id>` window; the module pin is GREEN with its exit line quoted.
   - **Control (FAIL):** a registered command without its grant reddens
     `every_registered_command_is_granted_to_the_built_in_windows` BY NAME.
   - **Instrument:** ripgrep `grep` / `git grep` over the named files — the row records the count and

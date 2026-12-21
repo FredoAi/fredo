@@ -328,9 +328,12 @@
       and atomic writes;
     - (d) **[NEW]** the statement that this slice leaves the installed-tier capability isolation pins
       unchanged as the control (the capability-boundary re-cut is follow-up `#3502`);
-    - (e) **[RETAINED][GUARD]** the existing control sentences remain present and unedited:
-      "`installed-*` matches exactly ONE capability." and "One command, declared capabilities,
-      per-app consent." (lines 194 and 229 at the pre-change tree).
+    - (e) **[RETAINED][GUARD]** the control sentences are the #3502 re-cut ones and remain present
+      and unedited by this slice: "`installed-*` matches exactly ONE capability, and it grants a named
+      companion-host set (Spec #3146, re-cut by Spec #3502)" and "Named companion-host capability set,
+      declared capabilities, per-app consent (re-cut by Spec #3502)". The pre-widening "One command,
+      declared capabilities, per-app consent." sentence is GONE (rewritten to the named-set boundary,
+      never an annotation beside the falsified sentence — G-555).
   - FAIL IF: any of (a) through (d) is absent (quote the file text proving the absence),
     a wrong store filename/version is recorded, or any (e) sentence was rewritten or removed.
 
@@ -345,25 +348,41 @@
       `installed_app_install_development` name the `acknowledgement` token `third-party-insecure-v1`;
     - (c) **[NEW]** the `installed_app_open` row names the `acknowledgement_required` outcome and the
       optional `acknowledge` argument (the old `→ ()` row no longer describes the contract);
-    - (d) **[RETAINED][GUARD]** "An installed application reaches exactly one capability." and the
-      "never the `App` URL variant" sentence remain present and unedited.
+    - (d) **[RETAINED][GUARD]** the control sentences are the #3502 re-cut ones and remain present
+      and unedited by this slice: "A third-party app's window holds a named companion-host capability
+      set, and nothing else (Spec #3146, re-cut by Spec #3502)" and the host-route window-build
+      sentence ("built at the host route — `WebviewUrl::App(installed_app_host_route(id))` … the
+      former `WebviewUrl::External(<origin>/<id>/)` build was retired by Spec #3502"). The
+      pre-widening "An installed application reaches exactly one capability." and "never the `App`
+      URL variant" sentences are GONE (rewritten, G-555).
   - FAIL IF: the command table still states `installed_app_open` returns `()` with no outcome/option,
     `acknowledgement.rs` / the store is not recorded, or a retained control sentence was rewritten.
 
-- [ ] **F-25 (R-4.1) [structural]** — The installed-tier isolation pins are unchanged and green (the control).
+- [ ] **F-25 (R-4.1) [structural]** — The installed-tier boundary pins are the #3502 re-cut ones and green (the control).
   Steps: `cargo test --lib --locked` from `apps/tauri/src-tauri`; quote the pass lines and the
-  capability population read.
+  capability population read (the five shipped capability files, enumerated by directory listing).
   - EXPECTED: these named tests pass —
     `runtime::capability_guard::exactly_one_capability_reaches_the_installed_tier`,
     `runtime::capability_guard::every_other_capability_matches_no_installed_label`,
+    `runtime::capability_guard::the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
     `runtime::capability_guard::control_c9_the_installed_tier_widenings_still_redden_g_o8`,
-    `applications::installed_apps::window::tests::the_constants_are_the_plans_values` — and the
-    population they assert is: exactly ONE capability file matching `installed-*`
-    (`capabilities/installed-app-commands.json`, windows `["installed-*"]`), exactly ONE permission
-    `allow-installed-app-invoke`, no `core:*` entry; the `window.rs` guard still asserts exactly one
-    `.build()` site, `WebviewUrl::External(` present and no `WebviewUrl::App(`.
-  - FAIL IF: any named test fails, a second capability matches `installed-*`, the installed capability
-    gains a permission, or the window guard pins change.
+    `runtime::capability_guard::the_host_csp_frames_only_the_fredoapp_origin`,
+    `applications::installed_apps::window::tests::the_constants_are_the_plans_values`,
+    `applications::installed_apps::window::tests::the_host_route_is_the_installed_app_view_and_the_id`
+    — and the population they assert is the **#3502 re-cut boundary**: exactly ONE capability file
+    matching `installed-*` (`capabilities/installed-app-commands.json`, `windows: ["installed-*"]`,
+    no `webviews`, no `remote`), its `permissions` exactly the ordered 8-entry named companion-host
+    set (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
+    `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+    `allow-llm-chat-with-status`, `allow-installed-app-invoke`), every `core:*` entry within the
+    3-entry `core:event` allowlist (`INSTALLED_CAPABILITY_CORE_PERMISSIONS`), the file bytes equal to
+    the re-cut `INSTALLED_CAPABILITY_FILE_LITERAL`; the `window.rs` build audit asserts the host
+    route — one `WebviewWindowBuilder::new(` site, zero `WebviewUrl::External(`, one
+    `WebviewUrl::App(` whose argument is `installed_app_host_route(` — and
+    `installed_app_document_url(id)` stays the framed document URL `<fredoapp origin>/<id>/`.
+  - FAIL IF: any named test fails, a second capability matches `installed-*`, the permission list is
+    not the exact ordered 8-entry set, a `core:*` outside the 3-entry allowlist is accepted, the byte
+    literal differs, or the window-build audit still pins `WebviewUrl::External` (the pre-change world).
 
 ---
 

@@ -4,14 +4,17 @@
 //!
 //! Exactly five things, and nothing else:
 //!
-//! 1. **The document URL.** An installed application's window is built at the
-//!    URL the `fredoapp` handler ([`super::scheme`]) actually serves —
-//!    `<origin>/<id>/`, where the origin is Tauri's own mapping of the
-//!    registered scheme (`http://fredoapp.localhost` on Windows/Android,
-//!    `fredoapp://localhost` elsewhere; tauri 2.10.3 `src/webview/mod.rs:1705-1717`).
-//!    It is deliberately **not** the `App` URL variant: that resolves against the
-//!    HOST origin, which would put the application back inside the document the
-//!    host owns and defeat AC-2's origin separation.
+//! 1. **The window route and the document URL (Spec #3502).** The window is built
+//!    at the Fredo-bundle host route ([`installed_app_host_route`]:
+//!    `index.html?view=installed-app&id=<id>`), so the host window loads Fredo's
+//!    own bundle and can host the companion over the framed application. The
+//!    third-party application's own document stays at the URL the `fredoapp`
+//!    handler ([`super::scheme`]) actually serves — `<origin>/<id>/`
+//!    ([`installed_app_document_url`]), where the origin is Tauri's own mapping of
+//!    the registered scheme (`http://fredoapp.localhost` on Windows/Android,
+//!    `fredoapp://localhost` elsewhere; tauri 2.10.3 `src/webview/mod.rs:1705-1717`)
+//!    — and the host route frames it in a cross-origin iframe. The window URL is
+//!    never the document URL.
 //! 2. **The label.** `installed-<id>` — [`INSTALLED_APP_WINDOW_LABEL_PREFIX`]
 //!    plus the id, derived by the ONE function in [`super::store`]
 //!    ([`store::window_label_for`]). The prefix cannot match any shipped
@@ -51,7 +54,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use super::addon_source::{self, PublishedAppSource};
 use super::local_backend::LocalBackendManager;
@@ -76,6 +79,22 @@ pub const INSTALLED_APP_ORIGIN: &str = "http://fredoapp.localhost";
 #[cfg(not(any(windows, target_os = "android")))]
 pub const INSTALLED_APP_ORIGIN: &str = "fredoapp://localhost";
 
+/// The `?view=` token the installed-app host route carries (Spec #3502).
+pub const INSTALLED_APP_HOST_VIEW: &str = "installed-app";
+
+/// The ONE source of the installed-app host route — the URL the `installed-<id>`
+/// window is built at (Spec #3502).
+///
+/// The window loads Fredo's own bundle at this route (the host document, which
+/// mounts the companion); the host document frames the third-party application's
+/// own document ([`installed_app_document_url`]) in a full-viewport cross-origin
+/// iframe. The `App` URL variant resolves against the HOST origin, which is
+/// exactly what this route wants: the host document is Fredo's bundle, never the
+/// application's own document.
+pub fn installed_app_host_route(id: &str) -> String {
+    format!("index.html?view={INSTALLED_APP_HOST_VIEW}&id={id}")
+}
+
 /// The window's opening size, matching the built-in generic app window
 /// (`infrastructure/app_window.rs:183-185`) so an installed application does not
 /// arrive in a differently-shaped frame than the applications it sits beside.
@@ -90,8 +109,11 @@ pub const INSTALLED_APP_WINDOW_MIN_HEIGHT: f64 = 360.0;
 /// The document URL for an installed application: the entry route the scheme
 /// handler serves (`/<id>/`, relative `""` ⇒ the app's `entry.document`).
 ///
-/// The id is already constrained to `[a-z0-9-]` by [`manifest::is_valid_app_id`],
-/// so it needs no percent-encoding and can never introduce a path segment.
+/// This is the FRAMED document's URL source (Spec #3502): the `installed-<id>`
+/// window is built at [`installed_app_host_route`], and the host document frames
+/// this URL. The id is already constrained to `[a-z0-9-]` by
+/// [`manifest::is_valid_app_id`], so it needs no percent-encoding and can never
+/// introduce a path segment.
 pub fn installed_app_document_url(id: &str) -> String {
     format!("{INSTALLED_APP_ORIGIN}/{id}/")
 }
@@ -144,7 +166,9 @@ pub struct OpenTarget {
     /// what the user reads in the taskbar and the window switcher, so it must
     /// name the application rather than the label.
     pub title: String,
-    /// The `fredoapp` document URL (see [`installed_app_document_url`]).
+    /// The window URL: the Fredo-bundle host route (see
+    /// [`installed_app_host_route`]). The third-party document's own URL is
+    /// [`installed_app_document_url`], which the host document frames.
     pub url: String,
     /// Which published source this window was resolved from (Spec #3503). The
     /// registry arm verifies a record; the folder arm has none and reads its
@@ -209,7 +233,7 @@ pub fn resolve_open_target(data_dir: &Path, id: &str) -> InstalledAppResult<Open
             // A folder-sourced app never travels the development-install path, so
             // there is no marker to lead with: the bare displayName is the title.
             title: resolved.display_name.clone(),
-            url: installed_app_document_url(&resolved.id),
+            url: installed_app_host_route(&resolved.id),
             app_dir: resolved.app_dir,
             source: PublishedAppSource::AddonFolder,
         }),
@@ -243,7 +267,7 @@ fn resolve_installed_target(data_dir: &Path, id: &str) -> InstalledAppResult<Ope
         id: record.id.clone(),
         label: installed_app_window_label(&record.id),
         title: open_target_title(&display_name, mode),
-        url: installed_app_document_url(&record.id),
+        url: installed_app_host_route(&record.id),
         app_dir,
         source: PublishedAppSource::Installed,
     })
@@ -444,24 +468,22 @@ pub fn open_installed_app_window(app: &AppHandle, target: &OpenTarget) -> Instal
         return Ok(());
     }
 
-    let url = Url::parse(&target.url).map_err(|error| {
-        InstalledAppError::new(
-            InstalledAppRefusalCode::IoError,
-            format!("the document URL for {} could not be built: {error}", target.id),
-        )
-    })?;
-
-    // `WebviewUrl::External` passes the URL through unchanged, which is what
-    // keeps the document at the `fredoapp` origin (AC-2). The `App` URL variant
-    // would resolve against the HOST origin and is deliberately not used.
-    let builder = WebviewWindowBuilder::new(app, target.label.as_str(), WebviewUrl::External(url))
-        .title(target.title.clone())
-        .inner_size(INSTALLED_APP_WINDOW_WIDTH, INSTALLED_APP_WINDOW_HEIGHT)
-        .min_inner_size(
-            INSTALLED_APP_WINDOW_MIN_WIDTH,
-            INSTALLED_APP_WINDOW_MIN_HEIGHT,
-        )
-        .resizable(true);
+    // Spec #3502 — the window loads Fredo's own bundle at the installed-app host
+    // route, and the host document frames the third-party application's own
+    // `fredoapp` document. Label, title, size, singleton focus and the
+    // `Destroyed` local-backend hook are unchanged.
+    let builder = WebviewWindowBuilder::new(
+        app,
+        target.label.as_str(),
+        WebviewUrl::App(installed_app_host_route(&target.id).into()),
+    )
+    .title(target.title.clone())
+    .inner_size(INSTALLED_APP_WINDOW_WIDTH, INSTALLED_APP_WINDOW_HEIGHT)
+    .min_inner_size(
+        INSTALLED_APP_WINDOW_MIN_WIDTH,
+        INSTALLED_APP_WINDOW_MIN_HEIGHT,
+    )
+    .resizable(true);
 
     let window = builder.build().map_err(|error| {
         InstalledAppError::new(
@@ -591,6 +613,7 @@ mod tests {
     use crate::applications::installed_apps::store::InstalledFileRecord;
     use crate::applications::installed_apps::INSTALLED_RECORD_FILENAME;
     use std::cell::RefCell;
+    use tauri::Url;
 
     // ── Fixtures ─────────────────────────────────────────────────────────────
 
@@ -828,6 +851,35 @@ mod tests {
         assert_eq!(parsed.scheme(), "fredoapp");
     }
 
+    // ── 2b. The host route (Spec #3502 ST-1) ───────────────────────────────
+
+    /// The `installed-<id>` window loads Fredo's bundle at the host route:
+    /// `index.html` with the `installed-app` view and the app id. The route is
+    /// built from the ONE constant (the TS mirror pins equal to it), and the
+    /// document-URL helper stays the framed document's source.
+    #[test]
+    fn the_host_route_is_the_installed_app_view_and_the_id() {
+        assert_eq!(INSTALLED_APP_HOST_VIEW, "installed-app");
+        assert_eq!(
+            installed_app_host_route("qa3147-valid"),
+            "index.html?view=installed-app&id=qa3147-valid"
+        );
+        // The route carries no `fredoapp` origin — it is Fredo's own bundle route.
+        assert!(!installed_app_host_route("qa3147-valid").contains(INSTALLED_APP_ORIGIN));
+        // The helper formats the ONE route template the ST-3 guard re-cut reads.
+        let source = include_str!("window.rs");
+        let product = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(
+            product.contains("index.html?view={INSTALLED_APP_HOST_VIEW}&id={id}"),
+            "the host-route helper formats the one route template"
+        );
+        // The document-URL helper stays the framed document's source, unchanged.
+        assert_eq!(
+            installed_app_document_url("qa3147-valid"),
+            format!("{INSTALLED_APP_ORIGIN}/qa3147-valid/")
+        );
+    }
+
     // ── 3. Id resolution: shape, built-ins, absence ─────────────────────────
 
     #[test]
@@ -934,7 +986,11 @@ mod tests {
         assert_eq!(target.id, "qa3503-probe");
         assert_eq!(target.label, "installed-qa3503-probe", "the SAME installed-<id> label");
         assert_eq!(target.title, "QA3503 qa3503-probe", "a folder app's title is its displayName");
-        assert_eq!(target.url, installed_app_document_url("qa3503-probe"));
+        assert_eq!(
+            target.url,
+            installed_app_host_route("qa3503-probe"),
+            "the window loads Fredo's bundle at the host route"
+        );
         assert_eq!(target.app_dir, root.join("probe-folder"), "the app's own folder is the serve root");
         assert_eq!(target.source, PublishedAppSource::AddonFolder);
 
@@ -984,8 +1040,8 @@ mod tests {
         assert_ne!(target.title, target.label);
         assert_eq!(
             target.url,
-            installed_app_document_url("qa3147-test"),
-            "the window is built at exactly the URL the handler serves"
+            installed_app_host_route("qa3147-test"),
+            "the window is built at the installed-app host route, not the raw document URL"
         );
         assert_eq!(target.app_dir, app_dir);
     }
@@ -1317,16 +1373,25 @@ mod tests {
             1,
             "exactly ONE window build site in the product code"
         );
-        assert!(
-            product.contains("WebviewUrl::External("),
-            "the window is built at an external (fredoapp) URL"
+        assert_eq!(
+            product.matches("WebviewUrl::App(").count(),
+            1,
+            "the ONE window build site uses the App (host-route) variant"
         );
-        // The host-origin variant and the built-in label namespace are never
-        // used here: either would put the installed window back on the host.
-        // The tokens are constructed rather than written out so this guard does
-        // not match itself.
-        let host_url_variant = ["WebviewUrl", "::", "App("].concat();
-        assert!(!product.contains(&host_url_variant));
+        assert!(
+            product.contains("WebviewUrl::App(installed_app_host_route(&target.id).into())"),
+            "the window is built at the installed-app host route"
+        );
+        // The external-URL variant and the built-in label namespace are never
+        // used here: the first would load the raw document instead of Fredo's
+        // bundle, and the second would put the window in the built-in label
+        // namespace. The external token is constructed rather than written out so
+        // this guard does not match itself.
+        let external_url_variant = ["WebviewUrl", "::", "External"].concat();
+        assert!(
+            !product.contains(&external_url_variant),
+            "the external-URL window variant is gone from the module"
+        );
         let built_in_prefix = ["GENERIC_APP_WINDOW_LABEL", "_PREFIX"].concat();
         assert!(!product.contains(&built_in_prefix));
     }

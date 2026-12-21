@@ -18,7 +18,7 @@
  * returns. It is read directly (never a static `@tauri-apps/api` import, which would
  * break every non-Tauri build) and SYNCHRONOUSLY, so the identity contract stays
  * synchronous. When no Tauri label is available (the dev server / vitest), the
- * identity is derived from `?view=` (`main` | `terminal` | `doom` | `app-<appId>` | `companion-overlay`).
+ * identity is derived from `?view=` (`main` | `terminal` | `doom` | `app-<appId>` | `installed-<id>` | `companion-overlay`).
  *
  * # The companion membership reads THIS identity (Spec #3293 ST-1)
  *
@@ -78,17 +78,21 @@ export function hostingIdFromLabel(label: string): HostingWebviewId {
 
 /**
  * Derive a label from the `?view=` query when Tauri is absent (dev server / vitest):
- *   `?view=terminal`        → `terminal`
- *   `?view=doom`            → `doom`
- *   `?view=app&id=<appId>`  → `app-<appId>`
- *   `?view=overlay`         → `companion-overlay`
- *   anything else / no view → `main`
+ *   `?view=terminal`                        → `terminal`
+ *   `?view=doom`                            → `doom`
+ *   `?view=app&id=<appId>`                  → `app-<appId>`
+ *   `?view=installed-app&id=<id>`           → `installed-<id>`
+ *   `?view=overlay`                         → `companion-overlay`
+ *   anything else / no view                 → `main`
  *
  * Mirrors `Router.tsx`'s route resolution and `StandaloneAppWindow.readStandaloneAppId`
  * (the `?view=app&id=<appId>` app window Tauri builds with label `app-<appId>`).
  * The `overlay` branch (Spec #3383 ST-4) keeps the dev-server / vitest identity
  * honest: without it the overlay window would resolve to `main` there, while the
  * shipped build reads the real Tauri label (`readHostingWebviewId`, below).
+ * The `installed-app` branch (Spec #3502 ST-2) does the same for the installed-app
+ * host window (`?view=installed-app&id=<id>`, label `installed-<id>`; a blank id
+ * resolves to `main`).
  */
 function labelFromSearch(search: string): string {
   const params = new URLSearchParams(search);
@@ -98,6 +102,10 @@ function labelFromSearch(search: string): string {
   if (view === 'app') {
     const id = params.get('id')?.trim();
     return id ? `app-${id}` : MAIN_HOSTING_ID;
+  }
+  if (view === 'installed-app') {
+    const id = params.get('id')?.trim();
+    return id ? `installed-${id}` : MAIN_HOSTING_ID;
   }
   if (view === 'overlay') return COMPANION_OVERLAY_WINDOW_LABEL;
   return MAIN_HOSTING_ID;
@@ -114,6 +122,21 @@ function labelFromSearch(search: string): string {
  */
 export function isCompanionOverlayWindow(): boolean {
   return readHostingWebviewId() === COMPANION_OVERLAY_WINDOW_LABEL;
+}
+
+/**
+ * Is THIS window an installed third-party app HOST window (Spec #3502 ST-2)?
+ *
+ * True iff the hosting identity starts with `installed-` — the label the host
+ * mints for an installed application's window (`installed-<id>`). The companion
+ * reads this predicate to fail closed on the affordances the `installed-*` named
+ * capability set cannot serve (no voice hold-to-talk promise, no order
+ * confirmation control), the same treatment the overlay window has. False in
+ * every built-in window (`main`, `app-<id>`, `terminal`, `doom`) and in the
+ * overlay.
+ */
+export function isInstalledAppHostWindow(): boolean {
+  return readHostingWebviewId().startsWith('installed-');
 }
 
 /**

@@ -1064,8 +1064,24 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: '282bdfb324e20fa7977d339d86265f554437e15202f62e363e2bf2b270b6604e',
   },
   {
+    // Re-cut 2026-12-20 (Spec #3502 ST-3, the host CSP `frame-src` + capability
+    // widening): `8a604277...164e9e` -> `f30afa40...3ddb8`. ST-3 widened this
+    // capability from the #3146 single-command shape to the ordered eight-entry
+    // named companion-host permission set — three `core:event` entries plus
+    // `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+    // `allow-installed-apps-list`, `allow-llm-chat-with-status` and
+    // `allow-installed-app-invoke` — because the `installed-<id>` window now
+    // loads Fredo's own bundle at the host route and hosts the companion over the
+    // framed third-party document. The widening is REQUIRED by #3502 AC3 (the
+    // guard `exactly_one_capability_reaches_the_installed_tier` pins the same
+    // ordered set and the three-entry `core:event` allowlist), so the artifact is
+    // intended and correct — reverting the grants is NOT the fix. This pin is a
+    // WHOLE-FILE freeze, so it reddened on that legitimate edit alone; the other
+    // six baselines compare green in the same run. Digest re-measured with this
+    // file's OWN normalisation (CRLF->LF, SHA-256 over UTF-8) in the #3502 ST-3
+    // worktree — the test's own `digestOf()`.
     path: 'apps/tauri/src-tauri/capabilities/installed-app-commands.json',
-    sha256: '8a6042779dbfb697e29d9aa15c19994e520db36aad306d4fb74a520dbe164e9e',
+    sha256: 'f30afa40f4d494e551879ee1304d36e829bc0e2dc945046d0486abf0e7b3ddb8',
   },
   {
     path: 'apps/tauri/src-tauri/capabilities/overlay-commands.json',
@@ -1225,7 +1241,28 @@ describe('terminalOrderSurface — AC6: the permission/capability/command surfac
     }
   });
 
-  it('the installed tier is still exactly ONE capability: allow-installed-app-invoke, no core:*', () => {
+  // Spec #3502 ST-3 (R-3.1) — the ordered eight-entry named companion-host
+  // permission set, the installed tier's ENTIRE authority surface. AUTHORITATIVE:
+  // the core allowlist below is DERIVED from it (its three `core:event` entries).
+  const INSTALLED_CAPABILITY_PERMISSIONS = [
+    'core:event:allow-listen',
+    'core:event:allow-unlisten',
+    'core:event:allow-emit',
+    'allow-companion-binding-get',
+    'allow-companion-binding-teleport',
+    'allow-installed-apps-list',
+    'allow-llm-chat-with-status',
+    'allow-installed-app-invoke',
+  ] as const;
+
+  // The ONLY `core:*` permissions the installed tier may carry.
+  const INSTALLED_CAPABILITY_CORE_PERMISSIONS = [
+    'core:event:allow-listen',
+    'core:event:allow-unlisten',
+    'core:event:allow-emit',
+  ] as const;
+
+  it('the installed tier is exactly ONE capability: the ordered eight-entry named companion-host permission set, core:* only within the named event allowlist', () => {
     const capabilitiesDir = join(REPO_ROOT, 'apps/tauri/src-tauri/capabilities');
     const files = readdirSync(capabilitiesDir).filter((name) => name.endsWith('.json'));
     // Non-vacuity: the census really read the directory.
@@ -1245,9 +1282,31 @@ describe('terminalOrderSurface — AC6: the permission/capability/command surfac
     const installed = reachingInstalled[0].capability;
     expect(installed.identifier).toBe('installed-app-commands');
     expect(installed.windows).toEqual(['installed-*']);
-    expect(installed.permissions).toEqual(['allow-installed-app-invoke']);
-    expect((installed.permissions ?? []).some((permission) => permission.startsWith('core:'))).toBe(
-      false,
+    // REPLACEMENT for the single-permission exact-set pin: the ordered named set,
+    // compared as a SEQUENCE (a same-set reorder is a failure).
+    expect(installed.permissions).toEqual([...INSTALLED_CAPABILITY_PERMISSIONS]);
+    // REPLACEMENT for the "no core:*" clause: every core:* entry lies within the
+    // named three-entry core:event allowlist, and that allowlist is exactly the
+    // core:* entries of the authoritative set.
+    const corePermissions = (installed.permissions ?? []).filter((permission) =>
+      permission.startsWith('core:'),
     );
+    expect(corePermissions).toEqual([...INSTALLED_CAPABILITY_CORE_PERMISSIONS]);
+    expect(INSTALLED_CAPABILITY_PERMISSIONS.filter((p) => p.startsWith('core:'))).toEqual([
+      ...INSTALLED_CAPABILITY_CORE_PERMISSIONS,
+    ]);
+    // Deliberately absent: no production caller reaches these (G-593).
+    expect(installed.permissions).not.toContain('allow-llm-chat-with-skills');
+    expect(installed.permissions).not.toContain('allow-llm-chat');
+    expect(installed.permissions).not.toContain('allow-companion-overlay-ready');
+    expect(installed.permissions).not.toContain('allow-stt-start');
+    // The dispatcher's one grant is a named entry of the set.
+    expect(installed.permissions).toContain('allow-installed-app-invoke');
+    // No permission outside the named set (an undeclared grant is a widening).
+    expect(
+      (installed.permissions ?? []).every((permission) =>
+        (INSTALLED_CAPABILITY_PERMISSIONS as readonly string[]).includes(permission),
+      ),
+    ).toBe(true);
   });
 });

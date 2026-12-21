@@ -9,11 +9,11 @@
 - [ ] **R-1 (AC5) — `INSTALLED_APP_CSP` is byte-identical.** Read `apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs` `INSTALLED_APP_CSP`; quote it; `cargo test` the `scheme.rs` constant pin (`the_csp_string_is_the_plans…`) and `installed_app_csp_for(None) == INSTALLED_APP_CSP`.
   - FAIL IF: the constant differs by a byte, or `installed_app_csp_for(None)` differs from it.
 
-- [ ] **R-2 (AC5) — `apps/tauri/src-tauri/tauri.conf.json` is unmodified.** Read `app.security.csp`, `app.security.devCsp` and `app.withGlobalTauri`; compare to the pre-change shape.
-  - FAIL IF: any of the three changed.
+- [ ] **R-2 (AC5; RE-CUT by Spec #3502) — `apps/tauri/src-tauri/tauri.conf.json` is changed by exactly ONE appended directive and nothing else.** Read `app.security.csp`, `app.security.devCsp` and `app.withGlobalTauri`; both host policies carry the one appended `frame-src http://fredoapp.localhost fredoapp:` (`INSTALLED_HOST_FRAME_SRC` — no wildcard, no `'self'`, no second origin), every other directive byte-identical to the pre-change shape, and `app.withGlobalTauri` is `false`.
+  - FAIL IF: any directive beyond the one appended `frame-src` changed, a `frame-src` carries a wildcard / `'self'` / a second origin, or `withGlobalTauri` changed.
 
-- [ ] **R-3 (AC4) — `capabilities/installed-app-commands.json` is byte-identical.** Read the file (one permission `allow-installed-app-invoke`, `windows: ["installed-*"]`, no `core:*`, no `webviews`); `cargo test` `exactly_one_capability_reaches_the_installed_tier`.
-  - FAIL IF: the file gains or loses a byte, or a second capability matches an installed label.
+- [ ] **R-3 (AC4; RE-CUT by Spec #3502) — `capabilities/installed-app-commands.json` carries the ordered 8-entry named companion-host set, and the local backend adds nothing to it.** Read the file: `windows: ["installed-*"]`, no `webviews`, no `remote`, `permissions` exactly the ordered 8-entry named companion-host set (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist) and no `local_backend` / `installed-app-backend` permission (`high-risk.local-backend` is host-only); `cargo test` `the_local_backend_adds_no_command_no_capability_no_permission` and `exactly_one_capability_reaches_the_installed_tier` green.
+  - FAIL IF: a local-backend permission appears in the installed capability, a permission outside the ordered named set appears, or a second capability matches an installed label.
 
 - [ ] **R-4 (AC4) — `COMMAND_MANIFEST` and `permissions/app/default.toml` gain nothing.** Read both; `cargo test` `the_local_backend_adds_no_command_no_capability_no_permission` and `every_registered_command_is_in_the_manifest`.
   - FAIL IF: a `local_backend` / `installed_app_backend_*` command appears, or a new grant appears.
@@ -30,16 +30,16 @@
 - [ ] **R-8 (#3491 / #3531) — the advisory companion security check is unchanged.** `installed_app_security_check` stays advisory, package-only, and its refusal order (`validate_archive_for_install`) is byte-identical.
   - FAIL IF: the check blocks an install, is offered for a folder-sourced app, or its refusals change order.
 
-- [ ] **R-9 (#3503) — the addon-folder discovery and serve rules are unchanged.** `installed_apps_addon_folder_set` on the staged `<out>/addon-root` reports `qa3504-addon-control` valid; a declaring folder app's own `fredo-app.json` is never served; a relative traversal is refused; a folder app's window still reaches exactly one command.
+- [ ] **R-9 (#3503; RE-CUT by Spec #3502) — the addon-folder discovery and serve rules are unchanged.** `installed_apps_addon_folder_set` on the staged `<out>/addon-root` reports `qa3504-addon-control` valid; a declaring folder app's own `fredo-app.json` is never served; a relative traversal is refused; a folder app's `installed-<id>` window holds the same ordered 8-entry named companion-host capability set as a package app's (Spec #3502 re-cut; everything outside the named set stays ACL-refused).
   - FAIL IF: a folder rule changed, or the declaration file is served.
 
-- [ ] **R-10 — the guard pins stay green.** `cargo test`: `exactly_one_capability_reaches_the_installed_tier`, `every_other_capability_matches_no_installed_label`, `audit_folder_source_boundary`, `audit_installed_window_build` (exactly one `WebviewWindowBuilder::new` site, `WebviewUrl::External`, no `App(`), `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`, and the #3146/#3383/#3503 pins named in the plan.
+- [ ] **R-10 — the guard pins stay green.** `cargo test`: `exactly_one_capability_reaches_the_installed_tier`, `every_other_capability_matches_no_installed_label`, `audit_folder_source_boundary`, `audit_installed_window_build` (re-cut by Spec #3502: exactly one `WebviewWindowBuilder::new` site, one `WebviewUrl::App(` carrying `installed_app_host_route(`, zero `WebviewUrl::External(`), `the_host_csp_frames_only_the_fredoapp_origin`, `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`, and the #3146/#3383/#3503 pins named in the plan.
   - FAIL IF: any is red, deleted, or re-cut without a replacement assertion and a reddening control.
 
 - [ ] **R-11 — a legacy `record.json` without `manifestSha256` still lists and reads its manifest.** Remove `manifestSha256` from an installed non-declaring control's `record.json`; list installed apps; open it.
   - FAIL IF: the app stops listing or its manifest stops reading (a legacy record must not regress).
 
-- [ ] **R-12 (AC5) — a non-declaring app is unchanged.** The controls (F-3) open with the baseline policy, no `backend` key, no note, no spawn; the installed tier still reaches exactly one command.
+- [ ] **R-12 (AC5; RE-CUT by Spec #3502) — a non-declaring app is unchanged.** The controls (F-3) open with the baseline policy, no `backend` key, no note, no spawn; the installed tier still holds the ordered 8-entry named companion-host capability set (Spec #3502 re-cut).
   - FAIL IF: any of those appears.
 
 - [ ] **R-13 (AC5) — in-build apps are unaffected.** Open an in-build app window; its config carries no `backend` key; the built-in window class keeps its permission set (`permissions/app/default.toml` gains nothing).

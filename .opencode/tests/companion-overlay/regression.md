@@ -17,10 +17,23 @@
       `companion-overlay` literal in that array is the over-grant this design exists to prevent — it
       forces `app-commands.json` to target the overlay, which then matches `app-commands.json` +
       `default.json` + `mcp-bridge-dev.json` — the UNION).
-- [ ] **R-2.** The installed tier is **byte-unchanged**: `capabilities/installed-app-commands.json`,
-      `INSTALLED_APP_CSP` (`applications/installed_apps/scheme.rs:64`), `bootstrap.js`, and the four
-      `INSTALLED_*` constants plus the `audit_capability_set` installed predicate. **FAIL if:** the
-      installed tier gains a command, a capability, a `core:*` entry or a script directive.
+- [ ] **R-2 (RE-CUT by Spec #3502 — the installed tier's boundary is the ordered 8-entry named
+      companion-host set; the pre-widening single-command byte-unchanged clause is superseded, never
+      deleted).** `capabilities/installed-app-commands.json` is the ONE capability matching `installed-*`
+      (`windows: ["installed-*"]`, no `webviews`, no `remote`) and grants the ordered 8-entry named
+      companion-host permission set — `core:event:allow-listen`, `core:event:allow-unlisten`,
+      `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+      `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke` — with every
+      `core:*` entry inside the 3-entry `core:event` allowlist; the framed third-party document shares it
+      and everything outside the named set stays ACL-refused. The overlay class's own boundary is
+      untouched: `INSTALLED_APP_CSP` (`applications/installed_apps/scheme.rs`), `bootstrap.js`, the
+      `INSTALLED_*` constants (`INSTALLED_APP_ORIGIN`, the window size constants and the Spec #3502
+      `INSTALLED_APP_HOST_VIEW`) are unchanged, and the `audit_capability_set` installed predicate is the
+      re-cut one (the ordered named set, not the pre-widening single command). **FAIL if:** a second
+      capability matches `installed-*`, the permission list is not the exact ordered 8-entry set, a
+      `core:*` outside the 3-entry event allowlist is accepted, the installed tier gains a `webviews`/
+      `remote` entry or a new command, `INSTALLED_APP_CSP` changes, or `bootstrap.js` gains a script
+      directive.
 - [ ] **R-3.** `is_known_window_label` and `app_id_for_label` (`applications/companion_binding/state.rs:257-261`,
       `:270-285`) stay byte-unchanged and still answer `false` / `None` for `companion-overlay`,
       with the non-vacuity close of F-22. **FAIL if:** the overlay label is added to either (it
@@ -38,14 +51,19 @@
       re-derived by #3465 ST-2/ST-3 to `TELEPORT_OUT_MS`/`TELEPORT_IN_MS` = 800 ms (+50 ms settle
       preserved) — the constants ARE the spec's change. **FAIL if:** a field or an event name moves, a
       duration is still 400 ms, or the settle gap is gone.
-- [ ] **R-6 (re-cut by #3465).** The built-in in-window path behaves as today for ALLOWED destinations
-      (F-7 is the positive row): a teleport to `terminal` / `app-<id>` creates no overlay and
-      re-addresses nothing; `main` is NOT a destination at all — a `toWindow:'main'` event is INERT (no
-      arrival, no overlay, no binding; companion-teleport-binding F-28/F-366); `installed-<id>` is the
-      only overlay-creating path.
-      **FAIL if:** an `app-*`/`terminal` destination produces a `companion-overlay` window, or a
-      `toWindow:'main'` emit moves Fredo / creates an overlay. Assert the BEHAVIOUR, never "the file is
-      byte-identical" (G-585).
+- [ ] **R-6 (re-cut by #3465; RE-CUT by Spec #3502 — the `installed-*`→overlay re-address is retired).**
+      The built-in in-window path behaves as today for ALLOWED destinations (F-7 is the positive row): a
+      teleport to `terminal` / `app-<id>` creates no overlay and re-addresses nothing; `main` is NOT a
+      destination at all — a `toWindow:'main'` event is INERT (no arrival, no overlay, no binding;
+      companion-teleport-binding F-28/F-366). **Since Spec #3502 an arrival at `installed-<id>` mounts the
+      companion in that `installed-<id>` HOST window (the destination window mounts it from the global
+      `companion-teleport`) and creates NO `companion-overlay` window — no destination label creates an
+      overlay window** (the overlay class stays shipped and untouched pending its retirement, #3563, and
+      its own build/route/capability pins stay green).
+      **FAIL if:** an `app-*`/`terminal`/`installed-<id>` destination produces a `companion-overlay`
+      window, a `toWindow:'main'` emit moves Fredo / creates an overlay, or a companion mounts in a
+      `companion-overlay` window after an `installed-<id>` arrival. Assert the BEHAVIOUR, never "the file
+      is byte-identical" (G-585).
 - [ ] **R-7.** The binding shape is unchanged — `CompanionBinding { appId, hostingId }` — and
       `shared/companion/companionBindingStore.ts` is CONSUMED, not re-declared: no second binding
       type, no second store, no persisted anchor. **FAIL if:** a second authority for the binding
@@ -71,14 +89,16 @@
       (the installed half of the binding) and F-24 (the unbound submit path).
 - [ ] **R-12.** `.opencode/tests/companion/` — the shipped teleport / presence / composer legs
       (F-6, F-9, F-10) stay green; exactly ONE visible companion across all windows.
-- [ ] **R-13.** `.opencode/tests/app-intelligibility/` — the read/ground path this feature consumes
-      stays green, INCLUDING R-21. **R-21 is RE-CUT by this spec, and the re-cut is QA's own
-      deliverable landed on the spec branch during implementation** (a rewrite that names the
-      installed tier as the clause's subject, never an appended note — G-466/G-555). The re-cut must
-      keep the row's real guarantee: the installed tier gains no command, no capability and no
-      `core:*`, and `default.json`'s grant set is unchanged. **FAIL if:** the row still reads as a
-      repo-wide "no new command, no new capability" after the spec lands, or a capsule other than
-      QA claims the edit.
+- [ ] **R-13 (RE-CUT by Spec #3502).** `.opencode/tests/app-intelligibility/` — the read/ground path
+      this feature consumes stays green, INCLUDING R-21. **R-21 was RE-CUT by this spec (the rewrite
+      that names the installed tier as the clause's subject, never an appended note — G-466/G-555) and
+      is RE-CUT AGAIN by Spec #3502 to the ordered 8-entry named companion-host boundary.** The row's
+      real guarantee is kept: the installed tier's capability is the ordered 8-entry named companion-host
+      permission set (`capabilities/installed-app-commands.json` — no command beyond that set, no
+      permission outside it, no `core:*` outside the 3-entry `core:event` allowlist), and
+      `default.json`'s grant set is unchanged. **FAIL if:** the row still reads as a repo-wide "no new
+      command, no new capability" after the spec lands, or the re-cut is an appended note beside the
+      superseded sentence.
 - [ ] **R-14.** `.opencode/tests/installable-apps/` — the install matrix and its frozen refusal codes
       stay unchanged (this spec adds no install refusal code and no installed-tier surface).
 
