@@ -1077,7 +1077,7 @@ diff --git a/vite.config.ts b/vite.config.ts
 index a949b6a..e8e294b 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,256 @@
+@@ -1,339 +1,443 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -1561,12 +1561,199 @@ index a949b6a..e8e294b 100644
 +  }
 +}
 +
++// Fredo: the pcb-viewer builds its WebGPU worker from an inline `blob:` URL
++// (`URL.createObjectURL(new Blob([...], { type: "text/javascript" }))` +
++// `new Worker(url)`). The installed-app port-bearing policy has no `worker-src`
++// / `child-src`, so CSP3 falls back to `script-src 'self' 'unsafe-eval'` — no
++// `blob:` source — and the worker creation is refused ("WebGPU worker failed").
++// Emit the worker source as a same-origin asset and create it with a classic
++// `new Worker(<same-origin URL>)` (the source is an esbuild IIFE,
++// classic-script-safe). The build FAILS CLOSED unless exactly one
++// `text/javascript` blob worker was rewritten, the asset was emitted, no
++// `text/javascript` blob worker remains and a classic `new Worker(...)`
++// referencing the asset is present. (Troika's `application/javascript` blob
++// workers are untouched: they keep their main-thread fallback.)
++const BLOB_TEXT_WORKER =
++  /URL\.createObjectURL\(\s*new Blob\(\s*\[\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*\]\s*,\s*\{\s*type\s*:\s*["']text\/javascript["']\s*\}\s*\)\s*\)/g
++
++let pcbWebgpuWorkerRewrites = 0
++
++function fredoPcbWebgpuWorker(): Plugin {
++  return {
++    name: "fredo-pcb-webgpu-worker",
++    enforce: "pre",
++    transform(code) {
++      if (!code.includes("text/javascript")) {
++        return null
++      }
++      const context = this
++      let count = 0
++      const out = code.replace(BLOB_TEXT_WORKER, (_match, stringLiteral) => {
++        count += 1
++        const workerSource = String(
++          Function(`"use strict"; return ${stringLiteral}`)(),
++        )
++        const referenceId = context.emitFile({
++          type: "asset",
++          name: "pcb-webgpu-worker.js",
++          source: workerSource,
++        })
++        return `import.meta.ROLLUP_FILE_URL_${referenceId}`
++      })
++      if (count === 0) {
++        return null
++      }
++      pcbWebgpuWorkerRewrites += count
++      return { code: out, map: null }
++    },
++    generateBundle(_options, bundle) {
++      if (pcbWebgpuWorkerRewrites !== 1) {
++        this.error(
++          `fredo-pcb-webgpu-worker: expected exactly 1 text/javascript blob worker to rewrite, rewrote ${pcbWebgpuWorkerRewrites}`,
++        )
++      }
++      let workerAsset: { fileName: string; source: string | Uint8Array } | null = null
++      let blobWorkersLeft = 0
++      let workerRefs = 0
++      for (const file of Object.values(bundle)) {
++        if (file.type === "asset") {
++          if (/pcb-webgpu-worker-[^/]+\.js$/.test(file.fileName)) {
++            workerAsset = file
++          }
++          continue
++        }
++        blobWorkersLeft += file.code.split('type:"text/javascript"').length - 1
++        blobWorkersLeft += file.code.split('type: "text/javascript"').length - 1
++        if (file.code.includes("pcb-webgpu-worker-") && file.code.includes("new Worker(")) {
++          workerRefs += 1
++        }
++      }
++      if (!workerAsset) {
++        this.error(
++          "fredo-pcb-webgpu-worker: the pcb-webgpu worker asset was not emitted",
++        )
++      }
++      if (
++        workerAsset &&
++        (typeof workerAsset.source !== "string" ||
++          !/^"use strict";\(\(\)=>\{/.test(workerAsset.source) ||
++          workerAsset.source.includes("import.meta"))
++      ) {
++        this.error(
++          "fredo-pcb-webgpu-worker: the emitted pcb-webgpu worker asset is not the classic IIFE worker source",
++        )
++      }
++      if (blobWorkersLeft !== 0) {
++        this.error(
++          `fredo-pcb-webgpu-worker: ${blobWorkersLeft} text/javascript blob worker creation(s) remain in the emitted bundle`,
++        )
++      }
++      if (workerRefs === 0) {
++        this.error(
++          "fredo-pcb-webgpu-worker: no classic new Worker(...) referencing the emitted pcb-webgpu worker asset was found",
++        )
++      }
++    },
++  }
++}
++
++// Fredo: the 3D viewer's `loadManifold()` resolves `manifold-3d@3.5.1/manifold.js`
++// through `getRuntimeAssetUrl` — the jsCDN `/api/npm/manifold-3d@3.5.1/manifold.js`
++// path, which is not an installed package and which the offline host cannot
++// serve (404). The bundle already ships `@tscircuit/manifold-2d`, whose
++// `getManifoldModule()` instantiates the manifold toplevel from its EMBEDDED
++// base64 wasm (`wasmBinary`, no fetch) and exposes the same API
++// (`Manifold`/`CrossSection`/`Mesh`, idempotent `setup`). Rewrite the jsCDN
++// dynamic import to a same-origin virtual module that re-exports
++// `getManifoldModule`; the build FAILS CLOSED unless exactly one jsCDN manifold
++// import was rewritten, the factory module was emitted and no `manifold-3d`
++// `3.5.1` jsCDN call remains.
++const MANIFOLD_CDN_IMPORT =
++  /import\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore:\s*true\s*\*\/\s*getRuntimeAssetUrl\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)\s*\)/g
++
++const MANIFOLD_CDN_CALL =
++  /\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)/
++
++const FREDO_MANIFOLD_FACTORY_ID = "fredo:manifold-factory"
++const FREDO_MANIFOLD_FACTORY_RESOLVED = "\0fredo-manifold-factory"
++
++let manifoldImportRewrites = 0
++
++function fredoManifoldFactory(): Plugin {
++  return {
++    name: "fredo-manifold-factory",
++    enforce: "pre",
++    resolveId(id) {
++      if (id === FREDO_MANIFOLD_FACTORY_ID) {
++        return FREDO_MANIFOLD_FACTORY_RESOLVED
++      }
++      return null
++    },
++    load(id) {
++      if (id !== FREDO_MANIFOLD_FACTORY_RESOLVED) {
++        return null
++      }
++      return [
++        'import { getManifoldModule } from "@tscircuit/manifold-2d"',
++        "export default getManifoldModule",
++      ].join("\n")
++    },
++    transform(code) {
++      if (!code.includes("getRuntimeAssetUrl") || !code.includes("manifold-3d")) {
++        return null
++      }
++      let count = 0
++      const out = code.replace(MANIFOLD_CDN_IMPORT, () => {
++        count += 1
++        return `import("${FREDO_MANIFOLD_FACTORY_ID}")`
++      })
++      if (count === 0) {
++        return null
++      }
++      manifoldImportRewrites += count
++      return { code: out, map: null }
++    },
++    generateBundle(_options, bundle) {
++      if (manifoldImportRewrites !== 1) {
++        this.error(
++          `fredo-manifold-factory: expected exactly 1 manifold-3d jsCDN import to rewrite, rewrote ${manifoldImportRewrites}`,
++        )
++      }
++      let cdnCallsLeft = 0
++      let factoryChunks = 0
++      for (const file of Object.values(bundle)) {
++        if (file.type !== "chunk") {
++          continue
++        }
++        if (MANIFOLD_CDN_CALL.test(file.code)) {
++          cdnCallsLeft += 1
++        }
++        if (file.moduleIds.includes(FREDO_MANIFOLD_FACTORY_RESOLVED)) {
++          factoryChunks += 1
++        }
++      }
++      if (cdnCallsLeft !== 0) {
++        this.error(
++          `fredo-manifold-factory: ${cdnCallsLeft} manifold-3d@3.5.1 jsCDN import(s) remain in the emitted bundle`,
++        )
++      }
++      if (factoryChunks === 0) {
++        this.error(
++          "fredo-manifold-factory: the same-origin manifold factory module was not emitted",
++        )
++      }
++    },
++  }
++}
++
 +export default defineConfig({
 +  plugins: [
 +    react(),
 +    stripExternalOrigins(),
 +    fredoEvalWorker(),
 +    fredoClassicEvalWorker(),
++    fredoPcbWebgpuWorker(),
++    fredoManifoldFactory(),
 +  ],
 +  base: "./",
 +  define: {

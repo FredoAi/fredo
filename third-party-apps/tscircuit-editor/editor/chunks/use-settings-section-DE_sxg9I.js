@@ -1,0 +1,1 @@
+import{r as s}from"./check-circuit-json-assembly-explosion-collisions-CDCU43YZ-Cj1tqx8X.js";const o=(e,t)=>{if(typeof window>"u")return t;const r=new URLSearchParams(window.location.search).get("tab");return e.includes(r)?r:t},i=(e,t)=>{const[r,n]=s.useState(()=>o(e,t));return s.useEffect(()=>{n(o(e,t))},[t,e]),[r,n]};export{i as u};
