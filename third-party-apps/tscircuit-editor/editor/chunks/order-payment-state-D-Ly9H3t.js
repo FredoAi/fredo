@@ -1,0 +1,1 @@
+const e=s=>!!(s.is_stripe_checkout_session_complete||s.is_stripe_payment_paid||s.is_started||s.is_running||s.is_finished||!s.stripe_checkout_session_id),i=s=>!!(s.is_stripe_checkout_session_expired&&!e(s)),t=s=>!!(s.stripe_checkout_session_url&&s.is_stripe_checkout_session_open&&!i(s)&&!e(s));export{t as a,i as b,e as g};

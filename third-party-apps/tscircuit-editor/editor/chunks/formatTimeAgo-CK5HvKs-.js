@@ -1,0 +1,1 @@
+const r=t=>{const e=new Date(t),o=Math.floor((new Date().getTime()-e.getTime())/1e3);return o<60?"just now":o<3600?`${Math.floor(o/60)}m ago`:o<86400?`${Math.floor(o/3600)}h ago`:`${Math.floor(o/86400)}d ago`};export{r as f};
