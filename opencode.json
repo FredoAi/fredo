@@ -943,7 +943,7 @@
                     "@chakra-ui/react-mcp@2.1.1"
                 ],
                 "disabled": false,
-                "codemode": false
+                "codemode": true
             },
             "reactbits": {
                 "type": "local",
@@ -953,7 +953,7 @@
                     "reactbits-dev-mcp-server@1.1.2"
                 ],
                 "disabled": false,
-                "codemode": false
+                "codemode": true
             },
             "tauri": {
                 "type": "local",
@@ -963,7 +963,7 @@
                     "@hypothesi/tauri-mcp-server@0.13.2"
                 ],
                 "disabled": false,
-                "codemode": false
+                "codemode": true
             }
         }
     },
