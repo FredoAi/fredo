@@ -30,10 +30,19 @@
   a fresh boot, open the app once and grep the current-boot host log for `installed-app serve`
   lines: are there exactly the shell's lines (entry document, `main.js`, any shell asset) and zero
   `/editor/` lines? Repeat after a close + re-open; the same shape should appear (a fresh document).
-- [ ] **E-7: theme switch while the shell is open.** With the shell open, switch light → dark and
-  dark → light in `main`; capture the child each time. Does the panel re-tint without a reload (no
-  new entry-document serve line) and does the heading/note stay legible in both presets? Any hard
-  colour that does not follow the token is a finding.
+- [ ] **E-7: theme switch while the shell is open — a live switch does not re-tint the open frame; a
+  reopen takes the current theme.** With the shell open, switch the preset in `main` (light → dark)
+  and capture the child before/after: the open frame does NOT re-tint (NAMED LIMITATION — the #3502
+  framed model has no host→frame theme relay: `installed_apps_push_theme` evals
+  `window.__FREDO_APPLY_THEME__(…)` into the top-level host-bundle webview, the function is defined
+  only in the framed `fredoapp` document's bootstrap, and `docs/SECURITY.md:305` records "live theme
+  push is a no-op" as the accepted interim degradation until **#3564**; #3502's own suite reconciles
+  this). Then close and reopen the app (`installed_app_close` + `installed_app_open`): the reopened
+  shell takes the current theme (the preset set in `main`), and the heading/note stay legible in
+  both presets. Any hard colour that does not follow the token (structural read of `main.js`), a
+  stale preset at open, or a reopen that does not take the current theme is a finding. If a live
+  switch ever does re-tint the open frame, record it as an observation (the host→frame relay #3564
+  landed) — the row's expected outcome is the shipped interim behaviour.
 - [ ] **E-8: the no-backend note under a long window title / narrow window.** Resize the
   `installed-tscircuit-editor` window to its minimum width; capture and read the UIA tree. Does the
   note wrap without clipping or horizontal scroll, and does the panel stay centred (max-width 640px)?
