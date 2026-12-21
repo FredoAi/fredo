@@ -25,12 +25,23 @@ in it (#3502). Run in the isolated DEV instance on the spec tip.
   `[data-testid="installed-app-host"]` root containing one `<iframe data-testid="installed-app-frame">`
   whose `src` is the app's `fredoapp` URL; the host log carries a current-boot `fredoapp` serve line.
   - EXPECT: host root + one full-viewport frame + serve line; no `installed-app-host-unknown`.
-- [ ] **S-4 — The companion hosts in the window.** With the companion seated in `main`, activate the
-  launcher's `[data-testid="launcher-installed-app-send-over"][data-app-id="qa3147-valid"]`:
-  the `installed-qa3147-valid` webview renders `[data-testid="fredo-companion-surface"]` and
-  `.fredo-companion-avatar` over the frame; `main` shows the away state; no `companion-overlay` window
-  appears in `tauri_manage_window action="list"`.
-  - EXPECT: one companion in the host window, none in `main`, no overlay window; no console error.
+- [ ] **S-4 — The companion hosts in the window, ON-SCREEN.** *(RE-CUT by Fix Plan round 2 — re-driven
+  after ST-2-FIX-1 with the native instruments; the host-window JS channel is a named limitation.)*
+  With the companion seated in `main`, activate the launcher's
+  `[data-testid="launcher-installed-app-send-over"][data-app-id="qa3147-valid"]`: read the host window
+  with the native instruments — `window-a11y.ps1 -TitleLike "QA3147"` (the companion nodes and their
+  bounds) and `.opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Capture` (the
+  avatar painted over the framed fixture); read `main`'s DOM (away state) and
+  `tauri_manage_window action="list"`.
+  - EXPECT: one companion in the host window (`[data-testid="fredo-companion-surface"]` /
+    `.fredo-companion-avatar` nodes present in the a11y tree) and its avatar (80×80) and composer bounds
+    lie INSIDE the host window content rect with `offscreen=0` (the round-1 defect was
+    `2086,1206,80x80 offscreen=1` — ST-2-FIX-1 clamps the arrival into the destination window); the
+    native capture shows the avatar over the framed third-party app; none in `main`; no
+    `companion-overlay` window; no console error on `main`.
+  - NAMED LIMITATION: the host-window DOM/JS read (`execute_js` / `dom_snapshot`) times out against the
+    healthy `installed-*` child window (child-window JS channel boundary), so the host-window leg is
+    taken with the native a11y tree + capture; the `main` away-state read is a `main` DOM read.
 - [ ] **S-5 — The unknown-id fallback renders.** In the `installed-qa3147-valid` webview execute_js
   `location.replace("index.html?view=installed-app&id=BAD%20ID")`, wait for the reload:
   `[data-testid="installed-app-host-unknown"]` renders with the two bound sentences, no iframe and no
