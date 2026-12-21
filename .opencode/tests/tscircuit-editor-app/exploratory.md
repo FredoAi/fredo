@@ -62,3 +62,60 @@
 - [ ] **E-12: a corrupt acknowledgement store.** Write `{ not json` to
   `installed-apps-acknowledgements.json` and attempt an open without `acknowledge`. Does the store
   fail closed (`acknowledgement_required`, no window)? Control: restore the store and re-open.
+
+## Slice B (Spec #3568) — exploratory probes
+
+> Prompts, not scripts — record the command, the reading and the tree condition. A confirmed
+> finding promotes to `functional.md` as a new `F-` case (keep the origin note). Pre-state as in
+> `README.md`; the probe first-green leg (`-Action SelfTest`) before the first live probe.
+
+- [ ] **E-13: what did the ST-4 probe actually read?** In the running editor window, read the posted
+  `## Developer ST-4 — verification` comment and the shipped `installed_app_csp_for(Some(port))`
+  string. Does the baseline `script-src 'self'` refuse the circuit-evaluation path? Is
+  `'wasm-unsafe-eval'` needed (WASM `.wasm` assets)? Does any core path request an `/api` dynamic
+  ESM module? Record the three readings and which F-36/F-37 branch they select. A reading that
+  contradicts the branch the policy implements is a finding (the conditional row reddens).
+- [ ] **E-14: an online-only family driven from an editor view.** Open the editor's account / AI /
+  package-search view (SendInput click on the control located from the UIA bounds) and read the
+  child capture + `backend-access.log`. Does the family answer 503 `offline_unavailable` (or the
+  empty-list shape) with the editor staying usable, or does the editor block / show a
+  working-looking result? Record the family line and the UI state.
+- [ ] **E-15: rapid close-reopen orphan race.** With the backend running, `installed_app_close`
+  immediately followed by `installed_app_open` (repeat 3×). Probe `-Action Processes`/`-Action
+  Listeners` after each pair: is there exactly ONE `tscircuit-backend.exe` instance and one
+  listener, on a fresh port? Any second instance or leaked port is a finding (F-29).
+- [ ] **E-16: the `failed` state via the scratch addon stub — does the shell note read
+  `backend.code`?** Build the D10 scratch copy with the exit-early stub, grant + open, read UIA +
+  capture + host log. Does the host note carry `installed-app-backend-note-code = start_failed`, and
+  does the package shell's own sentence name the failed start (never the consent sentence, never
+  the retired absence sentence)? Record both texts.
+- [ ] **E-17: a saved design survives a backend data-dir check across a fresh env.** Save a design
+  (F-23), close, reopen in the SAME env: the design lists/loads (F-28/F-32). Then wipe ONLY
+  `<env-root>/data/installed-apps-backend-data/tscircuit-editor/designs/` (scratch, after the row)
+  and reopen: does the editor render its empty state without crashing? Record. (Do not wipe the
+  consent store or the declaration pin.)
+- [ ] **E-18: the fetch wrapper with a non-`/api` request.** In the child, a shipped view that
+  requests a non-`/api` path (if any) — does the `window.fetch` wrapper pass it through unchanged
+  and does the document `connect-src` refuse it (no external egress)? Read `backend-access.log`
+  (`ACCESS_EXTERNAL` must stay 0) and the child console/UIA. Record.
+- [ ] **E-19: editing `fredo-app.json` after the consent grant.** In a scratch addon copy (or the
+  repo package — restore afterwards), change one byte of `fredo-app.json` after a grant and open.
+  Does the open reject `integrity_mismatch` (the folder declaration pin) until revoke → grant?
+  Record the code and restore the file. (G-275-style induction for the pin rule; the shipped
+  behaviour is #3504's.)
+- [ ] **E-20: a zip install of the Slice B package (if budgets allow).** Measure the package against
+  4,096 entries / 256 MiB / 64 MiB per file (ST-1's `build-backend.ps1` size/entry count + ST-3's
+  re-measure). If within budget, pack with `packages/fredo-authoring/bin/fredo-app.mjs` and install
+  with `acknowledgement: "third-party-insecure-v1"`, then grant + open. Does the zip-installed app
+  start its backend from the installed package and mount the editor? Record the outcome and the
+  budget reading; the addon-folder route stays primary.
+- [ ] **E-21: two declaring apps open at once — no cross-document leak.** Open `tscircuit-editor`
+  (its backend running) and the local-backend fixture app `qa3504-backend` (committed generator
+  `.opencode/tests/local-backend/fixtures/build-local-backend-fixtures.mjs`). Read each child's
+  state + each `backend-access.log`: does each document carry ITS OWN port/token, and does each
+  access log show only its own backend's requests? Record. (The control app `qa3504-control` reads
+  `keys=none` — F-35.)
+- [ ] **E-22: the access log across a close + reopen.** Note the `backend-access.log` line count
+  before close, close, reopen (fresh backend on a new port), read `-Action AccessLog` again. Does
+  the log continue (append) or reset, and do the new lines name the new port's requests? Record the
+  counts and the first/last lines (the log is the ST-1 probe receipt, never the token).
