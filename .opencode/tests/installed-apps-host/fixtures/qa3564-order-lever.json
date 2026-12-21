@@ -1,0 +1,7 @@
+[
+  {
+    "appId": "qa3564-relay",
+    "action": "relay.mark",
+    "arguments": { "note": "alpha" }
+  }
+]
