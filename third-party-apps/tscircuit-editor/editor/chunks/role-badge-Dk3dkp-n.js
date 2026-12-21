@@ -1,0 +1,11 @@
+import{d as o,b as i,j as s,l as m}from"./check-circuit-json-assembly-explosion-collisions-CDCU43YZ-Brcf8F0X.js";import{u,U as n}from"./HeaderNavigation-CunlWETA.js";/**
+ * @license lucide-react v0.488.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const l=[["path",{d:"M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z",key:"1vdc57"}],["path",{d:"M5 21h14",key:"11awu3"}]],d=o("crown",l);/**
+ * @license lucide-react v0.488.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const b=[["path",{d:"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",key:"oel41y"}]],g=o("shield",b),y=({orgId:e,orgName:r})=>{const a=u();return i(["orgs","members",e||r],async()=>{if(!e&&!r)throw new Error("Organization ID or name is required");const t=e?{org_id:e}:{name:r},{data:c}=await a.get("/orgs/list_members",{params:t});return c.org_members},{enabled:!!(e||r),retry:!1,refetchOnWindowFocus:!1,refetchOnMount:!1,keepPreviousData:!0})},x=e=>e.charAt(0).toUpperCase()+e.slice(1),_=(e,r)=>{const a=String(e).trim()===String(r.org_owner_account_id).trim(),t=Object.values(r.member_permissions??{}).some(Boolean);return a?"owner":t?"manager":"member"},p=e=>{switch(e){case"owner":return s.jsx(d,{className:"size-3"});case"manager":return s.jsx(g,{className:"size-3"});case"member":return s.jsx(n,{className:"size-3"});default:return s.jsx(n,{className:"size-3"})}},h=e=>{switch(e){case"owner":return"bg-amber-100 text-amber-800 border-amber-200";case"manager":return"bg-blue-50 text-blue-700 border border-blue-200";default:return"bg-gray-100 text-gray-800 border-gray-200"}},j=({role:e,className:r})=>s.jsxs("div",{className:m("select-none inline-flex items-center gap-1 py-0.5 px-1.5 rounded text-xs font-medium flex-shrink-0",h(e),r),children:[p(e),s.jsx("span",{className:"leading-none",children:x(e)})]});export{j as R,_ as g,y as u};

@@ -4,5 +4,7 @@
   "upstreamLicense": "MIT",
   "buildScript": "scripts/tscircuit-app/build-tscircuit-app.mjs",
   "upstreamPatch": "scripts/tscircuit-app/upstream.patch",
-  "packageNotices": "NOTICE"
+  "packageNotices": "NOTICE",
+  "backendBuildScript": "scripts/tscircuit-app/build-backend.ps1",
+  "backendSourceRoot": "scripts/tscircuit-app/backend/"
 }

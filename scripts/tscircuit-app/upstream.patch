@@ -1,5 +1,5 @@
 diff --git a/index.html b/index.html
-index c939a484..73b0182b 100644
+index c939a48..73b0182 100644
 --- a/index.html
 +++ b/index.html
 @@ -1,136 +1,13 @@
@@ -150,7 +150,7 @@ index c939a484..73b0182b 100644
 +  </body>
  </html>
 diff --git a/package.json b/package.json
-index 198c50ad..fbd6207d 100644
+index 198c50a..fbd6207 100644
 --- a/package.json
 +++ b/package.json
 @@ -9,9 +9,6 @@
@@ -176,7 +176,7 @@ index 198c50ad..fbd6207d 100644
      "@tscircuit/mm": "^0.0.8",
      "@tscircuit/monaco-code-editor": "git+https://github.com/tscircuit/monaco-code-editor.git#67127aaf731b6e06f42ec7afceb1759adbe0ebc0",
 diff --git a/src/ContextProviders.tsx b/src/ContextProviders.tsx
-index 50af09db..6b582354 100644
+index 50af09d..6b58235 100644
 --- a/src/ContextProviders.tsx
 +++ b/src/ContextProviders.tsx
 @@ -5,37 +5,11 @@ import {
@@ -378,7 +378,7 @@ index 50af09db..6b582354 100644
          <Toaster position="top-center" />
          <GlobalTscircuitHandleDialog />
 diff --git a/src/components/Analytics.tsx b/src/components/Analytics.tsx
-index 416b9b7f..97600012 100644
+index 416b9b7..9760001 100644
 --- a/src/components/Analytics.tsx
 +++ b/src/components/Analytics.tsx
 @@ -1,23 +1,5 @@
@@ -408,9 +408,49 @@ index 416b9b7f..97600012 100644
 -  )
 +  return null
  }
+diff --git a/src/components/SuspenseRunFrame.tsx b/src/components/SuspenseRunFrame.tsx
+index ed6312a..97553b7 100644
+--- a/src/components/SuspenseRunFrame.tsx
++++ b/src/components/SuspenseRunFrame.tsx
+@@ -1,4 +1,21 @@
+ import { lazy, Suspense } from "react"
++import evalWorkerUrl from "fredo:eval-worker"
++
++// Fredo: the RunFrame eval webworker entrypoint ships in this bundle as a
++// same-origin script asset (emitted by vite.config.ts from the pinned
++// `@tscircuit/eval` package). The worker is created from that same-origin URL
++// (`evalWebWorkerBlobUrl` -> `webWorkerBlobUrl`) instead of fetching the eval
++// entrypoint from a CDN and wrapping it in a `blob:` URL. The pinned eval
++// version keeps RunFrame from resolving a version over the network, and
++// `TSCIRCUIT_USE_RUNFRAME_FOR_CLI` makes RunFrame pass `disableCdnLoading:
++// true` to the eval worker so an unresolvable import fails instead of falling
++// back to an npm CDN. `enableFetchProxy` routes the worker's fetches through
++// the host's `window.fetch` bridge (same-origin `/api` -> loopback + bearer).
++const FREDO_EVAL_VERSION = "0.0.1897"
++
++if (typeof window !== "undefined") {
++  window.TSCIRCUIT_USE_RUNFRAME_FOR_CLI = true
++}
+ 
+ const RunFrame = lazy(async () => {
+   const { RunFrame } = await import("@tscircuit/runframe/runner")
+@@ -23,7 +40,12 @@ export const SuspenseRunFrame = (
+       <div
+         className={`tscircuit-runframe h-full min-h-0 overflow-hidden ${props.className ?? ""}`}
+       >
+-        <RunFrame {...props} />
++        <RunFrame
++          evalWebWorkerBlobUrl={evalWorkerUrl}
++          evalVersion={FREDO_EVAL_VERSION}
++          enableFetchProxy
++          {...props}
++        />
+       </div>
+     </Suspense>
+   )
 diff --git a/src/fredo-posthog-stub.ts b/src/fredo-posthog-stub.ts
 new file mode 100644
-index 00000000..12ec886b
+index 0000000..12ec886
 --- /dev/null
 +++ b/src/fredo-posthog-stub.ts
 @@ -0,0 +1,21 @@
@@ -437,10 +477,17 @@ index 00000000..12ec886b
 +export { posthogStub as posthog }
 diff --git a/src/fredo-shims.d.ts b/src/fredo-shims.d.ts
 new file mode 100644
-index 00000000..e41ea23d
+index 0000000..1bbd1e6
 --- /dev/null
 +++ b/src/fredo-shims.d.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,43 @@
++// Fredo build shim: the emitted same-origin eval webworker asset URL (the
++// `fredo:eval-worker` virtual module in vite.config.ts).
++declare module "fredo:eval-worker" {
++  const url: string
++  export default url
++}
++
 +// Fredo build shim: upstream types `@tscircuit/fake-stripe/types` (a dev-only
 +// fake checkout service whose git dependency's prepare script cannot run in the
 +// offline Fredo build). These types only describe the optional hosted order
@@ -478,7 +525,7 @@ index 00000000..e41ea23d
 +  }
 +}
 diff --git a/src/lib/get-registry-api-base-url.ts b/src/lib/get-registry-api-base-url.ts
-index 22333cbd..9eb11d8e 100644
+index 22333cb..9eb11d8 100644
 --- a/src/lib/get-registry-api-base-url.ts
 +++ b/src/lib/get-registry-api-base-url.ts
 @@ -1,12 +1,14 @@
@@ -500,7 +547,7 @@ index 22333cbd..9eb11d8e 100644
 +  return "/api"
  }
 diff --git a/src/lib/posthog.ts b/src/lib/posthog.ts
-index 359dcd3f..5a3f4c23 100644
+index 359dcd3..5a3f4c2 100644
 --- a/src/lib/posthog.ts
 +++ b/src/lib/posthog.ts
 @@ -1,17 +1,18 @@
@@ -538,7 +585,7 @@ index 359dcd3f..5a3f4c23 100644
 +
 +export const posthog = stub as unknown as PostHogClient
 diff --git a/src/lib/react-query-api-failure-tracking.ts b/src/lib/react-query-api-failure-tracking.ts
-index 835e8bbb..05898f0c 100644
+index 835e8bb..05898f0 100644
 --- a/src/lib/react-query-api-failure-tracking.ts
 +++ b/src/lib/react-query-api-failure-tracking.ts
 @@ -1,148 +1,10 @@
@@ -700,7 +747,7 @@ index 835e8bbb..05898f0c 100644
 +  },
 +) => {}
 diff --git a/src/lib/sentry.ts b/src/lib/sentry.ts
-index 6d3c33bb..a7e64a45 100644
+index 6d3c33b..a7e64a4 100644
 --- a/src/lib/sentry.ts
 +++ b/src/lib/sentry.ts
 @@ -1,14 +1,13 @@
@@ -730,7 +777,7 @@ index 6d3c33bb..a7e64a45 100644
 -
 -export { Sentry }
 diff --git a/src/lib/ts-lib-cache.ts b/src/lib/ts-lib-cache.ts
-index 13454096..b574e8b6 100644
+index 1345409..b574e8b 100644
 --- a/src/lib/ts-lib-cache.ts
 +++ b/src/lib/ts-lib-cache.ts
 @@ -1,162 +1,21 @@
@@ -909,7 +956,7 @@ index 13454096..b574e8b6 100644
 -  return response
 -}
 diff --git a/src/lib/utils/load-prettier.ts b/src/lib/utils/load-prettier.ts
-index 7d82e1b9..6e9ebb87 100644
+index 7d82e1b..6e9ebb8 100644
 --- a/src/lib/utils/load-prettier.ts
 +++ b/src/lib/utils/load-prettier.ts
 @@ -1,23 +1,6 @@
@@ -941,19 +988,20 @@ index 7d82e1b9..6e9ebb87 100644
 +  return
  }
 diff --git a/src/main.tsx b/src/main.tsx
-index 57f5c029..36d815b1 100644
+index 57f5c02..a10c966 100644
 --- a/src/main.tsx
 +++ b/src/main.tsx
-@@ -1,7 +1,6 @@
+@@ -1,7 +1,7 @@
 -import { StrictMode, useEffect } from "react"
 +import { StrictMode } from "react"
  import { createRoot } from "react-dom/client"
++import { Router, type BaseLocationHook } from "wouter"
  import App from "./App.tsx"
 -import "./lib/sentry"
  import "./lib/monaco-workers"
  import "./index.css"
  import "@tscircuit/order-dialog/styles.css"
-@@ -15,17 +14,17 @@ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
+@@ -15,17 +15,29 @@ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
  function AppWrapper() {
    useSessionExpiryLogout()
  
@@ -971,19 +1019,31 @@ index 57f5c029..36d815b1 100644
 -    <AppWrapper />
 -  </StrictMode>,
 -)
++// Fredo: the host frames this document at `<origin>/<appId>/` — a path the
++// upstream site router resolves to a profile page. Pin the router to the
++// editor route so the mounted bundle opens the circuit editor; the editor's
++// own URL parameters still come from `window.location.search`.
++const FREDO_EDITOR_ROUTE = "/editor"
++const useFredoLocation: BaseLocationHook = () => [
++  FREDO_EDITOR_ROUTE,
++  () => undefined,
++]
++
 +// Fredo: the editor bundle is mounted by the host instead of self-mounting on
 +// `#root`. Slice B (#3568) calls `mount(ctx.root)` once the local backend runs.
 +export function mount(root: HTMLElement) {
 +  const reactRoot = createRoot(root)
 +  reactRoot.render(
 +    <StrictMode>
-+      <AppWrapper />
++      <Router hook={useFredoLocation}>
++        <AppWrapper />
++      </Router>
 +    </StrictMode>,
 +  )
 +  return reactRoot
 +}
 diff --git a/src/pages/datasheet.tsx b/src/pages/datasheet.tsx
-index 025799b5..3d0f93d5 100644
+index 025799b..3d0f93d 100644
 --- a/src/pages/datasheet.tsx
 +++ b/src/pages/datasheet.tsx
 @@ -84,14 +84,7 @@ export const DatasheetPage = () => {
@@ -1003,7 +1063,7 @@ index 025799b5..3d0f93d5 100644
            </div>
            <div className="flex flex-wrap items-start gap-3">
 diff --git a/tsconfig.json b/tsconfig.json
-index d8605338..fd6377c6 100644
+index d860533..fd6377c 100644
 --- a/tsconfig.json
 +++ b/tsconfig.json
 @@ -26,5 +26,5 @@
@@ -1014,10 +1074,10 @@ index d8605338..fd6377c6 100644
 +  "include": ["src"]
  }
 diff --git a/vite.config.ts b/vite.config.ts
-index a949b6ae..9dc80630 100644
+index a949b6a..e8e294b 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,117 @@
+@@ -1,339 +1,159 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -1048,6 +1108,24 @@ index a949b6ae..9dc80630 100644
 -})
 -
 -function apiFakePlugin(): Plugin {
+-  return {
+-    name: "api-fake",
+-    configureServer(server) {
+-      server.middlewares.use(async (req, res, next) => {
+-        if (req.url?.startsWith("/api/")) {
+-          // simulate slow responses
+-          await new Promise((resolve) => setTimeout(resolve, 500))
+-          fakeHandler(req, res)
+-        } else {
+-          next()
+-        }
+-      })
+-    },
+-  }
+-}
+-
+-function fakeStripePlugin(): Plugin {
++import { readFileSync } from "fs"
 +import path from "path"
 +
 +// Fredo: the upstream site build config is reduced to the editor application
@@ -1113,23 +1191,6 @@ index a949b6ae..9dc80630 100644
 +
 +function stripExternalOrigins(): Plugin {
    return {
--    name: "api-fake",
--    configureServer(server) {
--      server.middlewares.use(async (req, res, next) => {
--        if (req.url?.startsWith("/api/")) {
--          // simulate slow responses
--          await new Promise((resolve) => setTimeout(resolve, 500))
--          fakeHandler(req, res)
--        } else {
--          next()
--        }
--      })
--    },
--  }
--}
--
--function fakeStripePlugin(): Plugin {
--  return {
 -    name: "fake-stripe",
 -    apply: "serve",
 -    async configureServer(server) {
@@ -1148,10 +1209,18 @@ index a949b6ae..9dc80630 100644
 -
 -        fakeStripeHandler(req, res)
 -      })
--    },
--  }
--}
--
++    name: "fredo-strip-external-origins",
++    enforce: "post",
++    renderChunk(code) {
++      let out = code
++      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
++        out = out.replace(pattern, replacement)
++      }
++      return out === code ? null : { code: out, map: null }
+     },
+   }
+ }
+ 
 -function isFakeStripeRoute(url: string | undefined) {
 -  if (url == null) return false
 -
@@ -1164,7 +1233,20 @@ index a949b6ae..9dc80630 100644
 -}
 -
 -function vercelSsrDevPlugin(): Plugin {
--  return {
++// Fredo: the RunFrame eval webworker entrypoint is shipped as a same-origin
++// script asset of this bundle. `@tscircuit/eval` normally fetches
++// `dist/webworker/entrypoint.js` from a CDN and wraps it in a `blob:` URL; the
++// frame's CSP allows neither an external script nor a `blob:` worker. The
++// entrypoint is emitted through the same external-origin replacement table as
++// the app chunks (so the absence vocabulary stays at zero) and imported as
++// `fredo:eval-worker` (the module's default export is the emitted asset URL,
++// resolved relative to the importing chunk by Vite).
++const EVAL_WORKER_MODULE_ID = "\0fredo-eval-worker"
++const EVAL_WORKER_ENTRYPOINT =
++  "node_modules/@tscircuit/eval/dist/webworker/entrypoint.js"
++
++function fredoEvalWorker(): Plugin {
+   return {
 -    name: "vercel-ssr-dev",
 -    apply: "serve",
 -    async configureServer(server) {
@@ -1238,7 +1320,14 @@ index a949b6ae..9dc80630 100644
 -          next()
 -        }
 -      })
--    },
++    name: "fredo-eval-worker",
++    enforce: "pre",
++    resolveId(source) {
++      if (source === "fredo:eval-worker") {
++        return EVAL_WORKER_MODULE_ID
++      }
++      return null
+     },
 -  }
 -}
 -
@@ -1260,12 +1349,9 @@ index a949b6ae..9dc80630 100644
 -            : undefined;
 -      if (!g) {
 -        return;
-+    name: "fredo-strip-external-origins",
-+    enforce: "post",
-+    renderChunk(code) {
-+      let out = code
-+      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
-+        out = out.replace(pattern, replacement)
++    load(id) {
++      if (id !== EVAL_WORKER_MODULE_ID) {
++        return null
        }
 -      if (!g.process) {
 -        const stdout = {
@@ -1298,7 +1384,11 @@ index a949b6ae..9dc80630 100644
 -        g.process = shim;
 -      } else if (!g.process.env) {
 -        g.process.env = {};
--      }
++      const entryPath = path.resolve(process.cwd(), EVAL_WORKER_ENTRYPOINT)
++      let source = readFileSync(entryPath, "utf8")
++      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
++        source = source.replace(pattern, replacement)
+       }
 -    })();
 -  `
 -
@@ -1316,7 +1406,12 @@ index a949b6ae..9dc80630 100644
 -          },
 -        ]
 -      },
-+      return out === code ? null : { code: out, map: null }
++      const referenceId = this.emitFile({
++        type: "asset",
++        name: "eval-worker.js",
++        source,
++      })
++      return `export default import.meta.ROLLUP_FILE_URL_${referenceId}`
      },
 -    vercel({
 -      prerender: false,
@@ -1375,7 +1470,7 @@ index a949b6ae..9dc80630 100644
 -        changeOrigin: true,
 -        rewrite: (path) => path.replace(/^\/api/, ""),
 +export default defineConfig({
-+  plugins: [react(), stripExternalOrigins()],
++  plugins: [react(), stripExternalOrigins(), fredoEvalWorker()],
 +  base: "./",
 +  define: {
 +    global: "{}",
