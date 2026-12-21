@@ -767,3 +767,453 @@ store answered a row (`telemetry_spans` 35 rows; PG 57758, keychain). The MCP br
 **Round 2: all F-1..F-37 PASS; no FAIL, no UNVERIFIED.** Round-1 FAILs F-6 and F-1 are fixed on `45c477b0`; the
 round-1 UNVERIFIED rows are re-cut and PASS on the reachable instruments (F-4/F-17/F-29/F-32/A11Y-FOCUS, the
 F-8/F-18 typed outcome).
+
+---
+
+## Spec #3564 — the host→frame eval-seam relay (QA rows QA-1.1 … DOC-ARCH)
+
+> Durable functional cases for **#3564** (live theme push and the companion's read/act reach the framed
+> third-party document). These are the executable form of the `## QA Expert` → `### QA Plan` table of the
+> #3564 plan (`.opencode/tmp/3564/triage.md`). Evidence class per case (G-583) and the tree condition it is
+> taken in (G-443) are stated on every row. The plan's single verification-policy line is **live**; a
+> static-only PASS is a false PASS.
+>
+> **Tree condition for every row below:** the `spec/3564` tip built and served in the round's isolated env
+> (`dev-env.ps1 -Action Up -Spec 3564 -EnvId spec3564 -EnvSlot <slot> -RequireIsolation`, after `align-root`;
+> never `-Action Restart`). The fixture packages are generated and installed at that tip; the committed
+> pins are run at that same commit.
+
+### Environment / driver (Spec #3564)
+
+| Item | Value |
+|---|---|
+| Env | isolated env for `spec/3564` (`-RequireIsolation`); app data dir is the env's `<env-root>/data` |
+| Driver | `tauri_driver_session start` at the env's MCP port (decimal string); `main` webview for IPC/DOM reads |
+| Fixture generator | `node .opencode/tests/installed-apps-host/fixtures/build-relay-fixture.mjs` (run once, then `--verify`) — emits `qa3564-relay-1.0.0.zip`, `qa3564-silent-1.0.0.zip`, `qa3564-oversize-1.0.0.zip` under `.opencode/tmp/3564/fixtures/packages` |
+| Relay VM harness | `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installed-apps-host/fixtures/relay-seam-harness.mjs"` |
+| Order lever | `-EnvVar "FREDO_ORDER_SKILL_LEVER=1","FREDO_ORDER_SKILL_SCRIPT=C:\Code\fredo\.opencode\tests\installed-apps-host\fixtures\qa3564-order-lever.json"` (undeclared-action arm: `qa3564-order-undeclared-lever.json`) — **unarmed control runs FIRST** (G-469): unset lever → `order_skill_lever_take` reads `armed:false`, `selection:null`, nothing emitted |
+| Child-window reader | `powershell -File .opencode/scripts/window-a11y.ps1 -TitleLike "QA3564" -NamesOnly` (read-only UIA text read; `tauri_webview_*` times out on `installed-*` — the child-window JS channel boundary) |
+| Native capture | `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Capture -WindowLabel installed-qa3564-relay -OutPath .opencode/tmp/3564/e2e/name.png` |
+| Telemetry | `powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -Query "<SELECT>" -Manifest .opencode/tmp/envs/spec3564/manifest.json` (quote the `PG_PASSWORD_SOURCE` line) |
+| Host log | the env's `logs/dev-env-stdout.log` (current boot only; `fredoapp` serve lines) |
+| Rust pins | `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,<filter>'` (prints `EXITCODE=`) |
+| UI pins | `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run <pattern>"` |
+
+> **The fixture's frame-side mirror (what the a11y reader sees inside the framed document):**
+> the served root `[data-testid="installed-app-root"]` (aria-label `QA3564 Relay` / `QA3564 Silent` /
+> `QA3564 Oversize`) emits one projected node; its four named leaf children emit four more — total **5**
+> projected components (derived from `outline_projector.js`: emit only when the accessible name is
+> non-empty, name precedence aria-label → alt → title → placeholder → visible text, and a non-interactive
+> parent with children has an empty text name):
+> - `[data-testid="qa3564-frame-only"]` — section, aria-label `QA3564 Frame Only` (frame-only marker)
+> - `[data-testid="qa3564-theme-mirror"]` — p, text `QA3564-THEME --body-bg=<value> colorScheme=<value> events=<n>`
+> - `[data-testid="qa3564-log"]` — p, text `QA3564-LOG steps=<n> last=<actionId> source=<source>`
+> - `[data-testid="qa3564-mark"]` — p, text `QA3564-MARK note=<note>`
+>
+> The `fredo-theme-change` listener increments `events` and re-renders the theme mirror; the
+> `fredo-order-step` handler increments `steps`, sets `last`/`source`, sets `note`, and calls
+> `respond({ status: 'performed' })` (the `silent` variant returns WITHOUT responding; the `oversize`
+> variant responds with a 20,000-character `detail`).
+
+---
+
+## AC1 / R-1 — live theme push reaches the framed third-party document
+
+- [ ] **F-38 (QA-1.1, R-1.1/R-1.2, ST-2 + ST-1) [live]** — A live theme change reaches the framed
+  `qa3564-relay` document twice, without reloading or reopening it.
+  **Drive:** install `qa3564-relay` (`installed_app_install { archivePath: "<out>/qa3564-relay-1.0.0.zip",
+  acknowledgement: "third-party-insecure-v1" }`), open it (`installed_app_open { appId: "qa3564-relay",
+  acknowledge: true }`), confirm the host window `installed-qa3564-relay` frames the document (a11y shows
+  the framed `QA3564 Relay` document). Read `window-a11y.ps1 -TitleLike "QA3564" -NamesOnly` and record the
+  theme mirror node `QA3564-THEME --body-bg=<served> colorScheme=<served> events=0`. Then in `main` change
+  the theme through Settings → Appearance (user action: switch preset dark→light and/or change the accent;
+  call chain `ThemeProvider.scheduleThemePush` → `themeCapture.pushCapturedTheme` → `client.pushTheme` →
+  `installed_apps_push_theme` → `broadcast_theme` → `window.eval(apply_theme_statement)` → host relay
+  `window.__FREDO_HOST_RELAY__.applyTheme` → `postMessage` to `installedAppOrigin(protocol)` → frame
+  `relay.js` → `window.__FREDO_APPLY_THEME__` → `applyTheme` → `documentElement.style` + `colorScheme` +
+  `fredo-theme-change`). Poll the a11y tree up to 5 s for the settled observable (G-528). Make a SECOND
+  change (a different preset/accent) and re-read. Record the host log's `fredoapp` serve-line count before
+  and after.
+  **Expected:** after change 1 the framed theme mirror's `--body-bg` and `colorScheme` equal the pushed
+  values and `events=1`; after change 2 they take the second pushed values and `events=2`; the host log
+  gains NO new `fredoapp` serve line for `qa3564-relay` between the two changes (no reload/reopen); the
+  window list still shows the same `installed-qa3564-relay` window; a native capture before/after shows the
+  framed fixture's background changed; CONTROL: `main`'s own computed `--body-bg` changed with the preset.
+  **FAIL IF:** the framed theme mirror keeps the served value (`events=0`) after a theme change — the defect
+  world (the eval lands in the host bundle document, `__FREDO_APPLY_THEME__` is undefined there, no relay) —
+  or a new `fredoapp` serve line appears (the theme reached the frame by reloading/reopening), or `events`
+  does not increment on the second change (one-shot apply / a queued message never flushed), or only the
+  host bundle's DOM changed (the host DOM is not a receipt).
+  **Edge:** a third change back to the first preset; two host windows open at once (F-65).
+
+- [ ] **F-39 (QA-1.2, R-1.3, ST-2) [live]** — A theme change with no valid framed document succeeds, writes
+  the mirror, and the next open is served the new theme.
+  **Drive:** with `qa3564-relay` CLOSED, change the theme in `main` (same user action as F-38); read `main`'s
+  console; then open `qa3564-relay` and read the framed theme mirror's initial text. Also render the
+  unknown-id fallback route in `main` (`index.html?view=installed-app&id=BAD%20ID`) and change the theme
+  while it is rendered (the route has no iframe): read `main`'s console.
+  **Expected:** the theme change resolves (no rejected IPC), `main`'s console shows no uncaught error from
+  the eval (`__FREDO_HOST_RELAY__` absent is a no-op, never a throw); the newly opened document's served
+  theme mirror's `--body-bg`/`colorScheme` equal the pushed values with `events=0` (served from the mirror);
+  the unknown-id fallback renders its card with zero focusable controls and no console error.
+  **FAIL IF:** the push rejects or an uncaught eval error appears in `main`'s console when no host route or
+  frame exists, or the next open's served document carries the OLD theme (the mirror write was skipped).
+
+- [ ] **F-40 (QA-1.3, R-1.1/R-1.4, ST-2) [seam]** — Host-bundle relay installer contract: exact
+  `targetOrigin`, exact envelope keys/values, queue-until-load, cleanup.
+  **Instrument:** `pnpm --filter @fredo/ui test:run` over the ST-2 TS unit pins (the committed
+  `installedAppRelay` unit test file and `InstalledAppHost.test.tsx`; name the test titles from the run
+  output). **NOTE (G-409):** the ST-2 Work bullet must name this test file as a deliverable — see the
+  plan's `## Discussion` QA point.
+  **Expected:** `installInstalledAppHostRelay(iframe, frameOrigin)` sets `window.__FREDO_HOST_RELAY__` on
+  mount and deletes it on cleanup; `applyTheme(payloadJson)` posts `{type:'fredo-relay:theme', payload}`
+  with `targetOrigin === frameOrigin` (never `'*'`); `reportAgent(nonce, maxNodes)` posts
+  `{type:'fredo-relay:report-agent', nonce, maxNodes}`; `runOrder(nonce, stepsJson, maxNodes)` posts
+  `{type:'fredo-relay:run-order', nonce, stepsJson, maxNodes}`; each envelope's keys are EXACT (no extras,
+  no optional field); a post before the iframe's `load` is held (latest per type) and flushed on load; a
+  missing `contentWindow` returns `false` without throwing; cleanup removes the global and the pending
+  queue; `HOST_RELAY_GLOBAL === '__FREDO_HOST_RELAY__'` and the method/message-type constants equal the
+  Binding Names Block values.
+  **FAIL IF:** a method posts to `'*'` or a different origin, an envelope key is missing/extra/renamed, a
+  pre-load message is dropped instead of held, cleanup leaves the global installed, or a named test is red
+  or absent.
+
+- [ ] **F-41 (QA-1.4, R-1.2/R-1.4, ST-1) [structural]** — The frame-side composed bootstrap and the
+  `relay.js` source pin.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::scheme'`
+  (quote the test names and the passed/failed counts).
+  **Expected:** `served_bootstrap_script()` composes `BOOTSTRAP_SCRIPT` + `OUTLINE_PROJECTOR_SOURCE` +
+  `AGENT_SEAM_SOURCE` + `RELAY_SCRIPT` with each part exactly once; `Route::Bootstrap` serves that composed
+  body in BOTH `serve_request_with_backend` and the real handler; `render_document` markup is unchanged (no
+  new script tag, no new config key) and `render_document_leaves_a_released_build_byte_identical` stays
+  green as the CONTROL; `route("/__fredo/bootstrap.js")` unchanged; `relay.js` carries the three type
+  literals, the `window.parent !== window` / `event.source === window.parent` / `document.referrer` origin
+  checks and the three global calls.
+  **FAIL IF:** a named pin is red or absent, the composed body omits the relay or duplicates a part, the
+  released-document byte-identity pin reddens, or `relay.js` lacks a type literal or a check.
+
+- [ ] **F-42 (QA-1.5, R-1.2, ST-2 + ST-1) [seam]** — The theme statement shape, the exact literal
+  round-trip, the hostile-value escape proof, and the theme envelope through the VM harness.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::theme_push'`
+  + `run-exitcode.ps1 -Command "node .opencode/tests/installed-apps-host/fixtures/relay-seam-harness.mjs"`
+  (the `theme.*` arms).
+  **Expected:** `apply_theme_statement` produces
+  `window.__FREDO_HOST_RELAY__ && window.__FREDO_HOST_RELAY__.applyTheme(<single-quoted literal>)` with
+  exactly ONE call; the literal unescapes to the exact serialized `ThemePayload`; a hostile value
+  (`'); alert('x'); ('\u2028</script>`) cannot close the literal and round-trips byte-exactly; the harness
+  `theme.valid` arm PASSes — `__FREDO_APPLY_THEME__` is called once with the exact payload string whose
+  `JSON.parse` equals the pushed payload — and the `theme.no-other-calls` arm reads 0.
+  **FAIL IF:** the statement still calls `window.__FREDO_APPLY_THEME__(` directly, a named pin is red, the
+  literal does not round-trip, or the harness theme arm fails.
+
+---
+
+## AC2 / R-2 — the companion's read/act leg works in the framed third-party document
+
+- [ ] **F-43 (QA-2.1, R-2.1, ST-3 + ST-2 + ST-1) [live]** — The agent snapshot read projects the framed
+  document's DOM, not the host bundle's.
+  **Drive:** `qa3564-relay` installed and OPEN in `installed-qa3564-relay`; companion engine healthy;
+  teleport the companion into the host window (`[data-testid="launcher-installed-app-send-over"][data-app-id="qa3564-relay"]`
+  in `main`, binding `{appId:"qa3564-relay", hostingId:"installed-qa3564-relay"}`); deliver a REAL turn in
+  the host-window composer (native input via `overlay-evidence.ps1 -Action Turn`, or native typing +
+  activate); wait for the reply surface to settle (host-window a11y tree + capture). Then query
+  `telemetry_spans` for the drive window.
+  **Expected:** (a) the reply surface settles with a model reply and NOT the typed `beaconUnavailable`
+  sentence; (b) `telemetry_spans` row `span_name='installed.beacon.ingress'`, `session_id='qa3564-relay'`,
+  `attributes_json` → `reason='accepted'`, `accepted=true`, `kind='agent-snapshot'`, `payloadBytes>0`
+  (population: the rows for `session_id='qa3564-relay'` in the drive window — quote the count); (c)
+  `telemetry_spans` row `span_name='companion.injection'` with `attributes_json` →
+  `structuredLegSource='snapshot'`, `snapshotComponentCount=5` (the derived count above: served root +
+  four named leaf children), `snapshotBytes>0`, `snapshotDigest` non-empty, `fellBackForAppId=''`.
+  **FAIL IF:** the beacon ingress for this drive reads `reason='timeout'` or `not-open` (the defect world:
+  the reporter runs in the host bundle document and posts to the host origin, so no beacon reaches the
+  `fredoapp` handler) or no `installed.beacon.ingress` row exists for the drive; or `companion.injection`
+  is absent or reads `snapshotComponentCount` different from 5 or `fellBackForAppId='qa3564-relay'`; or the
+  reply surface carries the `beaconUnavailable` sentence.
+  **NAMED LIMITATION (G-514):** the snapshot's component LABELS are not persisted in any span — the
+  machine receipts are the accepted ingress (a route only the `fredoapp` handler serves), the derived
+  component count, the non-empty digest and the empty `fellBackForAppId`; a lever / direct
+  `llm-skill-call` drive produces NO `companion.injection` span, so this row requires a real bound turn.
+
+- [ ] **F-44 (QA-2.2, R-2.2, ST-3 + ST-2 + ST-1) [live]** — An order-run act executes in the framed
+  document under the existing safety gate, and the outcome returns.
+  **Drive:** `qa3564-relay` installed and OPEN in its host window; companion seated in `main`; **unarmed
+  control first** (lever unset → `order_skill_lever_take` reads `armed:false`, `selection:null`, nothing
+  emitted); then boot with the lever armed (`qa3564-order-lever.json`); take the selection and emit it on
+  `llm-skill-call` + `llm-done`; wait for `[data-testid="fredo-order-confirmation"]` in `main` (the
+  confirmation control renders in built-in windows only — `CompanionEntity.tsx:3036` suppresses it in an
+  `installed-*` window); read the dialog and the frame's a11y mirror BEFORE confirm; activate
+  `[data-testid="fredo-order-confirmation-confirm"]`; wait for the settle reply. Then drive an identical
+  second run and activate `[data-testid="fredo-order-confirmation-cancel"]`.
+  **Expected:** before confirm the dialog renders (step list carries `relay.mark`, risk `changing`) and the
+  frame's mirror reads `QA3564-MARK note=none`, `QA3564-LOG steps=0 last=none source=none` (zero steps
+  before the gate); after confirm the frame's a11y Text nodes read `QA3564-MARK note=alpha` and
+  `QA3564-LOG steps=1 last=relay.mark source=agent`; the reply carries `outcomes` = one entry
+  `{index:0, actionId:'relay.mark', status:'performed'}` and `snapshotBound=24`; `readOrderFlight()` settles
+  with one `performed` entry and `gateDecision:'granted'`; `telemetry_spans` shows the run's
+  `installed.beacon.ingress` row `session_id='qa3564-relay'`, `reason='accepted'`, `kind='agent-snapshot'`,
+  `payloadBytes>0` (population: rows in the drive window — quote the count); the cancelled arm leaves the
+  frame mirror byte-identical (`steps=1`, `note=alpha`) and executes nothing.
+  **FAIL IF:** any step executes before the confirm, the frame mirror does not change after confirm (the
+  defect world: `run_order_statement` evals into the host bundle, no relay → no `fredo-order-step` in the
+  framed document; the run settles `step-timeout` with zero outcomes), the reply carries
+  `step-timeout`/`report-unavailable`/`not-open`, the status is not `performed`, `snapshotBound` differs
+  from 24, or the cancelled arm changes the document.
+  **Edge:** a second run of the same action increments `steps` to 2; the undeclared-action arm (F-50).
+
+- [ ] **F-45 (QA-2.3a, R-2.3, ST-3) [live]** — An absent/closed host window preserves the typed `not-open`
+  refusal.
+  **Drive:** with `qa3564-relay` CLOSED (never opened, or closed with `installed_app_close`), arm the order
+  lever (`qa3564-order-lever.json` targets `qa3564-relay`), take + emit the selection on `llm-skill-call` +
+  `llm-done`, confirm `fredo-order-confirmation-confirm` in `main`, wait for the settle.
+  **Expected:** the run settles with `detail` carrying the host's `not-open` verbatim (record token
+  `report-unavailable`, reason `not-open`), one `failed` entry per step, zero steps executed; the
+  `telemetry_spans` `installed.beacon.ingress` row for the drive reads `session_id='qa3564-relay'`,
+  `reason='not-open'`, `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`, `appId='qa3564-relay'`, no
+  `kind` key.
+  **FAIL IF:** the reply carries `step-timeout` instead of `not-open` (the liveness check was skipped), the
+  ingress row is absent or reads a different reason, or a step is attempted.
+
+- [ ] **F-46 (QA-2.3b, R-2.3, ST-3) [live]** — A healthy but silent framed document settles as the typed
+  `timeout` at the host bound.
+  **Drive:** install `qa3564-silent` (the fixture accepts `relay.mark`, updates its log and NEVER calls
+  `respond`), open it in `installed-qa3564-silent`; arm the lever with a script entry targeting
+  `qa3564-silent` (`{appId:"qa3564-silent", action:"relay.mark", arguments:{note:"alpha"}}` — write the
+  script under `.opencode/tmp/3564/` or copy the committed one and edit the id); take + emit + `llm-done`;
+  confirm the run; time the settle.
+  **Expected:** the run settles at the host's bound (`BEACON_TIMEOUT_MS` = 2000 ms; record token
+  `step-timeout`, host reason `timeout`) and NOT on the 8000 ms backstop; the frame's mirror reads
+  `QA3564-LOG steps=1 last=relay.mark source=agent` and `QA3564-MARK note=alpha` (the instruction ARRIVED
+  through the relay and the app accepted it — the timeout is the app's silence, not a relay failure); the
+  `telemetry_spans` ingress row reads `session_id='qa3564-silent'`, `reason='timeout'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'`.
+  **FAIL IF:** the settle takes longer than ~4 s (the 8000 ms backstop), the ingress row reads `not-open`
+  or `accepted=true`, the frame mirror stays `steps=0` (the instruction never reached the frame — the relay
+  defect world), or a new refusal token appears.
+
+- [ ] **F-47 (QA-2.3c, R-2.3, ST-3) [live]** — An over-cap report settles as the typed `oversize` refusal
+  ahead of the timeout.
+  **Drive:** install `qa3564-oversize`, open it in `installed-qa3564-oversize`; lever entry targeting
+  `qa3564-oversize` for `relay.mark` (the handler responds with a 20,000-character `detail`); confirm the
+  run; wait for the settle.
+  **Expected:** the run settles with record token `report-oversize`, host reason prefix `oversize`; the
+  frame's mirror reads `steps=1 last=relay.mark source=agent`; the `telemetry_spans` ingress row reads
+  `session_id='qa3564-oversize'`, `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384
+  (`BEACON_MAX_BYTES`), a real `nonceAgeMs` (not `-1`).
+  **FAIL IF:** the run settles `step-timeout` instead of `report-oversize` (the oversize refusal was not
+  surfaced ahead of the timeout), the ingress row reads `timeout`/`accepted=true`, or `payloadBytes` is not
+  above 16384.
+
+- [ ] **F-48 (QA-2.3d, R-2.3, ST-3) [structural]** — The refusal vocabulary and the bounds are unchanged
+  (committed pins), including the members not live-inducible this round.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::beacon'`.
+  **Expected:** the pins green: `every_outcome_maps_to_the_plans_reason_string` (the eight outcome reasons
+  `accepted`/`oversize`/`missing-nonce`/`unknown-nonce`/`expired`/`malformed`/`chunk-incomplete` and the
+  `BeaconFailure` reasons `timeout`/`not-open`/`eval-failed`/`invalid-report`/`invalid-app`); the bounds
+  `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000, `BEACON_NONCE_STORE_CAP` 64, `BEACON_MAX_BYTES`
+  16384, `BEACON_MAX_NODES` 120, `RUN_REPORT_MAX_NODES` 24; `the_ingress_span_names_itself_and_carries_the_typed_reason`;
+  the `read_order_step_outcomes` refusal pins (an undeclared action id, an out-of-range index, a duplicate
+  index, a non-array `outcomes` → typed `invalid-report`).
+  **NAMED UNREACHABLE MEMBERS (G-499/G-300):** `eval-failed` (needs `Webview::eval` to fail on a live
+  window — no in-repo induction lever), `invalid-report` (needs a hostile reporter posting a malformed body
+  with the nonce — the seam closure never exposes the nonce), `invalid-app` (a malformed app id in a raw
+  request — no UI path emits one) are bound by these committed pins, not by a live drive.
+  **FAIL IF:** a named pin is red/absent or a bound constant differs from its value.
+
+- [ ] **F-49 (QA-2.4, R-2.1/R-2.2, ST-3) [seam]** — The read and act statements call the host relay, keep
+  the exact literal round-trip, and dispatch the right frame globals through the harness.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::beacon'`
+  + the relay VM harness (`report.*` and `run.*` arms).
+  **Expected:** `report_agent_statement` =
+  `window.__FREDO_HOST_RELAY__ && window.__FREDO_HOST_RELAY__.reportAgent(<nonceLiteral>, 120)`; `run_order_statement`
+  = `window.__FREDO_HOST_RELAY__ && window.__FREDO_HOST_RELAY__.runOrder(<nonceLiteral>, <stepsLiteral>, 24)`;
+  exactly one call each; the literals unescape to the exact nonce / steps JSON; a hostile nonce/step value
+  cannot escape; `HOST_RELAY_GLOBAL` is imported from `theme_push`; `js_string_literal` is the one escaping
+  rule; the harness `report.valid` arm PASSes (`__FREDO_REPORT_AGENT__` called once with the exact nonce
+  text and 120) and `run.valid` PASSes (`__FREDO_RUN_ORDER__` called once with the exact nonce text, steps
+  JSON text and 24); the nonce store, `request_via_seam`, `run_installed_order_steps`, `agent_reply` and the
+  seam-source pins are unchanged.
+  **FAIL IF:** a statement still evals `window.__FREDO_REPORT_AGENT__` / `window.__FREDO_RUN_ORDER__`
+  directly, a literal does not round-trip, or a harness arm fails.
+
+- [ ] **F-50 (QA-2.5, R-2.4, ST-3) [live]** — The safety gate holds: no step runs before the user's
+  confirm, and an undeclared action executes nothing.
+  **Drive:** (a) the pre-confirm arm is F-44's: while the confirmation dialog is open the frame mirror is
+  unchanged; (b) with `qa3564-relay` open, arm the lever with `qa3564-order-undeclared-lever.json`
+  (`relay.nope`, which the manifest does not declare), take + emit + `llm-done`; wait for the outcome.
+  **Expected (b):** the run is classified `unknown` / refused-unknown (or the shipped ASK for a one-step
+  run), no enabled confirm control for the multi-step arm, zero `fredo-order-step` dispatched in the frame
+  (the frame mirror stays `steps=0`), zero `installed.beacon.ingress` accepted row for that drive, the
+  document unchanged; the confirmation control renders only in a built-in window (zero
+  `fredo-order-confirmation` nodes in the host-window a11y tree); the committed
+  `order_step_instructions` pin still refuses an undeclared step by name (`invalid-report`); the capability
+  boundary is F-51's.
+  **FAIL IF:** a step executes before the confirm, the undeclared action executes or produces an accepted
+  ingress row, an enabled confirm control appears for the refused-unknown arm, or a step runs in the frame
+  without the user's confirm.
+
+---
+
+## AC3 / R-3 — the relay adds no capability and preserves the #3502 boundary
+
+- [ ] **F-51 (QA-3.1, R-3.1) [structural]** — The installed capability boundary is unchanged: the file is
+  byte-equal, the ordered 8-entry set is exact, and the guardrails' reddening controls still fail closed.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,capability_guard'`;
+  Read `apps/tauri/src-tauri/capabilities/installed-app-commands.json` (quote the JSON) and
+  `apps/tauri/src-tauri/gen/schemas/capabilities.json`'s `installed-app-commands` entry. Base: the tested
+  commit.
+  **Expected:** `exactly_one_capability_reaches_the_installed_tier` PASS — exactly ONE capability matches
+  `installed-*`, `windows: ["installed-*"]`, no `webviews`, no `remote`, `permissions` equal
+  `INSTALLED_CAPABILITY_PERMISSIONS` in order (`core:event:allow-listen`, `core:event:allow-unlisten`,
+  `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
+  `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`), every `core:*`
+  entry in the 3-entry `INSTALLED_CAPABILITY_CORE_PERMISSIONS`, the file bytes equal
+  `INSTALLED_CAPABILITY_FILE_LITERAL` (each entry's production caller is the census in
+  `capability_guard.rs`'s `INSTALLED_CAPABILITY_PERMISSIONS` doc comment — the file is the reading, never
+  the plan's count); `every_other_capability_matches_no_installed_label`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening` (an undeclared `allow-*`, a `core:*`
+  outside the allowlist, `windows: ["*"]`, a second matching capability each redden by name) and
+  `control_c9_the_installed_tier_widenings_still_redden_g_o8` PASS; the generated schema lists the same 8.
+  **FAIL IF:** any named test is red/absent, a permission is added/reordered, the byte literal was edited
+  to match a changed file, or a reddening control returns zero violations.
+  **Base note (G-550):** this exact-set/absence row is read at the tested commit; re-execute the named pins
+  after any refresh rather than re-reading them.
+
+- [ ] **F-52 (QA-3.2, R-3.2) [live]** — The consent-revoke reload still reloads the host window, re-creates
+  the iframe and re-serves the document in the `consent_required` state.
+  **Drive:** build/install the existing `qa3504-backend` fixture
+  (`node .opencode/tests/local-backend/fixtures/build-local-backend-fixtures.mjs`), grant
+  `high-risk.local-backend`, open it in `installed-qa3504-backend` (mirror reads `QA3504-CONFIG
+  state=running ...`, probe `qa3504-backend-probe.ps1 -Action Listeners` shows one loopback listener);
+  revoke the consent in Settings → Third-party apps (`installed_app_consent_revoke` →
+  `reload_live_installed_window` evals `window.location.reload()` into the host window); re-read the host
+  log, the a11y mirror and the probe.
+  **Expected:** the host window reloads (a fresh current-boot `fredoapp` serve line for `qa3504-backend`
+  appears and the iframe is re-created); the framed document's a11y tree shows the backend note text
+  `This app's local backend is not running because you have not allowed it. To use it, allow the local
+  backend for this app in Settings → Third-party apps, then reopen this app.`; the mirror reads
+  `state=consent_required`; the probe reads `LISTENERS=0`.
+  **FAIL IF:** no new serve line appears (no reload), the iframe is not re-created, the note is absent, or
+  the backend keeps running.
+
+- [ ] **F-53 (QA-3.3, R-3.3) [live]** — Built-in apps and their companion experience are unchanged.
+  **Drive:** open a built-in app in its own window (`open_app_window { appId: "wireframe" }`, route
+  `?view=app&id=wireframe`); change the theme in `main`; read the built-in window's own canvas (its
+  `--body-bg` changes); teleport the companion to `app-wireframe` and to `terminal`; send a turn in the
+  built-in window; read `main`'s DOM (away state), `tauri_manage_window action="list"`.
+  **Expected:** the `app-wireframe` window still loads `index.html?view=app&id=wireframe` and its own
+  canvas re-tints live on the theme change (its own in-window path, not the installed relay); the companion
+  mounts there with `.fredo-companion-avatar`, `[data-testid="fredo-companion-surface"]` and the composer
+  and answers a turn; `broadcast_theme` enumerates ONLY `installed-*` windows (the `theme_push.rs` pin
+  `the_module_owns_exactly_one_command_and_one_apply_function` + `installed_app_windows` stay green); no
+  `installed-app-host` root and no iframe in a built-in window.
+  **FAIL IF:** a built-in app window gains the installed-app host route, its theme path changes, the
+  built-in companion path refuses/redesigns, or `broadcast_theme` reaches a non-`installed-*` window.
+
+- [ ] **F-54 (QA-3.4, R-3.3, ST-2 + ST-1) [live]** — The #3502 host-window companion experience is
+  unchanged and the relay adds no DOM chrome.
+  **Drive:** with `qa3564-relay` open in `installed-qa3564-relay` and the companion teleported in, read
+  `companion_binding_get` from `main`, `tauri_manage_window action="list"`, the host-window a11y tree and a
+  native capture; with voice enabled, confirm the gates; send a turn in the host window.
+  **Expected:** `companion_binding_get` returns `{appId:"qa3564-relay", hostingId:"installed-qa3564-relay"}`;
+  the window list has no `companion-overlay` label; the host route renders root
+  `[data-testid="installed-app-host"][data-app-id="qa3564-relay"]` + exactly ONE full-viewport
+  `[data-testid="installed-app-frame"]`, and the a11y tree gains NO new non-fixture / non-companion node
+  from the relay (no chrome, no new control); one companion mounts in the host window and none in `main`;
+  the host-window gates hold (no `Hold Space to speak` promise, no `fredo-order-confirmation` control in
+  the host window); the turn answers there.
+  **FAIL IF:** the relay adds a visible element/control/chrome to the host route, the companion mounts
+  twice or in `main`, an overlay window is created, or a host-window gate flips.
+
+- [ ] **F-55 (QA-3.5, R-3.4, ST-1 + ST-2) [structural]** — Host CSP, `INSTALLED_APP_CSP` and the
+  command/permission/capability census are unchanged; no new Tauri command, event, permission, capability
+  file or CSP directive is added.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,capability_guard'`
+  (and the `scheme` / `command_manifest` filters); Read `tauri.conf.json` (`ConvertFrom-Json`) and quote
+  `app.security.csp` + `app.security.devCsp`.
+  **Expected:** `the_host_csp_frames_only_the_fredoapp_origin` PASS — both host policies carry exactly
+  `frame-src http://fredoapp.localhost fredoapp:` and `audit_host_frame_src`'s five controls (`frame-src *`,
+  `frame-src 'self'`, a second origin, a wildcard host, a missing `frame-src`) each return a violation and
+  the shipped policies return zero; `INSTALLED_APP_CSP` byte-identical to the 8-directive baseline and the
+  `the_csp_string_is_exactly_the_plans_and_the_tauri_config_csp_is_untouched` /
+  `installed_app_csp_for_none_is_the_constant_and_some_adds_only_the_exact_port` pins green; five
+  capability files, `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
+  `the_dispatch_table_is_an_ordered_exact_set`, `every_registered_command_is_in_the_manifest` and
+  `every_registered_command_is_granted_to_the_built_in_windows` PASS; CONTROL (not the proof): `git diff`
+  of the spec branch over `apps/tauri/src-tauri/capabilities/`, `apps/tauri/src-tauri/tauri.conf.json`,
+  `apps/tauri/src-tauri/permissions/app/default.toml` is empty.
+  **FAIL IF:** either CSP gains/changes a directive, `INSTALLED_APP_CSP` changed, a capability file count
+  or the dispatch table changes, a registered command is not in the manifest, a CSP audit control returns
+  zero violations, or a new `#[tauri::command]` appears in the changed files.
+
+- [ ] **F-56 (QA-3.6, R-3.5, ST-1) [seam]** — The frame relay listener rejects every non-conforming
+  message silently, accepts the three valid envelopes, and calls the exact globals.
+  **Instrument:** `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installed-apps-host/fixtures/relay-seam-harness.mjs"`
+  — quote `RESULT: PASS (N checks)` and the `EXITCODE=0`.
+  **Expected:** `relay.registers-listener` PASS; `theme.valid` / `report.valid` / `run.valid` PASS (each
+  calls exactly its global once with the exact arguments, no other call); every `reject.*` arm reads 0
+  calls and no throw: wrong `source` (not `window.parent`) for all three types, wrong `origin`, unknown
+  `type`, missing/non-string `payload`, missing `nonce`, non-numeric `maxNodes`, missing `stepsJson`,
+  missing run `maxNodes`; the `inert.*` arms read 0 calls: `window.parent === window`, empty `referrer`,
+  unparseable `referrer`; every `RED ...` arm PASSes (the embedded guard-less / any-type sources produce a
+  call, so the 0-call reading is discriminating).
+  **FAIL IF:** a rejection or inert arm calls a global or throws, a valid arm calls the wrong global or
+  drops/renames an argument, `relay.read` FAILs (subject absent), or a RED arm reports 0 calls.
+  **First-green leg (G-566):** `relay.js` is shipped by ST-1; before ST-1 lands the harness reports
+  `FAIL relay.read` — run it after ST-1.
+
+---
+
+## ST-4 — product-doc correction rows (copy contract targets)
+
+- [ ] **DOC-C18 F-57 (R-3.3 non-behavioural, ST-4) [structural]** — `docs/authoring-applications.md`
+  claim C-18 is restated truthfully against the shipped relay.
+  **Steps:** Read `docs/authoring-applications.md` around the `<!-- claim:C-18 -->` marker at the spec tip;
+  quote the sentence(s) and the marker verbatim; judge polarity; also grep the three docs for the
+  interim-degradation wording (below).
+  **Expected:** the C-18 claim is PRESENT with its marker, and its sentence states that a theme change
+  updates the open document's properties live — including a third-party app framed in a Fredo-app window,
+  through the host→frame relay — without reloading it, and that `ctx.theme` is a mount-time snapshot; the
+  sentence's polarity is TRUE of the shipped tree (the relay exists: `relay.js` + `installedAppRelay.ts` +
+  the re-pointed statements); no sentence claims the live theme update is a no-op or does not reach a
+  framed document.
+  **FAIL IF:** the C-18 sentence still carries the pre-relay falsehood (or an unqualified claim the source
+  does not support), the marker is dropped, or the sentence names a mechanism the tree does not ship.
+
+- [ ] **DOC-SECURITY F-58 (R-3.3 non-behavioural, ST-4) [structural]** — `docs/SECURITY.md`
+  replaces the interim-degradation paragraph with the shipped-relay statement.
+  **Steps:** Read `docs/SECURITY.md` around the `Spec #3345` / `Interim eval-seam degradation` paragraph
+  (the issue premise says :305, the Architect's pinned-tip audit says :306 — read by content, not by line);
+  quote the paragraph and judge polarity; grep the doc for `interim eval-seam`, `accepted until #3564`,
+  `live theme push is a no-op`, `settles as its typed timeout while framed`.
+  **Expected:** the paragraph states the shipped relay: the read/act leg reaches the framed document via
+  the host→frame relay and the live theme push reaches it; the named capability set is unchanged (the
+  ordered 8-entry set re-cut by #3502; the framed document shares it; everything outside stays
+  ACL-refused); `INSTALLED_APP_CSP` unchanged; zero hits in this doc asserting the interim degradation as
+  current.
+  **FAIL IF:** the doc still says the read/act leg times out while framed or live theme push is a no-op,
+  the capability set is misstated, or the paragraph names a command/capability/CSP change the tree does not
+  have.
+
+- [ ] **DOC-ARCH F-59 (R-3.3 non-behavioural, ST-4) [structural]** — `docs/ARCHITECTURE.md`'s four
+  interim statements are replaced with the shipped-relay statement.
+  **Steps:** Read `docs/ARCHITECTURE.md` at the four pinned sentences (the Architect's audit names :891,
+  :1033, :1654, :1680 — read by content); quote each sentence and judge polarity; grep the doc for the
+  interim wording.
+  **Expected:** all four statements now describe the shipped host→frame relay (the eval statements reach
+  the host relay, which posts to the framed `fredoapp` document; the theme push reaches the framed
+  document live; the read/act leg returns over the same beacon); the installed-apps description notes the
+  composed `__fredo/bootstrap.js` serve (bootstrap + projector + seam + relay); zero sentences in the doc
+  assert the interim degradation / the relay as pending.
+  **FAIL IF:** any of the four statements still says the eval lands in the host bundle document and the
+  leg times out / live theme push is a no-op / the relay is pending, the composed-serve note is absent, or
+  a statement claims a mechanism the source does not ship.
+
+---
+
+## Expected outcome (Spec #3564)
+
+All F-38..F-59 PASS on the spec tip (verification policy `live`; a static-only PASS is a false PASS).
+Record any unrun row `UNVERIFIED` with its reason; never a PASS by plausible reading. A failing F-38
+blocks AC1; a failing F-43/F-44 blocks AC2; a failing F-51/F-55/F-56 blocks AC3; a failing DOC row is a
+ST-4 defect.
