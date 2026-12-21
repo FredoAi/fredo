@@ -123,3 +123,24 @@
 
 R-1..R-11 PASS on the spec tip; the cross-suite notes are recorded as superseded pins (with the
 re-cut rows named), never as regressions.
+
+---
+
+## Round 1 results — tester, 2026-12-21 (tip `aacc0155c61e8feeb8b563553cfcc0fe021da19c`)
+
+| Row | Verdict | Evidence |
+|---|---|---|
+| R-1 | PASS | Built-in companion path unchanged: main home seat avatar + companion surface present; teleport to `app-wireframe` mounted `Fredo companion -- idle` on-screen + composer + `Hold Space to speak` (voice on), a turn answered there (`Hi there! How can I help you with your wireframe today?`); teleport to `terminal` mounted on-screen; built-in capability files unchanged (diff empty). |
+| R-2 | PASS | `capabilities/app-commands.json` `windows:["main","terminal","doom","app-*"]`, `permissions:["default"]`; `default.json`, `permissions/app/default.toml`, `mcp-bridge-dev.json`, `overlay-commands.json` unchanged (git diff empty); capability dir = 5 files. Built-in pins green: `the_built_in_capability_still_targets_the_whole_built_in_class`, `every_other_capability_matches_no_installed_label` (capability_guard 23 passed). |
+| R-3 | PASS | `capabilities/overlay-commands.json` 7 perms unchanged; `companion_overlay.rs`, `CompanionOverlayHost.tsx`, `command_manifest.rs` unchanged (diff empty); overlay pins green (`the_overlay_class_is_exactly_the_committed_third_class`, `control_c1..c9` — 23 passed). |
+| R-4 | PASS | F-13 live: unacknowledged open → `acknowledgement_required`, no window, no serve line; decline opens nothing; acknowledged open → `opened` + ack recorded; F-14 pins green in `applications::installed_apps` (525 passed). |
+| R-5 | PASS | F-15 live: backend launched before window, mirror `state=running port=55182 token=present`, `HTTP=401` without token, close → `LISTENERS=0`; consent-revoke reload (F-18) re-created the iframe and stopped the backend; F-16 pins green (capability_guard + scheme tests in the 525). |
+| R-6 | PASS | Binding `{appId, hostingId}` shape observed (`qa3147-valid` → `installed-qa3147-valid`; `wireframe` → `app-wireframe`; `terminal`); `isTeleportDestinationLabel("installed-<id>")` true (vitest); teleports mounted in the destination only, main away. |
+| R-7 | PASS | Host-window companion a11y shows the shipped surface (avatar group, composer input `Instruction for Fredo`, Send/Close buttons); host route adds no chrome around the frame (a11y tree = host document + framed document + companion nodes only); companion surface components unchanged except the two gates (CompanionEntity diff). |
+| R-8 | PASS | label `installed-qa3147-valid`, OS title `QA3147 Valid`, close destroys the window (`installed_app_close` → window gone), re-open focuses the existing window (singleton: 5 windows before/after, existing focused). `window::tests::the_label_is_the_installed_prefix_plus_the_id`, `the_open_target_carries_the_display_name_as_the_title`, `closing_a_present_window_returns_true_and_closes_that_label`, `every_accepted_id_yields_a_label_tauri_accepts`, `the_rect_accessor_reads_physical_window_geometry_and_never_rescales` passed (installed_apps 525). |
+| R-9 | PASS | `fredoapp` serve lines for `qa3147-valid` (package) and `qa3504-addon-backend` (folder) 200; `INSTALLED_APP_CSP`/`installed_app_csp_for` production lines unchanged (scheme.rs diff is tests only); `installed_app_invoke` still the framed document's declared-action route (capability 8-set). |
+| R-10 | PASS | `lib.rs`, `command_manifest.rs`, `dispatch.rs`, `permissions/app/default.toml`, `Cargo.toml` unchanged (diff empty); 5 capability files; `installed_app_open` unchanged signature; `command_manifest` 2 passed, `the_module_owns_exactly_the_two_window_commands`, `the_dispatch_table_is_an_ordered_exact_set`, `the_capability_id_set_is_the_five_and_the_host_only_set_is_one` passed. |
+| R-11 | PASS | `commands_security.rs`, `security_check.rs`, Settings `Third-party apps` pane unchanged (diff empty); launcher's installed-apps section changed only in the re-cut comment (F-31). |
+
+Cross-suite re-cut notes: the prior suites' superseded pins were re-cut on the spec branch
+(`.opencode/tests/*` diffs) as recorded above; no regression is recorded for a superseded pin.
