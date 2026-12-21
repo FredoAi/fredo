@@ -1077,7 +1077,7 @@ diff --git a/vite.config.ts b/vite.config.ts
 index a949b6a..e8e294b 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,159 @@
+@@ -1,339 +1,226 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -1389,6 +1389,28 @@ index a949b6a..e8e294b 100644
 +      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
 +        source = source.replace(pattern, replacement)
        }
++      // Fredo: the eval worker is loaded as a CLASSIC worker. RunFrame creates
++      // it with `new Worker(url, { type: "module" })`; a module worker does not
++      // start under the installed-app document's origin (the script is fetched
++      // 200 by the host but the worker never runs, so the Comlink preload RPCs
++      // never settle), while the classic same-origin workers in the same
++      // document do. `import.meta` is a syntax error in a classic script, so
++      // every `import.meta.url` (the Emscripten script name, the wasm
++      // locateFile fallback, the createRequire helper) becomes the worker's own
++      // script URL — the value `import.meta.url` carried inside the module.
++      source = source.replaceAll(
++        "import.meta.url",
++        '(typeof self!=="undefined"&&self.location&&self.location.href)||""',
++      )
++      // The entrypoint is an ES module bundle, so it is strict mode by
++      // definition; a classic worker script is sloppy mode by default. The
++      // prologue keeps the module's strict semantics.
++      source = `"use strict";\n${source}`
++      if (/\bimport\.meta\b/.test(source)) {
++        this.error(
++          "fredo-eval-worker: the emitted eval worker still uses import.meta",
++        )
++      }
 -    })();
 -  `
 -
@@ -1469,8 +1491,53 @@ index a949b6a..e8e294b 100644
 -        target: process.env.SNIPPETS_API_URL as string,
 -        changeOrigin: true,
 -        rewrite: (path) => path.replace(/^\/api/, ""),
++// Fredo: the RunFrame eval-worker client creates the worker with
++// `new Worker(url, { type: "module" })`. A module worker does not start under
++// the installed-app document's origin (WebView2, framed
++// `http://fredoapp.localhost` custom scheme): the script fetch reaches the host
++// and is served 200, but the worker never runs, so the Comlink preload RPCs
++// (`setDisableCdnLoading` / `setProjectConfigProperty`) never settle and `Run`
++// never enables. The classic same-origin workers in the same document (Monaco's
++// `ts.worker` / `editor.worker`, `new Worker(url, { name })`) load and run, and
++// the emitted eval worker asset is classic-script-safe (no `import.meta`, no
++// static import/export — see `fredoEvalWorker`), so the creation call is
++// rewritten to the classic form. The build FAILS CLOSED unless the rewrite
++// happened exactly once: a silent miss would ship a module worker again.
++const MODULE_WORKER_CREATION =
++  /new\s+Worker\s*\(\s*((?:[^(),]|\([^()]*\))+?)\s*,\s*\{\s*type\s*:\s*["']module["']\s*\}\s*\)/g
++
++let classicWorkerRewrites = 0
++
++function fredoClassicEvalWorker(): Plugin {
++  return {
++    name: "fredo-classic-eval-worker",
++    enforce: "post",
++    renderChunk(code) {
++      let count = 0
++      const out = code.replace(MODULE_WORKER_CREATION, (_match, urlExpr) => {
++        count += 1
++        return `new Worker(${urlExpr})`
++      })
++      classicWorkerRewrites += count
++      return count === 0 ? null : { code: out, map: null }
++    },
++    generateBundle() {
++      if (classicWorkerRewrites !== 1) {
++        this.error(
++          `fredo-classic-eval-worker: expected exactly 1 module-worker creation to rewrite, rewrote ${classicWorkerRewrites}`,
++        )
++      }
++    },
++  }
++}
++
 +export default defineConfig({
-+  plugins: [react(), stripExternalOrigins(), fredoEvalWorker()],
++  plugins: [
++    react(),
++    stripExternalOrigins(),
++    fredoEvalWorker(),
++    fredoClassicEvalWorker(),
++  ],
 +  base: "./",
 +  define: {
 +    global: "{}",
