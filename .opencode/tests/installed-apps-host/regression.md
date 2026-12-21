@@ -159,3 +159,100 @@ F-20 green-green) — all PASS. Filtered cargo pins (UI-only method): `capabilit
 525 (1 ignored), `companion_binding` 17, `command_manifest` 2, `infrastructure::app_window` 17 → 584 passed,
 0 failed. `pnpm --filter @fredo/ui test:run` 368 files / 5745 tests; `pnpm build` exit 0; `cargo check` exit 0
 zero warnings. No regression recorded.
+
+---
+
+## Spec #3564 — host→frame eval-seam relay: must-not-change baseline
+
+> Added by the #3564 QA pass. Every row asserts a BEHAVIOUR (or a committed guard pin's outcome), never a
+> byte comparison for its own sake (G-585); the byte/diff readings are CONTROLS. Run on the testing phase
+> that touches the relay, the installed-apps serving path, the installed capability boundary, the host CSP
+> or the companion read/act leg. The #3564 functional rows are F-38..F-59 in `functional.md`.
+
+- [ ] **R-12 — Built-in apps and their theme path are unchanged.** A built-in app window (`app-<id>`,
+  `?view=app&id=<appId>`) still renders `StandaloneAppWindow`, its own in-window canvas re-tints live on a
+  theme change, and the companion teleports to `app-<id>` and `terminal` and answers a turn; the installed
+  relay reaches ONLY `installed-*` windows (`broadcast_theme` enumerates `installed_app_windows`; the
+  `theme_push.rs` pin `the_module_owns_exactly_one_command_and_one_apply_function` stays green). FAIL if a
+  built-in window gains the installed-app host route, its theme path changes, or a non-`installed-*` window
+  receives the installed relay statement.
+
+- [ ] **R-13 — The #3502 host-window companion experience is unchanged.** With an installed app open in
+  `installed-<id>`, the companion mounts ONCE in the host window (binding `{appId, hostingId}`), no
+  `companion-overlay` window is created, the host route renders root `[data-testid="installed-app-host"]`
+  + one full-viewport `[data-testid="installed-app-frame"]` with no new chrome/control/DOM hook added by
+  the relay, and the host-window gates still hold (no `Hold Space to speak` promise, no
+  `fredo-order-confirmation` control rendered in the host window). FAIL if the relay adds a visible
+  element, the companion mounts twice or in `main`, or a gate flips.
+
+- [ ] **R-14 — The #3502 capability boundary is unchanged.** `capabilities/installed-app-commands.json` is
+  byte-equal to `INSTALLED_CAPABILITY_FILE_LITERAL`; `INSTALLED_CAPABILITY_PERMISSIONS` is the ordered
+  8-entry set; `every_other_capability_matches_no_installed_label`; the four widening controls
+  (`the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
+  `control_c9_the_installed_tier_widenings_still_redden_g_o8`) still fail closed; the generated schema
+  lists the same 8 permissions. FAIL if a permission is added/reordered, a sixth capability file appears,
+  or a reddening control returns zero violations.
+
+- [ ] **R-15 — The #3504 local-backend consent and per-document CSP are unchanged.** The declaring fixture
+  `qa3504-backend` still launches its backend on loopback with the bearer token, stops on close and on
+  revoke, refuses without the token (`HTTP=401`), keeps `INSTALLED_APP_CSP` and `installed_app_csp_for`
+  (baseline plus ONLY the exact `http://127.0.0.1:<port>` in `connect-src`), and the consent-revoke reload
+  still reloads the host window and re-creates the iframe. FAIL if any of these regresses.
+
+- [ ] **R-16 — The beacon read/act contract, the nonce/timeout bounds and the refusal vocabulary are
+  unchanged.** `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000, `BEACON_NONCE_STORE_CAP` 64,
+  `BEACON_MAX_BYTES` 16384, `BEACON_MAX_NODES` 120, `RUN_REPORT_MAX_NODES` 24; the six `BeaconFailure`
+  reasons (`timeout`, `not-open`, `eval-failed`, `invalid-report`, `invalid-app` + the `Oversize` reason
+  `oversize`) and the eight outcome reasons unchanged; the `/__fredo/beacon` ingress and the
+  `installed.beacon.ingress` span (`reason`/`accepted`/`payloadBytes`/`nonceAgeMs`/`appId`/`kind`) are the
+  same route and span; the reply shape (`outcomes`, `snapshotBound`, `agent_reply`) unchanged; the
+  `fredo:installed-agent:request` / `fredo:installed-agent:reply` event pair unchanged. FAIL if a bound
+  changes, a token is renamed/added, or the span/route/reply shape differs.
+
+- [ ] **R-17 — The frame-side seam globals and the served document markup are unchanged.** The served
+  `fredoapp` document's markup gains NO script tag and NO config key (`render_document` byte-identity pin
+  `render_document_leaves_a_released_build_byte_identical` stays green as a control);
+  `window.__FREDO_APPLY_THEME__`, `window.__FREDO_REPORT_AGENT__`, `window.__FREDO_RUN_ORDER__`,
+  `window.__FREDO_SIMPLIFY_DOM__` keep their shapes and are the only frame globals the relay calls; the
+  `/__fredo/bootstrap.js` route is the same route with a composed body (bootstrap + projector + seam +
+  relay, each once); the served-document theme is still inlined at serve time and the theme mirror write
+  still happens before the broadcast. FAIL if a script tag/config key is added to the document markup, a
+  seam global is renamed or its shape changes, or a second bootstrap route appears.
+
+- [ ] **R-18 — No new Tauri command, event, permission, capability file or CSP directive.** The five
+  capability files stay five; `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
+  `the_dispatch_table_is_an_ordered_exact_set`, `every_registered_command_is_in_the_manifest` and
+  `every_registered_command_is_granted_to_the_built_in_windows` stay green; `tauri.conf.json`'s
+  `app.security.csp` and `app.security.devCsp` keep exactly `frame-src http://fredoapp.localhost fredoapp:`
+  (the `audit_host_frame_src` five controls redden on each widening); `INSTALLED_APP_CSP` byte-identical;
+  `permissions/app/default.toml` permission list unchanged. CONTROL (not the proof): `git diff` of the spec
+  branch over `capabilities/`, `tauri.conf.json`, `permissions/app/default.toml` is empty. FAIL if a
+  command/permission/capability file/CSP directive is added or changed.
+
+## Cross-suite notes for #3564
+
+- `.opencode/tests/installed-apps-host/functional.md` F-17/F-18 (Spec #3502) recorded the interim
+  degradation as an ACCEPTED state (framed theme keeps its served theme; the beacon leg settles `timeout`).
+  #3564 **supersedes those two rows' expectation** — re-cut them to the relay world in the #3564 testing
+  round (a red on the old interim expectation is a superseded pin, not a regression; G-555). The rest of
+  the #3502 suite (F-1..F-16, F-19..F-37) stays green and is this suite's R-12..R-18 control.
+- `.opencode/tests/installed-apps-disclosure/`, `.opencode/tests/installed-apps-security-check/`,
+  `.opencode/tests/installable-apps/` — no supersession; the #3463 gate, the advisory security check and
+  the install/addon paths stay green.
+- `.opencode/tests/local-backend/` — no supersession; `qa3504-backend` and its probe are this suite's R-15
+  control (the host window still frames the same served document; the consent-revoke reload is F-52).
+- `.opencode/tests/installed-order/`, `.opencode/tests/order-run/`, `.opencode/tests/order-confirmation/`,
+  `.opencode/tests/companion-teleport-binding/`, `.opencode/tests/companion/` — no supersession; the
+  installed order surface, the run/confirmation gate, the binding record and the companion surface are
+  this suite's R-13/R-16 controls; re-run when their surface is touched.
+
+## CI-parity baseline (Spec #3564)
+
+- `pnpm --filter @fredo/ui build` -> exit 0, zero TypeScript errors.
+- `cargo check --locked` (from `apps/tauri/src-tauri`, or `cargo-isolated.ps1 -Verb check`) -> exit 0, zero
+  `warning:` lines.
+- `cargo test --lib --locked` -> exit 0 (via `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'`
+  or `run-exitcode.ps1`; disclose a `cargo test` substitution for `nextest`, G-282).
+- `pnpm --filter @fredo/ui test:run` -> exit 0.
+- `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installed-apps-host/fixtures/relay-seam-harness.mjs"`
+  -> `RESULT: PASS`, `EXITCODE=0`.
