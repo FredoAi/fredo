@@ -271,3 +271,17 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   which windows each one covers before trusting a cold window's read. #3502 round 1: the host route
   read the installed-apps store without refreshing, so a cold host window's frame title fell back
   to the raw id; round 2 added the mount effect.
+- **G-668 (a self-hosted bundle's loading routes are proven under the served policy).** Worked case:
+  the editor bundle's previews stayed empty for three rounds while both Node harnesses (stubbed
+  globals; a vm browser-worker-global model) evaluated the emitted assets green. Such a harness
+  applies no response policy — it says whether the asset itself throws, nothing more. Walk what the
+  bundle pulls in at runtime — every place it starts a worker (classic or module, a blob URL or a
+  same-origin URL), compiles WebAssembly (at top level or lazily), or imports a module through a
+  runtime URL builder — and record for each the URL source, how it is created, when it compiles and
+  which host route answers it. Each route's served-policy reading belongs to the tester's live round
+  (the developer sandbox has no live window; the child console is unreachable, so the host serve
+  log — a 200 fetch with no effect is the refusal signature — the backend access log and the
+  rendered surface are the channel). Repair a refused route with what the policy already permits
+  (emit the worker as a same-origin asset, bundle the dependency); never widen the policy. #3568
+  rounds 1-3: a top-level wasm compile under `script-src 'self'`, a `blob:` worker with no
+  `worker-src`, and a dynamic import on an absent host route each cost a round.
