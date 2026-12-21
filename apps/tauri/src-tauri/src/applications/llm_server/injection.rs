@@ -5,6 +5,12 @@
 //! plus its component count / bytes / digest / truncation) and whether the
 //! whole-app turn fell back (`fell_back_for_app_id` — the removal gate).
 //!
+//! Extended by Spec #3508 ST-4: four REQUIRED camelCase fields mirror the
+//! webview's app-mode receipt (`app_mode_prompt_bytes`, `app_mode_context_bytes`,
+//! `app_mode_context_digest`, `app_mode_context_omitted`) so a live telemetry
+//! query reads app-mode presence, sizes, freshness digest and omission. No
+//! `serde(default)` on any of them — a payload omitting one is rejected.
+//!
 //! # Why this module exists
 //!
 //! AC-2 / AC-3 / AC-4 are runtime observables, and `telemetry_logs` is NOT an
@@ -181,6 +187,26 @@ pub struct CompanionInjectionSpan {
     /// into a readable "not visible from the host webview" instead of a false
     /// "declares no actions" (FINDING #3245-1).
     pub order_surface_scope: OrderSurfaceScope,
+    /// Spec #3508 ST-3/ST-4 — UTF-8 bytes of the app-mode control prompt that
+    /// crossed this turn's app-mode system message; `0` when the turn carried no
+    /// app mode.
+    ///
+    /// REQUIRED (no `serde(default)`): a defaulted `0` would make an app-mode-
+    /// bearing turn read as one with no app mode — the plausible-but-wrong value
+    /// G-511 forbids.
+    pub app_mode_prompt_bytes: i64,
+    /// Spec #3508 ST-3/ST-4 — UTF-8 bytes of the serialized app-mode context that
+    /// crossed; `0` when none or when the over-cap omission marker crossed.
+    /// REQUIRED (no `serde(default)`).
+    pub app_mode_context_bytes: i64,
+    /// Spec #3508 ST-3/ST-4 — content digest of the same context bytes; `''` when
+    /// none or omitted (the freshness witness across turns). REQUIRED (no
+    /// `serde(default)`).
+    pub app_mode_context_digest: String,
+    /// Spec #3508 ST-3/ST-4 — true iff the over-cap omission marker crossed (the
+    /// turn's `contextOmitted` flag). REQUIRED (no `serde(default)`): a defaulted
+    /// `false` would make an omitted turn read as a context-bearing one (G-511).
+    pub app_mode_context_omitted: bool,
     /// The screenshot's ENCODED visual-token count (Spec #3244, ST-6; AC-4) — the
     /// engine's `MediaPlan::image_tokens` for the turn's image leg.
     ///
@@ -289,14 +315,18 @@ mod tests {
                 height: 360.0,
             }),
             order_surface_scope: OrderSurfaceScope::Host,
+            app_mode_prompt_bytes: 128,
+            app_mode_context_bytes: 512,
+            app_mode_context_digest: "ccddeeff00112233".to_string(),
+            app_mode_context_omitted: false,
             image_tokens: Some(1120),
         }
     }
 
     /// The webview's own payload: every input fact the webview sends, including
-    /// the order-loop receipt fields, the region/scope fields and the seven #3290
-    /// structured-leg fields — and NO `imageTokens` key (the engine fills that one
-    /// AFTER the turn).
+    /// the order-loop receipt fields, the region/scope fields, the seven #3290
+    /// structured-leg fields and the four #3508 app-mode receipt fields — and NO
+    /// `imageTokens` key (the engine fills that one AFTER the turn).
     fn webview_payload() -> serde_json::Value {
         serde_json::json!({
             "appId": "qa3244-untaught",
@@ -318,6 +348,10 @@ mod tests {
             "regionScope": "region",
             "regionRect": { "x": 120.0, "y": 80.0, "width": 640.0, "height": 360.0 },
             "orderSurfaceScope": "host",
+            "appModePromptBytes": 128,
+            "appModeContextBytes": 512,
+            "appModeContextDigest": "ccddeeff00112233",
+            "appModeContextOmitted": false,
         })
     }
 
@@ -371,10 +405,18 @@ mod tests {
             "regionScope",
             "regionRect",
             "orderSurfaceScope",
+            "appModePromptBytes",
+            "appModeContextBytes",
+            "appModeContextDigest",
+            "appModeContextOmitted",
             "imageTokens",
         ] {
             assert!(object.contains_key(key), "the facts must carry `{key}`: {stored}");
         }
+        assert_eq!(object["appModePromptBytes"], serde_json::json!(128));
+        assert_eq!(object["appModeContextBytes"], serde_json::json!(512));
+        assert_eq!(object["appModeContextDigest"], serde_json::json!("ccddeeff00112233"));
+        assert_eq!(object["appModeContextOmitted"], serde_json::json!(false));
         assert_eq!(object["taught"], serde_json::json!(false));
         assert_eq!(object["perAppEntries"], serde_json::json!(0));
         assert_eq!(object["structuredLegSource"], serde_json::json!("snapshot"));
@@ -608,6 +650,85 @@ mod tests {
             };
             let stored = serde_json::to_value(&facts).expect("serialize");
             assert_eq!(stored["fellBackForAppId"], serde_json::json!(marker));
+        }
+    }
+
+    /// Spec #3508 ST-4 (Q-35) — the four app-mode receipt fields are REQUIRED on
+    /// the wire under their camelCase keys (no `serde(default)`): a payload omitting
+    /// any one is REFUSED, so an app-mode-bearing turn can never be recorded as one
+    /// with no app mode (G-511). The CONTROL payload carrying all four deserializes.
+    #[test]
+    fn the_app_mode_receipt_fields_are_required_and_never_defaulted() {
+        // CONTROL (G-520): the full webview payload carrying all four deserializes
+        // and round-trips every value verbatim.
+        let control: CompanionInjectionSpan =
+            serde_json::from_value(webview_payload()).expect("the control payload deserializes");
+        assert_eq!(control.app_mode_prompt_bytes, 128);
+        assert_eq!(control.app_mode_context_bytes, 512);
+        assert_eq!(control.app_mode_context_digest, "ccddeeff00112233");
+        assert!(!control.app_mode_context_omitted);
+
+        // Each field omitted → REFUSED (no `serde(default)` on any of the four).
+        for missing in [
+            "appModePromptBytes",
+            "appModeContextBytes",
+            "appModeContextDigest",
+            "appModeContextOmitted",
+        ] {
+            let mut payload = webview_payload();
+            payload
+                .as_object_mut()
+                .expect("object payload")
+                .remove(missing);
+            assert!(
+                serde_json::from_value::<CompanionInjectionSpan>(payload).is_err(),
+                "a payload with no `{missing}` must be refused, never defaulted"
+            );
+        }
+    }
+
+    /// Spec #3508 ST-4 (Q-35) — the four app-mode values round-trip VERBATIM in
+    /// both boolean polarities, zero and non-zero numbers, and empty and non-empty
+    /// digests; the stored attributes carry the camelCase keys (never snake_case).
+    #[test]
+    fn the_app_mode_receipt_values_round_trip_verbatim_under_camel_case_keys() {
+        for (prompt_bytes, context_bytes, digest, omitted) in [
+            (0_i64, 0_i64, "", false),
+            (128_i64, 512_i64, "ccddeeff00112233", true),
+            (0_i64, 8192_i64, "", true),
+            (4096_i64, 0_i64, "0011223344556677", false),
+        ] {
+            let facts = CompanionInjectionSpan {
+                app_mode_prompt_bytes: prompt_bytes,
+                app_mode_context_bytes: context_bytes,
+                app_mode_context_digest: digest.to_string(),
+                app_mode_context_omitted: omitted,
+                ..sample()
+            };
+            let stored = serde_json::to_value(&facts).expect("serialize");
+            assert_eq!(stored["appModePromptBytes"], serde_json::json!(prompt_bytes));
+            assert_eq!(stored["appModeContextBytes"], serde_json::json!(context_bytes));
+            assert_eq!(stored["appModeContextDigest"], serde_json::json!(digest));
+            assert_eq!(stored["appModeContextOmitted"], serde_json::json!(omitted));
+            // The camelCase key names are the wire contract; the snake_case field
+            // names must never leak into the stored attributes.
+            for snake in [
+                "app_mode_prompt_bytes",
+                "app_mode_context_bytes",
+                "app_mode_context_digest",
+                "app_mode_context_omitted",
+            ] {
+                assert!(
+                    stored.get(snake).is_none(),
+                    "snake_case `{snake}` must not appear: {stored}"
+                );
+            }
+            let parsed: CompanionInjectionSpan =
+                serde_json::from_value(stored).expect("the stored attributes round-trip");
+            assert_eq!(parsed.app_mode_prompt_bytes, prompt_bytes);
+            assert_eq!(parsed.app_mode_context_bytes, context_bytes);
+            assert_eq!(parsed.app_mode_context_digest, digest);
+            assert_eq!(parsed.app_mode_context_omitted, omitted);
         }
     }
 

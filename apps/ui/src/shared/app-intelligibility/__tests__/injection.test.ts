@@ -16,7 +16,7 @@
  * from the authoring type alone would prove only that the authoring type is happy.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ReactElement } from 'react';
 import { LuAppWindow } from 'react-icons/lu';
 
@@ -27,6 +27,13 @@ import {
   type CompanionInjectionFacts,
   type InjectionRegionRect,
 } from '../injection';
+import {
+  registerAppMode,
+  readAppModeTurnData,
+  resetAppModeForTests,
+  type AppModeContext,
+  type AppModeDeclaration,
+} from '../../app-agent/appMode';
 import { REGION_SCOPES } from '../regionSelection';
 import {
   STRUCTURED_LEG_SOURCES,
@@ -159,9 +166,14 @@ beforeEach(() => {
   resetOrderSurfacesForTests();
   resetApplicationRegistryForTests();
   resetInstalledAppsStoreForTests();
+  resetAppModeForTests();
   // The Wireframe app is a BUILT-IN in production; registering a built-in of the
   // same id is what makes the receipt's `orderSurfaceScope` a `'host'` reading.
   registerApplication(new StubFeature('wireframe', 'Wireframe', 'Draw wireframes.'));
+});
+
+afterEach(() => {
+  resetAppModeForTests();
 });
 
 describe('#3243 ST-3 — the extended per-turn receipt', () => {
@@ -563,5 +575,236 @@ describe('#3245-1 — orderSurfaceScope qualifies the count (R-2.4)', () => {
     } finally {
       dispose();
     }
+  });
+});
+
+// ── Spec #3508 ST-3 — the four app-mode receipt facts (Q-19, Q-21) ────────────
+//
+// The app-mode facts derive from the turn's OWN `appMode` option (the resolved
+// `AppModeTurnData`), never from a registry read inside the builder: each pin
+// resolves the data through the shipped `registerAppMode` / `readAppModeTurnData`
+// seam and hands that value to `buildCompanionInjectionFacts`. `0` / `0` / `''` /
+// `false` are the real "no app mode" values beside `appId` / `boundHostingId`.
+
+const APP_MODE_PROMPT = 'Control the Wireframe canvas.';
+
+/**
+ * A context entry VALUE whose serialized filtered context measures EXACTLY
+ * `target` UTF-8 bytes — built from multi-byte characters so a UTF-16-length
+ * implementation lands on a different byte count (the Q-19 multi-byte control).
+ */
+function valueOfSerializedBytes(target: number): string {
+  const overhead = utf8ByteLength(
+    JSON.stringify({ version: 1, appId: 'wireframe', entries: [{ key: 'k', value: '' }] }),
+  );
+  let remaining = target - overhead;
+  let value = '';
+  while (remaining >= 2) {
+    value += 'é'; // 2 UTF-8 bytes, 1 UTF-16 code unit
+    remaining -= 2;
+  }
+  if (remaining === 1) value += 'a';
+  return value;
+}
+
+describe('#3508 ST-3 — the app-mode receipt facts (Q-19, Q-21)', () => {
+  it('a turn with NO appMode option lands the four facts at their real zero values, present on the wire', () => {
+    const facts = factsFor();
+    expect(facts.appModePromptBytes).toBe(0);
+    expect(facts.appModeContextBytes).toBe(0);
+    expect(facts.appModeContextDigest).toBe('');
+    expect(facts.appModeContextOmitted).toBe(false);
+
+    const wire = serialize(facts);
+    for (const key of [
+      'appModePromptBytes',
+      'appModeContextBytes',
+      'appModeContextDigest',
+      'appModeContextOmitted',
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(wire, key)).toBe(true);
+      expect(wire[key]).not.toBeNull();
+      expect(wire[key]).not.toBeUndefined();
+    }
+    expect(wire.appModePromptBytes).toBe(0);
+    expect(wire.appModeContextBytes).toBe(0);
+    expect(wire.appModeContextDigest).toBe('');
+    expect(wire.appModeContextOmitted).toBe(false);
+  });
+
+  it('a context-bearing app-mode turn stamps prompt bytes, context bytes and the digest of the SAME bytes', () => {
+    registerAppMode('wireframe', {
+      prompt: APP_MODE_PROMPT,
+      context: () => ({
+        version: 1,
+        appId: 'wireframe',
+        entries: [{ key: 'selection', value: 'Rectangle' }],
+      }),
+    });
+    const appMode = readAppModeTurnData('wireframe');
+    expect(appMode).not.toBeNull();
+    const context = appMode?.context ?? null;
+    expect(context).not.toBeNull();
+
+    const facts = factsFor({ appMode: appMode! });
+    expect(facts.appModePromptBytes).toBe(utf8ByteLength(APP_MODE_PROMPT));
+    expect(facts.appModeContextBytes).toBe(utf8ByteLength(context!));
+    expect(facts.appModeContextDigest).toBe(contentDigest(context!));
+    expect(facts.appModeContextOmitted).toBe(false);
+
+    const wire = serialize(facts);
+    expect(wire.appModePromptBytes).toBe(utf8ByteLength(APP_MODE_PROMPT));
+    expect(wire.appModeContextBytes).toBe(utf8ByteLength(context!));
+    expect(wire.appModeContextDigest).toBe(contentDigest(context!));
+    expect(wire.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-19: 8192-byte context crosses; 8193 bytes is OMITTED — omitted true, context bytes 0, digest "", prompt bytes > 0', () => {
+    // At the cap: the full context crosses and the facts measure it.
+    const disposeAtCap = registerAppMode('wireframe', {
+      prompt: APP_MODE_PROMPT,
+      context: () => ({
+        version: 1,
+        appId: 'wireframe',
+        entries: [{ key: 'k', value: valueOfSerializedBytes(8192) }],
+      }),
+    });
+    const atCapData = readAppModeTurnData('wireframe');
+    expect(atCapData?.contextOmitted).toBe(false);
+    const atCapContext = atCapData?.context ?? null;
+    expect(atCapContext).not.toBeNull();
+    // The multi-byte value really measures 8192 UTF-8 bytes (never char count).
+    expect(utf8ByteLength(atCapContext!)).toBe(8192);
+
+    const atCapFacts = factsFor({ appMode: atCapData! });
+    expect(atCapFacts.appModeContextBytes).toBe(8192);
+    expect(atCapFacts.appModeContextDigest).toBe(contentDigest(atCapContext!));
+    expect(atCapFacts.appModeContextOmitted).toBe(false);
+    expect(atCapFacts.appModePromptBytes).toBe(utf8ByteLength(APP_MODE_PROMPT));
+    disposeAtCap();
+
+    // One byte over (8193): omitted — no context text crosses, the marker does.
+    registerAppMode('wireframe', {
+      prompt: APP_MODE_PROMPT,
+      context: () => ({
+        version: 1,
+        appId: 'wireframe',
+        entries: [{ key: 'k', value: valueOfSerializedBytes(8193) }],
+      }),
+    });
+    const overCapData = readAppModeTurnData('wireframe');
+    expect(overCapData).not.toBeNull();
+    expect(overCapData?.context).toBeNull();
+    expect(overCapData?.contextOmitted).toBe(true);
+
+    const overCapFacts = factsFor({ appMode: overCapData! });
+    expect(overCapFacts.appModeContextOmitted).toBe(true);
+    expect(overCapFacts.appModeContextBytes).toBe(0);
+    expect(overCapFacts.appModeContextDigest).toBe('');
+    expect(overCapFacts.appModePromptBytes).toBe(utf8ByteLength(APP_MODE_PROMPT));
+    expect(overCapFacts.appModePromptBytes).toBeGreaterThan(0);
+
+    // The stored wire carries the omitted polarity true and the real zeroes.
+    const wire = serialize(overCapFacts);
+    expect(wire.appModeContextOmitted).toBe(true);
+    expect(wire.appModeContextBytes).toBe(0);
+    expect(wire.appModeContextDigest).toBe('');
+    expect(wire.appModePromptBytes).toBeGreaterThan(0);
+  });
+
+  it('Q-21: all five degraded provider shapes yield the prompt-only facts (no throw, omitted false)', () => {
+    const shapes: Array<{ readonly label: string; readonly declaration: AppModeDeclaration }> = [
+      { label: 'context key absent', declaration: { prompt: APP_MODE_PROMPT } },
+      {
+        label: 'provider returns null',
+        declaration: { prompt: APP_MODE_PROMPT, context: () => null },
+      },
+      {
+        label: 'provider returns { entries: [] }',
+        declaration: {
+          prompt: APP_MODE_PROMPT,
+          context: () => ({ version: 1, appId: 'wireframe', entries: [] }),
+        },
+      },
+      {
+        label: 'malformed: version not 1',
+        declaration: {
+          prompt: APP_MODE_PROMPT,
+          context: () =>
+            ({
+              version: 2,
+              appId: 'wireframe',
+              entries: [{ key: 'k', value: 'v' }],
+            }) as unknown as AppModeContext,
+        },
+      },
+      {
+        label: 'malformed: entries not an array',
+        declaration: {
+          prompt: APP_MODE_PROMPT,
+          context: () =>
+            ({
+              version: 1,
+              appId: 'wireframe',
+              entries: 'not-an-array',
+            }) as unknown as AppModeContext,
+        },
+      },
+      {
+        label: 'malformed: an entry with a non-string value',
+        declaration: {
+          prompt: APP_MODE_PROMPT,
+          context: () =>
+            ({
+              version: 1,
+              appId: 'wireframe',
+              entries: [{ key: 'k', value: 7 }],
+            }) as unknown as AppModeContext,
+        },
+      },
+      {
+        label: 'provider throws',
+        declaration: {
+          prompt: APP_MODE_PROMPT,
+          context: () => {
+            throw new Error('provider boom');
+          },
+        },
+      },
+    ];
+
+    for (const { label, declaration } of shapes) {
+      registerAppMode('wireframe', declaration);
+      // readAppModeTurnData NEVER throws — a degraded shape resolves to the
+      // prompt-only data.
+      const appMode = readAppModeTurnData('wireframe');
+      expect(appMode, label).not.toBeNull();
+      expect(appMode?.context, label).toBeNull();
+      expect(appMode?.contextOmitted, label).toBe(false);
+
+      const facts = factsFor({ appMode: appMode! });
+      expect(facts.appModePromptBytes, label).toBe(utf8ByteLength(APP_MODE_PROMPT));
+      expect(facts.appModePromptBytes, label).toBeGreaterThan(0);
+      expect(facts.appModeContextBytes, label).toBe(0);
+      expect(facts.appModeContextDigest, label).toBe('');
+      expect(facts.appModeContextOmitted, label).toBe(false);
+    }
+  });
+
+  it('freshness: a changed provider value yields a DIFFERENT context digest across turns', () => {
+    // Two equal-LENGTH values: the byte count cannot tell them apart — the digest
+    // is content-addressed, so it must move with the content.
+    let value = 'Rectangle';
+    registerAppMode('wireframe', {
+      prompt: APP_MODE_PROMPT,
+      context: () => ({ version: 1, appId: 'wireframe', entries: [{ key: 'selection', value }] }),
+    });
+    const first = factsFor({ appMode: readAppModeTurnData('wireframe')! });
+    value = 'Selection';
+    const second = factsFor({ appMode: readAppModeTurnData('wireframe')! });
+
+    expect(first.appModeContextDigest).not.toBe('');
+    expect(second.appModeContextDigest).not.toBe(first.appModeContextDigest);
+    expect(second.appModeContextBytes).toBe(first.appModeContextBytes);
   });
 });

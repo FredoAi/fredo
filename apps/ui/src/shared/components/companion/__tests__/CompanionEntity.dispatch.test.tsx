@@ -53,16 +53,29 @@ import {
 } from '@/shared/components/companion/CompanionComposer';
 import { resetCompanionComposerBridgeForTests } from '@/shared/companion/composerBridge';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
-import type { LlmMessage, LlmSkillCall } from '@/app/adapters/HostAdapter';
+import type { LlmChatWithStatusOptions, LlmMessage, LlmSkillCall } from '@/app/adapters/HostAdapter';
 import * as companionDispatchModule from '@/shared/components/companion/companionDispatch';
 import * as agentBridgeModule from '@/shared/app-agent/agentBridge';
-import { registerAppAgent } from '@/shared/app-agent';
+import { registerAppAgent, type AppSnapshot } from '@/shared/app-agent';
+import {
+  readAppModeTurnData,
+  registerAppMode,
+  resetAppModeForTests,
+  type AppModeContext,
+} from '@/shared/app-agent/appMode';
+import {
+  HOSTING_GATHER_REPLY_EVENT,
+  HOSTING_GATHER_REQUEST_EVENT,
+  type HostingGatherRequest,
+  type HostingGatherReply,
+} from '@/shared/app-agent/hosting';
+import { contentDigest, utf8ByteLength } from '@/shared/app-intelligibility/screenOutline';
 import { buildOrderCatalogue, buildOrderCatalogueContext } from '@/shared/order/orderCatalogue';
 import { registerOrderSurface, resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
 import { WIREFRAME_ORDER_SURFACE } from '@/shared/order/wireframeOrderSurface';
 import { resetOrderFlightForTests } from '@/shared/order/orderFlight';
 import { resetPlacementForTests } from '@/shared/placement/placementStore';
-import { resetCompanionBindingForTests } from '@/shared/companion/companionBindingStore';
+import { resetCompanionBindingForTests, hydrateCompanionBinding } from '@/shared/companion/companionBindingStore';
 import { resetCompanionGroundingForTests } from '@/shared/companion/grounding';
 import {
   registerApplication,
@@ -1254,5 +1267,504 @@ describe('#3466 ST-3 — the bridge catalogue on the composer turn and its queue
     ]);
     // No options object at all: the absent-key drain never adds a `catalogue: undefined`.
     expect(dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2]).toBeUndefined();
+  });
+});
+
+// ── Spec #3508 ST-3 — app-mode on the bound composer turn and its receipt ─────
+//
+// QA rows Q-07 (home-seat / unbound / geometry carry no `appMode` option and never
+// query `app-mode`), Q-09 (mention / geometry over a REGISTERED Wireframe carry no
+// `appMode`; the whole-binding positive control DOES call the query), Q-10 (the
+// queued carry and the audio turn), Q-32 (a throwing provider never blocks the
+// turn). The receipt facts are read off the ACTUAL wire options the entity hands
+// `llmChatWithStatus` (G-413: feed the wire, not the authoring type).
+
+const AM_APP_ID = CATALOGUE_APP_ID;
+const AM_APP_NAME = CATALOGUE_APP_NAME;
+const AM_PROMPT = 'Control the Wireframe canvas.';
+const AM_HEADER_PREFIX = companionDispatchModule.APP_MODE_HEADER;
+const AM_CONTEXT_OMITTED = companionDispatchModule.APP_MODE_CONTEXT_OMITTED_MARKER;
+
+/** The Wireframe snapshot the host's gather reply carries for a bound read. */
+function wireframeBoundSnapshot(): AppSnapshot {
+  return {
+    appId: AM_APP_ID,
+    components: [
+      { ref: 'wf-root', component: 'application', label: 'Root', value: '', actions: [] },
+    ],
+  };
+}
+
+/**
+ * Register Wireframe's app-mode data through the SHIPPED seam (the same
+ * registration production supplies — ST-5's Wireframe mount effect).
+ */
+function registerWireframeAppMode(context?: () => AppModeContext | null): void {
+  registerAppMode(AM_APP_ID, {
+    prompt: AM_PROMPT,
+    ...(context !== undefined ? { context } : {}),
+  });
+}
+
+/** The default live provider: one selection entry, serialized by the seam. */
+function wireframeAppModeProvider(): AppModeContext {
+  return {
+    version: 1,
+    appId: AM_APP_ID,
+    entries: [{ key: 'selection', value: 'Rectangle' }],
+  };
+}
+
+/** The exact serialized context the shipped seam produces for the default provider. */
+const AM_CONTEXT = JSON.stringify(wireframeAppModeProvider());
+
+/**
+ * Answer the host's cross-webview gather (`fredo:app-agent:gather:request`) with
+ * ONE merged reply carrying the bound hosting's snapshot — the production wire a
+ * bound turn's `buildBoundTurnScreenContext` reads.
+ */
+function installHostingGatherReply(hostingId: string, snapshot: AppSnapshot): void {
+  const handlers = new Map<string, (payload: unknown) => void>();
+  adapterBridge.setListen(async <T,>(event: string, handler: (payload: T) => void) => {
+    handlers.set(event, handler as (payload: unknown) => void);
+    return () => {
+      handlers.delete(event);
+    };
+  });
+  adapterBridge.setEmit(async (event: string, payload?: unknown) => {
+    if (event !== HOSTING_GATHER_REQUEST_EVENT) return;
+    const request = payload as HostingGatherRequest;
+    const reply: HostingGatherReply = {
+      requestId: request.requestId,
+      snapshots: [{ hostingId, appId: snapshot.appId, snapshot }],
+    };
+    handlers.get(HOSTING_GATHER_REPLY_EVENT)?.(reply);
+  });
+}
+
+/** Spy on the structured-status transport, recording each turn's wire options. */
+function spyOnStatusOptions(): { readonly options: LlmChatWithStatusOptions[] } {
+  const options: LlmChatWithStatusOptions[] = [];
+  const original = adapterBridge.llmChatWithStatus.bind(adapterBridge);
+  vi.spyOn(adapterBridge, 'llmChatWithStatus').mockImplementation(
+    (messages, turnOptions, onToken, onDone, onStatus, onSkillCall, onError) => {
+      options.push(turnOptions);
+      return original(messages, turnOptions, onToken, onDone, onStatus, onSkillCall, onError);
+    },
+  );
+  return { options };
+}
+
+/** The turn's app-mode `system` message(s) — none unless an app-mode crossed. */
+function appModeMessages(messages: readonly LlmMessage[]): LlmMessage[] {
+  return messages.filter(
+    (message) => message.role === 'system' && message.content.startsWith(AM_HEADER_PREFIX),
+  );
+}
+
+/** The `buildCompanionTurnMessages` options argument of the newest call. */
+function lastDispatchOptions(
+  dispatchSpy: { readonly mock: { readonly calls: readonly unknown[][] } },
+): Record<string, unknown> | undefined {
+  return dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2] as
+    | Record<string, unknown>
+    | undefined;
+}
+
+/** The newest turn's wire receipt facts (the `injection` option). */
+function lastReceipt(
+  options: readonly LlmChatWithStatusOptions[],
+): Record<string, unknown> {
+  const receipt = options[options.length - 1]?.injection;
+  expect(receipt).toBeDefined();
+  return JSON.parse(JSON.stringify(receipt)) as Record<string, unknown>;
+}
+
+describe('#3508 ST-3 — app-mode on the bound composer turn and its receipt', () => {
+  beforeEach(() => {
+    localStorage.setItem('Fredo_companion_visible', 'true');
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+    resetApplicationRegistryForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    resetAppModeForTests();
+    overlayComposerOpener = null;
+    // The capture seam answers so the turn reaches `ask`.
+    adapterBridge.setInvoke(async (command) =>
+      command === 'capture_target_region' ? 'iVBORw0KGgo=' : undefined,
+    );
+  });
+
+  afterEach(() => {
+    resetApplicationRegistryForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    resetAppModeForTests();
+    // Restore the bridge transport doubles this suite replaced (shared state).
+    adapterBridge.setEmit(undefined);
+    adapterBridge.setListen(() => Promise.resolve(() => {}));
+    overlayComposerOpener = null;
+  });
+
+  // ── Q-07 / Q-09 — the non-binding legs carry NO app mode ────────────────────
+
+  it('Q-09: a GEOMETRY turn over a Wireframe that registered app-mode carries no appMode key and never queries app-mode', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(wireframeAppModeProvider);
+    // Non-vacuity: the app HAS app-mode data registered in this webview.
+    expect(readAppModeTurnData(AM_APP_ID)).not.toBeNull();
+
+    const { bridgeSpy, queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer();
+    submitOverlayComposer('change the card label');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    // The geometry turn never asks the bridge for app-mode.
+    expect(queryRequests.filter((request) => request.kind === 'app-mode')).toEqual([]);
+    expect(bridgeSpy).toHaveBeenCalledWith(AM_APP_ID);
+
+    // The ask options object exists (it carries the screen pair) with NO appMode key.
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+    expect((optionsArg as { appMode?: unknown }).appMode).toBeUndefined();
+
+    // The built message list carries NO app-mode message.
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+
+    // The receipt facts for this screen-bearing turn read 0 / 0 / '' / false.
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(0);
+    expect(receipt.appModeContextBytes).toBe(0);
+    expect(receipt.appModeContextDigest).toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-09: a MENTION turn naming a Wireframe that registered app-mode carries no appMode key and never queries app-mode', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(wireframeAppModeProvider);
+    expect(readAppModeTurnData(AM_APP_ID)).not.toBeNull();
+
+    const { queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer();
+    // The mention wins for this turn (the app name names the target).
+    submitOverlayComposer('describe the Wireframe canvas');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(queryRequests.filter((request) => request.kind === 'app-mode')).toEqual([]);
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+    expect((optionsArg as { appMode?: unknown }).appMode).toBeUndefined();
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(0);
+    expect(receipt.appModeContextBytes).toBe(0);
+    expect(receipt.appModeContextDigest).toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-07: the home-seat ask path passes NO options to the turn builder and never queries app-mode', async () => {
+    registerApplication(fakeComposerApp(AM_APP_ID, AM_APP_NAME));
+    registerWireframeAppMode(wireframeAppModeProvider);
+    expect(readAppModeTurnData(AM_APP_ID)).not.toBeNull();
+
+    const { ref } = await mountEntity();
+    vi.useFakeTimers();
+    const bridgeSpy = vi.spyOn(agentBridgeModule, 'agentBridgeFor');
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+
+    let result: CompanionSendResult | null = null;
+    act(() => { result = askActiveCompanion('hello'); });
+    expect(result).toEqual({ outcome: 'dispatched' });
+
+    // No options object at all — the legacy [persona, user] pair.
+    expect(lastDispatchOptions(dispatchSpy)).toBeUndefined();
+    expect(lastGen().messages).toStrictEqual([
+      { role: 'system', content: FREDO_CHAT_PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+    // The bridge is never consulted for a home-seat turn.
+    expect(bridgeSpy).not.toHaveBeenCalled();
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+    void ref;
+  });
+
+  it('Q-07: an UNBOUND composer submit (no target app) passes no options and never queries app-mode', async () => {
+    // No application/window is registered: the geometry target resolves to null.
+    registerWireframeAppMode(wireframeAppModeProvider);
+    expect(readAppModeTurnData(AM_APP_ID)).not.toBeNull();
+
+    const { bridgeSpy, queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+
+    await mountOverlayComposer({ boundApp: false });
+    submitOverlayComposer('hello');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(lastDispatchOptions(dispatchSpy)).toBeUndefined();
+    expect(lastGen().messages).toStrictEqual([
+      { role: 'system', content: FREDO_CHAT_PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+    expect(queryRequests).toHaveLength(0);
+    expect(bridgeSpy).not.toHaveBeenCalled();
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+  });
+
+  // ── Q-09 positive control — the WHOLE-BINDING leg carries app mode ──────────
+
+  it('Q-09 positive control: a whole-binding turn queries app-mode, carries the appMode option and stamps the four facts', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(wireframeAppModeProvider);
+    hydrateCompanionBinding({ appId: AM_APP_ID, hostingId: 'main' });
+    installHostingGatherReply('main', wireframeBoundSnapshot());
+
+    const { queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer();
+    submitOverlayComposer('change the card label');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    // The app-mode query IS issued — exactly once — on the binding leg.
+    expect(queryRequests.filter((request) => request.kind === 'app-mode')).toEqual([
+      { kind: 'app-mode' },
+    ]);
+
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(optionsArg?.appMode).toEqual({
+      appId: AM_APP_ID,
+      appName: AM_APP_NAME,
+      prompt: AM_PROMPT,
+      context: AM_CONTEXT,
+      contextOmitted: false,
+    });
+
+    // Exactly ONE app-mode message, AFTER the persona and BEFORE the user turn.
+    const messages = lastGen().messages;
+    const appModeMessageIndexes = messages
+      .map((message, index) => ({ message, index }))
+      .filter(({ message }) => message.role === 'system' && message.content.startsWith(AM_HEADER_PREFIX))
+      .map(({ index }) => index);
+    expect(appModeMessageIndexes).toHaveLength(1);
+    const personaIndex = messages.findIndex((message) => message.content === FREDO_CHAT_PERSONA);
+    const userIndex = messages.findIndex((message) => message.role === 'user');
+    expect(appModeMessageIndexes[0]).toBeGreaterThan(personaIndex);
+    expect(appModeMessageIndexes[0]).toBeLessThan(userIndex);
+    const appModeContent = messages[appModeMessageIndexes[0] ?? -1]?.content ?? '';
+    expect(appModeContent).toBe(
+      [
+        `APP MODE (${AM_APP_NAME} / ${AM_APP_ID}):`,
+        companionDispatchModule.APP_MODE_PROMPT_LABEL,
+        AM_PROMPT,
+        companionDispatchModule.APP_MODE_CONTEXT_LABEL,
+        AM_CONTEXT,
+      ].join('\n'),
+    );
+
+    // The receipt facts describe exactly what crossed (wire-serialized).
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appId).toBe(AM_APP_ID);
+    expect(receipt.boundHostingId).toBe('main');
+    expect(receipt.appModePromptBytes).toBe(utf8ByteLength(AM_PROMPT));
+    expect(receipt.appModePromptBytes).toBeGreaterThan(0);
+    expect(receipt.appModeContextBytes).toBe(utf8ByteLength(AM_CONTEXT));
+    expect(receipt.appModeContextDigest).toBe(contentDigest(AM_CONTEXT));
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  // ── Q-32 — a throwing provider never blocks the turn ────────────────────────
+
+  it('Q-32: a throwing app-mode provider still dispatches ask once with the prompt-only appMode and prompt-only facts', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(() => {
+      throw new Error('provider boom');
+    });
+    hydrateCompanionBinding({ appId: AM_APP_ID, hostingId: 'main' });
+    installHostingGatherReply('main', wireframeBoundSnapshot());
+
+    spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await mountOverlayComposer();
+      submitOverlayComposer('change the card label');
+      await waitFor(() => expect(generations).toHaveLength(1));
+      await act(async () => {});
+
+      // The turn was dispatched (ask called once), never blocked or crashed.
+      expect(generations).toHaveLength(1);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+
+      // Prompt-only appMode: context null, contextOmitted false.
+      const optionsArg = lastDispatchOptions(dispatchSpy);
+      expect(optionsArg?.appMode).toEqual({
+        appId: AM_APP_ID,
+        appName: AM_APP_NAME,
+        prompt: AM_PROMPT,
+        context: null,
+        contextOmitted: false,
+      });
+
+      // Prompt-only message: header + PROMPT + prompt, NO CONTEXT: line and no marker.
+      const appModes = appModeMessages(lastGen().messages);
+      expect(appModes).toHaveLength(1);
+      expect(appModes[0]?.content).toContain(companionDispatchModule.APP_MODE_PROMPT_LABEL);
+      expect(appModes[0]?.content).toContain(AM_PROMPT);
+      expect(appModes[0]?.content).not.toContain(companionDispatchModule.APP_MODE_CONTEXT_LABEL);
+      expect(appModes[0]?.content).not.toContain(AM_CONTEXT_OMITTED);
+
+      // Prompt-only facts.
+      const receipt = lastReceipt(statusOptions);
+      expect(receipt.appModePromptBytes).toBe(utf8ByteLength(AM_PROMPT));
+      expect(receipt.appModePromptBytes).toBeGreaterThan(0);
+      expect(receipt.appModeContextBytes).toBe(0);
+      expect(receipt.appModeContextDigest).toBe('');
+      expect(receipt.appModeContextOmitted).toBe(false);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  // ── Q-10 — the queued carry (production path) ───────────────────────────────
+
+  it('Q-10: a queued bound composer send keeps its appMode and the drained turn carries the same app-mode message', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(wireframeAppModeProvider);
+    hydrateCompanionBinding({ appId: AM_APP_ID, hostingId: 'main' });
+    installHostingGatherReply('main', wireframeBoundSnapshot());
+
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer();
+    submitOverlayComposer('first bound turn');
+    await waitFor(() => expect(generations).toHaveLength(1));
+    const first = lastGen();
+    const firstOptions = lastDispatchOptions(dispatchSpy);
+
+    // A second bound submit while the first generation is in flight is queued.
+    submitOverlayComposer('second bound turn');
+    await waitFor(() => expect(api.queuedSendCount).toBe(1));
+
+    act(() => { first.driver.onDone(); });
+    await waitFor(() => expect(generations).toHaveLength(2));
+
+    const drainedOptions = lastDispatchOptions(dispatchSpy);
+    expect(firstOptions?.appMode).toBeDefined();
+    // The drain's options spread carried the SAME appMode the queued send stored.
+    expect(drainedOptions?.appMode).toEqual(firstOptions?.appMode);
+    expect(drainedOptions?.appMode).toEqual({
+      appId: AM_APP_ID,
+      appName: AM_APP_NAME,
+      prompt: AM_PROMPT,
+      context: AM_CONTEXT,
+      contextOmitted: false,
+    });
+
+    const drained = generations[1];
+    expect(appModeMessages(drained.messages)).toHaveLength(1);
+    // The drain carried the SAME options the unqueued bound turn passed (every
+    // slot — screen, description, hosting, catalogue, appMode — survives the wait).
+    expect(drainedOptions).toEqual(firstOptions);
+    // The drained turn's message list deep-equals an UNQUEUED bound turn's list
+    // for the same text over the same options (same count, strings, order).
+    expect(drained.messages).toStrictEqual(
+      companionDispatchModule.buildCompanionTurnMessages(
+        'second bound turn',
+        FREDO_CHAT_PERSONA,
+        firstOptions as Parameters<typeof companionDispatchModule.buildCompanionTurnMessages>[2],
+      ),
+    );
+    // …and the drained turn's app-mode message is the same one the unqueued
+    // bound turn emitted.
+    expect(appModeMessages(drained.messages)).toStrictEqual(
+      appModeMessages(first.messages),
+    );
+    // …and its receipt carries the app-mode facts (the drained turn stamps them).
+    const drainedReceipt = lastReceipt(statusOptions);
+    expect(drainedReceipt.appModePromptBytes).toBe(utf8ByteLength(AM_PROMPT));
+    expect(drainedReceipt.appModeContextBytes).toBe(utf8ByteLength(AM_CONTEXT));
+    expect(drainedReceipt.appModeContextDigest).toBe(contentDigest(AM_CONTEXT));
+    expect(drainedReceipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-10: askWithAudio with appMode carries the app-mode message; a queued send with no appMode stores no key', async () => {
+    registerApplication(fakeComposerApp(AM_APP_ID, AM_APP_NAME));
+    registerWireframeAppMode(wireframeAppModeProvider);
+    const appMode = readAppModeTurnData(AM_APP_ID);
+    expect(appMode).not.toBeNull();
+
+    const { ref } = await mountEntity();
+    vi.useFakeTimers();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+
+    // ── the audio turn carries the SAME app-mode message as a text turn ──────
+    let result: CompanionSendResult | undefined;
+    act(() => { result = ref.current?.askWithAudio('QUJD', { appMode: appMode! }); });
+    expect(result).toEqual({ outcome: 'dispatched' });
+    const audio = lastAudioGen();
+    expect(audio.audioBase64).toBe('QUJD');
+    expect(appModeMessages(audio.messages)).toHaveLength(1);
+    expect(audio.messages).toStrictEqual(
+      companionDispatchModule.buildCompanionTurnMessages('', FREDO_CHAT_PERSONA, {
+        appMode: appMode!,
+      }),
+    );
+    expect(audio.messages[audio.messages.length - 1]).toEqual({ role: 'user', content: '' });
+
+    // ── the handle-level FIFO carry: appMode rides a queued send ──────────────
+    act(() => { lastAudioGen().driver.onDone(); });
+    expect(askNow(ref, 'alpha')).toEqual({ outcome: 'dispatched' });
+    let queued: CompanionSendResult | undefined;
+    act(() => { queued = ref.current?.ask('beta', { appMode: appMode! }); });
+    expect(queued?.outcome).toBe('queued');
+    expect(generations).toHaveLength(1);
+    act(() => { lastGen().driver.onDone(); });
+    expect(generations.map((generation) => generation.text)).toEqual(['alpha', 'beta']);
+    expect(lastDispatchOptions(dispatchSpy)?.appMode).toEqual(appMode);
+    expect(lastGen().messages).toStrictEqual(
+      companionDispatchModule.buildCompanionTurnMessages('beta', FREDO_CHAT_PERSONA, {
+        appMode: appMode!,
+      }),
+    );
+
+    // ── a queued send WITHOUT appMode stores no `appMode` key ─────────────────
+    let queuedWithout: CompanionSendResult | undefined;
+    act(() => { queuedWithout = ref.current?.ask('gamma', { context: makeContext() }); });
+    expect(queuedWithout?.outcome).toBe('queued');
+    act(() => { lastGen().driver.onDone(); });
+    expect(generations.map((generation) => generation.text)).toEqual(['alpha', 'beta', 'gamma']);
+    const drainedWithout = lastDispatchOptions(dispatchSpy);
+    expect(drainedWithout).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(drainedWithout, 'appMode')).toBe(false);
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
   });
 });
