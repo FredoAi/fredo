@@ -150,7 +150,7 @@ index c939a48..73b0182 100644
 +  </body>
  </html>
 diff --git a/package.json b/package.json
-index 198c50a..fbd6207 100644
+index 198c50a..11ef404 100644
 --- a/package.json
 +++ b/package.json
 @@ -9,9 +9,6 @@
@@ -175,6 +175,17 @@ index 198c50a..fbd6207 100644
      "@tscircuit/math-utils": "^0.0.36",
      "@tscircuit/mm": "^0.0.8",
      "@tscircuit/monaco-code-editor": "git+https://github.com/tscircuit/monaco-code-editor.git#67127aaf731b6e06f42ec7afceb1759adbe0ebc0",
+@@ -127,7 +124,9 @@
+     "autoprefixer": "^10.4.20",
+     "circuit-json": "^0.0.563",
+     "circuit-json-to-altium": "github:tscircuit/circuit-json-to-altium#1a50d0dd2c0737cf940d92c0315852dc0111dd87",
+-    "circuit-json-to-pnp-csv": "0.0.18",
++    "circuit-json-to-bom-csv": "0.0.28",
++    "circuit-json-to-gerber": "0.0.132",
++    "circuit-json-to-pnp-csv": "0.0.23",
+     "circuit-json-to-step": "^0.0.57",
+     "circuit-to-svg": "^0.0.477",
+     "class-variance-authority": "^0.7.1",
 diff --git a/src/ContextProviders.tsx b/src/ContextProviders.tsx
 index 50af09d..6b58235 100644
 --- a/src/ContextProviders.tsx
@@ -603,28 +614,47 @@ index 71c3d63..15a02cf 100644
                  onEditEvent={(event) => {
 diff --git a/src/fredo-editor-bridge.ts b/src/fredo-editor-bridge.ts
 new file mode 100644
-index 0000000..37ae768
+index 0000000..e16638b
 --- /dev/null
 +++ b/src/fredo-editor-bridge.ts
-@@ -0,0 +1,866 @@
-+// Fredo: editor control bridge (Slice 1 + Slice 2A of #3507/#3581). The host
-+// frames this bundle as a third-party Fredo app and reads the editor's
-+// in-document state, triggers the editor's own Run control, and applies
-+// create/edit/save/load changes to the editor's live in-memory workspace
-+// through `window.__FREDO_TSCIRCUIT_EDITOR__`. Bridge v2 adds the write/undo
-+// half; there is no export method, no fabrication module, no new dependency and
-+// no external network request (save/load/list talk only to the local backend's
-+// same-origin `/api/designs/*` routes, which the package wrapper bridges to the
-+// loopback backend with its bearer token).
+@@ -0,0 +1,1022 @@
++// Fredo: editor control bridge (Slice 1 + Slice 2A of #3507/#3581; bridge v3
++// adds Slice 2B-1 of #3584). The host frames this bundle as a third-party Fredo
++// app and reads the editor's in-document state, triggers the editor's own Run
++// control, applies create/edit/save/load changes to the editor's live
++// in-memory workspace through `window.__FREDO_TSCIRCUIT_EDITOR__`, and (v3)
++// composes local fabrication files (Gerber/BOM/pick-and-place) with the bundled
++// converters (`src/fredo-export-converters.ts`) and writes them through the
++// local backend's same-origin `/api/exports/write` route. No external network
++// request: the converter modules are bundled and served through the shipped
++// `globalThis.tscircuitDynamicImportResolver` seam; save/load/list/export talk
++// only to the local backend's same-origin `/api/*` routes, which the package
++// wrapper bridges to the loopback backend with its bearer token.
 +import { DEFAULT_CODE } from "@/lib/utils/package-utils"
++import {
++  composeFredoExportFiles,
++  type FredoTscircuitExportFile,
++  type TscircuitCircuitJson,
++} from "./fredo-export-converters"
 +
 +export const TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"
-+export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 2
++export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 3
 +export const TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000
 +// Fredo: the preview error exposed in the app-mode context is capped at 512
 +// UTF-8 bytes on a code-point boundary (the wrapper's
 +// `TSCIRCUIT_APP_MODE_ERROR_MAX_BYTES`).
 +export const TSCIRCUIT_PREVIEW_ERROR_MAX_BYTES = 512
++
++// Fredo: bridge v3 export contract (Slice 2B-1 of #3584). `exportManufacture`
++// composes local fabrication files with the bundled converters and writes them
++// through the local backend's same-origin write route.
++export const TSCIRCUIT_EXPORTS_WRITE_PATH = "/api/exports/write"
++export type TscircuitExportFormat = "all" | "gerber" | "bom" | "pnp"
++export const TSCIRCUIT_EXPORT_FORMATS: readonly TscircuitExportFormat[] = ["all", "gerber", "bom", "pnp"]
++export const TSCIRCUIT_EXPORT_DEFAULT_FORMAT: TscircuitExportFormat = "all"
++export const TSCIRCUIT_EXPORT_GERBER_DIR = "gerber"
++export const TSCIRCUIT_EXPORT_BOM_FILENAME = "bom.csv"
++export const TSCIRCUIT_EXPORT_PNP_FILENAME = "pick_and_place.csv"
 +
 +const DESIGNS_LIST_PATH = "/api/designs/list"
 +const DESIGNS_SAVE_PATH = "/api/designs/save"
@@ -680,8 +710,19 @@ index 0000000..37ae768
 +  | { status: "performed"; designId?: string; name?: string }
 +  | { status: "failed"; detail: FredoTscircuitBridgeFailure }
 +
++export type FredoTscircuitEditorExportFailure =
++  | "invalid-arguments"
++  | "unsupported-format"
++  | "no-circuit"
++  | "backend-unavailable"
++  | "handler-error"
++
++export type FredoTscircuitEditorExportResult =
++  | { status: "performed"; exportId: string; files: string[] }
++  | { status: "failed"; detail: FredoTscircuitEditorExportFailure }
++
 +export interface FredoTscircuitEditorBridge {
-+  version: 2
++  version: 3
 +  getState(): FredoTscircuitEditorState
 +  runPreview(): Promise<FredoTscircuitPreviewResult>
 +  createDesign(args?: {
@@ -694,6 +735,9 @@ index 0000000..37ae768
 +  loadDesign(args: {
 +    designId: string
 +  }): Promise<FredoTscircuitEditorBackendResult>
++  exportManufacture(args?: {
++    format?: string
++  }): Promise<FredoTscircuitEditorExportResult>
 +}
 +
 +export interface FredoTscircuitEditorContent {
@@ -762,6 +806,10 @@ index 0000000..37ae768
 +let editorController: FredoTscircuitEditorController | null = null
 +let savedDesigns: FredoTscircuitEditorSavedDesign[] = []
 +let pendingUndo: PendingUndoSnapshot | null = null
++// Fredo: the circuit JSON of the last successful render (bridge v3). Retained
++// by `markEditorPreviewFinished`, cleared when a render errors or the design
++// state is replaced/reset; `exportManufacture` composes only from this snapshot.
++let lastCircuitJson: unknown = null
 +
 +function getBridgeWindow(): FredoBridgeWindow | null {
 +  if (typeof window === "undefined") return null
@@ -960,6 +1008,7 @@ index 0000000..37ae768
 +    previewError: "",
 +    hasCircuitJson: circuitJson != null,
 +  }
++  lastCircuitJson = circuitJson
 +  const result: FredoTscircuitPreviewResult = { status: "rendered", error: "" }
 +  settlePendingPreview(result)
 +  return result
@@ -973,6 +1022,7 @@ index 0000000..37ae768
 +    previewError,
 +    hasCircuitJson: false,
 +  }
++  lastCircuitJson = null
 +  const result: FredoTscircuitPreviewResult = {
 +    status: "error",
 +    error: previewError,
@@ -1154,6 +1204,7 @@ index 0000000..37ae768
 +    lastRunCode: "",
 +    hasCircuitJson: false,
 +  }
++  lastCircuitJson = null
 +}
 +
 +function recordPendingUndo(
@@ -1442,6 +1493,121 @@ index 0000000..37ae768
 +  }
 +}
 +
++// ---------------------------------------------------------------------------
++// Bridge v3 — local fabrication composition (`exportManufacture`).
++// ---------------------------------------------------------------------------
++
++function exportFormatSelects(
++  format: TscircuitExportFormat,
++  group: Exclude<TscircuitExportFormat, "all">,
++): boolean {
++  return format === TSCIRCUIT_EXPORT_DEFAULT_FORMAT || format === group
++}
++
++// `export-<timestamp base36>-<8 lowercase base36 chars>` — matches the local
++// backend route's `export_id` pattern (`^[a-z0-9][a-z0-9-]*$`, <= 64 chars).
++function generateExportId(): string {
++  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
++  let suffix = ""
++  for (let index = 0; index < 8; index++) {
++    suffix += alphabet[Math.floor(Math.random() * alphabet.length)]
++  }
++  return "export-" + Date.now().toString(36) + "-" + suffix
++}
++
++async function exportEditorManufacture(args?: {
++  format?: string
++}): Promise<FredoTscircuitEditorExportResult> {
++  try {
++    if (
++      args !== undefined &&
++      (args === null || typeof args !== "object" || Array.isArray(args))
++    ) {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    const record = (args ?? {}) as { format?: unknown }
++    let format: TscircuitExportFormat = TSCIRCUIT_EXPORT_DEFAULT_FORMAT
++    if (record.format !== undefined) {
++      const requestedFormat = record.format
++      if (
++        typeof requestedFormat !== "string" ||
++        !TSCIRCUIT_EXPORT_FORMATS.includes(
++          requestedFormat as TscircuitExportFormat,
++        )
++      ) {
++        return { status: "failed", detail: "unsupported-format" }
++      }
++      format = requestedFormat as TscircuitExportFormat
++    }
++    if (!Array.isArray(lastCircuitJson) || lastCircuitJson.length === 0) {
++      return { status: "failed", detail: "no-circuit" }
++    }
++    let files: FredoTscircuitExportFile[]
++    try {
++      files = await composeFredoExportFiles(
++        lastCircuitJson as TscircuitCircuitJson,
++        {
++          includeGerber: exportFormatSelects(format, "gerber"),
++          includeBom: exportFormatSelects(format, "bom"),
++          includePickAndPlace: exportFormatSelects(format, "pnp"),
++          gerberDir: TSCIRCUIT_EXPORT_GERBER_DIR,
++          bomPath: TSCIRCUIT_EXPORT_BOM_FILENAME,
++          pickAndPlacePath: TSCIRCUIT_EXPORT_PNP_FILENAME,
++        },
++      )
++    } catch {
++      return { status: "failed", detail: "handler-error" }
++    }
++    if (files.length === 0) {
++      return { status: "failed", detail: "no-circuit" }
++    }
++    const host = getBridgeWindow()
++    if (!host || !backendIsRunning()) {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    const exportId = generateExportId()
++    try {
++      const response = await host.fetch(TSCIRCUIT_EXPORTS_WRITE_PATH, {
++        method: "POST",
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({ export_id: exportId, files }),
++      })
++      if (!response || !response.ok) {
++        return { status: "failed", detail: "backend-unavailable" }
++      }
++      let body: unknown = null
++      try {
++        body = await response.json()
++      } catch {
++        body = null
++      }
++      const exportRecord =
++        body && typeof body === "object"
++          ? (body as { export?: unknown }).export
++          : null
++      if (!exportRecord || typeof exportRecord !== "object") {
++        return { status: "failed", detail: "backend-unavailable" }
++      }
++      const stored = exportRecord as Record<string, unknown>
++      const storedExportId =
++        typeof stored.export_id === "string" ? stored.export_id : ""
++      const storedFiles =
++        Array.isArray(stored.files) &&
++        stored.files.every((entry) => typeof entry === "string")
++          ? (stored.files as string[])
++          : null
++      if (!storedExportId || !storedFiles) {
++        return { status: "failed", detail: "backend-unavailable" }
++      }
++      return { status: "performed", exportId: storedExportId, files: storedFiles }
++    } catch {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++  } catch {
++    return { status: "failed", detail: "handler-error" }
++  }
++}
++
 +export function createFredoTscircuitEditorBridge(): FredoTscircuitEditorBridge {
 +  return {
 +    version: TSCIRCUIT_EDITOR_BRIDGE_VERSION,
@@ -1452,6 +1618,7 @@ index 0000000..37ae768
 +    undoLastChange,
 +    saveDesign: saveEditorDesign,
 +    loadDesign: loadEditorDesign,
++    exportManufacture: exportEditorManufacture,
 +  }
 +}
 +
@@ -1472,6 +1639,142 @@ index 0000000..37ae768
 +  if (host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL] === bridge) {
 +    delete host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL]
 +  }
++}
+diff --git a/src/fredo-export-converters.ts b/src/fredo-export-converters.ts
+new file mode 100644
+index 0000000..6efe47b
+--- /dev/null
++++ b/src/fredo-export-converters.ts
+@@ -0,0 +1,130 @@
++// Fredo: bundled fabrication converters and the offline dynamic-import seam
++// (Slice 2B-1 of #3584, bridge v3). The editor's own Fabrication Files flow
++// and the bridge's `exportManufacture` load `circuit-json-to-gerber`,
++// `circuit-json-to-bom-csv` and `circuit-json-to-pnp-csv` through the shipped
++// `globalThis.tscircuitDynamicImportResolver(name, fallback)` seam. The
++// installed resolver serves exactly those three module ids from this bundle (no
++// `/api/<name>/latest/+esm` request, no external origin) and delegates every
++// other module name to the previously installed resolver, else
++// `fallback(name)`.
++import { convertCircuitJsonToGerberFiles } from "circuit-json-to-gerber"
++import {
++  convertBomRowsToCsv,
++  convertCircuitJsonToBomRows,
++} from "circuit-json-to-bom-csv"
++import { convertCircuitJsonToPickAndPlaceCsv } from "circuit-json-to-pnp-csv"
++
++export const TSCIRCUIT_CONVERTER_MODULES = [
++  "circuit-json-to-gerber",
++  "circuit-json-to-bom-csv",
++  "circuit-json-to-pnp-csv",
++] as const
++
++export type TscircuitConverterModuleId =
++  (typeof TSCIRCUIT_CONVERTER_MODULES)[number]
++
++export type TscircuitCircuitJson = Parameters<
++  typeof convertCircuitJsonToGerberFiles
++>[0]
++
++export interface FredoTscircuitExportFile {
++  path: string
++  content: string
++}
++
++// The bundled module namespace served for each of the three converter ids.
++const BUNDLED_CONVERTER_MODULES: ReadonlyMap<string, Record<string, unknown>> =
++  new Map<string, Record<string, unknown>>([
++    ["circuit-json-to-gerber", { convertCircuitJsonToGerberFiles }],
++    [
++      "circuit-json-to-bom-csv",
++      { convertCircuitJsonToBomRows, convertBomRowsToCsv },
++    ],
++    ["circuit-json-to-pnp-csv", { convertCircuitJsonToPickAndPlaceCsv }],
++  ])
++
++export type TscircuitDynamicImportFallback = (
++  name: string,
++) => unknown | PromiseLike<unknown>
++
++export type TscircuitDynamicImportResolver = (
++  name: string,
++  fallback: TscircuitDynamicImportFallback,
++) => Promise<unknown>
++
++interface MarkedTscircuitDynamicImportResolver
++  extends TscircuitDynamicImportResolver {
++  __fredoConverterResolver?: true
++}
++
++/**
++ * Installs the offline converter resolver on
++ * `globalThis.tscircuitDynamicImportResolver` (idempotent: a second install is
++ * a no-op, never a double wrap). Exactly the three bundled converter ids are
++ * served from this bundle; every other name is delegated to the previously
++ * installed resolver when one exists, else to the loader's `fallback(name)`.
++ */
++export function installConverterResolver(): void {
++  const previous = globalThis.tscircuitDynamicImportResolver
++  if (
++    previous &&
++    (previous as MarkedTscircuitDynamicImportResolver).__fredoConverterResolver ===
++      true
++  ) {
++    return
++  }
++  const resolver: MarkedTscircuitDynamicImportResolver = Object.assign(
++    (
++      name: string,
++      fallback: TscircuitDynamicImportFallback,
++    ): Promise<unknown> => {
++      const bundled = BUNDLED_CONVERTER_MODULES.get(name)
++      if (bundled) return Promise.resolve(bundled)
++      if (previous) return Promise.resolve(previous(name, fallback))
++      return Promise.resolve(fallback(name))
++    },
++    { __fredoConverterResolver: true as const },
++  )
++  globalThis.tscircuitDynamicImportResolver = resolver
++}
++
++export interface FredoExportComposition {
++  includeGerber: boolean
++  includeBom: boolean
++  includePickAndPlace: boolean
++  gerberDir: string
++  bomPath: string
++  pickAndPlacePath: string
++}
++
++/**
++ * Composes the ordered fabrication file list from Circuit JSON with the
++ * bundled converters: each gerber entry as `<gerberDir>/<filename>`, then the
++ * BOM CSV, then the pick-and-place CSV.
++ */
++export async function composeFredoExportFiles(
++  circuitJson: TscircuitCircuitJson,
++  composition: FredoExportComposition,
++): Promise<FredoTscircuitExportFile[]> {
++  const files: FredoTscircuitExportFile[] = []
++  if (composition.includeGerber) {
++    const gerberFiles = convertCircuitJsonToGerberFiles(circuitJson, { flip_y_axis: false })
++    for (const [filename, content] of Object.entries(gerberFiles)) {
++      files.push({ path: `${composition.gerberDir}/${filename}`, content })
++    }
++  }
++  if (composition.includeBom) {
++    const rows = await convertCircuitJsonToBomRows({ circuitJson })
++    files.push({
++      path: composition.bomPath,
++      content: convertBomRowsToCsv(rows),
++    })
++  }
++  if (composition.includePickAndPlace) {
++    files.push({
++      path: composition.pickAndPlacePath,
++      content: convertCircuitJsonToPickAndPlaceCsv(circuitJson, { supplier: "jlcpcb" }),
++    })
++  }
++  return files
 +}
 diff --git a/src/fredo-posthog-stub.ts b/src/fredo-posthog-stub.ts
 new file mode 100644
@@ -2013,10 +2316,10 @@ index 7d82e1b..6e9ebb8 100644
 +  return
  }
 diff --git a/src/main.tsx b/src/main.tsx
-index 57f5c02..a10c966 100644
+index 57f5c02..65f6810 100644
 --- a/src/main.tsx
 +++ b/src/main.tsx
-@@ -1,7 +1,7 @@
+@@ -1,12 +1,19 @@
 -import { StrictMode, useEffect } from "react"
 +import { StrictMode } from "react"
  import { createRoot } from "react-dom/client"
@@ -2026,7 +2329,19 @@ index 57f5c02..a10c966 100644
  import "./lib/monaco-workers"
  import "./index.css"
  import "@tscircuit/order-dialog/styles.css"
-@@ -15,17 +15,29 @@ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
+ import "@tscircuit/monaco-code-editor/styles.css"
+ import { useSessionExpiryLogout } from "./hooks/use-session-expiry-logout"
++import { installConverterResolver } from "./fredo-export-converters"
++
++// Fredo: serve the bundled fabrication converters (`circuit-json-to-gerber`,
++// `circuit-json-to-bom-csv`, `circuit-json-to-pnp-csv`) through the editor's
++// dynamic-import seam (`globalThis.tscircuitDynamicImportResolver`) at bundle
++// boot; every other module name falls through to the loader's fallback.
++installConverterResolver()
+ 
+ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
+   window.__APP_LOADED_AT = Date.now()
+@@ -15,17 +22,29 @@ if (typeof window !== "undefined" && !window.__APP_LOADED_AT) {
  function AppWrapper() {
    useSessionExpiryLogout()
  
@@ -2099,10 +2414,10 @@ index d860533..fd6377c 100644
 +  "include": ["src"]
  }
 diff --git a/vite.config.ts b/vite.config.ts
-index a949b6a..f6836b3 100644
+index a949b6a..813e5b8 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
-@@ -1,339 +1,443 @@
+@@ -1,339 +1,467 @@
 -import "dotenv/config"
 -import { createDatabase } from "./fake-snippets-api/lib/db/db-client"
 -import { defineConfig, Plugin, UserConfig } from "vite"
@@ -2366,6 +2681,26 @@ index a949b6a..f6836b3 100644
 -      process.env.TSC_DEV_SSR = "true"
 -      process.env.TSC_BASE_URL = `http://127.0.0.1:${port}`
 -      process.env.TSC_REGISTRY_API = `http://127.0.0.1:${port}/api`
+-
+-      const { default: ssrHandler, setHtmlContent } = await import(
+-        "./api/generated-index.js"
+-      )
+-
+-      server.middlewares.use(async (req, res, next) => {
+-        const url = req.url?.split("?")[0] || ""
+-        const accept = req.headers.accept || ""
+-
+-        if (url === "/" || url === "/landing.html") {
+-          return next()
+-        }
+-
+-        if (url.startsWith("/api/")) {
+-          return next()
+-        }
+-
+-        if (!accept.includes("text/html")) {
+-          return next()
+-        }
 +    name: "fredo-classic-eval-worker",
 +    enforce: "post",
 +    renderChunk(code) {
@@ -2387,9 +2722,7 @@ index a949b6a..f6836b3 100644
 +  }
 +}
  
--      const { default: ssrHandler, setHtmlContent } = await import(
--        "./api/generated-index.js"
--      )
+-        const isPackagePage = Boolean(parsePackagePageRoute(url))
 +// Fredo: the pcb-viewer builds its WebGPU worker from an inline `blob:` URL
 +// (`URL.createObjectURL(new Blob([...], { type: "text/javascript" }))` +
 +// `new Worker(url)`). The installed-app port-bearing policy has no `worker-src`
@@ -2405,13 +2738,51 @@ index a949b6a..f6836b3 100644
 +const BLOB_TEXT_WORKER =
 +  /URL\.createObjectURL\(\s*new Blob\(\s*\[\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*\]\s*,\s*\{\s*type\s*:\s*["']text\/javascript["']\s*\}\s*\)\s*\)/g
  
--      server.middlewares.use(async (req, res, next) => {
--        const url = req.url?.split("?")[0] || ""
--        const accept = req.headers.accept || ""
+-        if (extname(url) && !isPackagePage) {
+-          return next()
+-        }
 +let pcbWebgpuWorkerRewrites = 0
  
--        if (url === "/" || url === "/landing.html") {
--          return next()
+-        const patchedRes = res as ServerResponse & {
+-          status?: (code: number) => ServerResponse
+-          send?: (body: any) => void
+-        }
++// Fredo: the bundled fabrication converters (`circuit-json-to-bom-csv` and
++// `circuit-json-to-pnp-csv`, Slice 2B-1 of #3584) depend on `papaparse`, whose
++// module ships a web-worker parse path that builds a `blob:` worker with a
++// `text/javascript` MIME. The converters only call `Papa.unparse` (CSV
++// serialisation) and the installed-app CSP forbids blob workers, so the
++// papaparse module's blob MIME literal is neutralised to `text/plain` before
++// bundling; the pcb-viewer's fail-closed `text/javascript` worker guard below
++// then stays exact (exactly one rewritten pcb-viewer worker, zero remaining).
++const PAPAPARSE_MODULE = /[\\/]node_modules[\\/]papaparse[\\/][^\\/]+\.js(\?|$)/
+ 
+-        if (!patchedRes.status) {
+-          patchedRes.status = function (code: number) {
+-            patchedRes.statusCode = code
+-            return patchedRes
+-          }
+-        }
++function fredoNeutralisePapaparseWorker(): Plugin {
++  return {
++    name: "fredo-neutralise-papaparse-worker",
++    enforce: "pre",
++    transform(code, id) {
++      if (!PAPAPARSE_MODULE.test(id) || !code.includes("text/javascript")) {
++        return null
++      }
++      return { code: code.replaceAll("text/javascript", "text/plain"), map: null }
++    },
++  }
++}
+ 
+-        if (!patchedRes.send) {
+-          patchedRes.send = function (body: any) {
+-            if (Buffer.isBuffer(body) || typeof body === "string") {
+-              patchedRes.end(body)
+-            } else {
+-              patchedRes.end(JSON.stringify(body))
+-            }
 +function fredoPcbWebgpuWorker(): Plugin {
 +  return {
 +    name: "fredo-pcb-webgpu-worker",
@@ -2453,17 +2824,31 @@ index a949b6a..f6836b3 100644
 +        if (file.type === "asset") {
 +          if (/pcb-webgpu-worker-[^/]+\.js$/.test(file.fileName)) {
 +            workerAsset = file
-+          }
+           }
 +          continue
          }
 -
--        if (url.startsWith("/api/")) {
--          return next()
+-        try {
+-          let rawHtml = readFileSync(
+-            path.resolve(__dirname, "index.html"),
+-            "utf-8",
+-          )
+-          rawHtml = rawHtml.replace(
+-            /src="\.\/src\/main\.tsx"/,
+-            'src="/src/main.tsx"',
+-          )
+-          const transformed = await server.transformIndexHtml(url, rawHtml)
+-          setHtmlContent(transformed)
+-          await ssrHandler(req as IncomingMessage, patchedRes)
+-        } catch (err) {
+-          console.error("SSR handler error", err)
+-          next()
 +        blobWorkersLeft += file.code.split('type:"text/javascript"').length - 1
 +        blobWorkersLeft += file.code.split('type: "text/javascript"').length - 1
 +        if (file.code.includes("pcb-webgpu-worker-") && file.code.includes("new Worker(")) {
 +          workerRefs += 1
          }
+-      })
 +      }
 +      if (!workerAsset) {
 +        this.error(
@@ -2490,13 +2875,12 @@ index a949b6a..f6836b3 100644
 +          "fredo-pcb-webgpu-worker: no classic new Worker(...) referencing the emitted pcb-webgpu worker asset was found",
 +        )
 +      }
-+    },
-+  }
-+}
+     },
+   }
+ }
  
--        if (!accept.includes("text/html")) {
--          return next()
--        }
+-export default defineConfig(async (): Promise<UserConfig> => {
+-  let proxyConfig: Record<string, any> | undefined
 +// Fredo: the 3D viewer's `loadManifold()` resolves `manifold-3d@3.5.1/manifold.js`
 +// through `getRuntimeAssetUrl` — the jsCDN `/api/npm/manifold-3d@3.5.1/manifold.js`
 +// path, which is not an installed package and which the offline host cannot
@@ -2511,112 +2895,6 @@ index a949b6a..f6836b3 100644
 +const MANIFOLD_CDN_IMPORT =
 +  /import\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore:\s*true\s*\*\/\s*getRuntimeAssetUrl\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)\s*\)/g
  
--        const isPackagePage = Boolean(parsePackagePageRoute(url))
-+const MANIFOLD_CDN_CALL =
-+  /\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)/
- 
--        if (extname(url) && !isPackagePage) {
--          return next()
--        }
-+const FREDO_MANIFOLD_FACTORY_ID = "fredo:manifold-factory"
-+const FREDO_MANIFOLD_FACTORY_RESOLVED = "\0fredo-manifold-factory"
- 
--        const patchedRes = res as ServerResponse & {
--          status?: (code: number) => ServerResponse
--          send?: (body: any) => void
--        }
-+let manifoldImportRewrites = 0
- 
--        if (!patchedRes.status) {
--          patchedRes.status = function (code: number) {
--            patchedRes.statusCode = code
--            return patchedRes
--          }
-+function fredoManifoldFactory(): Plugin {
-+  return {
-+    name: "fredo-manifold-factory",
-+    enforce: "pre",
-+    resolveId(id) {
-+      if (id === FREDO_MANIFOLD_FACTORY_ID) {
-+        return FREDO_MANIFOLD_FACTORY_RESOLVED
-+      }
-+      return null
-+    },
-+    load(id) {
-+      if (id !== FREDO_MANIFOLD_FACTORY_RESOLVED) {
-+        return null
-+      }
-+      return [
-+        'import { getManifoldModule } from "@tscircuit/manifold-2d"',
-+        "export default getManifoldModule",
-+      ].join("\n")
-+    },
-+    transform(code) {
-+      if (!code.includes("getRuntimeAssetUrl") || !code.includes("manifold-3d")) {
-+        return null
-+      }
-+      let count = 0
-+      const out = code.replace(MANIFOLD_CDN_IMPORT, () => {
-+        count += 1
-+        return `import("${FREDO_MANIFOLD_FACTORY_ID}")`
-+      })
-+      if (count === 0) {
-+        return null
-+      }
-+      manifoldImportRewrites += count
-+      return { code: out, map: null }
-+    },
-+    generateBundle(_options, bundle) {
-+      if (manifoldImportRewrites !== 1) {
-+        this.error(
-+          `fredo-manifold-factory: expected exactly 1 manifold-3d jsCDN import to rewrite, rewrote ${manifoldImportRewrites}`,
-+        )
-+      }
-+      let cdnCallsLeft = 0
-+      let factoryChunks = 0
-+      for (const file of Object.values(bundle)) {
-+        if (file.type !== "chunk") {
-+          continue
-         }
--
--        if (!patchedRes.send) {
--          patchedRes.send = function (body: any) {
--            if (Buffer.isBuffer(body) || typeof body === "string") {
--              patchedRes.end(body)
--            } else {
--              patchedRes.end(JSON.stringify(body))
--            }
--          }
-+        if (MANIFOLD_CDN_CALL.test(file.code)) {
-+          cdnCallsLeft += 1
-         }
--
--        try {
--          let rawHtml = readFileSync(
--            path.resolve(__dirname, "index.html"),
--            "utf-8",
--          )
--          rawHtml = rawHtml.replace(
--            /src="\.\/src\/main\.tsx"/,
--            'src="/src/main.tsx"',
--          )
--          const transformed = await server.transformIndexHtml(url, rawHtml)
--          setHtmlContent(transformed)
--          await ssrHandler(req as IncomingMessage, patchedRes)
--        } catch (err) {
--          console.error("SSR handler error", err)
--          next()
-+        if (file.moduleIds.includes(FREDO_MANIFOLD_FACTORY_RESOLVED)) {
-+          factoryChunks += 1
-         }
--      })
--    },
--  }
--}
--
--export default defineConfig(async (): Promise<UserConfig> => {
--  let proxyConfig: Record<string, any> | undefined
--
 -  // Polyfill Node's `process` global for browser bundles. Some transitive
 -  // dependencies (notably `typescript` via `@typescript/vfs`) reference Node
 -  // APIs such as `process.platform` and `process.stdout` during module
@@ -2632,7 +2910,7 @@ index a949b6a..f6836b3 100644
 -            : undefined;
 -      if (!g) {
 -        return;
-       }
+-      }
 -      if (!g.process) {
 -        const stdout = {
 -          write() {},
@@ -2664,19 +2942,12 @@ index a949b6a..f6836b3 100644
 -        g.process = shim;
 -      } else if (!g.process.env) {
 -        g.process.env = {};
-+      if (cdnCallsLeft !== 0) {
-+        this.error(
-+          `fredo-manifold-factory: ${cdnCallsLeft} manifold-3d@3.5.1 jsCDN import(s) remain in the emitted bundle`,
-+        )
-+      }
-+      if (factoryChunks === 0) {
-+        this.error(
-+          "fredo-manifold-factory: the same-origin manifold factory module was not emitted",
-+        )
-       }
+-      }
 -    })();
 -  `
--
++const MANIFOLD_CDN_CALL =
++  /\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)/
+ 
 -  const plugins: PluginOption[] = [
 -    react(),
 -    fakeStripePlugin(),
@@ -2691,7 +2962,7 @@ index a949b6a..f6836b3 100644
 -          },
 -        ]
 -      },
-     },
+-    },
 -    vercel({
 -      prerender: false,
 -      buildCommand: "bun run build",
@@ -2732,8 +3003,9 @@ index a949b6a..f6836b3 100644
 -        brotliSize: true,
 -      }),
 -    )
-   }
-+}
+-  }
++const FREDO_MANIFOLD_FACTORY_ID = "fredo:manifold-factory"
++const FREDO_MANIFOLD_FACTORY_RESOLVED = "\0fredo-manifold-factory"
  
 -  if (!process.env.SNIPPETS_API_URL && !process.env.VERCEL) {
 -    process.env.VITE_USE_FAKE_API = "true"
@@ -2748,40 +3020,17 @@ index a949b6a..f6836b3 100644
 -        target: process.env.SNIPPETS_API_URL as string,
 -        changeOrigin: true,
 -        rewrite: (path) => path.replace(/^\/api/, ""),
-+export default defineConfig({
-+  plugins: [
-+    react(),
-+    stripExternalOrigins(),
-+    fredoEvalWorker(),
-+    fredoClassicEvalWorker(),
-+    fredoPcbWebgpuWorker(),
-+    fredoManifoldFactory(),
-+  ],
-+  base: "./",
-+  define: {
-+    global: "{}",
-+    "process.env": JSON.stringify({}),
-+  },
-+  optimizeDeps: {
-+    exclude: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
-+  },
-+  build: {
-+    outDir: "dist",
-+    copyPublicDir: true,
-+    minify: "esbuild",
-+    reportCompressedSize: false,
-+    rollupOptions: {
-+      input: {
-+        main: path.resolve(process.cwd(), "src/main.tsx"),
-       },
+-      },
 -    }
 -  }
 -
 -  if (process.env.SENTRY_DSN) {
 -    process.env.VITE_SENTRY_DSN = process.env.SENTRY_DSN
 -  }
--
--  return {
++let manifoldImportRewrites = 0
+ 
++function fredoManifoldFactory(): Plugin {
+   return {
 -    plugins,
 -    define: {
 -      global: {},
@@ -2789,11 +3038,26 @@ index a949b6a..f6836b3 100644
 -    },
 -    optimizeDeps: {
 -      exclude: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
--    },
++    name: "fredo-manifold-factory",
++    enforce: "pre",
++    resolveId(id) {
++      if (id === FREDO_MANIFOLD_FACTORY_ID) {
++        return FREDO_MANIFOLD_FACTORY_RESOLVED
++      }
++      return null
+     },
 -    server: {
 -      host: "127.0.0.1",
 -      proxy: proxyConfig,
--    },
++    load(id) {
++      if (id !== FREDO_MANIFOLD_FACTORY_RESOLVED) {
++        return null
++      }
++      return [
++        'import { getManifoldModule } from "@tscircuit/manifold-2d"',
++        "export default getManifoldModule",
++      ].join("\n")
+     },
 -    base: "/",
 -    build: {
 -      copyPublicDir: true,
@@ -2814,6 +3078,89 @@ index a949b6a..f6836b3 100644
 -          landing: path.resolve(__dirname, "landing.html"),
 -        },
 -        external: ["@resvg/resvg-js"],
+-      },
++    transform(code) {
++      if (!code.includes("getRuntimeAssetUrl") || !code.includes("manifold-3d")) {
++        return null
++      }
++      let count = 0
++      const out = code.replace(MANIFOLD_CDN_IMPORT, () => {
++        count += 1
++        return `import("${FREDO_MANIFOLD_FACTORY_ID}")`
++      })
++      if (count === 0) {
++        return null
++      }
++      manifoldImportRewrites += count
++      return { code: out, map: null }
+     },
+-    ssr: {
+-      noExternal: ["react-dom/client"],
+-      target: "node",
+-      external: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
++    generateBundle(_options, bundle) {
++      if (manifoldImportRewrites !== 1) {
++        this.error(
++          `fredo-manifold-factory: expected exactly 1 manifold-3d jsCDN import to rewrite, rewrote ${manifoldImportRewrites}`,
++        )
++      }
++      let cdnCallsLeft = 0
++      let factoryChunks = 0
++      for (const file of Object.values(bundle)) {
++        if (file.type !== "chunk") {
++          continue
++        }
++        if (MANIFOLD_CDN_CALL.test(file.code)) {
++          cdnCallsLeft += 1
++        }
++        if (file.moduleIds.includes(FREDO_MANIFOLD_FACTORY_RESOLVED)) {
++          factoryChunks += 1
++        }
++      }
++      if (cdnCallsLeft !== 0) {
++        this.error(
++          `fredo-manifold-factory: ${cdnCallsLeft} manifold-3d@3.5.1 jsCDN import(s) remain in the emitted bundle`,
++        )
++      }
++      if (factoryChunks === 0) {
++        this.error(
++          "fredo-manifold-factory: the same-origin manifold factory module was not emitted",
++        )
++      }
+     },
+-    resolve: {
+-      alias: {
+-        "@": path.resolve(__dirname, "./src"),
++  }
++}
++
++export default defineConfig({
++  plugins: [
++    react(),
++    stripExternalOrigins(),
++    fredoEvalWorker(),
++    fredoClassicEvalWorker(),
++    fredoNeutralisePapaparseWorker(),
++    fredoPcbWebgpuWorker(),
++    fredoManifoldFactory(),
++  ],
++  base: "./",
++  define: {
++    global: "{}",
++    "process.env": JSON.stringify({}),
++  },
++  optimizeDeps: {
++    exclude: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
++  },
++  build: {
++    outDir: "dist",
++    copyPublicDir: true,
++    minify: "esbuild",
++    reportCompressedSize: false,
++    rollupOptions: {
++      input: {
++        main: path.resolve(process.cwd(), "src/main.tsx"),
++      },
 +      // Keep the entry's named export (`mount`) on editor/main.js: the host /
 +      // Slice B imports the bundle and calls mount(root).
 +      preserveEntrySignatures: "exports-only",
@@ -2824,23 +3171,14 @@ index a949b6a..f6836b3 100644
 +        assetFileNames: "assets/[name]-[hash][extname]",
        },
      },
--    ssr: {
--      noExternal: ["react-dom/client"],
--      target: "node",
--      external: ["@resvg/resvg-js", "@resvg/resvg-js-darwin-arm64"],
+-    logLevel: "info",
+-  }
 +  },
 +  resolve: {
 +    alias: {
 +      "@": path.resolve(process.cwd(), "./src"),
 +      "posthog-js": path.resolve(process.cwd(), "./src/fredo-posthog-stub.ts"),
-     },
--    resolve: {
--      alias: {
--        "@": path.resolve(__dirname, "./src"),
--      },
--    },
--    logLevel: "info",
--  }
++    },
 +  },
 +  logLevel: "info",
  })

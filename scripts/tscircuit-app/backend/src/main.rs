@@ -13,8 +13,10 @@
 //!   `OPTIONS` -> `204`;
 //! - serves the `/api` routes the editor core calls (`/api/health`,
 //!   `/api/files/{upsert,get,list}`, `/api/designs/{save,list,load}` (the
-//!   saved-design library, Spec #3581 ST-1a), `/api/events/{list,create}`,
-//!   `/api/packages/*`, `/api/package_releases/*`, `/api/package_files/*`);
+//!   saved-design library, Spec #3581 ST-1a), `POST /api/exports/write`
+//!   (local fabrication export writes, Spec #3584 ST-1),
+//!   `/api/events/{list,create}`, `/api/packages/*`,
+//!   `/api/package_releases/*`, `/api/package_files/*`);
 //! - an online-only family (orders, accounts, AI, github, datasheets, ...)
 //!   answers `503 {"error":{"error_code":"offline_unavailable","message":"This
 //!   feature needs the hosted tscircuit service and is unavailable offline."}}`;
@@ -22,7 +24,10 @@
 //! - logs one `<method> <path> <status>` line per request to
 //!   `$FREDO_LOCAL_BACKEND_DATA_DIR/backend-access.log` - never the token;
 //! - persists designs under `$FREDO_LOCAL_BACKEND_DATA_DIR/designs/<designId>.json`
-//!   and saved copies under `designs/saved/<designId>.json` (see `store.rs`).
+//!   and saved copies under `designs/saved/<designId>.json`, and writes
+//!   fabrication exports under
+//!   `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/<path>`
+//!   (see `store.rs`).
 //!
 //! NON-GOALS / INVARIANTS: zero third-party crates (`std` only), no child
 //! process, no external network, no write outside `FREDO_LOCAL_BACKEND_DATA_DIR`,
@@ -42,8 +47,8 @@ use std::time::Duration;
 
 use json::Json;
 use store::{
-    DesignSnapshot, Package, PackageRelease, ReleaseDraft, ReleaseUpdate, SavedDesign, Store,
-    StoreError, StoredFile,
+    DesignSnapshot, ExportWriteResult, Package, PackageRelease, ReleaseDraft, ReleaseUpdate,
+    SavedDesign, Store, StoreError, StoredFile,
 };
 
 const PORT_ENV: &str = "FREDO_LOCAL_BACKEND_PORT";
@@ -546,6 +551,7 @@ fn route(request: &Request, shared: &Shared) -> HttpResponse {
         ("POST", "/api/designs/save") => designs_save(request, &store),
         ("GET", "/api/designs/list") => designs_list(&store),
         ("POST", "/api/designs/load") => designs_load(request, &mut store),
+        ("POST", "/api/exports/write") => exports_write(request, &store),
         ("GET", "/api/events/list") => events_list(request, &store),
         ("POST", "/api/events/create") => json_body(200, String::from("{\"ok\":true}")),
         ("POST", "/api/packages/create") => packages_create(request, &mut store),
@@ -794,6 +800,82 @@ fn designs_load(request: &Request, store: &mut Store) -> HttpResponse {
     };
     match store.load_design_copy(design_id) {
         Ok(design) => json_body(200, format!("{{\"design\":{}}}", design_snapshot_json(&design))),
+        Err(error) => store_error(error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exports (local fabrication export writes; Spec #3584, ST-1)
+// ---------------------------------------------------------------------------
+
+fn export_result_json(result: &ExportWriteResult) -> String {
+    let mut out = String::from("{\"design_id\":\"");
+    json::escape_into(&result.design_id, &mut out);
+    out.push_str("\",\"export_id\":\"");
+    json::escape_into(&result.export_id, &mut out);
+    out.push_str("\",\"files\":[");
+    for (index, file_path) in result.files.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        json::escape_into(file_path, &mut out);
+        out.push('"');
+    }
+    out.push_str("],\"file_count\":");
+    out.push_str(&result.file_count.to_string());
+    out.push('}');
+    out
+}
+
+/// `POST /api/exports/write` - `{ "export_id": string, "files": [ { "path":
+/// string, "content": string } ] }`; validates the export id, the files shape
+/// and every path before writing, writes each file under
+/// `exports/<designId>/<exportId>/<path>`, and answers 200
+/// `{ "export": { "design_id", "export_id", "files", "file_count" } }`.
+fn exports_write(request: &Request, store: &Store) -> HttpResponse {
+    let body = match parse_body_object(request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let export_id = match body.get("export_id").and_then(Json::as_str) {
+        Some(value) => value,
+        None => {
+            return error_response(400, "invalid_request", "export_id is required.");
+        }
+    };
+    let entries = match body.get("files").and_then(Json::as_array) {
+        Some(entries) => entries,
+        None => {
+            return error_response(400, "invalid_request", "files must be an array.");
+        }
+    };
+    let mut files: Vec<(String, String)> = Vec::new();
+    for entry in entries {
+        let path = match entry.get("path").and_then(Json::as_str) {
+            Some(value) => value.to_string(),
+            None => {
+                return error_response(
+                    400,
+                    "invalid_request",
+                    "Each files entry must carry a string path.",
+                );
+            }
+        };
+        let content = match entry.get("content").and_then(Json::as_str) {
+            Some(value) => value.to_string(),
+            None => {
+                return error_response(
+                    400,
+                    "invalid_request",
+                    "Each files entry must carry a string content.",
+                );
+            }
+        };
+        files.push((path, content));
+    }
+    match store.write_export(export_id, &files) {
+        Ok(result) => json_body(200, format!("{{\"export\":{}}}", export_result_json(&result))),
         Err(error) => store_error(error),
     }
 }
