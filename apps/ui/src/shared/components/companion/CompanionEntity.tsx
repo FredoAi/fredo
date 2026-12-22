@@ -49,6 +49,7 @@ import {
 } from '../../companion/composerBridge';
 import type { CompanionComposerOpenRequest } from '../../companion/composerBridge';
 import { agentBridgeFor } from '../../app-agent/agentBridge';
+import { readInstalledAppMode } from '../../app-agent';
 import {
   resolveCompanionTargetApp,
   resolveNamedAppMention,
@@ -2607,6 +2608,21 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           catalogueQuery.ok && catalogueQuery.kind === 'catalogue'
             ? catalogueQuery.catalogue
             : undefined;
+        // Spec #3572 ST-3 — an INSTALLED-origin bound app declares its app mode in
+        // its OWN document, so this webview's app-mode registry is empty for it: the
+        // fresh installed read is awaited BEFORE the app-mode query so that query
+        // resolves the declaration the read just registered through the ONE #3508
+        // seam (an absent/invalid reply clears any previous installed declaration, so
+        // no stale app mode survives a turn). The read settles on every branch
+        // (never rejects) and is bounded by `INSTALLED_SNAPSHOT_TIMEOUT_MS` (4000 ms),
+        // so an unavailable provider or a timeout leaves the turn with no `appMode`
+        // key rather than blocking it. Built-in, mention, geometry, partial-binding
+        // and home turns issue NO installed read and keep today's wire; the await
+        // adds NO chrome (UI/UX D-5: `Motion/chrome: none`).
+        const isInstalledTarget = locateAppDescriptionSource(appId)?.origin === 'installed';
+        if (addressee.source === 'binding' && isInstalledTarget) {
+          await readInstalledAppMode(appId);
+        }
         // Spec #3508 ST-3 — the bound app's app-mode data is read ONLY on the
         // whole-binding leg (`source: 'binding'`): a mention, geometry, partial-
         // binding, unbound or home turn carries NO `appMode` key and the app-mode

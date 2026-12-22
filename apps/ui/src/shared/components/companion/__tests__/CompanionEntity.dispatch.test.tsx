@@ -56,7 +56,15 @@ import { adapterBridge } from '@/shared/utils/adapterBridge';
 import type { LlmChatWithStatusOptions, LlmMessage, LlmSkillCall } from '@/app/adapters/HostAdapter';
 import * as companionDispatchModule from '@/shared/components/companion/companionDispatch';
 import * as agentBridgeModule from '@/shared/app-agent/agentBridge';
-import { registerAppAgent, type AppSnapshot } from '@/shared/app-agent';
+import * as appAgentModule from '@/shared/app-agent';
+import {
+  INSTALLED_SNAPSHOT_REPLY_EVENT,
+  INSTALLED_SNAPSHOT_REQUEST_EVENT,
+  INSTALLED_SNAPSHOT_TIMEOUT_MS,
+  registerAppAgent,
+  resetInstalledAppModeForTests,
+  type AppSnapshot,
+} from '@/shared/app-agent';
 import {
   readAppModeTurnData,
   registerAppMode,
@@ -83,6 +91,12 @@ import {
 } from '@/applications/applicationRegistry';
 import type { FredoApplicationClass } from '@/shared/classes/FredoApplicationClass';
 import { openWindow, resetWindowStoreForTests } from '@/shared/window-system/windowStore';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
+import {
+  recordInstalledApp,
+  resetInstalledAppsStoreForTests,
+} from '@/shared/installed-apps/store';
+import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 
 // ── Module mocks (same shape as skillSettle.test.tsx) ─────────────────────────
 const motionMock = vi.hoisted(() => {
@@ -1061,8 +1075,11 @@ function installBoundCatalogueApp(): void {
   registerOrderSurface(CATALOGUE_APP_ID, { actions: WIREFRAME_ORDER_SURFACE.actions });
 }
 
-async function mountOverlayComposer(options: { boundApp?: boolean } = {}) {
+async function mountOverlayComposer(
+  options: { boundApp?: boolean; appId?: string } = {},
+) {
   const boundApp = options.boundApp !== false;
+  const appId = options.appId ?? CATALOGUE_APP_ID;
   const view = renderWithChakra(
     React.createElement(
       CompanionProvider,
@@ -1072,7 +1089,7 @@ async function mountOverlayComposer(options: { boundApp?: boolean } = {}) {
       boundApp
         ? React.createElement('div', {
             'data-testid': 'app-root',
-            'data-fredo-app-id': CATALOGUE_APP_ID,
+            'data-fredo-app-id': appId,
             tabIndex: -1,
           })
         : null,
@@ -1766,5 +1783,478 @@ describe('#3508 ST-3 — app-mode on the bound composer turn and its receipt', (
     expect(drainedWithout).toBeDefined();
     expect(Object.prototype.hasOwnProperty.call(drainedWithout, 'appMode')).toBe(false);
     expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+  });
+});
+
+// ── Spec #3572 ST-3 — the bound-turn installed app-mode read ──────────────────
+//
+// QA row Q-21: an installed-origin whole-binding turn awaits the fresh installed
+// read BEFORE the existing app-mode query (so the query resolves the declaration
+// the read just registered through the #3508 seam); built-in / mention / geometry
+// / home turns issue NO installed read; a timeout leaves the turn proceeding with
+// no appMode key. The receipt facts are read off the ACTUAL wire options the
+// entity hands `llmChatWithStatus` (G-413).
+
+const INSTALLED_APP_ID = 'qa3572-app-mode';
+const INSTALLED_APP_NAME = 'QA3572 App Mode';
+const INSTALLED_HOSTING_ID = 'installed-qa3572-app-mode';
+const INSTALLED_PROMPT = 'Control the QA3572 document.';
+const INSTALLED_CONTEXT = JSON.stringify({
+  version: 1,
+  appId: INSTALLED_APP_ID,
+  entries: [{ key: 'note', value: 'alpha' }],
+});
+
+/** The installed listing entry the host reports (its description resolves). */
+function installedEntry(): InstalledAppEntry {
+  return {
+    id: INSTALLED_APP_ID,
+    displayName: INSTALLED_APP_NAME,
+    description: 'The QA3572 app-mode fixture.',
+    version: '1.0.0',
+    enginesFredo: '^1',
+    installedAt: '2026-12-21T00:00:00.000Z',
+    windowLabel: INSTALLED_HOSTING_ID,
+    state: 'working',
+    capabilities: { appId: INSTALLED_APP_ID, declared: [], highRisk: [], consented: [] },
+    mode: 'released',
+    origin: 'installed',
+  };
+}
+
+/** The bound hosting's snapshot the gather reply carries for the installed app. */
+function installedBoundSnapshot(): AppSnapshot {
+  return {
+    appId: INSTALLED_APP_ID,
+    components: [
+      { ref: 'qa-root', component: 'application', label: 'Root', value: '', actions: [] },
+    ],
+  };
+}
+
+/** What the host answers to the installed-agent request. */
+type InstalledReplyPlan =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'no-reply' }
+  | { readonly kind: 'appMode'; readonly prompt: string; readonly context?: string };
+
+interface InstalledTransport {
+  readonly installedRequests: Array<{ readonly requestId: string; readonly appId: string }>;
+  readonly gatherCount: () => number;
+}
+
+/**
+ * One transport double answering BOTH pairs the installed bound turn uses: the
+ * host-authority gather (`fredo:app-agent:gather:*`) with the bound hosting's
+ * snapshot, and the shipped installed-agent request/reply pair with the reply plan.
+ */
+function installInstalledHostTransport(
+  plan: InstalledReplyPlan,
+  bound: { readonly hostingId: string; readonly snapshot: AppSnapshot } = {
+    hostingId: INSTALLED_HOSTING_ID,
+    snapshot: installedBoundSnapshot(),
+  },
+): InstalledTransport {
+  const handlers = new Map<string, (payload: unknown) => void>();
+  const installedRequests: Array<{ requestId: string; appId: string }> = [];
+  let gatherCount = 0;
+  adapterBridge.setListen(async <T,>(event: string, handler: (payload: T) => void) => {
+    handlers.set(event, handler as (payload: unknown) => void);
+    return () => {
+      handlers.delete(event);
+    };
+  });
+  adapterBridge.setEmit(async (event: string, payload?: unknown) => {
+    if (event === HOSTING_GATHER_REQUEST_EVENT) {
+      const request = payload as HostingGatherRequest;
+      gatherCount += 1;
+      const reply: HostingGatherReply = {
+        requestId: request.requestId,
+        snapshots: [
+          { hostingId: bound.hostingId, appId: bound.snapshot.appId, snapshot: bound.snapshot },
+        ],
+      };
+      queueMicrotask(() => handlers.get(HOSTING_GATHER_REPLY_EVENT)?.(reply));
+      return;
+    }
+    if (event === INSTALLED_SNAPSHOT_REQUEST_EVENT) {
+      const request = payload as { requestId: string; appId: string };
+      installedRequests.push(request);
+      if (plan.kind === 'no-reply') return;
+      const reply =
+        plan.kind === 'absent'
+          ? { requestId: request.requestId, ok: true }
+          : {
+              requestId: request.requestId,
+              ok: true,
+              appMode: {
+                prompt: plan.prompt,
+                ...(plan.context !== undefined ? { context: plan.context } : {}),
+              },
+            };
+      queueMicrotask(() => handlers.get(INSTALLED_SNAPSHOT_REPLY_EVENT)?.(reply));
+    }
+  });
+  return { installedRequests, gatherCount: () => gatherCount };
+}
+
+/**
+ * Spy on the installed read and the bridge query, recording the ORDER in which
+ * they run — the read must SETTLE before the app-mode query is issued.
+ */
+function spyInstalledTurnOrder(): {
+  readonly order: string[];
+  readonly readCalls: string[];
+  readonly appModeQueryCalls: string[];
+} {
+  const order: string[] = [];
+  const readCalls: string[] = [];
+  const appModeQueryCalls: string[] = [];
+  const realRead = appAgentModule.readInstalledAppMode;
+  vi.spyOn(appAgentModule, 'readInstalledAppMode').mockImplementation(async (appId: string) => {
+    readCalls.push(appId);
+    order.push('installed-read');
+    const result = await realRead(appId);
+    order.push('installed-read-settled');
+    return result;
+  });
+  const realAgentBridgeFor = agentBridgeModule.agentBridgeFor;
+  vi.spyOn(agentBridgeModule, 'agentBridgeFor').mockImplementation((appId, options) => {
+    const bridge = realAgentBridgeFor(appId, options);
+    const realQuery = bridge.query;
+    return {
+      ...bridge,
+      query: (request) => {
+        if ((request as { readonly kind: string }).kind === 'app-mode') {
+          order.push('app-mode-query');
+          appModeQueryCalls.push(appId);
+        }
+        return realQuery(request);
+      },
+    };
+  });
+  return { order, readCalls, appModeQueryCalls };
+}
+
+describe('#3572 ST-3 — the bound-turn installed app-mode read in CompanionEntity', () => {
+  beforeEach(() => {
+    localStorage.setItem('Fredo_companion_visible', 'true');
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+    resetApplicationRegistryForTests();
+    resetInstalledAppsStoreForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    resetAppModeForTests();
+    resetInstalledAppModeForTests();
+    overlayComposerOpener = null;
+    // The capture seam answers so any captured turn reaches `ask`.
+    adapterBridge.setInvoke(async (command) =>
+      command === 'capture_target_region' ? 'iVBORw0KGgo=' : undefined,
+    );
+  });
+
+  afterEach(() => {
+    resetApplicationRegistryForTests();
+    resetInstalledAppsStoreForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    resetAppModeForTests();
+    resetInstalledAppModeForTests();
+    // Restore the transport doubles this suite replaced (shared state).
+    adapterBridge.setEmit(undefined);
+    adapterBridge.setListen(() => Promise.resolve(() => {}));
+    adapterBridge.setWindowLabel(undefined);
+    resetHostingWebviewIdForTests();
+    overlayComposerOpener = null;
+  });
+
+  /** The world of a bound turn inside the installed app's own host window. */
+  function enterInstalledHostWindow(): void {
+    adapterBridge.setWindowLabel(() => INSTALLED_HOSTING_ID);
+    resetHostingWebviewIdForTests();
+  }
+
+  it('Q-21(a): an installed binding turn awaits the installed read BEFORE the app-mode query and carries prompt+context + the four receipt facts', async () => {
+    recordInstalledApp(installedEntry());
+    hydrateCompanionBinding({ appId: INSTALLED_APP_ID, hostingId: INSTALLED_HOSTING_ID });
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({
+      kind: 'appMode',
+      prompt: INSTALLED_PROMPT,
+      context: INSTALLED_CONTEXT,
+    });
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer({ appId: INSTALLED_APP_ID });
+    submitOverlayComposer('summarise the note');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    // The installed read ran ONCE for the bound app — and the app-mode query was
+    // issued only AFTER the read settled (the await is load-bearing).
+    expect(order.readCalls).toEqual([INSTALLED_APP_ID]);
+    expect(order.appModeQueryCalls).toEqual([INSTALLED_APP_ID]);
+    expect(order.order).toEqual([
+      'installed-read',
+      'installed-read-settled',
+      'app-mode-query',
+    ]);
+    expect(transport.installedRequests).toEqual([
+      { requestId: expect.any(String), appId: INSTALLED_APP_ID },
+    ]);
+    expect(transport.gatherCount()).toBeGreaterThan(0);
+
+    // The ask options carry the declaration the read registered.
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg?.appMode).toEqual({
+      appId: INSTALLED_APP_ID,
+      appName: INSTALLED_APP_NAME,
+      prompt: INSTALLED_PROMPT,
+      context: INSTALLED_CONTEXT,
+      contextOmitted: false,
+    });
+
+    // Exactly ONE app-mode message, AFTER the persona and BEFORE the user turn.
+    const messages = lastGen().messages;
+    const appModeIndexes = messages
+      .map((message, index) => ({ message, index }))
+      .filter(({ message }) => message.role === 'system' && message.content.startsWith(AM_HEADER_PREFIX))
+      .map(({ index }) => index);
+    expect(appModeIndexes).toHaveLength(1);
+    const personaIndex = messages.findIndex((message) => message.content === FREDO_CHAT_PERSONA);
+    const userIndex = messages.findIndex((message) => message.role === 'user');
+    expect(appModeIndexes[0]).toBeGreaterThan(personaIndex);
+    expect(appModeIndexes[0]).toBeLessThan(userIndex);
+    const appModeContent = messages[appModeIndexes[0] ?? -1]?.content ?? '';
+    expect(appModeContent).toContain(INSTALLED_PROMPT);
+    expect(appModeContent).toContain(INSTALLED_CONTEXT);
+    // The app-mode message is data, never authority: no RULE: line, no declared action.
+    expect(appModeContent).not.toContain('RULE:');
+
+    // The four receipt facts describe exactly what crossed.
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appId).toBe(INSTALLED_APP_ID);
+    expect(receipt.boundHostingId).toBe(INSTALLED_HOSTING_ID);
+    expect(receipt.appModePromptBytes).toBe(utf8ByteLength(INSTALLED_PROMPT));
+    expect(receipt.appModePromptBytes).toBeGreaterThan(0);
+    expect(receipt.appModeContextBytes).toBe(utf8ByteLength(INSTALLED_CONTEXT));
+    expect(receipt.appModeContextBytes).toBeGreaterThan(0);
+    expect(receipt.appModeContextDigest).toBe(contentDigest(INSTALLED_CONTEXT));
+    expect(receipt.appModeContextDigest).not.toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+    console.info(
+      `[installed-app-mode ST-3 Q-21a] promptBytes=${String(receipt.appModePromptBytes)} ` +
+        `contextBytes=${String(receipt.appModeContextBytes)} digest=${String(receipt.appModeContextDigest)} ` +
+        `order=${order.order.join('>')}`,
+    );
+  });
+
+  it('Q-21(b): an installed binding turn with no app mode carries NO appMode key and the facts read 0 / 0 / "" / false', async () => {
+    recordInstalledApp(installedEntry());
+    hydrateCompanionBinding({ appId: INSTALLED_APP_ID, hostingId: INSTALLED_HOSTING_ID });
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({ kind: 'absent' });
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer({ appId: INSTALLED_APP_ID });
+    submitOverlayComposer('summarise the note');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(order.readCalls).toEqual([INSTALLED_APP_ID]);
+    expect(transport.installedRequests).toHaveLength(1);
+    expect(order.order).toEqual([
+      'installed-read',
+      'installed-read-settled',
+      'app-mode-query',
+    ]);
+
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+    expect((optionsArg as { appMode?: unknown }).appMode).toBeUndefined();
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+    expect(readAppModeTurnData(INSTALLED_APP_ID)).toBeNull();
+
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(0);
+    expect(receipt.appModeContextBytes).toBe(0);
+    expect(receipt.appModeContextDigest).toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-21(c): a built-in binding turn issues NO installed read and keeps the shipped registered-app-mode wire', async () => {
+    installBoundCatalogueApp();
+    registerWireframeAppMode(wireframeAppModeProvider);
+    hydrateCompanionBinding({ appId: AM_APP_ID, hostingId: 'main' });
+    const transport = installInstalledHostTransport(
+      { kind: 'appMode', prompt: 'never read', context: INSTALLED_CONTEXT },
+      { hostingId: 'main', snapshot: wireframeBoundSnapshot() },
+    );
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer();
+    submitOverlayComposer('change the card label');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    // NO installed read and NO installed-agent request for a built-in binding turn.
+    expect(order.readCalls).toEqual([]);
+    expect(transport.installedRequests).toHaveLength(0);
+    // The shipped synchronous app-mode query alone (unchanged wire).
+    expect(order.order).toEqual(['app-mode-query']);
+
+    // The built-in registered declaration still resolves (R-2a control).
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg?.appMode).toEqual({
+      appId: AM_APP_ID,
+      appName: AM_APP_NAME,
+      prompt: AM_PROMPT,
+      context: AM_CONTEXT,
+      contextOmitted: false,
+    });
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(utf8ByteLength(AM_PROMPT));
+    expect(receipt.appModeContextBytes).toBe(utf8ByteLength(AM_CONTEXT));
+    expect(receipt.appModeContextDigest).toBe(contentDigest(AM_CONTEXT));
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-21(d): a MENTION turn naming the installed app issues NO installed read and carries no appMode key', async () => {
+    recordInstalledApp(installedEntry());
+    hydrateCompanionBinding({ appId: INSTALLED_APP_ID, hostingId: INSTALLED_HOSTING_ID });
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({ kind: 'appMode', prompt: INSTALLED_PROMPT });
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer({ appId: INSTALLED_APP_ID });
+    // The mention wins for this turn (the text names the app): the addressee is a
+    // MENTION over an installed-origin app, never the binding — so NO installed read.
+    submitOverlayComposer('summarise the QA3572 App Mode note');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(order.readCalls).toEqual([]);
+    expect(transport.installedRequests).toHaveLength(0);
+    expect(order.appModeQueryCalls).toEqual([]);
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(0);
+    expect(receipt.appModeContextBytes).toBe(0);
+    expect(receipt.appModeContextDigest).toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-21(d): a GEOMETRY turn over an installed app issues NO installed read and carries no appMode key', async () => {
+    recordInstalledApp(installedEntry());
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({ kind: 'appMode', prompt: INSTALLED_PROMPT });
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    // No binding: the geometry target resolves to the installed app in this window.
+    await mountOverlayComposer({ appId: INSTALLED_APP_ID });
+    submitOverlayComposer('summarise the note');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(order.readCalls).toEqual([]);
+    expect(transport.installedRequests).toHaveLength(0);
+    expect(order.appModeQueryCalls).toEqual([]);
+    const optionsArg = lastDispatchOptions(dispatchSpy);
+    expect(optionsArg).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+    expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+    const receipt = lastReceipt(statusOptions);
+    expect(receipt.appModePromptBytes).toBe(0);
+    expect(receipt.appModeContextBytes).toBe(0);
+    expect(receipt.appModeContextDigest).toBe('');
+    expect(receipt.appModeContextOmitted).toBe(false);
+  });
+
+  it('Q-21(d): a HOME-seat ask over an installed app issues NO installed read and passes no options', async () => {
+    recordInstalledApp(installedEntry());
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({ kind: 'appMode', prompt: INSTALLED_PROMPT });
+    const order = spyInstalledTurnOrder();
+    const { ref } = await mountEntity();
+    vi.useFakeTimers();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+
+    let result: CompanionSendResult | null = null;
+    act(() => { result = askActiveCompanion('hello'); });
+    expect(result).toEqual({ outcome: 'dispatched' });
+
+    expect(order.readCalls).toEqual([]);
+    expect(transport.installedRequests).toHaveLength(0);
+    expect(order.appModeQueryCalls).toEqual([]);
+    expect(lastDispatchOptions(dispatchSpy)).toBeUndefined();
+    expect(lastGen().messages).toStrictEqual([
+      { role: 'system', content: FREDO_CHAT_PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+    void ref;
+  });
+
+  it('Q-21(e): the installed read timing out past INSTALLED_SNAPSHOT_TIMEOUT_MS leaves the turn proceeding with no appMode key', async () => {
+    recordInstalledApp(installedEntry());
+    hydrateCompanionBinding({ appId: INSTALLED_APP_ID, hostingId: INSTALLED_HOSTING_ID });
+    enterInstalledHostWindow();
+    const transport = installInstalledHostTransport({ kind: 'no-reply' });
+    const order = spyInstalledTurnOrder();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    const { options: statusOptions } = spyOnStatusOptions();
+
+    await mountOverlayComposer({ appId: INSTALLED_APP_ID });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      vi.useFakeTimers();
+      submitOverlayComposer('summarise the note');
+      // The bound screen context settles on its microtasks; then the installed read's
+      // own 4000 ms ceiling fires.
+      await vi.advanceTimersByTimeAsync(INSTALLED_SNAPSHOT_TIMEOUT_MS + 100);
+      await act(async () => {});
+
+      expect(generations).toHaveLength(1);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+      expect(order.readCalls).toEqual([INSTALLED_APP_ID]);
+      expect(transport.installedRequests).toHaveLength(1);
+
+      const optionsArg = lastDispatchOptions(dispatchSpy);
+      expect(optionsArg).toBeDefined();
+      expect(Object.prototype.hasOwnProperty.call(optionsArg, 'appMode')).toBe(false);
+      expect(appModeMessages(lastGen().messages)).toHaveLength(0);
+      const receipt = lastReceipt(statusOptions);
+      expect(receipt.appModePromptBytes).toBe(0);
+      expect(receipt.appModeContextBytes).toBe(0);
+      expect(receipt.appModeContextDigest).toBe('');
+      expect(receipt.appModeContextOmitted).toBe(false);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.useRealTimers();
+    }
   });
 });
