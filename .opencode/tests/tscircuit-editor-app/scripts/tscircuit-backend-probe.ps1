@@ -24,9 +24,13 @@
 .PARAMETER Action
   Listeners    list listening TCP sockets owned by a process whose ExecutablePath matches -ExeLike
   Processes    list every process whose ExecutablePath matches -ExeLike (pid, ppid, exe, created, cmdline)
-  Http         GET http://127.0.0.1:<Port><Path> with optional Authorization: Bearer <Token>
+  Http         request http://127.0.0.1:<Port><Path> (-Method GET|POST, optional -Body) with optional
+               Authorization: Bearer <Token>. Spec #3581: -Method POST -Body is used ONLY WITHOUT a
+               token (the backend checks auth before routing at main.rs:425,434, so a no-token POST
+               is a 401 refusal and writes nothing). Prints CORS_ORIGIN= on a response.
   AccessLog    read <DataDir>/backend-access.log: counts, unique entries, external-host count, token hits
-  DesignFile   read <DataDir>/designs/<DesignId>.json, or list <DataDir>/designs
+  DesignFile   read <DataDir>/designs/<DesignId>.json, or list <DataDir>/designs; with -Saved read
+               <DataDir>/designs/saved/<DesignId>.json or list <DataDir>/designs/saved (Spec #3581)
   SelfTest     first-green control: open an in-process loopback listener and read it back
 
 .PARAMETER ExeLike
@@ -87,7 +91,11 @@ param(
   [string]$Token = '',
   [string]$Path = '/api/health',
   [string]$DataDir = '',
-  [string]$DesignId = ''
+  [string]$DesignId = '',
+  [ValidateSet('GET', 'POST')]
+  [string]$Method = 'GET',
+  [string]$Body = '',
+  [switch]$Saved
 )
 
 $ErrorActionPreference = 'Stop'
@@ -140,10 +148,18 @@ switch ($Action) {
     $url = 'http://127.0.0.1:' + $Port + $Path
     try {
       $request = [System.Net.HttpWebRequest]::Create($url)
-      $request.Method = 'GET'
+      $request.Method = $Method
       $request.Timeout = 5000
       $request.ReadWriteTimeout = 5000
       if ($Token) { $request.Headers.Add('Authorization', 'Bearer ' + $Token) }
+      if ($Method -eq 'POST') {
+        $request.ContentType = 'application/json'
+        $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($Body)
+        $request.ContentLength = $bodyBytes.Length
+        $bodyStream = $request.GetRequestStream()
+        if ($bodyBytes.Length -gt 0) { $bodyStream.Write($bodyBytes, 0, $bodyBytes.Length) }
+        $bodyStream.Dispose()
+      }
     } catch {
       Write-Output ('HTTP=request-error detail=' + $_.Exception.Message)
       exit 1
@@ -151,17 +167,23 @@ switch ($Action) {
     try {
       $response = $request.GetResponse()
       $status = [int]$response.StatusCode
+      $corsOrigin = [string]$response.Headers['Access-Control-Allow-Origin']
+      $vary = [string]$response.Headers['Vary']
       $stream = $response.GetResponseStream()
       $reader = New-Object System.IO.StreamReader($stream)
       $body = $reader.ReadToEnd()
       $reader.Dispose()
       $response.Close()
       Write-Output ('HTTP=' + $status)
+      Write-Output ('CORS_ORIGIN=' + $corsOrigin)
+      Write-Output ('VARY=' + $vary)
       Write-Output ('BODY=' + $body)
     } catch [System.Net.WebException] {
       $webResponse = $_.Exception.Response
       if ($null -ne $webResponse) {
         $status = [int]$webResponse.StatusCode
+        $corsOrigin = [string]$webResponse.Headers['Access-Control-Allow-Origin']
+        $vary = [string]$webResponse.Headers['Vary']
         $body = ''
         $stream = $webResponse.GetResponseStream()
         if ($null -ne $stream) {
@@ -171,6 +193,8 @@ switch ($Action) {
         }
         $webResponse.Close()
         Write-Output ('HTTP=' + $status)
+        Write-Output ('CORS_ORIGIN=' + $corsOrigin)
+        Write-Output ('VARY=' + $vary)
         Write-Output ('BODY=' + $body)
       } else {
         Write-Output ('HTTP=connect-failed detail=' + $_.Exception.Message)
@@ -244,6 +268,8 @@ switch ($Action) {
       exit 2
     }
     $designsDir = Join-Path $DataDir 'designs'
+    if ($Saved) { $designsDir = Join-Path $designsDir 'saved' }
+    if ($Saved) { Write-Output 'DESIGN_SCOPE=saved' } else { Write-Output 'DESIGN_SCOPE=working' }
     Write-Output ('DESIGN_DIR=' + $designsDir)
     if ($DesignId) {
       $designPath = Join-Path $designsDir ($DesignId + '.json')
