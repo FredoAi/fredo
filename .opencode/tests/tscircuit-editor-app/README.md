@@ -1,15 +1,18 @@
-# `tscircuit-editor-app` — the self-hosted tscircuit Editor third-party app (Spec #3505 Slice A, extended by Spec #3568 Slice B)
+# `tscircuit-editor-app` — the self-hosted tscircuit Editor third-party app (Spec #3505 Slice A, extended by Spec #3568 Slice B, extended by Spec #3507 Slice 1)
 
 The durable feature suite for **the self-hosted tscircuit editor app package**:
 
 - **Slice A (Spec #3505)** — the package opens as a third-party Fredo app, serves its shell offline from the package, and records its provenance and notices (rows `F-1`..`F-20`).
 - **Slice B (Spec #3568)** — the package declares and runs its own local backend (`capabilities.localBackend.entry = backend/tscircuit-backend.exe`), a same-origin `/api` → loopback runtime bridge carries the editor core's calls with the per-instance bearer token, a circuit design can be created/opened, edited, previewed live (schematic + PCB) and saved/loaded offline, and closing/revoking leaves no orphan backend and the honest no-backend state. The only host change is the PO-authorized, probe-conditional per-document CSP allowance (`'unsafe-eval'` in `script-src` of a running declaring document; `'wasm-unsafe-eval'` only if the ST-4 probe proves it needed); the baseline `INSTALLED_APP_CSP` stays byte-identical. Rows `F-21`..`F-42` are the Slice B QA Plan as `- [ ]` cases (same ids and order); `F-4`/`F-5`/`F-6`/`F-18`/`F-20` were rewritten in place for Slice B.
+- **Slice 1 (Spec #3507)** — the editor's read observe/preview surface + its app-bound mode: the two `read` rows in `capabilities.orderActions` (`tscircuit.design.read`, `tscircuit.preview.run`, both `read`, `undoable: false`), the tscircuit app-mode prompt + fresh live circuit context (`window.__FREDO_APP_MODE__`), the read-only editor control bridge (`window.__FREDO_TSCIRCUIT_EDITOR__`: `getState()`, `runPreview()`) in the upstream patch + regenerated bundle, and the `fredo-order-step` handler for the two reads. No host change (`apps/tauri/**`, `apps/ui/**`, `apps/opencode-plugin/**` zero-diff). Rows `F-43`..`F-62` are the Slice 1 QA Plan as `- [ ]` cases (same ids and order); `F-5` was re-cut in place for the two read rows + the `main.js` additions.
 
-- `functional.md` — the QA Plan as `- [ ]` cases (`F-1` … `F-20` Slice A; `F-21` … `F-42` Slice B).
-- `smoke.md` — app boots + the feature's core paths (Slice A `S-1`..`S-10`, Slice B `S-11`..`S-16`).
-- `regression.md` — the "must not change" baseline (Slice A `R-1`..`R-13`, Slice B `R-14`..`R-20`) and the prior suites whose surface overlaps.
-- `exploratory.md` — unscripted probes (Slice A `E-1`..`E-12`, Slice B `E-13`..`E-22`).
+- `functional.md` — the QA Plan as `- [ ]` cases (`F-1` … `F-20` Slice A; `F-21` … `F-42` Slice B; `F-43` … `F-62` Slice 1).
+- `smoke.md` — app boots + the feature's core paths (Slice A `S-1`..`S-10`, Slice B `S-11`..`S-16`, Slice 1 `S-17`..`S-20`).
+- `regression.md` — the "must not change" baseline (Slice A `R-1`..`R-13`, Slice B `R-14`..`R-20`, Slice 1 `R-21`..`R-28`) and the prior suites whose surface overlaps.
+- `exploratory.md` — unscripted probes (Slice A `E-1`..`E-12`, Slice B `E-13`..`E-22`, Slice 1 `E-23`..`E-32`).
 - `scripts/tscircuit-backend-probe.ps1` — the QA-authored read-only host probe for Slice B (D12).
+- `fixtures/tscircuit-order-handler.mjs` — the QA-authored node seam harness for Slice 1 (the app-mode declaration + the `fredo-order-step` handler).
+- `fixtures/slice1-absence-tokens.txt` — the Slice 1 absence-scan token list.
 
 This feature ships **no OTLP producer of its own**: every live receipt is a rendered-webview receipt (native UIA of the child, native capture, host log, loopback HTTP, main-webview DOM) — no row binds a `telemetry_spans` count to the app's boot or to an emit command.
 
@@ -66,3 +69,65 @@ Expect `SELFTEST=pass pid=<n> port=<p> local=127.0.0.1`, `EXITCODE=0`. An instru
 - **Offline lever:** the OS-level network-disconnect toggle is not in the tester's sandbox; the machine-checkable half is `backend-access.log` loopback-only + the host serve lines + the document `connect-src` + the absence scan.
 - **Title-bar close button:** not drivable with the committed tool set — the `Destroyed` hook pin covers it; `installed_app_close`/`disable`/`remove`/exit are driven live.
 - **Theme:** a preset change reaches the editor on reopen, not live (accepted #3564 limitation).
+
+## Slice 1 (Spec #3507) — the companion-control harness, pre-state and named limitations
+
+### Row ownership (set-equality with the plan's sub-tasks — Slice 1)
+
+- **ST-1** — the editor control bridge + bundle regeneration: `scripts/tscircuit-app/upstream.patch`,
+  the regenerated `third-party-apps/tscircuit-editor/editor/**` (rows F-46, F-47, F-51, F-53, F-57,
+  F-58, F-61, F-62).
+- **ST-2** — the package declaration + handler + app-mode: `third-party-apps/tscircuit-editor/fredo-app.json`
+  (the two read rows), `third-party-apps/tscircuit-editor/main.js` (the `window.__FREDO_APP_MODE__`
+  declaration, the `fredo-order-step` handler, the context provider) (rows F-43..F-58, F-62).
+- **ST-3** — the package docs + architecture contract: `third-party-apps/tscircuit-editor/README.md`
+  (create), `docs/ARCHITECTURE.md` (rows F-59, F-60, F-61).
+
+**QA-authored (sole test author, this suite — no ST ships them):**
+`fixtures/tscircuit-order-handler.mjs`, `fixtures/slice1-absence-tokens.txt`, this README, the
+Slice 1 rows.
+
+### First-green leg for the harness (G-566)
+
+```powershell
+node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest
+```
+
+Expect `SELFTEST=pass positive=true negative=true`, exit 0. Then run the subject cases:
+
+```powershell
+node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs
+```
+
+Expect `CASE <name> PASS` lines and `CASES=<n> FAILED=0 EXITCODE=0`. A `SELFTEST=fail` is an
+instrument defect (exit 2), reported distinctly from a subject `FAIL` (exit 1, G-315); `SUBJECT=absent`
+(exit 2) means the Slice 1 handler/app-mode declaration is not in `main.js` yet.
+
+### Slice 1 pre-state
+
+The Slice B pre-state (addon folder → `<repo>/third-party-apps`; consent `high-risk.local-backend`
+granted; `installed_app_open { appId: "tscircuit-editor", acknowledge: true }` → `"opened"`; probe
+`-Action SelfTest` first-green), then **bind the companion to `installed-tscircuit-editor`**
+(`addressee.source === 'binding'`, the shipped #3502/#3508 binding —
+`.opencode/tests/companion-teleport-binding/`, `.opencode/tests/app-mode/`). The bound-turn receipt
+is the `companion.injection` span (`telemetry_spans`, `span_name = 'companion.injection'`, produced
+by the bound companion turn, env live before the turn — never app boot, never `fredo emit`).
+
+### Slice 1 named limitations (carried, not hidden)
+
+- **Read content is not in the settle sentence (disclosed, R-2.3).** The installed carrier's step
+  outcome carries only `status` + `detail`, and `applyInstalledOutcomes` drops `detail` for a
+  performed/unchanged step (`orderDispatch.ts:495-504,1021-1056`). A read's content reaches the
+  companion on the **next bound turn** through the fresh app-mode context — the rows assert that
+  shape (settle sentence naming action/app + next turn's fresh context), never an unshipped
+  content channel.
+- **The `companion.injection` span carries bytes/digest only** — the context entry keys/values are
+  asserted on the harness seam leg (F-46/F-51), never overclaimed on the span (G-404).
+- **Child-window JS boundary** (carried from Slice B): the framed `fredoapp` document is unreachable
+  by `tauri_webview_*`; read the child with `window-a11y.ps1` + `overlay-evidence.ps1 -Action
+  Capture`, the host log, the access log, and the companion turn's span.
+- **Offline lever** (carried): the OS-level network-disconnect toggle is not in the tester's sandbox;
+  the machine-checkable half is `backend-access.log` loopback-only + the host serve lines + the
+  document `connect-src` + the absence scan.
+- **`runPreview()` timeout** is not drivable live with the committed tool set; the harness covers the
+  arm (E-32) and the contract is bound structurally (F-62).
