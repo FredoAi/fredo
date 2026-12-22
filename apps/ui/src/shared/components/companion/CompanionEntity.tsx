@@ -407,9 +407,28 @@ export async function recordTeleportBinding(
 }
 
 // ── #3120 (rework) ST-2 — composer target inputs ─────────────────────────────
-/** This webview's standalone app id (`?view=app&id=<appId>`), else `null`. */
+/**
+ * This webview's OWN app id: the installed third-party app's `<id>` for an
+ * installed host window (`installed-<id>`), or a standalone built-in window's
+ * app id (`?view=app&id=<appId>`); else `null`.
+ *
+ * Spec #3564 ST-6 — the installed host window is a hosted window whose route is
+ * `?view=installed-app&id=<id>`, so its identity (`readHostingWebviewId()` →
+ * `installed-<id>`) is the installed app's id segment. The host window's own
+ * target is what the order placement mint (`resolveBaseTargetApp` → `placeFredo`)
+ * resolves, so an order dispatch from the hosted window addresses the installed
+ * app (`targetTier: 'installed'`, `hostingId: 'installed-<id>'`) instead of the
+ * ungrounded composer. The `?view=app&id=` branch for standalone built-in
+ * windows is unchanged.
+ */
 function readWindowAppId(): string | null {
   if (typeof window === 'undefined') return null;
+  if (isInstalledAppHostWindow()) {
+    // The label's id segment IS the app-id charset: `labelFromSearch` maps
+    // `?view=installed-app&id=<id>` to `installed-<id>` (windowIdentity.ts).
+    const id = readHostingWebviewId().slice('installed-'.length).trim();
+    return id ? id : null;
+  }
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') !== 'app') return null;
   const id = params.get('id')?.trim();
@@ -3045,9 +3064,17 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             Spec #3383 ST-4 — SUPPRESSED in the companion overlay: it holds no
             order-action grant there, so an order can never be confirmed from that
             surface (the control would only refuse). Spec #3502 ST-2 — SUPPRESSED
-            in the installed-app HOST window for the same fail-closed reason (its
-            named capability set grants no order-action command). */}
-        {isCompanionOverlayWindow() || isInstalledAppHostWindow() ? null : (
+            in the installed-app HOST window for a BUILT-IN-target run (its named
+            capability set grants no order-action command). Spec #3564 ST-6 — an
+            INSTALLED-target pending run renders the dialog in the host window:
+            its act leg rides the relay + beacon + `allow-installed-app-invoke`,
+            all in the named 8-entry set, so no order-action command is needed;
+            the suppression therefore holds only when the pending run's target is
+            NOT an installed app (or there is no pending run). */}
+        {isCompanionOverlayWindow() ||
+        (isInstalledAppHostWindow() &&
+          (pendingConfirmation === null ||
+            locateAppDescriptionSource(pendingConfirmation.appId)?.origin !== 'installed')) ? null : (
           <OrderConfirmation
             invocation={pendingConfirmation}
             // ST-FP3 — the decision's OWN app name, never a read off the flight.
