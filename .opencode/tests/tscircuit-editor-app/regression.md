@@ -237,26 +237,25 @@
 > no-change baseline below. A regression case asserts the BEHAVIOUR; a byte comparison is a
 > control beside it, never the proof (G-585).
 
-- [ ] **R-21 (ST-1, ST-2, ST-4, ST-5) — RE-CUT by the round-2 Fix Plan — the deliberate two-file
-  host change set; `apps/ui/**` and `apps/opencode-plugin/**` unchanged; notices/credits stay in
-  step.** `git diff origin/main HEAD --stat -- apps/tauri/**` must be **exactly**
+- [ ] **R-21 (ST-1, ST-2, ST-4, ST-5) — RE-CUT by the round-2 Fix Plan, RE-CUT by Spec #3584
+  (Slice 2B-1) — the deliberate two-file Slice 1 host change set; `apps/tauri/**` and
+  `apps/opencode-plugin/**` zero-diff since; notices/credits stay in step with the 2B-1 converter
+  co-change.** `git diff origin/main HEAD --stat -- apps/tauri/** apps/opencode-plugin/**` is
+  EMPTY on the Slice 2B-1 tip (the two Slice 1 host files,
   `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` and
-  `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` (no `capabilities/**`,
-  `tauri.conf.json`, command/permission/event file, `scheme.rs` or CSP change);
-  `git diff origin/main HEAD --stat -- apps/ui apps/opencode-plugin` (empty); Read
-  `docs/THIRD_PARTY_NOTICES.md`; `pnpm --filter @fredo/ui test:run` (the credits staleness gate
-  green).
-  - EXPECTED: the `apps/tauri/**` diff is exactly the two deliberate files — `order_actions.rs`
-    (ST-4) and `beacon.rs` (ST-5) with their test modules; zero changed paths under `apps/ui` and
-    `apps/opencode-plugin`; `docs/THIRD_PARTY_NOTICES.md` and the credits artifact unchanged
-    (Slice 1 adds no third-party dependency, so no notice/credits co-change); the credits gate
-    green; the only product docs changed are the Slice 1 paths (`docs/ARCHITECTURE.md`).
-  - FAIL IF: a path under `apps/tauri` outside the two-file set changed (a capability entry, a
-    `tauri.conf.json` edit, a new command/permission/event, a `scheme.rs`/CSP change); any path
-    under `apps/ui` or `apps/opencode-plugin` changed; a notices or credits path changed with no
-    new dependency; or the credits gate is red. **Base note (G-550):** the exact-set diff is read
-    at the tested commit against `origin/main`; the round-1 "zero host diff" reading is superseded
-    (G-555).
+  `.../beacon.rs`, are already on `origin/main`); `git diff origin/main HEAD --stat -- apps/ui` is
+  exactly `apps/ui/src/applications/settings-app/credits/credits.generated.ts`; Read
+  `docs/THIRD_PARTY_NOTICES.md` §8, `NOTICE` and the credits artifact; `pnpm --filter @fredo/ui
+  test:run -- src/applications/settings-app/credits` (the credits staleness gate green).
+  - EXPECTED: no `apps/tauri/**` or `apps/opencode-plugin/**` path changed; the `apps/ui` diff is
+    only the regenerated credits hash artifact; the notices/credits co-change is the 2B-1 converter
+    co-change (F-97/F-98: converter entries + count sentences; hash-only credits diff); the credits
+    gate green; the only product docs changed are the 2B-1 paths (`docs/THIRD_PARTY_NOTICES.md` §8
+    count/list; no other doc on this slice).
+  - FAIL IF: a path under `apps/tauri` or `apps/opencode-plugin` changed; an `apps/ui` path other
+    than `credits.generated.ts` changed; a notice/credits change beyond F-97/F-98's co-change; or
+    the credits gate is red. **Base note (G-550):** the exact-set diff is read at the tested commit
+    against `origin/main`; the round-1 "zero host diff" and Slice 1 readings are superseded (G-555).
 
 - [ ] **R-22 (ST-1, ST-2, ST-4, ST-5) — RE-CUT by the round-2 Fix Plan — ACL / CSP / consent
   unchanged despite the deliberate host change; the editor stays behind #3463 and #3504.** Read
@@ -413,23 +412,27 @@
 > `docs/ARCHITECTURE.md` + `docs/SECURITY.md`. Everything else is the no-change baseline below.
 > A regression case asserts the BEHAVIOUR; a byte comparison is a control beside it (G-585).
 
-- [ ] **R-29 — the Slice 2A boundary: no host/opencode-plugin change; `apps/ui` exactly the two
-  gate source files + two QA-owned suites; capabilities/CSP unchanged.** `git diff origin/main HEAD
-  --stat -- apps/tauri/** apps/opencode-plugin/**` is EMPTY; `git diff origin/main HEAD --stat --
-  apps/ui/**` is exactly `apps/ui/src/shared/order/orderRun.ts`,
-  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
-  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
-  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx`; Read
-  `INSTALLED_APP_CSP`, `capabilities/installed-app-commands.json`, `tauri.conf.json`; run the
-  installed-tier pins with their reddening controls; re-run F-2/F-25.
-  - EXPECTED: the four-path `apps/ui` diff and empty host/opencode-plugin diff; `INSTALLED_APP_CSP`
+- [ ] **R-29 — the Slice 2A boundary (RE-CUT by Spec #3584, Slice 2B-1): no
+  host/opencode-plugin change; `apps/ui` exactly the regenerated credits hash artifact; the one
+  new write surface is the contained export route; capabilities/CSP unchanged.** `git diff
+  origin/main HEAD --stat -- apps/tauri/** apps/opencode-plugin/**` is EMPTY; `git diff origin/main
+  HEAD --stat -- apps/ui/**` is exactly
+  `apps/ui/src/applications/settings-app/credits/credits.generated.ts` (the four Slice 2A files
+  are already on `origin/main`); Read `INSTALLED_APP_CSP`,
+  `capabilities/installed-app-commands.json`, `tauri.conf.json`; run the installed-tier pins with
+  their reddening controls; re-run F-2/F-25.
+  - EXPECTED: the one-path `apps/ui` diff and empty host/opencode-plugin diff; `INSTALLED_APP_CSP`
     the 8-directive baseline; the ordered 8-entry named permission set; both CSPs only the one
     appended `frame-src http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; the pins
     green; the editor opens only behind #3463 + #3504; no new command/capability/`core:*`/CSP/
-    consent/transport/file-write surface; no `/api/exports/*` or `exports/` dir.
-  - FAIL IF: any host or opencode-plugin path changed; an `apps/ui` path outside the four changed;
-    a new capability/permission/CSP directive appears; a pin red/deleted without replacement; or
-    the gates are bypassed.
+    consent/transport/general file-write surface; the only added write surface is the editor's
+    local-backend `POST /api/exports/write` under its existing #3504 consent, writing only inside
+    `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/` with containment validation
+    (F-80..F-84).
+  - FAIL IF: any host or opencode-plugin path changed; an `apps/ui` path other than
+    `credits.generated.ts` changed; a new capability/permission/CSP directive appears; a pin
+    red/deleted without replacement; a write surface other than the contained export route
+    appears; or the gates are bypassed.
 
 - [ ] **R-30 — the shipped gate invariants are unchanged beyond the bounded `code` disclosure.**
   `git diff origin/main HEAD --stat -- apps/ui/src/shared/order/orderReply.ts
@@ -463,20 +466,24 @@
     regression row reddens; a Slice 1 context key is removed or its cap changed; or a second
     listener/skill/dispatch path appears.
 
-- [ ] **R-32 — save/load leave the existing data flow, notices and credits intact.** Re-run F-28
-  (editor save/load via `/api/files/*`) and F-42; `git diff origin/main HEAD --stat --
-  third-party-apps/tscircuit-editor/NOTICE docs/THIRD_PARTY_NOTICES.md
-  apps/ui/src/applications/settings-app/credits/credits.generated.ts
-  third-party-apps/tscircuit-editor/provenance.json` EMPTY; run `pnpm --filter @fredo/ui test:run
-  creditsGenerator`; list the backend data dir; check `scripts/tscircuit-app/backend/Cargo.toml`.
+- [ ] **R-32 — save/load leave the existing data flow intact; notices/credits co-change with the
+  2B-1 bundled converters (RE-CUT by Spec #3584, Slice 2B-1).** Re-run F-28 (editor save/load via
+  `/api/files/*`) and F-42; `git diff origin/main HEAD --stat --
+  third-party-apps/tscircuit-editor/provenance.json` EMPTY; Read `NOTICE`,
+  `docs/THIRD_PARTY_NOTICES.md` §8 and `credits.generated.ts` (the 2B-1 co-change — F-97/F-98);
+  run `pnpm --filter @fredo/ui test:run -- src/applications/settings-app/credits`; list the
+  backend data dir; check `scripts/tscircuit-app/backend/Cargo.toml`.
   - EXPECTED: the existing editor save/list/get flow and `designs/default.json` shape unchanged;
-    `designs/saved/<designId>.json` is the ONLY new layout under the data dir; no `exports/`
-    directory/route; `NOTICE`/`§8`/`credits.generated.ts`/`provenance.json` byte-identical and the
-    credits staleness gate green (no regeneration); the backend crate std-only; the 40-hex upstream
-    commit one value across the five places.
-  - FAIL IF: the `/api/files/*` flow regresses or `designs/default.json` changes shape; an
-    `exports/` path appears; a notices/credits/provenance file changed; the credits gate is red; or
-    a dependency is added.
+    `designs/saved/<designId>.json` layout unchanged; the 2B-1 export route writes only under
+    `exports/<designId>/<exportId>/` when an export is written (not on the save/load flow); the
+    notices/credits co-change is exactly F-97/F-98 (converter entries + count sentences;
+    hash-only credits diff), `provenance.json` byte-identical and the credits staleness gate
+    green; the backend crate std-only; the 40-hex upstream commit one value across the five
+    places.
+  - FAIL IF: the `/api/files/*` flow regresses or `designs/default.json` changes shape; a write
+    lands outside `exports/<designId>/<exportId>/` (or `designs/`); a notices/credits change is
+    beyond F-97/F-98 or `provenance.json` changed; the credits gate is red; or a crate dependency
+    is added.
 
 - [ ] **R-33 — docs retention: the retained Slice 1 statements survive; `docs/authoring-applications.md`
   is unchanged.** Read `docs/SECURITY.md` (`:65` app-mode-as-data, companion-orders section,
@@ -507,3 +514,121 @@
   - FAIL IF: any prior suite's row reddens on the Slice 2A tip; a prior row still asserts the
     superseded two-row/read-only/no-write-method world; or an unchanged suite unexpectedly reddens
     (route it to its owner, never edit it in the round).
+
+---
+
+## Slice 2B-1 (Spec #3584) — the "must not change" baseline
+
+> Slice 2B-1 changes exactly the 8 landing-set files: `scripts/tscircuit-app/backend/src/main.rs`
+> and `store.rs` (the `POST /api/exports/write` route + containment validation),
+> `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` (rebuilt/staged),
+> `scripts/tscircuit-app/upstream.patch` (bridge v3 `exportManufacture` + the bundled converters +
+> `globalThis.tscircuitDynamicImportResolver` seam), the regenerated
+> `third-party-apps/tscircuit-editor/editor/**`, `third-party-apps/tscircuit-editor/NOTICE`,
+> `docs/THIRD_PARTY_NOTICES.md` §8 and the hash-only regenerated
+> `apps/ui/src/applications/settings-app/credits/credits.generated.ts`. Everything else is the
+> no-change baseline below. A regression case asserts the BEHAVIOUR; a byte comparison is a
+> control beside it (G-585).
+
+- [ ] **R-35 — the third-party boundary, ACL, CSP and consent model stay no wider than before.**
+  `git diff origin/main HEAD --stat -- apps/tauri/** apps/opencode-plugin/**` EMPTY; `git diff
+  origin/main HEAD --stat -- apps/ui/**` EXACTLY
+  `apps/ui/src/applications/settings-app/credits/credits.generated.ts`; Read `scheme.rs`
+  `INSTALLED_APP_CSP`, `capabilities/installed-app-commands.json`, `tauri.conf.json`,
+  `docs/authoring-applications.md`; run the installed-tier pins
+  (`exactly_one_capability_reaches_the_installed_tier`,
+  `every_other_capability_matches_no_installed_label`,
+  `the_host_csp_frames_only_the_fredoapp_origin`,
+  `the_local_backend_adds_no_command_no_capability_no_permission`,
+  `the_csp_is_the_baseline_plus_one_exact_port`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`); re-run F-2/F-25.
+  - EXPECTED: zero host/opencode-plugin diff; the one `apps/ui` path is the credits hash artifact;
+    `INSTALLED_APP_CSP` the 8-directive baseline byte-identical; `installed-app-commands.json` the
+    ordered 8-entry named set byte-identical; both CSPs carry only the one appended `frame-src
+    http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; `docs/authoring-applications.md`
+    byte-identical; every pin green with its reddening control; no new command, capability,
+    `core:*` grant, CSP directive, consent scope or second dispatch path; the editor opens only
+    behind #3463 + #3504.
+  - FAIL IF: any host/opencode-plugin path changed; an `apps/ui` path other than
+    `credits.generated.ts` changed; a capability/permission/CSP directive/command is added; a pin
+    is red/deleted/re-cut without a replacement assertion and a reddening control; or a gate is
+    bypassed.
+
+- [ ] **R-36 — the backend's existing routes, error envelope, auth gate, loopback bind and
+  std-only crate are unchanged.** Re-run the harness's control cases (`health-*`, `preflight-*`,
+  `refusals-*`) and F-75/F-80..F-84; Read `scripts/tscircuit-app/backend/Cargo.toml` (no
+  `[dependencies]`), `main.rs` `route()` + `is_offline_family` (no `circuit-json-to-*` added), and
+  `store.rs` (existing saved-design functions unchanged; new `write_export` / `EXPORTS_DIR` added);
+  run `cargo check --manifest-path scripts/tscircuit-app/backend/Cargo.toml` (zero warnings) and
+  the ST-3 build record.
+  - EXPECTED: `GET /api/health` 200 with token / 401 without; all existing routes and their
+    responses unchanged; the existing error envelope and error_code vocabulary (`unauthorized`,
+    `invalid_request`, `not_found`, `offline_unavailable`, `payload_too_large`, `internal_error`)
+    — no new error_code; `designs/default.json` + `designs/saved/<id>.json` + `/api/files/*` +
+    `/api/designs/*` behaviour unchanged; bind `127.0.0.1:<port>`; crate std-only, zero warnings,
+    no `#[allow]`; no new `is_offline_family` member.
+  - FAIL IF: an existing route's status/body changed; a new error_code appears; a dependency or
+    `#[allow]` is added; a non-loopback bind appears; or `is_offline_family` is widened.
+
+- [ ] **R-37 — the six declared order rows, the handler, the catalogue and the order gate are
+  unchanged (the export declaration is #3587).** Re-run the seam harness
+  `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` then
+  the subject run (`CASES=34 FAILED=0 EXITCODE=0`); re-run F-63/F-65/F-68/F-43/F-44/F-55/F-56;
+  `git diff origin/main HEAD --stat -- third-party-apps/tscircuit-editor/fredo-app.json
+  third-party-apps/tscircuit-editor/main.js apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs
+  apps/ui/src/shared/order apps/ui/src/shared/components/companion` EMPTY.
+  - EXPECTED: the six-row manifest (`orderActionCount: 6`, no `tscircuit.export.manufacture`
+    row); `main.js` unchanged (one `fredo-order-step` listener, no export arm); the undeclared id
+    still refused `{status:'refused', detail:'action_not_declared'}`; the `order` offer schema,
+    observe-only refusal, closed risk vocabulary, user-minted single-use grant, one gate decision
+    per run and halt-with-`not-run` unchanged; the bounded `code` disclosure and its pins
+    unchanged.
+  - FAIL IF: the manifest or `main.js` changed; an export row/arm appears; a catalogue/handler
+    case reddens; or a gate invariant/pin changed. (The stale README/ARCHITECTURE/FAQ sentences
+    are #3587's re-cut — D-SA-5, disclosed, not a FAIL on this slice.)
+
+- [ ] **R-38 — the notice lists, §8 field table, credit entries and credits generator are not
+  corrupted by the converter co-change.** Read `third-party-apps/tscircuit-editor/NOTICE`,
+  `docs/THIRD_PARTY_NOTICES.md` §§1–8, `apps/ui/src/applications/settings-app/credits/credits.generated.ts`;
+  run `git diff origin/main HEAD -- scripts/generate-credits.mjs
+  apps/ui/src/applications/settings-app/credits/__tests__/creditsGenerator.test.ts` (EMPTY);
+  `git diff origin/main HEAD -- docs/THIRD_PARTY_NOTICES.md`; run
+  `pnpm --filter @fredo/ui test:run -- src/applications/settings-app/credits`.
+  - EXPECTED: the existing 87 notice entries and §8's component/MIT field rows survive intact; the
+    new entries are additive in the existing line shape in BOTH documents with the count sentences
+    updated to the actual count and agreeing; §8's diff touches only the count sentence and the
+    list; §§1–7 are byte-identical; `CREDIT_ENTRIES` is still the exact six entries and
+    `FREDO_LICENCE`/`DOOM_TRADEMARK` byte-identical; the generator and its test are unchanged; the
+    credits suite is green.
+  - FAIL IF: an existing notice line was edited/removed; the count sentence and list disagree; a
+    §1–§7 hunk changed; a `CREDIT_ENTRIES` row changed/added; the generator/test changed; or the
+    credits suite is red.
+
+- [ ] **R-39 — the editor bundle rebuild and the backend staging scripts are unchanged and the
+  artifacts stay identified.** `git diff origin/main HEAD --stat --
+  scripts/tscircuit-app/build-tscircuit-app.mjs scripts/tscircuit-app/build-backend.ps1
+  scripts/tscircuit-app/backend/Cargo.toml third-party-apps/tscircuit-editor/provenance.json`
+  EMPTY; Read the posted `## Developer ST-2 — verification` and `## Developer ST-3 —
+  verification` comments; run F-78/F-85.
+  - EXPECTED: the build scripts, Cargo manifest and `provenance.json` are unchanged; the ST-2
+    comment records exit 0, the pinned upstream commit, the bundle within 4,096 entries / 256 MiB
+    / 64 MiB per file, the absence scan 0 hits; the ST-3 comment records `EXE_SHA256` equal to the
+    harness's `EXE_SHA256` and `RESULT=OK`/`ZIP_BUDGET_WITHIN`; the 40-hex upstream commit is one
+    value across the five places.
+  - FAIL IF: a build script/manifest/provenance file changed; a build comment is absent or
+    non-zero; the staged binary sha differs; or the bundle is over budget / hand-edited.
+
+- [ ] **R-40 — the prior suites' overlapping rows stay green with the 2B-1 re-cuts applied.**
+  Run the named suites (or their named pins inside `cargo test --lib` and `pnpm --filter @fredo/ui
+  test:run`): `local-backend`, `installed-apps-host`, `installable-apps`, `installed-order`,
+  `app-mode`, `order-loop`, `order-run`, `order-run-model`, `order-confirmation`,
+  `order-classification`, `terminal-order`, `companion-teleport-binding`, `settings`,
+  `webview-security-boundary`, and this suite's `functional.md` / `smoke.md` / `regression.md`.
+  - EXPECTED: their regression rows green on the Slice 2B-1 tip; the QA re-cuts read green as
+    re-cut (`tscircuit-editor-app` F-57/F-58/F-61/F-62/F-74/F-75/F-78/F-DOC-4 and R-21/R-29/R-32,
+    S-25); the unchanged suites (gate, app-mode, order loop, settings, theming, security boundary)
+    stay green with their reddening controls.
+  - FAIL IF: any prior suite's row reddens on the Slice 2B-1 tip; a row still asserts the
+    superseded "no export route / no bundled converters / bridge v2 only / notices byte-identical"
+    world; or an unchanged suite unexpectedly reddens (route it to its owner, never edit it in the
+    round).
