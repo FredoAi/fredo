@@ -117,7 +117,7 @@
 ## The reply and the consumer (AC `1.`, R-1b)
 
 - [x] **F-4 [static][seam] — the absent-key wire rule, proven on the SERIALIZED payload, in both presence and absence.**
-  Instrument: ST-2's producer tests in `installed_apps/beacon.rs` (`:1458-1607` `[re-derived]`), against the reply builder `agent_reply` (`:802-818`) and the `orders` field whose `skip_serializing_if` carries the absent-key rule (`:782-793`) — the pre-refresh `beacon.rs:799-829` now lands inside this block. Supplier (seam): production supplies the on-disk canonical manifest (re-read per call); the fixture supplies an install-root temp dir holding `id/manifest.json`.
+  Instrument: ST-2's producer tests in `installed_apps/beacon.rs` (`:1458-1607` `[re-derived]`), against the reply builder `agent_reply` (`:802-818`) and the `orders` field whose `skip_serializing_if` carries the absent-key rule (`:782-793`) — the pre-refresh `beacon.rs:799-829` now lands inside this block. Supplier (seam): production supplies the on-disk canonical manifest (re-read per call); the fixture supplies an install-root temp dir holding `id/manifest.json`. *(Note, Spec #3507 round 2 / ST-4: the host read `read_installed_order_actions` now delegates to the ONE published-declaration reader `addon_source::read_published_declaration` — registry canonical `manifest.json` or addon-folder `fredo-app.json`, registry wins on a shared id — so this install-root fixture is the winning source unchanged; the addon-folder source is asserted by the tscircuit suite's F-43/F-44.)*
   Expected, four readings of the SAME serialized JSON string:
   (a) manifest with no `capabilities.orderActions` → `read_installed_order_actions` returns `[]`, and the serialized reply contains NO `"orders"` key;
   (b) `"orderActions": []` → the same ABSENT key (never `"orders":[]`);
@@ -304,9 +304,15 @@
   **(b) `classify_payload` is UNCHANGED** — a beacon body carrying `appId` + `components` + `outcomes`
   is the ONE kind (`installed.beacon.ingress` `accepted`); a body with `outcomes` but NO `components`
   is `malformed`; a body of a NEW kind is `malformed` (there is no second arm).
-  **(c) the bounds are the shipped ones** — `BEACON_MAX_BYTES = 16384`, `BEACON_NONCE_TTL_MS =
-  BEACON_TIMEOUT_MS = 2000`, `BEACON_NONCE_STORE_CAP = 64`, `BEACON_MAX_NODES = 120` unchanged; the run
-  report projects ≤ `RUN_REPORT_MAX_NODES = 24` components beside ≤ `ORDER_RUN_MAX_STEPS = 8`
+  **(c) the bounds are the shipped ones — the read leg is unchanged and the act leg has its own
+  window (RE-CUT by Spec #3507 round 2 / ST-5)** — `BEACON_MAX_BYTES = 16384`, the **read leg**
+  `BEACON_TIMEOUT_MS = 2000` and `BEACON_NONCE_TTL_MS = BEACON_TIMEOUT_MS = 2000` unchanged,
+  `BEACON_NONCE_STORE_CAP = 64`, `BEACON_MAX_NODES = 120` unchanged; the **act leg** (`steps`
+  present) waits `BEACON_RUN_TIMEOUT_MS = 6000` (below the frontend's
+  `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`, so the host still settles first with a typed reason) and
+  the nonce TTL **follows the correlation that minted it** (a nonce minted for the 6 s act-leg
+  window expires at 6 001 ms; a read-leg nonce still expires at 2 001 ms — no single global TTL);
+  the run report projects ≤ `RUN_REPORT_MAX_NODES = 24` components beside ≤ `ORDER_RUN_MAX_STEPS = 8`
   outcomes.
   **(d) an oversize report is a TYPED failure, and the two LAYERS use DIFFERENT literals — this row
   names both so a verdict grepping Rust never reads a false negative.** The **HOST** speaks its own
@@ -563,7 +569,10 @@
   failure.** On the cold-boot read the installed window is **CLOSED**, so the host's ingress for the
   declaration leg is **`{reason:"not-open", accepted:false, payloadBytes:0, nonceAgeMs:-1}`** — and **the
   reply still carries `orders`**, because the host reads the declaration from the canonical manifest
-  BEFORE it runs any leg. **The pass condition is that the FRONTEND CONSUMED that reply** —
+  BEFORE it runs any leg (Spec #3507 round 2 / ST-4: through the ONE published-declaration reader —
+  registry canonical manifest or addon-folder declaration; this `qa3433-notes` fixture is the
+  zip-installed registry route, so the canonical manifest is its source). **The pass condition is
+  that the FRONTEND CONSUMED that reply** —
   `observed / declared 6 / failures []` — **not the ingress's `accepted` flag.** The FAILURE signature is
   different and specific: **`installedFailures` containing `reply-unavailable`**, or an ingress row
   `{reason:"timeout", nonceAgeMs:4000}` (the 4 s backstop). Ingress `not-open` alone is **expected here**

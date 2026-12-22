@@ -8,6 +8,24 @@
   "description": "Self-hosted tscircuit circuit editor package with its own local backend: the editor core runs offline against the backend the host starts from this package.",
   "capabilities": {
     "version": 1,
-    "localBackend": { "entry": "backend/tscircuit-backend.exe" }
+    "localBackend": { "entry": "backend/tscircuit-backend.exe" },
+    "orderActions": [
+      {
+        "id": "tscircuit.design.read",
+        "label": "Read the design",
+        "description": "Report the current tscircuit design: its files, its main file and code, and the preview status.",
+        "risk": "read",
+        "undoable": false,
+        "args": []
+      },
+      {
+        "id": "tscircuit.preview.run",
+        "label": "Run preview",
+        "description": "Run or rebuild the editor's preview of the current design (schematic and PCB views).",
+        "risk": "read",
+        "undoable": false,
+        "args": []
+      }
+    ]
   }
 }

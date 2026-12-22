@@ -93,11 +93,15 @@
   the `tscircuit-editor` entry lists. Expected: `manifestVersion: 4`; the two rows with `risk:
   read`, `undoable: false`, `args: []`, no `hostAction`. A folder reported `entry_missing` is a
   named blocker for every live case.
-- [ ] **S-18: the bound turn carries the app-mode prompt + context and the two-row catalogue** —
-  bind the companion to the editor; query `telemetry_spans` for the bound turn's
-  `companion.injection` row. Expected: `appModePromptBytes` >0 (≤4096), `appModeContextBytes` >0
-  (≤8192), `appModeContextDigest` non-empty, `appModeContextOmitted` false, `orderActionCount: 2`,
-  `orderSurfaceScope: 'host'`. A zero prompt or a count ≠ 2 is a smoke FAIL (F-44/F-45).
+- [ ] **S-18: the bound turn carries the app-mode prompt + context and the two-row catalogue on the
+  addon-folder route (RE-CUT by the round-2 Fix Plan, ST-4)** — pre-state: the addon folder points
+  at `<repo>/third-party-apps` (the primary install route); bind the companion to the editor; query
+  `telemetry_spans` for the bound turn's `companion.injection` row. Expected: `appModePromptBytes`
+  >0 (≤4096), `appModeContextBytes` >0 (≤8192), `appModeContextDigest` non-empty,
+  `appModeContextOmitted` false, `orderActionCount: 2`, `orderSurfaceScope: 'host'`,
+  `orderSurfaceDigest` non-empty and ≠ `15202279b28c9e`. A zero prompt, a count ≠ 2, a scope other
+  than `host` or the zero-catalogue digest `15202279b28c9e` is a smoke FAIL (F-44/F-45). CONTROL:
+  the zip-install route reads the same `2` / `host` / non-empty digest ≠ `15202279b28c9e`.
 - [ ] **S-19: `tscircuit.design.read` settles unconfirmed** — ask the companion to read the design;
   read the settle text on `main` and the reply `outcomes`. Expected: no confirmation dialog; settle
   `Done - Read the design in tscircuit Editor`; outcome `{status:'unchanged'}`; no design write in

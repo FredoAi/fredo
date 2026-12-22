@@ -209,23 +209,31 @@ zero warnings. No regression recorded.
   still reloads the host window and re-creates the iframe. FAIL if any of these regresses.
 
 - [ ] **R-16 — The beacon read/act contract, the nonce/timeout bounds, the refusal vocabulary and the
-  ingress-row shapes are unchanged.** `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000,
-  `BEACON_NONCE_STORE_CAP` 64, `BEACON_MAX_BYTES` 16384, `BEACON_MAX_NODES` 120,
-  `RUN_REPORT_MAX_NODES` 24; the six `BeaconFailure` reasons (`timeout`, `not-open`, `eval-failed`,
-  `invalid-report`, `invalid-app` + the `Oversize` reason `oversize`) and the eight outcome reasons
-  unchanged; the `/__fredo/beacon` ingress and the `installed.beacon.ingress` span are the same route
-  and span, and its attribute shapes are the shipped ones — **accepted** (raw ingress): `session_id=''`,
-  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
-  greater than 0, real `nonceAgeMs`; **oversize** (raw ingress): `session_id=''`, NO `appId` key, NO
-  `kind` key, `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384, real
-  `nonceAgeMs`; **not-open** (correlation branch): `appId` present, `session_id`=appId,
-  `reason='not-open'`, `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind` key; **timeout**
-  (correlation branch): `appId` present, `session_id`=appId, `reason='timeout'`, `accepted=false`,
-  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'`; the reply shape (`outcomes`,
-  `snapshotBound`, `agent_reply`) unchanged; the `fredo:installed-agent:request` /
-  `fredo:installed-agent:reply` event pair unchanged. FAIL if a bound changes, a token is
-  renamed/added, the span/route/reply shape differs, or an accepted/oversize row carries an `appId`
-  or a non-empty `session_id` (or the refusal rows lose their `appId`).
+  ingress-row shapes: the read leg is unchanged; the act leg has its own window (RE-CUT by Spec
+  #3507 round 2 / ST-5).** `BEACON_TIMEOUT_MS` 2000 (read leg, unchanged), `BEACON_NONCE_TTL_MS`
+  2000 (read leg, unchanged — the read leg's nonce TTL is not moved),
+  **`BEACON_RUN_TIMEOUT_MS` 6000** (the act leg's own correlation window, below the frontend's
+  `INSTALLED_ORDER_RUN_TIMEOUT_MS` = 8000; a nonce minted for the act leg's window carries its own
+  TTL — the nonce TTL follows the correlation that minted it), `BEACON_NONCE_STORE_CAP` 64,
+  `BEACON_MAX_BYTES` 16384, `BEACON_MAX_NODES` 120, `RUN_REPORT_MAX_NODES` 24; the six
+  `BeaconFailure` reasons (`timeout`, `not-open`, `eval-failed`, `invalid-report`, `invalid-app` +
+  the `Oversize` reason `oversize`) and the eight outcome reasons unchanged; the `/__fredo/beacon`
+  ingress and the `installed.beacon.ingress` span are the same route and span, and its attribute
+  shapes are the shipped ones — **accepted** (raw ingress): `session_id=''`, NO `appId` key,
+  `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes` greater than 0, real
+  `nonceAgeMs`; **oversize** (raw ingress): `session_id=''`, NO `appId` key, NO `kind` key,
+  `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384, real `nonceAgeMs`;
+  **not-open** (correlation branch): `appId` present, `session_id`=appId, `reason='not-open'`,
+  `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind` key; **timeout** (correlation
+  branch): `appId` present, `session_id`=appId, `reason='timeout'`, `accepted=false`,
+  `payloadBytes=0`, `kind='agent-snapshot'`, and **`nonceAgeMs` = the leg's own window** — a
+  **read-leg** timeout (snapshot request, no `steps`) reads `nonceAgeMs=2000` (unchanged), an
+  **act-leg** timeout (run request with `steps`) reads `nonceAgeMs=6000`; the reply shape
+  (`outcomes`, `snapshotBound`, `agent_reply`) unchanged; the `fredo:installed-agent:request` /
+  `fredo:installed-agent:reply` event pair unchanged. FAIL if the read-leg bounds move, the act-leg
+  window is missing or outside `(2000, 8000)`, a token is renamed/added, the span/route/reply shape
+  differs, or an accepted/oversize row carries an `appId` or a non-empty `session_id` (or the
+  refusal rows lose their `appId`).
   **Reading note (ST-8/ST-9 — additive):** each installed host window mount now produces
   population-read ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape:
   `session_id=''`, NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`,

@@ -37,9 +37,10 @@
 //! | Bound | Constant | Behaviour on breach |
 //! |---|---|---|
 //! | Payload size | [`BEACON_MAX_BYTES`] | refused (`oversize`) — never buffered unbounded |
-//! | Nonce gate | [`open_nonce`] / single-use | a missing/unknown/replayed nonce is dropped (`missing-nonce` / `unknown-nonce`) |
-//! | Nonce TTL | [`BEACON_NONCE_TTL_MS`] | a stale nonce is dropped (`expired`) |
-//! | Correlation timeout | [`BEACON_TIMEOUT_MS`] | [`request_agent_snapshot`] abandons the wait (`timeout`) and frees the buffer |
+//! | Nonce gate | [`open_nonce_with_ttl`] / [`open_nonce_at`] / single-use | a missing/unknown/replayed nonce is dropped (`missing-nonce` / `unknown-nonce`) |
+//! | Nonce TTL | [`BEACON_NONCE_TTL_MS`] / per-correlation | a stale nonce is dropped (`expired`) — each nonce's TTL is the window of the correlation that minted it |
+//! | Correlation timeout (read leg) | [`BEACON_TIMEOUT_MS`] | [`request_agent_snapshot`] abandons the wait (`timeout`) and frees the buffer |
+//! | Correlation timeout (act leg) | [`BEACON_RUN_TIMEOUT_MS`] | [`run_installed_order_steps`] abandons the wait (`timeout`) and frees the buffer — stays below the frontend's 8 s run backstop |
 //! | Outstanding set | [`BEACON_NONCE_STORE_CAP`] | oldest-first eviction, so the store is bounded |
 //!
 //! Every attempt — accepted OR rejected — emits ONE [`BEACON_INGRESS_SPAN_NAME`]
@@ -110,8 +111,10 @@
 //!   [`BEACON_OUTCOMES_KEY`]. [`classify_payload`] is **unchanged** — `appId` +
 //!   `components` are still required, so a body carrying `outcomes` but no
 //!   `components` is still `malformed`, and there is no second payload kind.
-//! * The route, the nonce store, [`BEACON_MAX_BYTES`], the nonce TTL and
-//!   [`BEACON_NONCE_STORE_CAP`] are reused verbatim; the READ leg's reply is
+//! * The route, the nonce store, [`BEACON_MAX_BYTES`] and
+//!   [`BEACON_NONCE_STORE_CAP`] are reused verbatim; the nonce TTL follows the
+//!   correlation that minted it (the act leg's window is [`BEACON_RUN_TIMEOUT_MS`],
+//!   the read leg's [`BEACON_TIMEOUT_MS`]); the READ leg's reply is
 //!   byte-identical (the run's two reply keys are absent on a read).
 //! * The report projects at most [`RUN_REPORT_MAX_NODES`] components and the reply
 //!   states that bound (`snapshotBound`), so a bounded observation is readable
@@ -178,13 +181,23 @@ pub const BEACON_RELATIVE: &str = "beacon";
 /// (`oversize`) — the host never buffers an unbounded body (human condition 2).
 pub const BEACON_MAX_BYTES: usize = 16 * 1024;
 
-/// The per-turn correlation timeout (eval → beacon), in milliseconds. Also the
-/// nonce's time-to-live: a nonce is valid ONLY inside its correlation window.
+/// The READ leg's per-turn correlation timeout (eval → beacon), in milliseconds.
+/// Also the DEFAULT nonce time-to-live: a nonce is valid ONLY inside the
+/// correlation window that minted it.
 pub const BEACON_TIMEOUT_MS: u64 = 2_000;
 
-/// The nonce's time-to-live — the same window as the correlation timeout, so a
-/// nonce that arrives after [`request_agent_snapshot`] has abandoned the wait is
-/// `expired`, not silently accepted.
+/// The ACT leg's per-correlation timeout (eval → run-report beacon), in
+/// milliseconds. A cold editor preview rebuild legitimately outlasts the read
+/// leg's 2 000 ms, so the run leg gets its OWN window — still BELOW the
+/// frontend's `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`
+/// (`apps/ui/src/shared/app-agent/index.ts`), so the host always settles first
+/// with a typed reason (`timeout` / `oversize`).
+pub const BEACON_RUN_TIMEOUT_MS: u64 = 6_000;
+
+/// The nonce's DEFAULT time-to-live — the read leg's window. A correlation minted
+/// for a longer leg carries its own TTL ([`open_nonce_with_ttl`]), so a nonce that
+/// arrives after its correlation abandoned the wait is `expired`, not silently
+/// accepted.
 pub const BEACON_NONCE_TTL_MS: u64 = BEACON_TIMEOUT_MS;
 
 /// The cap on outstanding (issued, unconsumed) nonces. Oldest-first eviction keeps
@@ -361,7 +374,8 @@ pub enum BeaconOutcome {
     MissingNonce,
     /// The nonce was never issued, or has already been consumed (single-use).
     UnknownNonce,
-    /// The nonce was past its TTL ([`BEACON_NONCE_TTL_MS`]).
+    /// The nonce was past its TTL — the window of the correlation that minted it
+    /// (default [`BEACON_NONCE_TTL_MS`]).
     Expired,
     /// The payload was absent, undecodable, or not a recognised shape.
     Malformed,
@@ -446,6 +460,11 @@ impl BeaconFailure {
 struct NonceEntry {
     nonce: String,
     created: Instant,
+    /// This nonce's own time-to-live — the correlation window of the leg that
+    /// minted it ([`BEACON_NONCE_TTL_MS`] for the read leg,
+    /// [`BEACON_RUN_TIMEOUT_MS`] for the act leg). Prune and ingestion compare
+    /// against THIS, never against one global constant.
+    ttl: Duration,
     /// The validated payload JSON, once a beacon delivered it.
     delivered: Option<String>,
     /// A typed ingress REFUSAL recorded against this correlation, so a waiting
@@ -463,27 +482,41 @@ fn store() -> &'static Mutex<VecDeque<NonceEntry>> {
     STORE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-/// Mint and register a fresh single-use nonce for one correlation window.
+/// Mint and register a fresh single-use nonce for the DEFAULT (read-leg)
+/// correlation window ([`BEACON_NONCE_TTL_MS`]), with an explicit clock so
+/// bounding/eviction is unit-pinned.
 ///
 /// Expired entries are purged first, then the oldest entry is evicted while the
 /// store is at its cap — so the outstanding set stays bounded
 /// ([`BEACON_NONCE_STORE_CAP`], oldest-first).
-pub fn open_nonce() -> String {
-    open_nonce_at(Instant::now())
+pub fn open_nonce_at(now: Instant) -> String {
+    open_nonce_with_ttl_at(now, Duration::from_millis(BEACON_NONCE_TTL_MS))
 }
 
-/// [`open_nonce`] with an explicit clock, so bounding/eviction is unit-pinned.
-pub fn open_nonce_at(now: Instant) -> String {
+/// Mint a single-use nonce whose TTL IS the correlation window of the leg that
+/// minted it ([`request_via_seam`] passes the leg's `timeout`).
+pub fn open_nonce_with_ttl(ttl: Duration) -> String {
+    open_nonce_with_ttl_at(Instant::now(), ttl)
+}
+
+/// Mint and register a fresh single-use nonce for one correlation window of
+/// `ttl`, with an explicit clock so per-correlation TTL bounding is
+/// unit-pinned. Expired entries are purged first, then the oldest entry is
+/// evicted while the store is at its cap — so the outstanding set stays bounded
+/// ([`BEACON_NONCE_STORE_CAP`], oldest-first).
+pub fn open_nonce_with_ttl_at(now: Instant, ttl: Duration) -> String {
     let nonce = uuid::Uuid::new_v4().to_string();
     let mut guard = store().lock().expect("the beacon nonce store is never poisoned");
-    let ttl = Duration::from_millis(BEACON_NONCE_TTL_MS);
-    guard.retain(|entry| now.saturating_duration_since(entry.created) <= ttl);
+    // Each entry is judged against ITS OWN ttl: a 6 s act-leg nonce is not evicted
+    // by a read-leg mint 2.5 s later.
+    guard.retain(|entry| now.saturating_duration_since(entry.created) <= entry.ttl);
     while guard.len() >= BEACON_NONCE_STORE_CAP {
         guard.pop_front();
     }
     guard.push_back(NonceEntry {
         nonce: nonce.clone(),
         created: now,
+        ttl,
         delivered: None,
         refused: None,
         consumed: false,
@@ -679,7 +712,6 @@ fn ingest_nonce(
     kind: BeaconPayloadKind,
     now: Instant,
 ) -> BeaconOutcome {
-    let ttl = Duration::from_millis(BEACON_NONCE_TTL_MS);
     let mut guard = store().lock().expect("not poisoned");
     let Some(entry) = guard.iter_mut().find(|entry| entry.nonce == nonce) else {
         return BeaconOutcome::UnknownNonce;
@@ -688,7 +720,8 @@ fn ingest_nonce(
         // Single-use: a replay is not a serve.
         return BeaconOutcome::UnknownNonce;
     }
-    if now.saturating_duration_since(entry.created) > ttl {
+    // The entry's OWN TTL — the window of the correlation that minted it.
+    if now.saturating_duration_since(entry.created) > entry.ttl {
         return BeaconOutcome::Expired;
     }
     let bytes = payload.len();
@@ -1142,8 +1175,8 @@ fn window_is_live(visible: Option<bool>) -> bool {
 /// The ingress facts a `not-open` refusal records.
 ///
 /// `nonce_age_ms` is **-1 (UNKNOWN, not 0)** because no nonce was ever minted —
-/// this arm runs BEFORE [`open_nonce`]. `kind` is `None` because no body was
-/// accepted, so there is no payload kind to name.
+/// this arm runs BEFORE [`open_nonce_with_ttl`]. `kind` is `None` because no body
+/// was accepted, so there is no payload kind to name.
 fn not_open_facts(id: &str) -> BeaconIngressSpan {
     BeaconIngressSpan {
         reason: BeaconFailure::NotOpen.reason().to_string(),
@@ -1204,7 +1237,8 @@ fn request_via_seam(
         return Err(BeaconFailure::NotOpen);
     }
 
-    let nonce = open_nonce();
+    // Minted for THIS correlation's window, so its TTL is the leg's timeout.
+    let nonce = open_nonce_with_ttl(timeout);
     let statement =
         build_statement(&nonce).map_err(|error| BeaconFailure::EvalFailed(error.detail))?;
     if let Err(error) = webview.eval(&statement) {
@@ -1439,8 +1473,9 @@ fn agent_reply(
 /// `eval`s [`run_order_statement`] into the `installed-<id>` window, and waits on the
 /// SAME `/__fredo/beacon` correlation the read leg uses. The report comes back as the
 /// accepted payload with [`BEACON_OUTCOMES_KEY`], so the route, the nonce store, the
-/// size/TTL bounds and [`classify_payload`] are reused verbatim — one payload kind,
-/// one channel, no new command and no new capability.
+/// size bound and [`classify_payload`] are reused verbatim — the nonce TTL follows
+/// THIS leg's own window (`timeout`), not the read leg's — one payload kind, one
+/// channel, no new command and no new capability.
 ///
 /// The snapshot the reply carries is the report with the non-snapshot keys REMOVED
 /// (`outcomes` — and, Spec #3572 ST-1, `appMode`), so it stays exactly
@@ -1523,23 +1558,30 @@ fn install_agent_request_listener(app: &AppHandle) {
             let orders = super::commands_install::app_data_dir(&handle)
                 .map(|data_dir| read_installed_order_actions(&data_dir, &request.app_id))
                 .unwrap_or_default();
-            let timeout = Duration::from_millis(BEACON_TIMEOUT_MS);
             let leg = match request.steps.as_deref() {
                 // The shipped READ leg, unchanged — plus the additive `appMode`
                 // key (Spec #3572 ST-1): the accepted payload's declaration is
-                // re-validated here and stripped from the snapshot value.
-                None => request_agent_snapshot(&handle, &request.app_id, timeout).map(|payload| {
+                // re-validated here and stripped from the snapshot value. Its
+                // correlation window is the shipped 2 000 ms `BEACON_TIMEOUT_MS`.
+                None => request_agent_snapshot(
+                    &handle,
+                    &request.app_id,
+                    Duration::from_millis(BEACON_TIMEOUT_MS),
+                )
+                .map(|payload| {
                     let app_mode = read_installed_app_mode(&payload);
                     AgentLeg::snapshot_with_app_mode(agent_snapshot_value(payload), app_mode)
                 }),
-                // The ACT leg: one run, one correlation, the same uplink.
+                // The ACT leg: one run, one correlation, the same uplink — and its
+                // OWN correlation window (`BEACON_RUN_TIMEOUT_MS`, below the
+                // frontend's 8 s run backstop), with the nonce TTL following it.
                 Some(steps) => run_installed_order_steps(
                     &handle,
                     &request.request_id,
                     &request.app_id,
                     steps,
                     &orders,
-                    timeout,
+                    Duration::from_millis(BEACON_RUN_TIMEOUT_MS),
                 ),
             };
             let reply = agent_reply(&request.request_id, leg, orders);
@@ -1649,6 +1691,75 @@ mod tests {
         );
         assert_eq!(ingest(Some(&query), later), BeaconOutcome::Expired);
         close_nonce(&nonce);
+    }
+
+    /// The nonce TTL follows the correlation that minted it (Fix Plan round 2,
+    /// ST-5): a nonce minted for the 6 s act window accepts a beacon at 2 500 ms —
+    /// past the read leg's 2 000 ms TTL — and expires at 6 001 ms, while a
+    /// read-leg nonce still expires at 2 001 ms. The prune at mint compares each
+    /// entry against ITS OWN TTL. Reverting to one global TTL constant reddens
+    /// the 2 500 ms acceptance (and the prune survival).
+    #[test]
+    fn a_nonce_ttl_follows_the_correlation_that_minted_it() {
+        let _guard = locked_store();
+        let issued = Instant::now();
+        let body = agent_snapshot_json("qa3507-run", 1);
+
+        // The ACT leg's nonce (6 s window): accepts at 2 500 ms, past the read
+        // leg's 2 000 ms TTL.
+        let act_nonce =
+            open_nonce_with_ttl_at(issued, Duration::from_millis(BEACON_RUN_TIMEOUT_MS));
+        let act_query = format!("nonce={act_nonce}&d={}", encode(&body));
+        assert_eq!(
+            ingest(Some(&act_query), issued + Duration::from_millis(2_500)),
+            BeaconOutcome::Accepted {
+                bytes: body.len(),
+                nodes: 1,
+                kind: BeaconPayloadKind::AgentSnapshot,
+            },
+            "a nonce minted for the 6 s act window must accept a beacon at 2 500 ms"
+        );
+
+        // ...and expires one millisecond past its own window.
+        let late_nonce =
+            open_nonce_with_ttl_at(issued, Duration::from_millis(BEACON_RUN_TIMEOUT_MS));
+        let late_query = format!("nonce={late_nonce}&d={}", encode(&body));
+        assert_eq!(
+            ingest(
+                Some(&late_query),
+                issued + Duration::from_millis(BEACON_RUN_TIMEOUT_MS + 1)
+            ),
+            BeaconOutcome::Expired,
+            "a 6 s act-leg nonce expires at 6 001 ms"
+        );
+
+        // The READ leg's nonce keeps the default 2 s TTL: still expires at 2 001 ms.
+        let read_nonce = open_nonce_at(issued);
+        let read_query = format!("nonce={read_nonce}&d={}", encode(&body));
+        assert_eq!(
+            ingest(
+                Some(&read_query),
+                issued + Duration::from_millis(BEACON_NONCE_TTL_MS + 1)
+            ),
+            BeaconOutcome::Expired,
+            "the read-leg nonce still expires at 2 001 ms"
+        );
+
+        // The PRUNE at mint honours each entry's own TTL: minting a read-leg nonce
+        // at 2 500 ms keeps the still-live 6 s entry (one default TTL would evict it).
+        let survivor =
+            open_nonce_with_ttl_at(issued, Duration::from_millis(BEACON_RUN_TIMEOUT_MS));
+        let _ = open_nonce_at(issued + Duration::from_millis(2_500));
+        let survivor_query = format!("nonce={survivor}&d={}", encode(&body));
+        assert!(
+            ingest(Some(&survivor_query), issued + Duration::from_millis(2_500)).accepted(),
+            "the 6 s nonce survives a read-leg mint at 2 500 ms — prune reads each entry's own TTL"
+        );
+
+        close_nonce(&act_nonce);
+        close_nonce(&late_nonce);
+        close_nonce(&read_nonce);
+        close_nonce(&survivor);
     }
 
     #[test]
@@ -2562,8 +2673,18 @@ mod tests {
     fn the_beacon_bounds_are_the_planned_values() {
         assert_eq!(BEACON_MAX_BYTES, 16 * 1024);
         assert_eq!(BEACON_MAX_BYTES, 16384);
+        // The READ leg's shipped 2 000 ms contract — the nonce's default TTL too.
         assert_eq!(BEACON_NONCE_TTL_MS, 2_000);
         assert_eq!(BEACON_TIMEOUT_MS, 2_000);
+        assert_eq!(BEACON_NONCE_TTL_MS, BEACON_TIMEOUT_MS);
+        // The ACT leg's own correlation window: longer than the read leg (a cold
+        // editor preview rebuild outlasts 2 s) and BELOW the frontend's run
+        // backstop `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`
+        // (`apps/ui/src/shared/app-agent/index.ts`), so the host always settles
+        // first with a typed reason.
+        assert_eq!(BEACON_RUN_TIMEOUT_MS, 6_000);
+        assert!(BEACON_RUN_TIMEOUT_MS < 8_000);
+        assert!(BEACON_RUN_TIMEOUT_MS > BEACON_TIMEOUT_MS);
         assert_eq!(BEACON_NONCE_STORE_CAP, 64);
         assert_eq!(BEACON_MAX_NODES, 120);
         // The run leg's ONE addition, beside the shipped bounds.
@@ -3257,7 +3378,7 @@ mod tests {
     /// keeps the gate from being deleted or moved after the mint.
     ///
     /// It asserts the ORDER the fix exists for: registry lookup → `is_visible()` →
-    /// `open_nonce()`, with BOTH `NotOpen` arms recording the refusal.
+    /// `open_nonce_with_ttl()`, with BOTH `NotOpen` arms recording the refusal.
     #[test]
     fn the_correlation_reads_liveness_before_minting_a_nonce() {
         const SOURCE: &str = include_str!("beacon.rs");
@@ -3285,7 +3406,7 @@ mod tests {
             .find("window_is_live(")
             .unwrap_or_else(|| panic!("the visibility read must go through the pinned rule"));
         let nonce_at = body
-            .find("open_nonce()")
+            .find("open_nonce_with_ttl(")
             .unwrap_or_else(|| panic!("the nonce mint must stay: {body}"));
 
         assert!(
@@ -3319,6 +3440,81 @@ mod tests {
             body.matches("record_not_open(app, &id)").count(),
             body.matches("return Err(BeaconFailure::NotOpen)").count(),
             "every NotOpen return is accompanied by its record — no untraced arm"
+        );
+    }
+
+    /// The WIRING, by source order (a silent-re-removal guard — the same cargo
+    /// limit `the_correlation_reads_liveness_before_minting_a_nonce` states): the
+    /// listener's READ arm waits the shipped `BEACON_TIMEOUT_MS` (2 000 ms) and
+    /// its ACT arm passes the act-leg `BEACON_RUN_TIMEOUT_MS` (6 000 ms), and
+    /// `request_via_seam` mints the nonce with the leg's own `timeout` as TTL.
+    /// Swapping the two windows reddens both arms (the read leg's 2 s bound is a
+    /// pinned prior-suite contract).
+    #[test]
+    fn the_listener_waits_each_leg_with_its_own_correlation_window() {
+        const SOURCE: &str = include_str!("beacon.rs");
+        let listener = SOURCE
+            .find("fn install_agent_request_listener(")
+            .expect("the listener must stay");
+        let body = &SOURCE[listener..];
+        let read_at = body
+            .find("None => request_agent_snapshot(")
+            .expect("the read arm must stay");
+        let run_at = body
+            .find("Some(steps) => run_installed_order_steps(")
+            .expect("the act arm must stay");
+        let match_end = body[run_at..]
+            .find("\n            };")
+            .map(|offset| offset + run_at)
+            .expect("the leg match must close");
+        let act_comment_at = body
+            .find("// The ACT leg:")
+            .expect("the act arm's comment must stay");
+        assert!(
+            read_at < act_comment_at && act_comment_at < run_at,
+            "the read arm precedes the act arm (read {read_at}, comment {act_comment_at}, act {run_at})"
+        );
+
+        // The READ arm is its own text up to the ACT arm's comment block (the
+        // comment names the act-leg constant, so it belongs to the ACT arm).
+        let read_arm = &body[read_at..act_comment_at];
+        let run_arm = &body[act_comment_at..match_end];
+        assert_eq!(
+            read_arm
+                .matches("Duration::from_millis(BEACON_TIMEOUT_MS)")
+                .count(),
+            1,
+            "the READ arm waits the shipped 2 000 ms window: {read_arm}"
+        );
+        assert!(
+            !read_arm.contains("BEACON_RUN_TIMEOUT_MS"),
+            "the READ arm never waits the act-leg window: {read_arm}"
+        );
+        assert_eq!(
+            run_arm
+                .matches("Duration::from_millis(BEACON_RUN_TIMEOUT_MS)")
+                .count(),
+            1,
+            "the ACT arm waits the act-leg window: {run_arm}"
+        );
+        assert!(
+            !run_arm.contains("BEACON_TIMEOUT_MS"),
+            "the ACT arm never waits the read-leg window: {run_arm}"
+        );
+
+        // The nonce TTL follows the correlation that minted it: request_via_seam
+        // mints with the leg's own timeout as the ttl argument.
+        let seam = SOURCE
+            .find("fn request_via_seam(")
+            .expect("request_via_seam must stay");
+        let seam_end = SOURCE[seam..]
+            .find("\n}\n")
+            .map(|offset| offset + seam)
+            .expect("request_via_seam must close its body");
+        let seam_body = &SOURCE[seam..seam_end];
+        assert!(
+            seam_body.contains("open_nonce_with_ttl(timeout)"),
+            "request_via_seam mints the nonce with its own leg's timeout as TTL: {seam_body}"
         );
     }
 

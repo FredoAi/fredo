@@ -623,30 +623,39 @@ fn row_refusal(path: &str, detail: impl Into<String>) -> InstalledAppError {
 // The host-side read (per call, no cache)
 // ---------------------------------------------------------------------------
 
-/// Read an installed application's declared order actions from its canonical
-/// manifest, **from disk, per call**.
+/// Read an installed application's declared order actions from its published
+/// declaration, **from disk, per call**.
 ///
-/// Same discipline as [`super::authority::read_authority_grants`]: the canonical
-/// `<app_data_dir>/installed-apps/<id>/manifest.json` is re-read on every call
-/// through [`super::store::read_manifest_file`], which re-runs the whole parser —
-/// so a declaration changed on disk is observed on the next call and nothing
-/// survives a previous one.
+/// Same discipline as [`super::super::authority::read_authority_grants`]: the
+/// declaration is resolved on every call through the ONE published-app
+/// resolution ([`super::super::addon_source::read_published_declaration`]) — a
+/// registry package's canonical
+/// `<app_data_dir>/installed-apps/<id>/manifest.json` or a folder-sourced app's
+/// own `<folder>/fredo-app.json`, with the registry winning for a shared id (the
+/// SAME precedence the listing, open, serve and authority paths apply). Both
+/// readers re-run the whole parser, so a declaration changed on disk is observed
+/// on the next call and nothing survives a previous one.
+///
+/// The folder declaration's RECORDED declaration pin (Spec #3504, R-2.5) is
+/// verified on its one buffer before the declaration is parsed, so a pinned
+/// declaration that changed since its grant never reaches this read.
 ///
 /// # Fail-closed
 ///
-/// A malformed id, a missing install directory, an unreadable canonical manifest
-/// or a package that declares no `capabilities` key all declare **zero** actions
-/// — never a partial or optimistic set. A reply therefore never carries a
-/// declaration the package did not make.
+/// A malformed or reserved id (the first gate,
+/// [`super::super::window::normalize_app_id`]), an id no published source
+/// provides, an unreadable canonical manifest, a folder declaration refused by
+/// its recorded pin, a malformed declaration or a package that declares no
+/// `capabilities` key all declare **zero** actions — never a partial or
+/// optimistic set. A reply therefore never carries a declaration the package did
+/// not make.
 pub fn read_installed_order_actions(app_data_dir: &Path, app_id: &str) -> Vec<InstalledOrderAction> {
     let Ok(id) = super::super::window::normalize_app_id(app_id) else {
         return Vec::new();
     };
-    let app_dir = super::super::store::app_dir(
-        &super::super::store::install_root(app_data_dir),
-        &id,
-    );
-    let Ok(manifest) = super::super::store::read_manifest_file(&app_dir) else {
+    let Ok(manifest) =
+        super::super::addon_source::read_published_declaration(app_data_dir, &id)
+    else {
         return Vec::new();
     };
     let Some(capabilities) = manifest.capabilities.as_ref() else {
@@ -658,7 +667,9 @@ pub fn read_installed_order_actions(app_data_dir: &Path, app_id: &str) -> Vec<In
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installed_apps::{addon_folder, local_backend, store, PACKAGE_MANIFEST_FILENAME};
     use serde_json::json;
+    use std::path::PathBuf;
 
     /// The `manifestVersion` every #3291 row pin was authored at.
     const V2: u32 = 2;
@@ -1124,5 +1135,244 @@ mod tests {
         assert!(read_installed_order_actions(dir.path(), "../../etc").is_empty());
         // A reserved (built-in) id is not an installed application.
         assert!(read_installed_order_actions(dir.path(), "terminal").is_empty());
+    }
+
+    // ── The published-declaration read (Spec #3507, ST-4) ────────────────────
+
+    /// The addon-folder app id the ST-4 fixtures declare.
+    const ADDON_APP_ID: &str = "qa3507-orders";
+
+    /// A `manifestVersion: 2` declaration carrying `rows` as its
+    /// `capabilities.orderActions` array (the shipped v2 shape).
+    fn orders_manifest(id: &str, rows: Value) -> String {
+        json!({
+            "manifestVersion": V2,
+            "id": id,
+            "displayName": "QA 3507 orders",
+            "version": "1.0.0",
+            "engines": { "fredo": ">=0.1.0" },
+            "entry": { "document": "index.html", "module": "main.js" },
+            "capabilities": { "version": 1, "orderActions": rows }
+        })
+        .to_string()
+    }
+
+    /// A declarable v2 READ row (`undoable: false`, no consequence, no args).
+    fn read_row(id: &str) -> Value {
+        json!({
+            "id": id,
+            "label": "Read notes",
+            "description": "Read every note.",
+            "risk": "read",
+            "undoable": false,
+            "args": []
+        })
+    }
+
+    /// Write a folder-sourced app (`<data>/addon-apps/<folder>/fredo-app.json`
+    /// plus its two entry files) and configure that root as the addon folder.
+    /// Returns the app folder.
+    fn write_addon_order_app(data: &Path, folder: &str, declaration: &str) -> PathBuf {
+        let root = data.join("addon-apps");
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).expect("create app dir");
+        std::fs::write(dir.join(PACKAGE_MANIFEST_FILENAME), declaration)
+            .expect("write declaration");
+        std::fs::write(dir.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(dir.join("main.js"), b"export function mount() {}").expect("main");
+        addon_folder::write_addon_folder(data, Some(&root)).expect("set folder");
+        dir
+    }
+
+    /// Write a registry package (`<data>/installed-apps/<id>/manifest.json`).
+    /// Returns the package directory.
+    fn write_registry_order_app(data: &Path, id: &str, declaration: &str) -> PathBuf {
+        let dir = store::app_dir(&store::install_root(data), id);
+        std::fs::create_dir_all(&dir).expect("create registry dir");
+        std::fs::write(dir.join("manifest.json"), declaration).expect("write manifest");
+        dir
+    }
+
+    /// ST-4 (a) / F-43 reply clause, F-44, S-18 — the addon-folder declaration
+    /// feeds the host read: the two declared read rows arrive in declaration
+    /// order. Reddens if the read reverts to the registry canonical manifest
+    /// only, because this route has no registry copy at all.
+    #[test]
+    fn an_addon_folder_declaration_feeds_the_host_read() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let declaration = orders_manifest(
+            ADDON_APP_ID,
+            json!([read_row("notes.list"), read_row("notes.snapshot")]),
+        );
+        write_addon_order_app(data.path(), "orders-app", &declaration);
+
+        let actions = read_installed_order_actions(data.path(), ADDON_APP_ID);
+        assert_eq!(
+            actions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["notes.list", "notes.snapshot"],
+            "the addon declaration's two read rows arrive in declaration order"
+        );
+        assert!(
+            !store::app_dir(&store::install_root(data.path()), ADDON_APP_ID).is_dir(),
+            "the addon-folder route has NO registry copy — the read resolved the folder source"
+        );
+    }
+
+    /// ST-4 (b) / R-3.5 — for a shared id the registry's declaration wins; the
+    /// control (the same addon folder, no registry directory) returns the addon
+    /// rows.
+    #[test]
+    fn the_registry_declaration_wins_over_the_addon_folder() {
+        let data = tempfile::tempdir().expect("tempdir");
+        write_addon_order_app(
+            data.path(),
+            "orders-app",
+            &orders_manifest(ADDON_APP_ID, json!([read_row("addon.read")])),
+        );
+
+        // CONTROL: no registry directory → the addon rows are read.
+        let control = read_installed_order_actions(data.path(), ADDON_APP_ID);
+        assert_eq!(
+            control.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["addon.read"],
+            "without a registry copy the addon declaration is the read"
+        );
+
+        // The SAME id also has a registry package: the registry wins.
+        write_registry_order_app(
+            data.path(),
+            ADDON_APP_ID,
+            &orders_manifest(
+                ADDON_APP_ID,
+                json!([read_row("registry.read"), read_row("registry.second")]),
+            ),
+        );
+        let actions = read_installed_order_actions(data.path(), ADDON_APP_ID);
+        assert_eq!(
+            actions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["registry.read", "registry.second"],
+            "the registry's rows win for a shared id (R-3.5)"
+        );
+    }
+
+    /// ST-4 (c) / R-2.5 (folder half) — an addon declaration that changed under
+    /// its recorded declaration pin fails closed to zero actions. Controls: the
+    /// untouched pinned declaration reads; dropping the pin lets the changed
+    /// bytes read again.
+    #[test]
+    fn a_pinned_addon_declaration_that_changed_fails_closed() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let original = orders_manifest(ADDON_APP_ID, json!([read_row("notes.list")]));
+        let dir = write_addon_order_app(data.path(), "orders-app", &original);
+
+        // CONTROL: no pin recorded — the addon declaration reads.
+        assert_eq!(
+            read_installed_order_actions(data.path(), ADDON_APP_ID).len(),
+            1,
+            "an unpinned addon declaration reads"
+        );
+
+        let declaration_path = dir.join(PACKAGE_MANIFEST_FILENAME);
+        let recorded = std::fs::read(&declaration_path).expect("read declaration");
+        local_backend::record_folder_declaration_pin(
+            data.path(),
+            ADDON_APP_ID,
+            &store::sha256_hex(&recorded),
+        )
+        .expect("record pin");
+
+        // The UNCHANGED pinned declaration still reads.
+        assert_eq!(
+            read_installed_order_actions(data.path(), ADDON_APP_ID).len(),
+            1,
+            "the untouched declaration reads under its pin"
+        );
+
+        // One changed byte — still a valid declaration — under the pin is
+        // `integrity_mismatch`: fail-closed to zero actions.
+        let mutated = original.replace("notes.list", "notes.mutated");
+        assert_ne!(mutated, original);
+        std::fs::write(&declaration_path, &mutated).expect("write mutated declaration");
+        assert!(
+            read_installed_order_actions(data.path(), ADDON_APP_ID).is_empty(),
+            "a pinned declaration that changed declares zero actions"
+        );
+
+        // CONTROL: dropping the pin (what a consent revoke does) reads the
+        // changed bytes again.
+        local_backend::drop_folder_declaration_pin(data.path(), ADDON_APP_ID).expect("drop pin");
+        let actions = read_installed_order_actions(data.path(), ADDON_APP_ID);
+        assert_eq!(
+            actions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["notes.mutated"],
+            "without a recorded pin the changed declaration reads again"
+        );
+    }
+
+    /// ST-4 (d) / F-4 edge — the addon read has NO cache: a declaration
+    /// rewritten on disk with no pin is observed on the next call.
+    #[test]
+    fn the_addon_declaration_read_is_per_call() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let dir = write_addon_order_app(
+            data.path(),
+            "orders-app",
+            &orders_manifest(ADDON_APP_ID, json!([read_row("notes.list")])),
+        );
+        assert_eq!(
+            read_installed_order_actions(data.path(), ADDON_APP_ID).len(),
+            1,
+            "one row is declared yet"
+        );
+
+        std::fs::write(
+            dir.join(PACKAGE_MANIFEST_FILENAME),
+            orders_manifest(
+                ADDON_APP_ID,
+                json!([read_row("notes.list"), read_row("notes.snapshot")]),
+            ),
+        )
+        .expect("rewrite declaration");
+        let actions = read_installed_order_actions(data.path(), ADDON_APP_ID);
+        assert_eq!(
+            actions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["notes.list", "notes.snapshot"],
+            "the NEW addon declaration is read on the next call — no cached set survives"
+        );
+    }
+
+    /// ST-4 (e) — an absent or malformed addon declaration, or a malformed id,
+    /// declares zero actions — never a partial or optimistic set.
+    #[test]
+    fn an_absent_or_malformed_addon_declaration_declares_nothing() {
+        let data = tempfile::tempdir().expect("tempdir");
+
+        // An EMPTY addon folder holds no app.
+        let root = data.path().join("addon-apps");
+        std::fs::create_dir_all(&root).expect("root");
+        addon_folder::write_addon_folder(data.path(), Some(&root)).expect("set folder");
+        assert!(read_installed_order_actions(data.path(), ADDON_APP_ID).is_empty());
+
+        // A folder missing its `fredo-app.json` never resolves.
+        let no_manifest = root.join("no-manifest");
+        std::fs::create_dir_all(&no_manifest).expect("dir");
+        std::fs::write(no_manifest.join("index.html"), b"<!doctype html>").expect("index");
+        std::fs::write(no_manifest.join("main.js"), b"export function mount() {}").expect("main");
+        assert!(
+            read_installed_order_actions(data.path(), "qa3507-no-manifest").is_empty(),
+            "a folder without a declaration declares nothing"
+        );
+
+        // A malformed declaration is refused by the shipped parser — zero actions.
+        write_addon_order_app(data.path(), "broken", "{ not json");
+        assert!(
+            read_installed_order_actions(data.path(), ADDON_APP_ID).is_empty(),
+            "a malformed addon declaration declares nothing"
+        );
+
+        // Malformed and reserved ids never reach either root.
+        assert!(read_installed_order_actions(data.path(), "../../etc").is_empty());
+        assert!(read_installed_order_actions(data.path(), "").is_empty());
+        assert!(read_installed_order_actions(data.path(), "terminal").is_empty());
     }
 }
