@@ -194,21 +194,32 @@
   wrong. **Mutation:** sort actions by id or cap at a hardcoded list → the order/count clauses redden.
   **Edge:** Wireframe 14; terminal 2; empty args; consequence present vs null; grounding + screen + catalogue together.
 
-- [x] **F-11 (Q-11 · R-2a, ST-1) `[seam]` — `buildOrderCatalogue` model, tool definitions and scope derivation.**
+- [ ] **F-11 (Q-11 · R-2a, ST-1) `[seam]` — `buildOrderCatalogue` model, tool definitions and scope derivation.**
+  > **Re-cut #3572 (old → new):** the expected line read "installed origin ⇒ `scope: 'otherWebview'`,
+  > `actions: []`" and the edge read "installed-origin". That was the origin-only rule. The rule is
+  > now REGISTRY PRESENCE with origin as the unregistered fallback (`orderSurfaceScopeFor`): a
+  > REGISTERED installed surface ⇒ `scope: 'host'` + its declared actions; an UNREGISTERED
+  > installed-origin id ⇒ `scope: 'otherWebview'`, `actions: []`; a built-in/unknown app with no
+  > registered surface stays `scope: 'host'`, `actions: []` (D-3). Re-execute in the #3572 round.
   Pin `orderCatalogue.test.ts`.
   **Expected:** `OrderCatalogue` = `{ appId, appName, scope, actions }`; every entry carries the complete
   field set `id,label,description,risk,undoable,consequence,args,parameters` (risk from
   `classifyOrderAction`, `args` verbatim in declaration order, `parameters` = `{ type:'object', properties, required }`
   derived one property per arg with the arg's type and `required` naming only required args); Wireframe
-  **14** entries in declaration order (**re-cut #3467**; pre-#3467 reading: 4); terminal 2; installed origin ⇒ `scope: 'otherWebview'`, `actions: []`;
+  **14** entries in declaration order (**re-cut #3467**; pre-#3467 reading: 4); terminal 2; a REGISTERED
+  installed-origin surface (registered in this webview via `registerOrderSurface`) ⇒ `scope: 'host'`
+  with its declared actions; an UNREGISTERED installed-origin id ⇒ `scope: 'otherWebview'`, `actions: []`;
   an app with no declared surface (`mission-monitor`) ⇒ `scope: 'host'`, `actions: []`;
   `orderCatalogueToolDefinitions` one definition per action with `name === id` and equal parameters; names
-  re-exported from `shared/order/index.ts`.
+  re-exported from `shared/order/index.ts` (plus `orderSurfaceScopeFor`).
   **fails if:** an entry field is missing, the schema property/required set disagrees with the declared
-  args, a declared action is dropped/reordered, or scope is wrong for an installed/unknown app.
-  **Mutation:** derive `required` as all args → the schema equality reddens. **Edge:** Wireframe 14
+  args, a declared action is dropped/reordered, or scope is wrong for a registered/unregistered
+  installed-origin, built-in or unknown app.
+  **Mutation:** derive `required` as all args → the schema equality reddens; revert `orderSurfaceScopeFor`
+  to the origin-only rule → the registered-installed `host` + actions assertion reddens. **Edge:** Wireframe 14
   (**re-cut #3467**; pre-#3467: 4);
-  terminal 2; `mission-monitor`; installed-origin; arg types string/number/boolean; required + optional mix.
+  terminal 2; `mission-monitor`; a registered installed surface; an unregistered installed-origin id; arg
+  types string/number/boolean; required + optional mix.
 
 - [x] **F-12 (Q-12 · R-2a, ST-3) `[live]` — a bound turn's catalogue reaches the model turn and writes its injection receipt.**
   On the served spec tip: teleport Fredo over Wireframe until `[data-testid="fredo-companion-composer"]`
@@ -313,7 +324,8 @@
   **fails if:** truncation silently clips, the marker counts are wrong, an action line is cut mid-line,
   or a multi-byte character pushes the UTF-8 byte count over the bound. **Mutation:** slice at 8192
   characters instead of UTF-8 bytes → the multi-byte control reddens. **Edge:** exact boundary; one byte
-  over; multi-byte description; zero actions; otherWebview.
+  over; multi-byte description; zero actions; unregistered installed-origin (otherWebview) — re-cut
+  #3572 (was "otherWebview"; a registered installed surface renders actions, F-34).
 
 ---
 
@@ -487,19 +499,30 @@
 
 ## AC5 — honesty (R-5a … R-5c)
 
-- [x] **F-34 (Q-34 · R-5a, ST-1) `[seam]` — zero-actions and otherWebview markers, never conflated.**
+- [ ] **F-34 (Q-34 · R-5a, ST-1) `[seam]` — zero-actions, otherWebview and registered-installed-surface catalogue renderings, never conflated.**
+  > **Re-cut #3572 (old → new):** the prior pin drove the installed-origin arm as ALWAYS
+  > `scope: 'otherWebview'`, `actions: []` (the origin-only rule). The arm now splits: a REGISTERED
+  > installed surface renders `scope: 'host'` + its declared actions + the `RULE:` line and NO
+  > `DECLARED ACTIONS: not visible from this webview` marker; an UNREGISTERED installed-origin id keeps
+  > the other-webview arm (control). Re-execute in the #3572 round.
   Pins `orderCatalogue.test.ts` + `companionDispatch.test.ts`: `buildOrderCatalogue` on a zero-actions host
-  app (`mission-monitor`) and on an installed-origin app (`scope: 'otherWebview'`, `actions: []`), then
-  render the catalogue message.
+  app (`mission-monitor`), on an installed-origin app with NO registered surface (`scope: 'otherWebview'`,
+  `actions: []`), and on an installed-origin app WITH its surface registered in this webview
+  (`registerOrderSurface`; `scope: 'host'` + actions), then render the catalogue message.
   **Expected:** zero-actions host gives `DECLARED ACTIONS: none` plus the plain statement that the app
-  declares no actions and the companion cannot carry out an order there; otherWebview gives
+  declares no actions and the companion cannot carry out an order there; unregistered otherWebview gives
   `DECLARED ACTIONS: not visible from this webview` plus a line that the companion cannot read this app's
   declared actions and must not claim the app cannot do something, and does NOT contain
-  `DECLARED ACTIONS: none`; the markers equal the contract-block constants.
-  **fails if:** the two markers are swapped/conflated, otherWebview contains the zero-actions marker, or a
-  helper sentence is missing. **Mutation:** return the zero-actions string for otherWebview → the
-  cross-absence assertion reddens. **Edge:** zero-actions host; otherWebview; an app with actions
-  (control: neither marker appears).
+  `DECLARED ACTIONS: none`; the REGISTERED installed surface renders the header + action lines + the
+  `RULE:` line and does NOT contain either marker (nor `DECLARED ACTIONS: none`); the markers equal the
+  contract-block constants.
+  **fails if:** the two markers are swapped/conflated, otherWebview contains the zero-actions marker, a
+  helper sentence is missing, or a registered installed surface renders the other-webview marker / no
+  action lines. **Mutation:** return the zero-actions string for otherWebview → the cross-absence
+  assertion reddens; return the other-webview marker for a registered installed surface → the
+  registered-installed arm reddens. **Edge:** zero-actions host; unregistered installed-origin
+  (otherWebview); registered installed surface (`host` + actions); an app with actions (control: neither
+  marker appears).
 
 - [x] **F-35 (Q-35 · R-5b) `[seam]` — an undeclared id against a zero-actions app or in a multi-step run refuses with zero dispatch and zero state change; observe-only precedence.**
   Pins `useOrderSkillDispatch.test.tsx` + `orderDecision.test.ts` (normal and observe-only arms).
@@ -533,8 +556,10 @@
   `RULE: Select ONLY an action id listed above in the order skill. If no listed action can carry out the request, say plainly that Wireframe cannot do that and call the order skill for nothing.`
   (appName substituted), present for Wireframe and terminal with their own app names.
   **fails if:** the RULE line is absent, reworded, or omits the app name. **Mutation:** drop the RULE
-  sentence → the literal assertion reddens. **Edge:** Wireframe; terminal; zero-actions and otherWebview
-  shapes carry their own honesty helper sentences from the contract block.
+  sentence → the literal assertion reddens. **Edge:** Wireframe; terminal; zero-actions host and
+  unregistered installed-origin (otherWebview) shapes carry their own honesty helper sentences from the
+  contract block; a registered installed surface renders its action lines + `RULE:` (F-34) — re-cut
+  #3572 (was "zero-actions and otherWebview shapes").
 
 - [x] **F-38 (Q-38 · R-5a / R-5c) `[live, method-limited prose leg disclosed]` — live honesty reading with deterministic observables.**
   On the served spec tip, place Fredo over an app whose declared surface cannot fulfil the request
