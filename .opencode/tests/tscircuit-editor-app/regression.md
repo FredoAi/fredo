@@ -218,10 +218,12 @@
 
 > Slice 1 changes (round 2 — the **deliberate** host change set, re-cut by the Fix Plan round 2;
 > the plan's "zero host diff" claim is SUPERSEDED): `third-party-apps/tscircuit-editor/fredo-app.json`
-> (the two read rows in `capabilities.orderActions`), `main.js` (the app-mode declaration + the
+> (the two read rows in `capabilities.orderActions` as Slice 1 declared them — re-cut to the
+> six-row set by Spec #3581, F-63), `main.js` (the app-mode declaration + the
 > `fredo-order-step` handler), `scripts/tscircuit-app/upstream.patch` + the regenerated
-> `third-party-apps/tscircuit-editor/editor/**` (the read-only editor control bridge, now wiring
-> `RunFrame`'s `onRunCompleted`), `third-party-apps/tscircuit-editor/README.md` (create),
+> `third-party-apps/tscircuit-editor/editor/**` (the read-only editor control bridge as Slice 1
+> shipped it, now wiring `RunFrame`'s `onRunCompleted` — superseded by the bridge **v2** write/undo
+> half on Slice 2A, F-62), `third-party-apps/tscircuit-editor/README.md` (create),
 > `docs/ARCHITECTURE.md`, and the **two deliberate host files**
 > `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` (ST-4 — the order
 > declaration read resolves the ONE published declaration source) and
@@ -396,3 +398,112 @@
     read leg's `BEACON_TIMEOUT_MS` = `BEACON_NONCE_TTL_MS` = 2 000 is not moved).
   - FAIL IF: any prior suite's row reddens on the Slice 1 tip, or a prior-suite row still asserts
     the superseded 2 000 ms act-leg bound / canonical-only order read.
+
+---
+
+## Slice 2A (Spec #3581) — the "must not change" baseline
+
+> Slice 2A changes: `third-party-apps/tscircuit-editor/{fredo-app.json, main.js, README.md}` (six
+> rows, four editing handler arms, app-mode saved-design entries + prompt, backend/README re-cut),
+> `scripts/tscircuit-app/backend/src/{main.rs,store.rs}` + the rebuilt staged
+> `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` (saved-design library),
+> `scripts/tscircuit-app/upstream.patch` + the regenerated `third-party-apps/tscircuit-editor/editor/**`
+> (bridge v2 write/undo half), `apps/ui/src/shared/order/orderRun.ts` and
+> `apps/ui/src/shared/components/companion/OrderConfirmation.tsx` (+ the two QA-owned suites), and
+> `docs/ARCHITECTURE.md` + `docs/SECURITY.md`. Everything else is the no-change baseline below.
+> A regression case asserts the BEHAVIOUR; a byte comparison is a control beside it (G-585).
+
+- [ ] **R-29 — the Slice 2A boundary: no host/opencode-plugin change; `apps/ui` exactly the two
+  gate source files + two QA-owned suites; capabilities/CSP unchanged.** `git diff origin/main HEAD
+  --stat -- apps/tauri/** apps/opencode-plugin/**` is EMPTY; `git diff origin/main HEAD --stat --
+  apps/ui/**` is exactly `apps/ui/src/shared/order/orderRun.ts`,
+  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
+  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
+  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx`; Read
+  `INSTALLED_APP_CSP`, `capabilities/installed-app-commands.json`, `tauri.conf.json`; run the
+  installed-tier pins with their reddening controls; re-run F-2/F-25.
+  - EXPECTED: the four-path `apps/ui` diff and empty host/opencode-plugin diff; `INSTALLED_APP_CSP`
+    the 8-directive baseline; the ordered 8-entry named permission set; both CSPs only the one
+    appended `frame-src http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; the pins
+    green; the editor opens only behind #3463 + #3504; no new command/capability/`core:*`/CSP/
+    consent/transport/file-write surface; no `/api/exports/*` or `exports/` dir.
+  - FAIL IF: any host or opencode-plugin path changed; an `apps/ui` path outside the four changed;
+    a new capability/permission/CSP directive appears; a pin red/deleted without replacement; or
+    the gates are bypassed.
+
+- [ ] **R-30 — the shipped gate invariants are unchanged beyond the bounded `code` disclosure.**
+  `git diff origin/main HEAD --stat -- apps/ui/src/shared/order/orderReply.ts
+  apps/ui/src/shared/order/orderDispatch.ts apps/ui/src/shared/order/confirmGate.ts
+  apps/ui/src/shared/order/actionRisk.ts apps/ui/src/shared/order/orderFlight.ts` EMPTY; Read
+  `orderRun.ts` constants (`ORDER_RUN_MAX_STEPS = 8`, `ORDER_RUN_MAX_STEP_TEXT = 192`,
+  `ORDER_RUN_PAYLOAD_ARG_NAME = 'text'`), `orderReply.ts` (`OrderRunUnrenderableCause` union, the
+  refusal sentences), `apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`; run
+  `pnpm --filter @fredo/ui test:run orderDispatch useOrderSkillDispatch orderScopeSeparation
+  confirmGate` and the shipped offer pins.
+  - EXPECTED: the five gate modules unchanged; the constants/cause union/sentences unchanged; the
+    offer schema exactly `action` + optional `arguments`; observe-only refuses every act; grants
+    user-minted single-use (`ORDER_GRANT_LIMIT = 20`, `ORDER_UNDO_DEPTH = 20`); one gate decision
+    per run; halt on first failure with later `not-run`; `unknown` fail-closed; the shipped `text`
+    payload branch and its assertions stay green unmodified (the only intended re-cut is the
+    `_motionReduce` file-wide count for the backdrop clause).
+  - FAIL IF: a listed module changed; a constant/sentence changed; a new cause or refusal code; an
+    offer schema property; an observe-only act allowed; or an existing `text` payload assertion
+    was edited.
+
+- [ ] **R-31 — the shipped reads and the app-mode seam are unchanged; the saved-design context
+  entry is additive.** Re-run the Slice 1 read rows (F-49/F-52/F-53/F-54) and the `.opencode/tests/
+  app-mode/` regression rows; Read `main.js` app-mode declaration and the `fredo-order-step`
+  listener.
+  - EXPECTED: `tscircuit.design.read` / `tscircuit.preview.run` behave as before (declarations
+    unchanged, handler arms unchanged, settle inside the act-leg `BEACON_RUN_TIMEOUT_MS = 6_000`
+    window, one-shot respond); the app-mode turn order/facts/catalogue-scope rows stay green; the
+    context keeps its Slice 1 keys/caps and only ADDS `design.saved`/`design.savedCount`; the one
+    `fredo-order-step` listener on `document` is unchanged in shape.
+  - FAIL IF: a read arm regresses (its `unchanged`/`failed`/`refused` outcomes change); an app-mode
+    regression row reddens; a Slice 1 context key is removed or its cap changed; or a second
+    listener/skill/dispatch path appears.
+
+- [ ] **R-32 — save/load leave the existing data flow, notices and credits intact.** Re-run F-28
+  (editor save/load via `/api/files/*`) and F-42; `git diff origin/main HEAD --stat --
+  third-party-apps/tscircuit-editor/NOTICE docs/THIRD_PARTY_NOTICES.md
+  apps/ui/src/applications/settings-app/credits/credits.generated.ts
+  third-party-apps/tscircuit-editor/provenance.json` EMPTY; run `pnpm --filter @fredo/ui test:run
+  creditsGenerator`; list the backend data dir; check `scripts/tscircuit-app/backend/Cargo.toml`.
+  - EXPECTED: the existing editor save/list/get flow and `designs/default.json` shape unchanged;
+    `designs/saved/<designId>.json` is the ONLY new layout under the data dir; no `exports/`
+    directory/route; `NOTICE`/`§8`/`credits.generated.ts`/`provenance.json` byte-identical and the
+    credits staleness gate green (no regeneration); the backend crate std-only; the 40-hex upstream
+    commit one value across the five places.
+  - FAIL IF: the `/api/files/*` flow regresses or `designs/default.json` changes shape; an
+    `exports/` path appears; a notices/credits/provenance file changed; the credits gate is red; or
+    a dependency is added.
+
+- [ ] **R-33 — docs retention: the retained Slice 1 statements survive; `docs/authoring-applications.md`
+  is unchanged.** Read `docs/SECURITY.md` (`:65` app-mode-as-data, companion-orders section,
+  installed boundary), `docs/authoring-applications.md` §3.1/§3.1.4/§3.2, `docs/ARCHITECTURE.md`;
+  `git diff origin/main HEAD --stat -- docs/`.
+  - EXPECTED: the retained Slice 1 contract sentences survive (addon-folder/registry resolution,
+    `BEACON_RUN_TIMEOUT_MS = 6_000` vs read-leg 2 000, the `runPreview()` error wiring, no new
+    transport/capability/consent, the #3463/#3504 gates); `docs/` diff is exactly
+    `docs/ARCHITECTURE.md` + `docs/SECURITY.md` (F-59/F-DOC-2/F-DOC-3); `docs/authoring-applications.md`,
+    `docs/THIRD_PARTY_NOTICES.md`, `docs/FAQ.md`, `docs/CLI_GUIDE.md`, `docs/SETUP.md` unchanged.
+  - FAIL IF: a retained sentence was removed or falsified; a superseded Slice 1 sentence survives
+    as the present claim; or an unexpected doc changed.
+
+- [ ] **R-34 — the prior suites' overlapping rows stay green with the Slice 2A re-cuts applied.**
+  Run the named suites (or their named pins inside `pnpm --filter @fredo/ui test:run` and the
+  committed sweep): `app-mode`, `installed-order`, `order-loop`, `order-run`, `order-run-model`,
+  `order-confirmation`, `order-classification`, `terminal-order`, `local-backend`,
+  `installed-apps-host`, `installable-apps`, `companion-teleport-binding`.
+  - EXPECTED: their regression rows green on the Slice 2A tip; the QA re-cuts read green as
+    re-cut: `order-confirmation` **F-CF-3** (the 192 bound covers non-`code` args; a second payload
+    is `text` OR `code`; the code bound 16 384 bytes/16 385 refused), **F-CF-5** (code payload
+    rendering unit row), its **A11Y-REDUCED-MOTION** row (both dialog slots); `order-run-model`
+    **F-RM-3** (THREE declared bounds: 8 steps / 192 painted chars / 16 384 code bytes; payload
+    step `text` OR `code`), **F-RM-6** (code-bound unit row); the re-cut `tscircuit-editor-app`
+    rows F-5/F-43/F-44/F-46/F-51/F-55/F-57/F-58/F-59/F-60/F-61/F-62; `order-run` and
+    `terminal-order` unchanged (the shipped `text` payload branch is the control); the purity sweep
+    green with its positive control.
+  - FAIL IF: any prior suite's row reddens on the Slice 2A tip; a prior row still asserts the
+    superseded two-row/read-only/no-write-method world; or an unchanged suite unexpectedly reddens
+    (route it to its owner, never edit it in the round).
