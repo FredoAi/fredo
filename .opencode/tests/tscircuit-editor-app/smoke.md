@@ -87,26 +87,66 @@
 > .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` →
 > `SELFTEST=pass` (F-51).
 
-- [ ] **S-17: the manifest declares the two read rows and the addon scan lists the app** — Read
-  `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has the two rows
-  `tscircuit.design.read`, `tscircuit.preview.run`); `installed_apps_list` → zero `invalidFolders`,
-  the `tscircuit-editor` entry lists. Expected: `manifestVersion: 4`; the two rows with `risk:
-  read`, `undoable: false`, `args: []`, no `hostAction`. A folder reported `entry_missing` is a
+- [ ] **S-17: the manifest declares the six rows and the addon scan lists the app (RE-CUT by
+  Spec #3581, Slice 2A)** — Read
+  `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has the SIX rows:
+  the two reads `tscircuit.design.read`, `tscircuit.preview.run` + the four editing rows
+  `tscircuit.design.create`, `tscircuit.code.edit`, `tscircuit.design.save`,
+  `tscircuit.design.load`; no `tscircuit.export.manufacture`); `installed_apps_list` → zero
+  `invalidFolders`, the `tscircuit-editor` entry lists. Expected: `manifestVersion: 4`; the four
+  editing rows with the declared risks (`changing`/`changing`/`changing`/`destructive`), the two
+  consequences present, all app-local (no `hostAction`). A folder reported `entry_missing` is a
   named blocker for every live case.
-- [ ] **S-18: the bound turn carries the app-mode prompt + context and the two-row catalogue on the
-  addon-folder route (RE-CUT by the round-2 Fix Plan, ST-4)** — pre-state: the addon folder points
-  at `<repo>/third-party-apps` (the primary install route); bind the companion to the editor; query
+- [ ] **S-18: the bound turn carries the app-mode prompt + context and the six-row catalogue on the
+  addon-folder route (RE-CUT by the round-2 Fix Plan, ST-4, RE-CUT by Spec #3581 Slice 2A)** —
+  pre-state: the addon folder points at `<repo>/third-party-apps` (the primary install route);
+  consent granted after the final manifest bytes; bind the companion to the editor; query
   `telemetry_spans` for the bound turn's `companion.injection` row. Expected: `appModePromptBytes`
   >0 (≤4096), `appModeContextBytes` >0 (≤8192), `appModeContextDigest` non-empty,
-  `appModeContextOmitted` false, `orderActionCount: 2`, `orderSurfaceScope: 'host'`,
-  `orderSurfaceDigest` non-empty and ≠ `15202279b28c9e`. A zero prompt, a count ≠ 2, a scope other
-  than `host` or the zero-catalogue digest `15202279b28c9e` is a smoke FAIL (F-44/F-45). CONTROL:
-  the zip-install route reads the same `2` / `host` / non-empty digest ≠ `15202279b28c9e`.
+  `appModeContextOmitted` false, `orderActionCount: 6`, `orderSurfaceScope: 'host'`,
+  `orderSurfaceDigest` non-empty and ≠ `15202279b28c9e`. A zero prompt, a count other than 6, a
+  scope other than `host` or the zero-catalogue digest `15202279b28c9e` is a smoke FAIL
+  (F-44/F-45). CONTROL: the zip-install route reads the same `6` / `host` / non-empty digest ≠
+  `15202279b28c9e`.
 - [ ] **S-19: `tscircuit.design.read` settles unconfirmed** — ask the companion to read the design;
   read the settle text on `main` and the reply `outcomes`. Expected: no confirmation dialog; settle
   `Done - Read the design in tscircuit Editor`; outcome `{status:'unchanged'}`; no design write in
   `backend-access.log`. (F-49.)
 - [ ] **S-20: the handler harness is green** — `node
-  .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs` → `SELFTEST=pass` and
-  `CASES=... FAILED=0 EXITCODE=0`; quote the case lines. A `SUBJECT=absent` reading means the Slice
-  1 handler/app-mode declaration is not in `main.js` yet (a named blocker for the live rows, F-51).
+  .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` →
+  `SELFTEST=pass`; then `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs`
+  → `CASES=34 FAILED=0 EXITCODE=0`; quote the case lines. A `SUBJECT=absent` reading means the
+  handler/app-mode declaration is not in `main.js` yet (a named blocker for the live rows, F-51).
+
+## Slice 2A (Spec #3581) — the editing actions and the bounded `code` disclosure quick paths
+
+> Pre-state: the `README.md` Slice 2A pre-state (addon folder → `<repo>/third-party-apps`; consent
+> granted AFTER the final manifest bytes; open with `acknowledge: true`; companion bound to
+> `installed-tscircuit-editor`); the harness first-green leg and the probe `-Action SelfTest`
+> first-green (README).
+
+- [ ] **S-21: the harness is green (34 cases)** — the `--selftest` and subject commands above;
+  expected `CASES=34 FAILED=0 EXITCODE=0` (quote the `manifest-rows`, `manifest-handler-census`,
+  `readme-matches-manifest` and the `order-*-performed` lines). `SELFTEST=fail` is an instrument
+  defect; `SUBJECT=absent` is a named blocker. (F-51.)
+- [ ] **S-22: a confirmed save lands a saved copy** — companion bound; ask to save the current
+  design under a name; read the dialog → Confirm; probe `-Action DesignFile -Saved -DataDir
+  <env-root>/data/installed-apps-backend-data/tscircuit-editor` → a `DESIGN id=<slug>` line;
+  `-Action AccessLog` → `POST /api/designs/save 200`. A missing file, a non-slug id or a missing
+  access-log line is a smoke FAIL (F-74/F-71).
+- [ ] **S-23: the code payload dialog shows the full code** — companion bound; ask to edit the
+  circuit code with a code longer than 192 chars; read the dialog on `main`: the group label
+  `The circuit code that will be applied`, `[data-order-payload]` = the code JSON,
+  `[data-order-payload-bytes]` = its UTF-8 byte length, ZERO `[data-order-submit]` and ZERO
+  `[data-order-session]`; Cancel. A clipped block or a submit/session hook is a smoke FAIL
+  (F-CODE-1).
+- [ ] **S-24: a code over 16 384 UTF-8 bytes refuses before the gate** — companion bound; propose a
+  `tscircuit.code.edit` with a code of 16 385 bytes; expected: NO dialog, the shipped refusal
+  sentence `I can't show you exactly an argument too long to show you in full would do in tscircuit
+  Editor, so I did not run it.`, design unchanged. A dialog or an applied change is a smoke FAIL
+  (F-CODE-3).
+- [ ] **S-25: the Slice 2A scans are clean** — run the two `guard-universe.ps1` commands of
+  `fixtures/README.md` (`slice2a-absence-tokens.txt` over `third-party-apps/tscircuit-editor` and
+  `scripts/tscircuit-app`; `slice2a-stale-claims.txt` over `docs` and
+  `third-party-apps/tscircuit-editor`) through `run-exitcode.ps1`: each prints `HITS: 0`,
+  `EXITCODE=0` with `SCANNED:`/`EXCLUDED:`. Any hit is a smoke FAIL (F-58/F-78/F-DOC-1/F-DOC-4).
