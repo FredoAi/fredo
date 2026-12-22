@@ -125,6 +125,18 @@
 - `.opencode/tests/settings/regression.md` — the Third-party apps pane.
 - `.opencode/tests/theming/regression.md` and `.opencode/tests/a11y-row-discipline/regression.md` —
   the theme tokens the shell paints from.
+- `.opencode/tests/app-mode/regression.md` — the shipped #3508/#3572 app-mode seam: the bound-turn
+  composition order, the four `companion.injection` facts, the installed app-mode carrier, the
+  catalogue scope (`orderSurfaceScopeFor`).
+- `.opencode/tests/installed-order/regression.md` — the installed order declaration + act leg
+  (#3291/#3433): the `orders` reply key, `fredo-order-step` on `installed-app-root`, the one-shot
+  `respond`, the outcome halt.
+- `.opencode/tests/order-loop/regression.md`, `order-run/regression.md`,
+  `order-run-model/regression.md`, `order-confirmation/regression.md`,
+  `order-classification/regression.md` — the gate, the `order` offer schema, observe-only refusal
+  and the closed risk vocabulary.
+- `.opencode/tests/companion-teleport-binding/regression.md` — the companion teleport/binding leg
+  the app-mode rides.
 
 ---
 
@@ -199,3 +211,100 @@
     the re-cut F-4/F-5/F-6/F-18/F-20.
   - FAIL IF: an external analytics/CDN token returns to the shipped package, the provenance commit
     drifts, or the Slice A re-cut rows still assert the retired absence copy.
+
+---
+
+## Slice 1 (Spec #3507) — the "must not change" baseline
+
+> Slice 1 changes: `third-party-apps/tscircuit-editor/fredo-app.json` (the two read rows in
+> `capabilities.orderActions`), `main.js` (the app-mode declaration + the `fredo-order-step`
+> handler), `scripts/tscircuit-app/upstream.patch` + the regenerated
+> `third-party-apps/tscircuit-editor/editor/**` (the read-only editor control bridge),
+> `third-party-apps/tscircuit-editor/README.md` (create) and `docs/ARCHITECTURE.md`. Everything
+> else is the no-change baseline below. A regression case asserts the BEHAVIOUR; a byte comparison
+> is a control beside it, never the proof (G-585).
+
+- [ ] **R-21 — zero host diff: `apps/tauri/**`, `apps/ui/**`, `apps/opencode-plugin/**` are
+  unchanged; notices/credits stay in step.** `git diff origin/main HEAD --stat -- apps/tauri apps/ui
+  apps/opencode-plugin` (empty); Read `docs/THIRD_PARTY_NOTICES.md`; `pnpm --filter @fredo/ui
+  test:run` (the credits staleness gate green).
+  - EXPECTED: zero changed paths under the three host trees; `docs/THIRD_PARTY_NOTICES.md` and the
+    credits artifact unchanged (Slice 1 adds no third-party dependency, so no notice/credits
+    co-change); the credits gate green; the only product docs changed are the Slice 1 paths
+    (`docs/ARCHITECTURE.md`).
+  - FAIL IF: any path under `apps/tauri`, `apps/ui` or `apps/opencode-plugin` changed; a notices or
+    credits path changed with no new dependency; or the credits gate is red.
+
+- [ ] **R-22 — ACL / CSP / consent unchanged; the editor stays behind #3463 and #3504.** Read
+  `apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs` `INSTALLED_APP_CSP`,
+  `apps/tauri/src-tauri/capabilities/installed-app-commands.json`,
+  `apps/tauri/src-tauri/tauri.conf.json`; run the installed-tier pins
+  (`exactly_one_capability_reaches_the_installed_tier`,
+  `every_other_capability_matches_no_installed_label`,
+  `the_host_csp_frames_only_the_fredoapp_origin`,
+  `the_local_backend_adds_no_command_no_capability_no_permission`,
+  `the_csp_is_the_baseline_plus_one_exact_port`, `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`);
+  re-run the #3463 acknowledgement gate (F-2) and the #3504 consent gate (F-25).
+  - EXPECTED: `INSTALLED_APP_CSP` byte-identical (the 8-directive baseline); the ordered 8-entry
+    named permission set; both CSPs carry only the one appended
+    `frame-src http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; the pins green; the
+    editor opens only behind the acknowledgement and the `high-risk.local-backend` consent; no new
+    command, capability, `core:*` grant, CSP change, transport or file-write surface.
+  - FAIL IF: a permission outside the ordered set appears; a second capability matches an installed
+    label; a new command/capability/CSP directive appears; or a pin is red/deleted/re-cut without a
+    replacement assertion and a reddening control.
+
+- [ ] **R-23 — the `order` offer schema, observe-only refusal, closed risk vocabulary and halt are
+  unchanged.** Read `apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`; run the
+  observe-only / offer pins (`useOrderSkillDispatch.test.tsx`, `orderDispatch.test.ts`,
+  `orderScopeSeparation.test.ts`).
+  - EXPECTED: the offer is exactly `action` plus optional `arguments` (no confirmation-shaped
+    property); observe-only refuses every act (reads included) while permitting catalogue/
+    observation reads; a run halts on the first failed/refused step and records later steps as
+    not-run; the closed risk vocabulary is `read`/`changing`/`destructive` with `unknown`
+    fail-closed; no second dispatch path or per-app companion skill.
+  - FAIL IF: a confirmation-shaped property appears; an observe-only act is allowed; a read is
+    exempted from the halt; a per-app skill or second dispatch path is added; or a risk class is
+    widened/downgraded.
+
+- [ ] **R-24 — the shipped app-mode seam (#3508/#3572) is unchanged.** Run the
+  `.opencode/tests/app-mode/` regression rows (or their named pins): the bound-turn composition
+  order, the four `companion.injection` facts (`appModePromptBytes`, `appModeContextBytes`,
+  `appModeContextDigest`, `appModeContextOmitted`), the installed app-mode carrier, the catalogue
+  scope (`orderSurfaceScopeFor`).
+  - EXPECTED: the seam's rows stay green; the turn order `[grounding?, screen-context?, catalogue?,
+    persona, app-mode?, user]`; the four facts; the `app-mode` reply key; the host-scope catalogue
+    derivation.
+  - FAIL IF: a seam row reddens on the Slice 1 tip, or the turn order / the four facts / the
+    catalogue scope changed.
+
+- [ ] **R-25 — the installed order-action carrier (#3291/#3433) is unchanged.** Run the
+  `.opencode/tests/installed-order/` regression rows (or their named pins).
+  - EXPECTED: the `orders` reply key, `fredo-order-step` dispatched on `installed-app-root`, the
+    one-shot `respond`, the outcome halt and the `attemptedEntry` read-risk mapping stay green.
+  - FAIL IF: a carrier row reddens on the Slice 1 tip, or a carrier behaviour changed.
+
+- [ ] **R-26 — the editor package's Slice A/B behaviour is unchanged beyond the declared additions.**
+  Re-run `.opencode/tests/tscircuit-editor-app/` rows F-1..F-42 (with the F-5 re-cut noted in
+  `functional.md`).
+  - EXPECTED: the honest states (F-4/F-20/F-25/F-33), the local backend lifecycle
+    (F-21/F-28/F-29/F-31/F-32), the CSP allowance (F-35..F-40), the offline flow (F-26/F-34) and the
+    provenance (F-42) stay green; F-5's re-cut clauses (the two `orderActions` rows, the app-mode /
+    handler additions) read green; no other Slice A/B row reddens.
+  - FAIL IF: any Slice A/B row reddens on the Slice 1 tip beyond the F-5 re-cut.
+
+- [ ] **R-27 — docs retention: the retained statements stay accurate.** Read `docs/SECURITY.md`
+  (`:65` app-mode-as-data; `:237,240,261` installed boundary), `docs/authoring-applications.md`
+  §3.1/§3.1.4/§3.2, `docs/ARCHITECTURE.md`; `git diff origin/main HEAD --stat -- docs/`.
+  - EXPECTED: the retained sentences survive unedited; the `docs/` diff is only `docs/ARCHITECTURE.md`
+    (the Slice 1 contract); `docs/THIRD_PARTY_NOTICES.md`, `docs/SECURITY.md` and
+    `docs/authoring-applications.md` are unchanged; `docs/FAQ.md` unmodified.
+  - FAIL IF: a retained sentence was removed or falsified; or an unexpected doc changed.
+
+- [ ] **R-28 — the prior suites' overlapping rows stay green.** Run the suites named below (or their
+  named pins inside `cargo test --lib` and `pnpm --filter @fredo/ui test:run`).
+  - EXPECTED: `app-mode`, `installed-order`, `order-loop`, `order-run`, `order-run-model`,
+    `order-confirmation`, `order-classification`, `local-backend`, `installed-apps-host`,
+    `installed-apps-disclosure`, `installable-apps`, `companion-teleport-binding` regression rows
+    green on the Slice 1 tip.
+  - FAIL IF: any prior suite's row reddens on the Slice 1 tip.
