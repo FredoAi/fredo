@@ -448,6 +448,352 @@ index ed6312a..97553b7 100644
        </div>
      </Suspense>
    )
+diff --git a/src/components/package-port/CodeAndPreview.tsx b/src/components/package-port/CodeAndPreview.tsx
+index 71c3d63..c43ecb8 100644
+--- a/src/components/package-port/CodeAndPreview.tsx
++++ b/src/components/package-port/CodeAndPreview.tsx
+@@ -28,6 +28,14 @@ import {
+   ResizablePanelGroup,
+ } from "@/components/ui/resizable"
+ import type { ImperativePanelHandle } from "react-resizable-panels"
++import {
++  installFredoTscircuitEditorBridge,
++  markEditorPreviewErrored,
++  markEditorPreviewFinished,
++  markEditorPreviewStarted,
++  publishEditorBridgeContent,
++  uninstallFredoTscircuitEditorBridge,
++} from "@/fredo-editor-bridge"
+ 
+ const MIN_PANE_WIDTH = 280
+ const MOBILE_SPLIT_WIDTH = 768
+@@ -128,6 +136,33 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+     releaseId: releaseIdForVersion,
+   })
+ 
++  // Fredo: publish the read-only editor control bridge state and install
++  // `window.__FREDO_TSCIRCUIT_EDITOR__` (Slice 1 of #3507). The bridge exposes
++  // the editor's own in-memory state and its own Run control; it is installed
++  // on mount and replaced idempotently on a re-mount.
++  const bridgeContent = useMemo(
++    () => ({
++      designName: pkg?.name ?? "default",
++      files: localFiles.map((file) => ({
++        path: file.path,
++        content: file.content ?? "",
++      })),
++      mainFilePath: mainComponentPath ?? "",
++      currentFile: currentFile ?? "",
++      lastRunCode: state.lastRunCode,
++    }),
++    [pkg?.name, localFiles, mainComponentPath, currentFile, state.lastRunCode],
++  )
++
++  useEffect(() => {
++    publishEditorBridgeContent(bridgeContent)
++  }, [bridgeContent])
++
++  useEffect(() => {
++    const bridge = installFredoTscircuitEditorBridge()
++    return () => uninstallFredoTscircuitEditorBridge(bridge)
++  }, [])
++
+   const hasUnsavedChanges = useMemo(
+     () =>
+       (!isSaving &&
+@@ -471,6 +506,7 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+                     ...prev,
+                     lastRunCode: currentFileCode,
+                   }))
++                  markEditorPreviewStarted(currentFileCode)
+                 }}
+                 onRenderFinished={({ circuitJson }) => {
+                   const authToast = getEasyEdaProxyAuthToast({
+@@ -481,6 +517,10 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+ 
+                   setState((prev) => ({ ...prev, circuitJson }))
+                   toastManualEditConflicts(circuitJson, toast)
++                  markEditorPreviewFinished(circuitJson)
++                }}
++                onError={(error) => {
++                  markEditorPreviewErrored(error)
+                 }}
+                 mainComponentPath={mainComponentPath}
+                 onEditEvent={(event) => {
+diff --git a/src/fredo-editor-bridge.ts b/src/fredo-editor-bridge.ts
+new file mode 100644
+index 0000000..8a1d5f1
+--- /dev/null
++++ b/src/fredo-editor-bridge.ts
+@@ -0,0 +1,268 @@
++// Fredo: read-only editor control bridge (Slice 1 of #3507). The host frames
++// this bundle as a third-party Fredo app and reads the editor's in-document
++// state (and triggers the editor's own Run control) through
++// `window.__FREDO_TSCIRCUIT_EDITOR__`. Read-only: no write/undo methods, no
++// new dependency, no network request.
++export const TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"
++export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1
++export const TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000
++
++export type TscircuitPreviewStatus = "idle" | "running" | "rendered" | "error"
++
++export interface FredoTscircuitEditorFile {
++  path: string
++  content: string
++}
++
++export interface FredoTscircuitEditorState {
++  designName: string
++  files: FredoTscircuitEditorFile[]
++  mainFilePath: string
++  currentFile: string
++  previewStatus: TscircuitPreviewStatus
++  previewError: string
++  lastRunCode: string
++  hasCircuitJson: boolean
++}
++
++export interface FredoTscircuitPreviewResult {
++  status: "rendered" | "error"
++  error: string
++}
++
++export interface FredoTscircuitEditorBridge {
++  version: 1
++  getState(): FredoTscircuitEditorState
++  runPreview(): Promise<FredoTscircuitPreviewResult>
++}
++
++export interface FredoTscircuitEditorContent {
++  designName: string
++  files: FredoTscircuitEditorFile[]
++  mainFilePath: string
++  currentFile: string
++  lastRunCode: string
++}
++
++type FredoBridgeWindow = Window & {
++  __FREDO_TSCIRCUIT_EDITOR__?: FredoTscircuitEditorBridge
++  __TSCIRCUIT_LAST_EXECUTION_ERROR?: string
++}
++
++const EMPTY_EDITOR_STATE: FredoTscircuitEditorState = {
++  designName: "default",
++  files: [],
++  mainFilePath: "",
++  currentFile: "",
++  previewStatus: "idle",
++  previewError: "",
++  lastRunCode: "",
++  hasCircuitJson: false,
++}
++
++interface PendingPreview {
++  resolve: (result: FredoTscircuitPreviewResult) => void
++  timer: ReturnType<typeof setTimeout>
++}
++
++let editorState: FredoTscircuitEditorState = EMPTY_EDITOR_STATE
++let pendingPreview: PendingPreview | null = null
++
++function getBridgeWindow(): FredoBridgeWindow | null {
++  if (typeof window === "undefined") return null
++  return window as FredoBridgeWindow
++}
++
++function cloneEditorState(
++  state: FredoTscircuitEditorState,
++): FredoTscircuitEditorState {
++  return {
++    designName: state.designName,
++    files: state.files.map((file) => ({
++      path: file.path,
++      content: file.content,
++    })),
++    mainFilePath: state.mainFilePath,
++    currentFile: state.currentFile,
++    previewStatus: state.previewStatus,
++    previewError: state.previewError,
++    lastRunCode: state.lastRunCode,
++    hasCircuitJson: state.hasCircuitJson,
++  }
++}
++
++function settlePendingPreview(result: FredoTscircuitPreviewResult): void {
++  const pending = pendingPreview
++  if (!pending) return
++  pendingPreview = null
++  clearTimeout(pending.timer)
++  pending.resolve(result)
++}
++
++function readLastExecutionError(): string {
++  const host = getBridgeWindow()
++  if (!host) return ""
++  const value = host.__TSCIRCUIT_LAST_EXECUTION_ERROR
++  return typeof value === "string" ? value : ""
++}
++
++function toErrorMessage(error: unknown): string {
++  if (error instanceof Error) return error.message
++  if (typeof error === "string") return error
++  try {
++    return String(error)
++  } catch {
++    return "error"
++  }
++}
++
++function findRunButton(): HTMLButtonElement | null {
++  if (typeof document === "undefined") return null
++  const buttons = document.querySelectorAll<HTMLButtonElement>("button")
++  for (const button of buttons) {
++    if (button.textContent?.trim() === "Run") return button
++  }
++  return null
++}
++
++function clickEditorRunButton(): boolean {
++  const button = findRunButton()
++  if (!button || button.disabled) return false
++  button.click()
++  return true
++}
++
++/** Publishes the editor's in-memory content state (design, files, code). */
++export function publishEditorBridgeContent(
++  content: FredoTscircuitEditorContent,
++): void {
++  editorState = {
++    ...editorState,
++    designName: content.designName,
++    files: content.files.map((file) => ({
++      path: file.path,
++      content: file.content,
++    })),
++    mainFilePath: content.mainFilePath,
++    currentFile: content.currentFile,
++    lastRunCode: content.lastRunCode,
++  }
++}
++
++/** Records that the editor's own render started (Run control / fsMap change). */
++export function markEditorPreviewStarted(lastRunCode: string): void {
++  editorState = {
++    ...editorState,
++    lastRunCode,
++    previewStatus: "running",
++    previewError: "",
++  }
++  const host = getBridgeWindow()
++  if (host) {
++    // The runframe's error view only ever SETS
++    // `window.__TSCIRCUIT_LAST_EXECUTION_ERROR`; clearing it at render start
++    // keeps a previous run's error from being read as this run's result. A
++    // failing run's error view sets it again.
++    host.__TSCIRCUIT_LAST_EXECUTION_ERROR = undefined
++  }
++}
++
++/** Records that the editor's own render finished with circuit JSON. */
++export function markEditorPreviewFinished(
++  circuitJson: unknown,
++): FredoTscircuitPreviewResult {
++  const executionError = readLastExecutionError()
++  if (executionError) {
++    editorState = {
++      ...editorState,
++      previewStatus: "error",
++      previewError: executionError,
++      hasCircuitJson: false,
++    }
++    const result: FredoTscircuitPreviewResult = {
++      status: "error",
++      error: executionError,
++    }
++    settlePendingPreview(result)
++    return result
++  }
++  editorState = {
++    ...editorState,
++    previewStatus: "rendered",
++    previewError: "",
++    hasCircuitJson: circuitJson != null,
++  }
++  const result: FredoTscircuitPreviewResult = { status: "rendered", error: "" }
++  settlePendingPreview(result)
++  return result
++}
++
++/** Records an execution error reported by the editor's RunFrame. */
++export function markEditorPreviewErrored(error: unknown): string {
++  const message = toErrorMessage(error)
++  editorState = {
++    ...editorState,
++    previewStatus: "error",
++    previewError: message,
++    hasCircuitJson: false,
++  }
++  settlePendingPreview({ status: "error", error: message })
++  return message
++}
++
++function getEditorBridgeState(): FredoTscircuitEditorState {
++  try {
++    return cloneEditorState(editorState)
++  } catch {
++    return cloneEditorState(EMPTY_EDITOR_STATE)
++  }
++}
++
++function runEditorPreview(): Promise<FredoTscircuitPreviewResult> {
++  return new Promise<FredoTscircuitPreviewResult>((resolve) => {
++    // A newer request supersedes an unsettled one; the older caller resolves
++    // with the timeout arm so runPreview never rejects and never hangs.
++    if (pendingPreview) {
++      const previous = pendingPreview
++      pendingPreview = null
++      clearTimeout(previous.timer)
++      previous.resolve({ status: "error", error: "timeout" })
++    }
++    const timer = setTimeout(() => {
++      if (pendingPreview?.timer === timer) {
++        settlePendingPreview({ status: "error", error: "timeout" })
++      }
++    }, TSCIRCUIT_PREVIEW_TIMEOUT_MS)
++    pendingPreview = { resolve, timer }
++    // Trigger the editor's own Run control: the Run button RunFrame renders
++    // because CodeAndPreview passes `showRunButton`. The outcome is observed
++    // through the render lifecycle callbacks, never by clicking again.
++    clickEditorRunButton()
++  })
++}
++
++export function createFredoTscircuitEditorBridge(): FredoTscircuitEditorBridge {
++  return {
++    version: TSCIRCUIT_EDITOR_BRIDGE_VERSION,
++    getState: getEditorBridgeState,
++    runPreview: runEditorPreview,
++  }
++}
++
++export function installFredoTscircuitEditorBridge(): FredoTscircuitEditorBridge | null {
++  const host = getBridgeWindow()
++  if (!host) return null
++  const bridge = createFredoTscircuitEditorBridge()
++  host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL] = bridge
++  return bridge
++}
++
++export function uninstallFredoTscircuitEditorBridge(
++  bridge: FredoTscircuitEditorBridge | null,
++): void {
++  const host = getBridgeWindow()
++  if (!host || !bridge) return
++  if (host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL] === bridge) {
++    delete host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL]
++  }
++}
 diff --git a/src/fredo-posthog-stub.ts b/src/fredo-posthog-stub.ts
 new file mode 100644
 index 0000000..12ec886
