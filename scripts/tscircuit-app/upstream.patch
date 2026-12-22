@@ -449,10 +449,10 @@ index ed6312a..97553b7 100644
      </Suspense>
    )
 diff --git a/src/components/package-port/CodeAndPreview.tsx b/src/components/package-port/CodeAndPreview.tsx
-index 71c3d63..c43ecb8 100644
+index 71c3d63..89b63c6 100644
 --- a/src/components/package-port/CodeAndPreview.tsx
 +++ b/src/components/package-port/CodeAndPreview.tsx
-@@ -28,6 +28,14 @@ import {
+@@ -28,6 +28,15 @@ import {
    ResizablePanelGroup,
  } from "@/components/ui/resizable"
  import type { ImperativePanelHandle } from "react-resizable-panels"
@@ -460,6 +460,7 @@ index 71c3d63..c43ecb8 100644
 +  installFredoTscircuitEditorBridge,
 +  markEditorPreviewErrored,
 +  markEditorPreviewFinished,
++  markEditorPreviewRunCompleted,
 +  markEditorPreviewStarted,
 +  publishEditorBridgeContent,
 +  uninstallFredoTscircuitEditorBridge,
@@ -467,7 +468,7 @@ index 71c3d63..c43ecb8 100644
  
  const MIN_PANE_WIDTH = 280
  const MOBILE_SPLIT_WIDTH = 768
-@@ -128,6 +136,33 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -128,6 +137,33 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
      releaseId: releaseIdForVersion,
    })
  
@@ -501,7 +502,7 @@ index 71c3d63..c43ecb8 100644
    const hasUnsavedChanges = useMemo(
      () =>
        (!isSaving &&
-@@ -471,6 +506,7 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -471,6 +507,7 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
                      ...prev,
                      lastRunCode: currentFileCode,
                    }))
@@ -509,7 +510,7 @@ index 71c3d63..c43ecb8 100644
                  }}
                  onRenderFinished={({ circuitJson }) => {
                    const authToast = getEasyEdaProxyAuthToast({
-@@ -481,6 +517,10 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -481,6 +518,13 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
  
                    setState((prev) => ({ ...prev, circuitJson }))
                    toastManualEditConflicts(circuitJson, toast)
@@ -517,15 +518,18 @@ index 71c3d63..c43ecb8 100644
 +                }}
 +                onError={(error) => {
 +                  markEditorPreviewErrored(error)
++                }}
++                onRunCompleted={(result) => {
++                  markEditorPreviewRunCompleted(result)
                  }}
                  mainComponentPath={mainComponentPath}
                  onEditEvent={(event) => {
 diff --git a/src/fredo-editor-bridge.ts b/src/fredo-editor-bridge.ts
 new file mode 100644
-index 0000000..8a1d5f1
+index 0000000..e35866b
 --- /dev/null
 +++ b/src/fredo-editor-bridge.ts
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,330 @@
 +// Fredo: read-only editor control bridge (Slice 1 of #3507). The host frames
 +// this bundle as a third-party Fredo app and reads the editor's in-document
 +// state (and triggers the editor's own Run control) through
@@ -534,6 +538,10 @@ index 0000000..8a1d5f1
 +export const TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"
 +export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1
 +export const TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000
++// Fredo: the preview error exposed in the app-mode context is capped at 512
++// UTF-8 bytes on a code-point boundary (the wrapper's
++// `TSCIRCUIT_APP_MODE_ERROR_MAX_BYTES`).
++export const TSCIRCUIT_PREVIEW_ERROR_MAX_BYTES = 512
 +
 +export type TscircuitPreviewStatus = "idle" | "running" | "rendered" | "error"
 +
@@ -570,6 +578,12 @@ index 0000000..8a1d5f1
 +  mainFilePath: string
 +  currentFile: string
 +  lastRunCode: string
++}
++
++// RunFrame's `onRunCompleted({ hasExecutionError, errors })` payload shape.
++export interface FredoTscircuitRunCompleted {
++  hasExecutionError?: boolean
++  errors?: readonly unknown[]
 +}
 +
 +type FredoBridgeWindow = Window & {
@@ -627,6 +641,10 @@ index 0000000..8a1d5f1
 +  pending.resolve(result)
 +}
 +
++// RunFrame's error panel sets `window.__TSCIRCUIT_LAST_EXECUTION_ERROR` in a
++// React effect; the bridge never clears it and reads it only as the
++// error-message fallback when `onRunCompleted` reports an execution error
++// without error text.
 +function readLastExecutionError(): string {
 +  const host = getBridgeWindow()
 +  if (!host) return ""
@@ -637,11 +655,53 @@ index 0000000..8a1d5f1
 +function toErrorMessage(error: unknown): string {
 +  if (error instanceof Error) return error.message
 +  if (typeof error === "string") return error
++  if (error && typeof error === "object") {
++    const message = (error as { message?: unknown }).message
++    if (typeof message === "string") return message
++    if (message != null) {
++      try {
++        return String(message)
++      } catch {
++        // fall through to String(error)
++      }
++    }
++  }
 +  try {
 +    return String(error)
 +  } catch {
 +    return "error"
 +  }
++}
++
++// The first reported error's message, string-coerced. RunFrame serializes an
++// execution error as `{ name, message, stack }` and appends any circuit-json
++// error elements after it.
++function firstRunErrorMessage(errors: readonly unknown[] | undefined): string {
++  if (!Array.isArray(errors) || errors.length === 0) return ""
++  const first = errors[0]
++  if (first == null) return ""
++  return toErrorMessage(first)
++}
++
++function truncatePreviewError(message: string): string {
++  if (!message) return ""
++  let bytes = 0
++  let out = ""
++  for (const character of message) {
++    const codePoint = character.codePointAt(0) ?? 0
++    const size =
++      codePoint <= 0x7f
++        ? 1
++        : codePoint <= 0x7ff
++          ? 2
++          : codePoint <= 0xffff
++            ? 3
++            : 4
++    if (bytes + size > TSCIRCUIT_PREVIEW_ERROR_MAX_BYTES) break
++    bytes += size
++    out += character
++  }
++  return out
 +}
 +
 +function findRunButton(): HTMLButtonElement | null {
@@ -685,35 +745,17 @@ index 0000000..8a1d5f1
 +    previewStatus: "running",
 +    previewError: "",
 +  }
-+  const host = getBridgeWindow()
-+  if (host) {
-+    // The runframe's error view only ever SETS
-+    // `window.__TSCIRCUIT_LAST_EXECUTION_ERROR`; clearing it at render start
-+    // keeps a previous run's error from being read as this run's result. A
-+    // failing run's error view sets it again.
-+    host.__TSCIRCUIT_LAST_EXECUTION_ERROR = undefined
-+  }
 +}
 +
-+/** Records that the editor's own render finished with circuit JSON. */
++/**
++ * Records that the editor's own render finished with circuit JSON — the
++ * success terminal of a preview run (`rendered` -> `performed`). Execution
++ * errors are recorded by `markEditorPreviewRunCompleted` /
++ * `markEditorPreviewErrored`.
++ */
 +export function markEditorPreviewFinished(
 +  circuitJson: unknown,
 +): FredoTscircuitPreviewResult {
-+  const executionError = readLastExecutionError()
-+  if (executionError) {
-+    editorState = {
-+      ...editorState,
-+      previewStatus: "error",
-+      previewError: executionError,
-+      hasCircuitJson: false,
-+    }
-+    const result: FredoTscircuitPreviewResult = {
-+      status: "error",
-+      error: executionError,
-+    }
-+    settlePendingPreview(result)
-+    return result
-+  }
 +  editorState = {
 +    ...editorState,
 +    previewStatus: "rendered",
@@ -725,17 +767,41 @@ index 0000000..8a1d5f1
 +  return result
 +}
 +
-+/** Records an execution error reported by the editor's RunFrame. */
-+export function markEditorPreviewErrored(error: unknown): string {
-+  const message = toErrorMessage(error)
++function recordPreviewError(message: string): FredoTscircuitPreviewResult {
++  const previewError = truncatePreviewError(message)
 +  editorState = {
 +    ...editorState,
 +    previewStatus: "error",
-+    previewError: message,
++    previewError,
 +    hasCircuitJson: false,
 +  }
-+  settlePendingPreview({ status: "error", error: message })
-+  return message
++  const result: FredoTscircuitPreviewResult = {
++    status: "error",
++    error: previewError,
++  }
++  settlePendingPreview(result)
++  return result
++}
++
++/** Records an execution error reported by the editor's RunFrame (`onError`). */
++export function markEditorPreviewErrored(error: unknown): string {
++  return recordPreviewError(toErrorMessage(error)).error
++}
++
++/**
++ * Records RunFrame's `onRunCompleted({ hasExecutionError, errors })` payload.
++ * An execution error is authoritative on run completion; the bridge never
++ * clears the error-panel global and reads it only as a message fallback when
++ * the payload carries no error text. A completion without an execution error
++ * leaves the success terminal to `onRenderFinished`.
++ */
++export function markEditorPreviewRunCompleted(
++  result: FredoTscircuitRunCompleted | null | undefined,
++): FredoTscircuitPreviewResult | null {
++  if (!result || result.hasExecutionError !== true) return null
++  const message =
++    firstRunErrorMessage(result.errors) || readLastExecutionError()
++  return recordPreviewError(message)
 +}
 +
 +function getEditorBridgeState(): FredoTscircuitEditorState {
@@ -1420,7 +1486,7 @@ index d860533..fd6377c 100644
 +  "include": ["src"]
  }
 diff --git a/vite.config.ts b/vite.config.ts
-index a949b6a..e8e294b 100644
+index a949b6a..f6836b3 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
 @@ -1,339 +1,443 @@
@@ -1443,7 +1509,9 @@ index a949b6a..e8e294b 100644
 -
 -// Create database instance with seed data for development
 -const db = createDatabase({ seed: true })
--
++import { readFileSync } from "fs"
++import path from "path"
+ 
 -const fakeHandler = getNodeHandler(winterspecBundle as any, {
 -  middleware: [
 -    (req, ctx, next) => {
@@ -1452,28 +1520,6 @@ index a949b6a..e8e294b 100644
 -    },
 -  ],
 -})
--
--function apiFakePlugin(): Plugin {
--  return {
--    name: "api-fake",
--    configureServer(server) {
--      server.middlewares.use(async (req, res, next) => {
--        if (req.url?.startsWith("/api/")) {
--          // simulate slow responses
--          await new Promise((resolve) => setTimeout(resolve, 500))
--          fakeHandler(req, res)
--        } else {
--          next()
--        }
--      })
--    },
--  }
--}
--
--function fakeStripePlugin(): Plugin {
-+import { readFileSync } from "fs"
-+import path from "path"
-+
 +// Fredo: the upstream site build config is reduced to the editor application
 +// build. The fake-snippets-api dev middleware, fake-stripe dev middleware,
 +// Vercel SSR plugin, image optimizer, inline process-polyfill script and bundle
@@ -1534,26 +1580,20 @@ index a949b6a..e8e294b 100644
 +  [/sentry\.io/g, "sentry.invalid"],
 +  [/crisp\.chat/g, "crisp.invalid"],
 +]
-+
+ 
+-function apiFakePlugin(): Plugin {
 +function stripExternalOrigins(): Plugin {
    return {
--    name: "fake-stripe",
--    apply: "serve",
--    async configureServer(server) {
--      const { default: fakeStripeBundle } = await import(
--        "@tscircuit/fake-stripe/dist/bundle.js"
--      )
--      const fakeStripeHandler = getNodeHandler(fakeStripeBundle, {
--        port: server.config.server.port,
--      })
--
+-    name: "api-fake",
+-    configureServer(server) {
 -      server.middlewares.use(async (req, res, next) => {
--        if (!isFakeStripeRoute(req.url)) {
+-        if (req.url?.startsWith("/api/")) {
+-          // simulate slow responses
+-          await new Promise((resolve) => setTimeout(resolve, 500))
+-          fakeHandler(req, res)
+-        } else {
 -          next()
--          return
 -        }
--
--        fakeStripeHandler(req, res)
 -      })
 +    name: "fredo-strip-external-origins",
 +    enforce: "post",
@@ -1567,18 +1607,7 @@ index a949b6a..e8e294b 100644
    }
  }
  
--function isFakeStripeRoute(url: string | undefined) {
--  if (url == null) return false
--
--  const pathname = new URL(url, "http://localhost").pathname
--  return (
--    pathname === "/health" ||
--    pathname.startsWith("/checkout/") ||
--    pathname.startsWith("/v1/checkout/")
--  )
--}
--
--function vercelSsrDevPlugin(): Plugin {
+-function fakeStripePlugin(): Plugin {
 +// Fredo: the RunFrame eval webworker entrypoint is shipped as a same-origin
 +// script asset of this bundle. `@tscircuit/eval` normally fetches
 +// `dist/webworker/entrypoint.js` from a CDN and wraps it in a `blob:` URL; the
@@ -1593,79 +1622,11 @@ index a949b6a..e8e294b 100644
 +
 +function fredoEvalWorker(): Plugin {
    return {
--    name: "vercel-ssr-dev",
+-    name: "fake-stripe",
 -    apply: "serve",
 -    async configureServer(server) {
--      const port = server.config.server.port || 5173
--      process.env.TSC_DEV_SSR = "true"
--      process.env.TSC_BASE_URL = `http://127.0.0.1:${port}`
--      process.env.TSC_REGISTRY_API = `http://127.0.0.1:${port}/api`
--
--      const { default: ssrHandler, setHtmlContent } = await import(
--        "./api/generated-index.js"
--      )
--
--      server.middlewares.use(async (req, res, next) => {
--        const url = req.url?.split("?")[0] || ""
--        const accept = req.headers.accept || ""
--
--        if (url === "/" || url === "/landing.html") {
--          return next()
--        }
--
--        if (url.startsWith("/api/")) {
--          return next()
--        }
--
--        if (!accept.includes("text/html")) {
--          return next()
--        }
--
--        const isPackagePage = Boolean(parsePackagePageRoute(url))
--
--        if (extname(url) && !isPackagePage) {
--          return next()
--        }
--
--        const patchedRes = res as ServerResponse & {
--          status?: (code: number) => ServerResponse
--          send?: (body: any) => void
--        }
--
--        if (!patchedRes.status) {
--          patchedRes.status = function (code: number) {
--            patchedRes.statusCode = code
--            return patchedRes
--          }
--        }
--
--        if (!patchedRes.send) {
--          patchedRes.send = function (body: any) {
--            if (Buffer.isBuffer(body) || typeof body === "string") {
--              patchedRes.end(body)
--            } else {
--              patchedRes.end(JSON.stringify(body))
--            }
--          }
--        }
--
--        try {
--          let rawHtml = readFileSync(
--            path.resolve(__dirname, "index.html"),
--            "utf-8",
--          )
--          rawHtml = rawHtml.replace(
--            /src="\.\/src\/main\.tsx"/,
--            'src="/src/main.tsx"',
--          )
--          const transformed = await server.transformIndexHtml(url, rawHtml)
--          setHtmlContent(transformed)
--          await ssrHandler(req as IncomingMessage, patchedRes)
--        } catch (err) {
--          console.error("SSR handler error", err)
--          next()
--        }
--      })
+-      const { default: fakeStripeBundle } = await import(
+-        "@tscircuit/fake-stripe/dist/bundle.js"
 +    name: "fredo-eval-worker",
 +    enforce: "pre",
 +    resolveId(source) {
@@ -1673,68 +1634,16 @@ index a949b6a..e8e294b 100644
 +        return EVAL_WORKER_MODULE_ID
 +      }
 +      return null
-     },
--  }
--}
--
--export default defineConfig(async (): Promise<UserConfig> => {
--  let proxyConfig: Record<string, any> | undefined
--
--  // Polyfill Node's `process` global for browser bundles. Some transitive
--  // dependencies (notably `typescript` via `@typescript/vfs`) reference Node
--  // APIs such as `process.platform` and `process.stdout` during module
--  // evaluation, which breaks the preview build without a shim.
--  const processPolyfillScript = `
--    (function() {
--      const g = typeof globalThis !== "undefined"
--        ? globalThis
--        : typeof self !== "undefined"
--          ? self
--          : typeof window !== "undefined"
--            ? window
--            : undefined;
--      if (!g) {
--        return;
++    },
 +    load(id) {
 +      if (id !== EVAL_WORKER_MODULE_ID) {
 +        return null
-       }
--      if (!g.process) {
--        const stdout = {
--          write() {},
--          columns: 80,
--          isTTY: false,
--        };
--        const stderr = {
--          write() {},
--          columns: 80,
--          isTTY: false,
--        };
--        const shim = {
--          env: {},
--          argv: [],
--          platform: "browser",
--          browser: true,
--          cwd: () => "/",
--          nextTick: (cb, ...args) => queueMicrotask(() => cb(...args)),
--          hrtime: () => [0, 0],
--          uptime: () => 0,
--          stdout,
--          stderr,
--          on: () => {},
--          off: () => {},
--          addListener: () => {},
--          removeListener: () => {},
--          emit: () => false,
--        };
--        g.process = shim;
--      } else if (!g.process.env) {
--        g.process.env = {};
++      }
 +      const entryPath = path.resolve(process.cwd(), EVAL_WORKER_ENTRYPOINT)
 +      let source = readFileSync(entryPath, "utf8")
 +      for (const [pattern, replacement] of EXTERNAL_ORIGIN_REPLACEMENTS) {
 +        source = source.replace(pattern, replacement)
-       }
++      }
 +      // Fredo: the eval worker is loaded as a CLASSIC worker. RunFrame creates
 +      // it with `new Worker(url, { type: "module" })`; a module worker does not
 +      // start under the installed-app document's origin (the script is fetched
@@ -1747,7 +1656,18 @@ index a949b6a..e8e294b 100644
 +      source = source.replaceAll(
 +        "import.meta.url",
 +        '(typeof self!=="undefined"&&self.location&&self.location.href)||""',
-+      )
+       )
+-      const fakeStripeHandler = getNodeHandler(fakeStripeBundle, {
+-        port: server.config.server.port,
+-      })
+-
+-      server.middlewares.use(async (req, res, next) => {
+-        if (!isFakeStripeRoute(req.url)) {
+-          next()
+-          return
+-        }
+-
+-        fakeStripeHandler(req, res)
 +      // The entrypoint is an ES module bundle, so it is strict mode by
 +      // definition; a classic worker script is sloppy mode by default. The
 +      // prologue keeps the module's strict semantics.
@@ -1787,6 +1707,360 @@ index a949b6a..e8e294b 100644
 +          "fredo-eval-worker: the eager grid-router initializer is still present (or the lazy accessor is missing) in the emitted eval worker",
 +        )
 +      }
++      const referenceId = this.emitFile({
++        type: "asset",
++        name: "eval-worker.js",
++        source,
+       })
++      return `export default import.meta.ROLLUP_FILE_URL_${referenceId}`
+     },
+   }
+ }
+ 
+-function isFakeStripeRoute(url: string | undefined) {
+-  if (url == null) return false
++// Fredo: the RunFrame eval-worker client creates the worker with
++// `new Worker(url, { type: "module" })`. A module worker does not start under
++// the installed-app document's origin (WebView2, framed
++// `http://fredoapp.localhost` custom scheme): the script fetch reaches the host
++// and is served 200, but the worker never runs, so the Comlink preload RPCs
++// (`setDisableCdnLoading` / `setProjectConfigProperty`) never settle and `Run`
++// never enables. The classic same-origin workers in the same document (Monaco's
++// `ts.worker` / `editor.worker`, `new Worker(url, { name })`) load and run, and
++// the emitted eval worker asset is classic-script-safe (no `import.meta`, no
++// static import/export — see `fredoEvalWorker`), so the creation call is
++// rewritten to the classic form. The build FAILS CLOSED unless the rewrite
++// happened exactly once: a silent miss would ship a module worker again.
++const MODULE_WORKER_CREATION =
++  /new\s+Worker\s*\(\s*((?:[^(),]|\([^()]*\))+?)\s*,\s*\{\s*type\s*:\s*["']module["']\s*\}\s*\)/g
+ 
+-  const pathname = new URL(url, "http://localhost").pathname
+-  return (
+-    pathname === "/health" ||
+-    pathname.startsWith("/checkout/") ||
+-    pathname.startsWith("/v1/checkout/")
+-  )
+-}
++let classicWorkerRewrites = 0
+ 
+-function vercelSsrDevPlugin(): Plugin {
++function fredoClassicEvalWorker(): Plugin {
+   return {
+-    name: "vercel-ssr-dev",
+-    apply: "serve",
+-    async configureServer(server) {
+-      const port = server.config.server.port || 5173
+-      process.env.TSC_DEV_SSR = "true"
+-      process.env.TSC_BASE_URL = `http://127.0.0.1:${port}`
+-      process.env.TSC_REGISTRY_API = `http://127.0.0.1:${port}/api`
++    name: "fredo-classic-eval-worker",
++    enforce: "post",
++    renderChunk(code) {
++      let count = 0
++      const out = code.replace(MODULE_WORKER_CREATION, (_match, urlExpr) => {
++        count += 1
++        return `new Worker(${urlExpr})`
++      })
++      classicWorkerRewrites += count
++      return count === 0 ? null : { code: out, map: null }
++    },
++    generateBundle() {
++      if (classicWorkerRewrites !== 1) {
++        this.error(
++          `fredo-classic-eval-worker: expected exactly 1 module-worker creation to rewrite, rewrote ${classicWorkerRewrites}`,
++        )
++      }
++    },
++  }
++}
+ 
+-      const { default: ssrHandler, setHtmlContent } = await import(
+-        "./api/generated-index.js"
+-      )
++// Fredo: the pcb-viewer builds its WebGPU worker from an inline `blob:` URL
++// (`URL.createObjectURL(new Blob([...], { type: "text/javascript" }))` +
++// `new Worker(url)`). The installed-app port-bearing policy has no `worker-src`
++// / `child-src`, so CSP3 falls back to `script-src 'self' 'unsafe-eval'` — no
++// `blob:` source — and the worker creation is refused ("WebGPU worker failed").
++// Emit the worker source as a same-origin asset and create it with a classic
++// `new Worker(<same-origin URL>)` (the source is an esbuild IIFE,
++// classic-script-safe). The build FAILS CLOSED unless exactly one
++// `text/javascript` blob worker was rewritten, the asset was emitted, no
++// `text/javascript` blob worker remains and a classic `new Worker(...)`
++// referencing the asset is present. (Troika's `application/javascript` blob
++// workers are untouched: they keep their main-thread fallback.)
++const BLOB_TEXT_WORKER =
++  /URL\.createObjectURL\(\s*new Blob\(\s*\[\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*\]\s*,\s*\{\s*type\s*:\s*["']text\/javascript["']\s*\}\s*\)\s*\)/g
+ 
+-      server.middlewares.use(async (req, res, next) => {
+-        const url = req.url?.split("?")[0] || ""
+-        const accept = req.headers.accept || ""
++let pcbWebgpuWorkerRewrites = 0
+ 
+-        if (url === "/" || url === "/landing.html") {
+-          return next()
++function fredoPcbWebgpuWorker(): Plugin {
++  return {
++    name: "fredo-pcb-webgpu-worker",
++    enforce: "pre",
++    transform(code) {
++      if (!code.includes("text/javascript")) {
++        return null
++      }
++      const context = this
++      let count = 0
++      const out = code.replace(BLOB_TEXT_WORKER, (_match, stringLiteral) => {
++        count += 1
++        const workerSource = String(
++          Function(`"use strict"; return ${stringLiteral}`)(),
++        )
++        const referenceId = context.emitFile({
++          type: "asset",
++          name: "pcb-webgpu-worker.js",
++          source: workerSource,
++        })
++        return `import.meta.ROLLUP_FILE_URL_${referenceId}`
++      })
++      if (count === 0) {
++        return null
++      }
++      pcbWebgpuWorkerRewrites += count
++      return { code: out, map: null }
++    },
++    generateBundle(_options, bundle) {
++      if (pcbWebgpuWorkerRewrites !== 1) {
++        this.error(
++          `fredo-pcb-webgpu-worker: expected exactly 1 text/javascript blob worker to rewrite, rewrote ${pcbWebgpuWorkerRewrites}`,
++        )
++      }
++      let workerAsset: { fileName: string; source: string | Uint8Array } | null = null
++      let blobWorkersLeft = 0
++      let workerRefs = 0
++      for (const file of Object.values(bundle)) {
++        if (file.type === "asset") {
++          if (/pcb-webgpu-worker-[^/]+\.js$/.test(file.fileName)) {
++            workerAsset = file
++          }
++          continue
+         }
+-
+-        if (url.startsWith("/api/")) {
+-          return next()
++        blobWorkersLeft += file.code.split('type:"text/javascript"').length - 1
++        blobWorkersLeft += file.code.split('type: "text/javascript"').length - 1
++        if (file.code.includes("pcb-webgpu-worker-") && file.code.includes("new Worker(")) {
++          workerRefs += 1
+         }
++      }
++      if (!workerAsset) {
++        this.error(
++          "fredo-pcb-webgpu-worker: the pcb-webgpu worker asset was not emitted",
++        )
++      }
++      if (
++        workerAsset &&
++        (typeof workerAsset.source !== "string" ||
++          !/^"use strict";\(\(\)=>\{/.test(workerAsset.source) ||
++          workerAsset.source.includes("import.meta"))
++      ) {
++        this.error(
++          "fredo-pcb-webgpu-worker: the emitted pcb-webgpu worker asset is not the classic IIFE worker source",
++        )
++      }
++      if (blobWorkersLeft !== 0) {
++        this.error(
++          `fredo-pcb-webgpu-worker: ${blobWorkersLeft} text/javascript blob worker creation(s) remain in the emitted bundle`,
++        )
++      }
++      if (workerRefs === 0) {
++        this.error(
++          "fredo-pcb-webgpu-worker: no classic new Worker(...) referencing the emitted pcb-webgpu worker asset was found",
++        )
++      }
++    },
++  }
++}
+ 
+-        if (!accept.includes("text/html")) {
+-          return next()
+-        }
++// Fredo: the 3D viewer's `loadManifold()` resolves `manifold-3d@3.5.1/manifold.js`
++// through `getRuntimeAssetUrl` — the jsCDN `/api/npm/manifold-3d@3.5.1/manifold.js`
++// path, which is not an installed package and which the offline host cannot
++// serve (404). The bundle already ships `@tscircuit/manifold-2d`, whose
++// `getManifoldModule()` instantiates the manifold toplevel from its EMBEDDED
++// base64 wasm (`wasmBinary`, no fetch) and exposes the same API
++// (`Manifold`/`CrossSection`/`Mesh`, idempotent `setup`). Rewrite the jsCDN
++// dynamic import to a same-origin virtual module that re-exports
++// `getManifoldModule`; the build FAILS CLOSED unless exactly one jsCDN manifold
++// import was rewritten, the factory module was emitted and no `manifold-3d`
++// `3.5.1` jsCDN call remains.
++const MANIFOLD_CDN_IMPORT =
++  /import\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore:\s*true\s*\*\/\s*getRuntimeAssetUrl\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)\s*\)/g
+ 
+-        const isPackagePage = Boolean(parsePackagePageRoute(url))
++const MANIFOLD_CDN_CALL =
++  /\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)/
+ 
+-        if (extname(url) && !isPackagePage) {
+-          return next()
+-        }
++const FREDO_MANIFOLD_FACTORY_ID = "fredo:manifold-factory"
++const FREDO_MANIFOLD_FACTORY_RESOLVED = "\0fredo-manifold-factory"
+ 
+-        const patchedRes = res as ServerResponse & {
+-          status?: (code: number) => ServerResponse
+-          send?: (body: any) => void
+-        }
++let manifoldImportRewrites = 0
+ 
+-        if (!patchedRes.status) {
+-          patchedRes.status = function (code: number) {
+-            patchedRes.statusCode = code
+-            return patchedRes
+-          }
++function fredoManifoldFactory(): Plugin {
++  return {
++    name: "fredo-manifold-factory",
++    enforce: "pre",
++    resolveId(id) {
++      if (id === FREDO_MANIFOLD_FACTORY_ID) {
++        return FREDO_MANIFOLD_FACTORY_RESOLVED
++      }
++      return null
++    },
++    load(id) {
++      if (id !== FREDO_MANIFOLD_FACTORY_RESOLVED) {
++        return null
++      }
++      return [
++        'import { getManifoldModule } from "@tscircuit/manifold-2d"',
++        "export default getManifoldModule",
++      ].join("\n")
++    },
++    transform(code) {
++      if (!code.includes("getRuntimeAssetUrl") || !code.includes("manifold-3d")) {
++        return null
++      }
++      let count = 0
++      const out = code.replace(MANIFOLD_CDN_IMPORT, () => {
++        count += 1
++        return `import("${FREDO_MANIFOLD_FACTORY_ID}")`
++      })
++      if (count === 0) {
++        return null
++      }
++      manifoldImportRewrites += count
++      return { code: out, map: null }
++    },
++    generateBundle(_options, bundle) {
++      if (manifoldImportRewrites !== 1) {
++        this.error(
++          `fredo-manifold-factory: expected exactly 1 manifold-3d jsCDN import to rewrite, rewrote ${manifoldImportRewrites}`,
++        )
++      }
++      let cdnCallsLeft = 0
++      let factoryChunks = 0
++      for (const file of Object.values(bundle)) {
++        if (file.type !== "chunk") {
++          continue
+         }
+-
+-        if (!patchedRes.send) {
+-          patchedRes.send = function (body: any) {
+-            if (Buffer.isBuffer(body) || typeof body === "string") {
+-              patchedRes.end(body)
+-            } else {
+-              patchedRes.end(JSON.stringify(body))
+-            }
+-          }
++        if (MANIFOLD_CDN_CALL.test(file.code)) {
++          cdnCallsLeft += 1
+         }
+-
+-        try {
+-          let rawHtml = readFileSync(
+-            path.resolve(__dirname, "index.html"),
+-            "utf-8",
+-          )
+-          rawHtml = rawHtml.replace(
+-            /src="\.\/src\/main\.tsx"/,
+-            'src="/src/main.tsx"',
+-          )
+-          const transformed = await server.transformIndexHtml(url, rawHtml)
+-          setHtmlContent(transformed)
+-          await ssrHandler(req as IncomingMessage, patchedRes)
+-        } catch (err) {
+-          console.error("SSR handler error", err)
+-          next()
++        if (file.moduleIds.includes(FREDO_MANIFOLD_FACTORY_RESOLVED)) {
++          factoryChunks += 1
+         }
+-      })
+-    },
+-  }
+-}
+-
+-export default defineConfig(async (): Promise<UserConfig> => {
+-  let proxyConfig: Record<string, any> | undefined
+-
+-  // Polyfill Node's `process` global for browser bundles. Some transitive
+-  // dependencies (notably `typescript` via `@typescript/vfs`) reference Node
+-  // APIs such as `process.platform` and `process.stdout` during module
+-  // evaluation, which breaks the preview build without a shim.
+-  const processPolyfillScript = `
+-    (function() {
+-      const g = typeof globalThis !== "undefined"
+-        ? globalThis
+-        : typeof self !== "undefined"
+-          ? self
+-          : typeof window !== "undefined"
+-            ? window
+-            : undefined;
+-      if (!g) {
+-        return;
+       }
+-      if (!g.process) {
+-        const stdout = {
+-          write() {},
+-          columns: 80,
+-          isTTY: false,
+-        };
+-        const stderr = {
+-          write() {},
+-          columns: 80,
+-          isTTY: false,
+-        };
+-        const shim = {
+-          env: {},
+-          argv: [],
+-          platform: "browser",
+-          browser: true,
+-          cwd: () => "/",
+-          nextTick: (cb, ...args) => queueMicrotask(() => cb(...args)),
+-          hrtime: () => [0, 0],
+-          uptime: () => 0,
+-          stdout,
+-          stderr,
+-          on: () => {},
+-          off: () => {},
+-          addListener: () => {},
+-          removeListener: () => {},
+-          emit: () => false,
+-        };
+-        g.process = shim;
+-      } else if (!g.process.env) {
+-        g.process.env = {};
++      if (cdnCallsLeft !== 0) {
++        this.error(
++          `fredo-manifold-factory: ${cdnCallsLeft} manifold-3d@3.5.1 jsCDN import(s) remain in the emitted bundle`,
++        )
++      }
++      if (factoryChunks === 0) {
++        this.error(
++          "fredo-manifold-factory: the same-origin manifold factory module was not emitted",
++        )
+       }
 -    })();
 -  `
 -
@@ -1804,12 +2078,6 @@ index a949b6a..e8e294b 100644
 -          },
 -        ]
 -      },
-+      const referenceId = this.emitFile({
-+        type: "asset",
-+        name: "eval-worker.js",
-+        source,
-+      })
-+      return `export default import.meta.ROLLUP_FILE_URL_${referenceId}`
      },
 -    vercel({
 -      prerender: false,
@@ -1867,231 +2135,6 @@ index a949b6a..e8e294b 100644
 -        target: process.env.SNIPPETS_API_URL as string,
 -        changeOrigin: true,
 -        rewrite: (path) => path.replace(/^\/api/, ""),
-+// Fredo: the RunFrame eval-worker client creates the worker with
-+// `new Worker(url, { type: "module" })`. A module worker does not start under
-+// the installed-app document's origin (WebView2, framed
-+// `http://fredoapp.localhost` custom scheme): the script fetch reaches the host
-+// and is served 200, but the worker never runs, so the Comlink preload RPCs
-+// (`setDisableCdnLoading` / `setProjectConfigProperty`) never settle and `Run`
-+// never enables. The classic same-origin workers in the same document (Monaco's
-+// `ts.worker` / `editor.worker`, `new Worker(url, { name })`) load and run, and
-+// the emitted eval worker asset is classic-script-safe (no `import.meta`, no
-+// static import/export — see `fredoEvalWorker`), so the creation call is
-+// rewritten to the classic form. The build FAILS CLOSED unless the rewrite
-+// happened exactly once: a silent miss would ship a module worker again.
-+const MODULE_WORKER_CREATION =
-+  /new\s+Worker\s*\(\s*((?:[^(),]|\([^()]*\))+?)\s*,\s*\{\s*type\s*:\s*["']module["']\s*\}\s*\)/g
-+
-+let classicWorkerRewrites = 0
-+
-+function fredoClassicEvalWorker(): Plugin {
-+  return {
-+    name: "fredo-classic-eval-worker",
-+    enforce: "post",
-+    renderChunk(code) {
-+      let count = 0
-+      const out = code.replace(MODULE_WORKER_CREATION, (_match, urlExpr) => {
-+        count += 1
-+        return `new Worker(${urlExpr})`
-+      })
-+      classicWorkerRewrites += count
-+      return count === 0 ? null : { code: out, map: null }
-+    },
-+    generateBundle() {
-+      if (classicWorkerRewrites !== 1) {
-+        this.error(
-+          `fredo-classic-eval-worker: expected exactly 1 module-worker creation to rewrite, rewrote ${classicWorkerRewrites}`,
-+        )
-+      }
-+    },
-+  }
-+}
-+
-+// Fredo: the pcb-viewer builds its WebGPU worker from an inline `blob:` URL
-+// (`URL.createObjectURL(new Blob([...], { type: "text/javascript" }))` +
-+// `new Worker(url)`). The installed-app port-bearing policy has no `worker-src`
-+// / `child-src`, so CSP3 falls back to `script-src 'self' 'unsafe-eval'` — no
-+// `blob:` source — and the worker creation is refused ("WebGPU worker failed").
-+// Emit the worker source as a same-origin asset and create it with a classic
-+// `new Worker(<same-origin URL>)` (the source is an esbuild IIFE,
-+// classic-script-safe). The build FAILS CLOSED unless exactly one
-+// `text/javascript` blob worker was rewritten, the asset was emitted, no
-+// `text/javascript` blob worker remains and a classic `new Worker(...)`
-+// referencing the asset is present. (Troika's `application/javascript` blob
-+// workers are untouched: they keep their main-thread fallback.)
-+const BLOB_TEXT_WORKER =
-+  /URL\.createObjectURL\(\s*new Blob\(\s*\[\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*\]\s*,\s*\{\s*type\s*:\s*["']text\/javascript["']\s*\}\s*\)\s*\)/g
-+
-+let pcbWebgpuWorkerRewrites = 0
-+
-+function fredoPcbWebgpuWorker(): Plugin {
-+  return {
-+    name: "fredo-pcb-webgpu-worker",
-+    enforce: "pre",
-+    transform(code) {
-+      if (!code.includes("text/javascript")) {
-+        return null
-+      }
-+      const context = this
-+      let count = 0
-+      const out = code.replace(BLOB_TEXT_WORKER, (_match, stringLiteral) => {
-+        count += 1
-+        const workerSource = String(
-+          Function(`"use strict"; return ${stringLiteral}`)(),
-+        )
-+        const referenceId = context.emitFile({
-+          type: "asset",
-+          name: "pcb-webgpu-worker.js",
-+          source: workerSource,
-+        })
-+        return `import.meta.ROLLUP_FILE_URL_${referenceId}`
-+      })
-+      if (count === 0) {
-+        return null
-+      }
-+      pcbWebgpuWorkerRewrites += count
-+      return { code: out, map: null }
-+    },
-+    generateBundle(_options, bundle) {
-+      if (pcbWebgpuWorkerRewrites !== 1) {
-+        this.error(
-+          `fredo-pcb-webgpu-worker: expected exactly 1 text/javascript blob worker to rewrite, rewrote ${pcbWebgpuWorkerRewrites}`,
-+        )
-+      }
-+      let workerAsset: { fileName: string; source: string | Uint8Array } | null = null
-+      let blobWorkersLeft = 0
-+      let workerRefs = 0
-+      for (const file of Object.values(bundle)) {
-+        if (file.type === "asset") {
-+          if (/pcb-webgpu-worker-[^/]+\.js$/.test(file.fileName)) {
-+            workerAsset = file
-+          }
-+          continue
-+        }
-+        blobWorkersLeft += file.code.split('type:"text/javascript"').length - 1
-+        blobWorkersLeft += file.code.split('type: "text/javascript"').length - 1
-+        if (file.code.includes("pcb-webgpu-worker-") && file.code.includes("new Worker(")) {
-+          workerRefs += 1
-+        }
-+      }
-+      if (!workerAsset) {
-+        this.error(
-+          "fredo-pcb-webgpu-worker: the pcb-webgpu worker asset was not emitted",
-+        )
-+      }
-+      if (
-+        workerAsset &&
-+        (typeof workerAsset.source !== "string" ||
-+          !/^"use strict";\(\(\)=>\{/.test(workerAsset.source) ||
-+          workerAsset.source.includes("import.meta"))
-+      ) {
-+        this.error(
-+          "fredo-pcb-webgpu-worker: the emitted pcb-webgpu worker asset is not the classic IIFE worker source",
-+        )
-+      }
-+      if (blobWorkersLeft !== 0) {
-+        this.error(
-+          `fredo-pcb-webgpu-worker: ${blobWorkersLeft} text/javascript blob worker creation(s) remain in the emitted bundle`,
-+        )
-+      }
-+      if (workerRefs === 0) {
-+        this.error(
-+          "fredo-pcb-webgpu-worker: no classic new Worker(...) referencing the emitted pcb-webgpu worker asset was found",
-+        )
-+      }
-+    },
-+  }
-+}
-+
-+// Fredo: the 3D viewer's `loadManifold()` resolves `manifold-3d@3.5.1/manifold.js`
-+// through `getRuntimeAssetUrl` — the jsCDN `/api/npm/manifold-3d@3.5.1/manifold.js`
-+// path, which is not an installed package and which the offline host cannot
-+// serve (404). The bundle already ships `@tscircuit/manifold-2d`, whose
-+// `getManifoldModule()` instantiates the manifold toplevel from its EMBEDDED
-+// base64 wasm (`wasmBinary`, no fetch) and exposes the same API
-+// (`Manifold`/`CrossSection`/`Mesh`, idempotent `setup`). Rewrite the jsCDN
-+// dynamic import to a same-origin virtual module that re-exports
-+// `getManifoldModule`; the build FAILS CLOSED unless exactly one jsCDN manifold
-+// import was rewritten, the factory module was emitted and no `manifold-3d`
-+// `3.5.1` jsCDN call remains.
-+const MANIFOLD_CDN_IMPORT =
-+  /import\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore:\s*true\s*\*\/\s*getRuntimeAssetUrl\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)\s*\)/g
-+
-+const MANIFOLD_CDN_CALL =
-+  /\(\s*["']manifold-3d["']\s*,\s*["']3\.5\.1["']\s*,\s*["']manifold\.js["']\s*\)/
-+
-+const FREDO_MANIFOLD_FACTORY_ID = "fredo:manifold-factory"
-+const FREDO_MANIFOLD_FACTORY_RESOLVED = "\0fredo-manifold-factory"
-+
-+let manifoldImportRewrites = 0
-+
-+function fredoManifoldFactory(): Plugin {
-+  return {
-+    name: "fredo-manifold-factory",
-+    enforce: "pre",
-+    resolveId(id) {
-+      if (id === FREDO_MANIFOLD_FACTORY_ID) {
-+        return FREDO_MANIFOLD_FACTORY_RESOLVED
-+      }
-+      return null
-+    },
-+    load(id) {
-+      if (id !== FREDO_MANIFOLD_FACTORY_RESOLVED) {
-+        return null
-+      }
-+      return [
-+        'import { getManifoldModule } from "@tscircuit/manifold-2d"',
-+        "export default getManifoldModule",
-+      ].join("\n")
-+    },
-+    transform(code) {
-+      if (!code.includes("getRuntimeAssetUrl") || !code.includes("manifold-3d")) {
-+        return null
-+      }
-+      let count = 0
-+      const out = code.replace(MANIFOLD_CDN_IMPORT, () => {
-+        count += 1
-+        return `import("${FREDO_MANIFOLD_FACTORY_ID}")`
-+      })
-+      if (count === 0) {
-+        return null
-+      }
-+      manifoldImportRewrites += count
-+      return { code: out, map: null }
-+    },
-+    generateBundle(_options, bundle) {
-+      if (manifoldImportRewrites !== 1) {
-+        this.error(
-+          `fredo-manifold-factory: expected exactly 1 manifold-3d jsCDN import to rewrite, rewrote ${manifoldImportRewrites}`,
-+        )
-+      }
-+      let cdnCallsLeft = 0
-+      let factoryChunks = 0
-+      for (const file of Object.values(bundle)) {
-+        if (file.type !== "chunk") {
-+          continue
-+        }
-+        if (MANIFOLD_CDN_CALL.test(file.code)) {
-+          cdnCallsLeft += 1
-+        }
-+        if (file.moduleIds.includes(FREDO_MANIFOLD_FACTORY_RESOLVED)) {
-+          factoryChunks += 1
-+        }
-+      }
-+      if (cdnCallsLeft !== 0) {
-+        this.error(
-+          `fredo-manifold-factory: ${cdnCallsLeft} manifold-3d@3.5.1 jsCDN import(s) remain in the emitted bundle`,
-+        )
-+      }
-+      if (factoryChunks === 0) {
-+        this.error(
-+          "fredo-manifold-factory: the same-origin manifold factory module was not emitted",
-+        )
-+      }
-+    },
-+  }
-+}
-+
 +export default defineConfig({
 +  plugins: [
 +    react(),
