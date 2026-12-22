@@ -124,6 +124,12 @@ import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
 // source; the product-half pin populates it via the SAME writer the settings pane uses.
 import { recordInstalledApp, resetInstalledAppsStoreForTests } from '@/shared/installed-apps/store';
 import type { InstalledAppEntry } from '@/shared/installed-apps/types';
+// Spec #3572 ST-3 — the installed-origin bound turn awaits the host's app-mode
+// reply on the shipped installed-agent request/reply pair; these tests answer it.
+import {
+  INSTALLED_SNAPSHOT_REPLY_EVENT,
+  INSTALLED_SNAPSHOT_REQUEST_EVENT,
+} from '@/shared/app-agent';
 
 // ── environment pins (jsdom has no layout) ───────────────────────────────────
 
@@ -276,6 +282,8 @@ beforeEach(() => {
   adapterBridge.setLlmChatWithImage(devAdapter.llmChatWithImage.bind(devAdapter));
   adapterBridge.setLlmChatWithStatus(devAdapter.llmChatWithStatus.bind(devAdapter));
   adapterBridge.setListen(() => Promise.resolve(() => {}));
+  // Spec #3572 ST-3 — no test inherits an installed-agent responder from another.
+  adapterBridge.setEmit(undefined);
   // Spec #3244 ST-4 — a composer submit now reads the target's screen (the
   // injected pair). jsdom has no capture backend, so the host capture call is
   // stubbed with a tiny base64 PNG; every other command stays a no-op.
@@ -671,6 +679,34 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
       .spyOn(adapterBridge, 'llmChatWithStatus')
       .mockImplementation(() => Promise.resolve());
 
+    // Spec #3572 ST-3 — the installed-origin bound turn awaits the bounded
+    // installed app-mode read (`readInstalledAppMode`, 4000 ms backstop) BEFORE the
+    // app-mode query. jsdom has no host, so answer the shipped installed-agent
+    // request with a synthetic reply carrying NO `appMode` key (the honest-absent
+    // declaration): the read settles at once as "no app mode" and the ST-5 turn
+    // proceeds on its existing wire.
+    const installedRequests: Array<{ requestId: string; appId: string }> = [];
+    const replyHandlers = new Map<string, (payload: unknown) => void>();
+    adapterBridge.setListen(async <T,>(event: string, handler: (payload: T) => void) => {
+      replyHandlers.set(event, handler as (payload: unknown) => void);
+      return () => {
+        replyHandlers.delete(event);
+      };
+    });
+    adapterBridge.setEmit(async (event: string, payload?: unknown) => {
+      if (event !== INSTALLED_SNAPSHOT_REQUEST_EVENT) return;
+      const request = payload as { requestId: string; appId: string };
+      installedRequests.push(request);
+      // Answer on the next microtask: the read registers its reply listener a
+      // microtask after `listen()` resolves, before it emits the request.
+      queueMicrotask(() => {
+        replyHandlers.get(INSTALLED_SNAPSHOT_REPLY_EVENT)?.({
+          requestId: request.requestId,
+          ok: true,
+        });
+      });
+    });
+
     const { getByTestId, queryByTestId } = renderWithChakra(
       <CompanionProvider>
         <AppRoot />
@@ -708,6 +744,13 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     expect(options.injection?.screenshotDigest).toBe(contentDigest(''));
     expect(options.injection?.snapshotBytes).toBeGreaterThan(0);
     expect(options.injection?.snapshotDigest).not.toBe('');
+    // Spec #3572 ST-3 — the awaited installed app-mode read WAS requested for the
+    // bound app, and its honest-absent reply (no `appMode` key) still yields the
+    // no-app-mode turn: no `appMode` key on the ask options (G-413).
+    expect(installedRequests).toEqual([
+      { requestId: expect.any(String), appId: 'qa3564-relay' },
+    ]);
+    expect(Object.prototype.hasOwnProperty.call(options, 'appMode')).toBe(false);
     // ZERO capture invokes: the two capture commands were never called (other
     // boot-time commands on the same invoke stub are irrelevant to this claim).
     expect(
