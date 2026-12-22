@@ -142,7 +142,8 @@ function CustomEventStub(type, init) {
 
 function ImageStub() {}
 
-function createHarness(appId, onEvent) {
+function createHarness(appId, onEvent, options) {
+  var settings = options || {};
   var events = [];
   var images = [];
 
@@ -193,16 +194,24 @@ function createHarness(appId, onEvent) {
     addEventListener: function () {},
   };
 
+  var defaultNodes = [
+    { ref: 'notes-panel', component: 'region', label: 'Notes', testid: 'notes-panel' },
+    { ref: 'notes-count', component: 'text', label: 'Count', testid: 'notes-count' },
+  ];
+
   var windowStub = {
     __FREDO_SIMPLIFY_DOM__: function (node, maxNodes) {
       return {
-        nodes: [
-          { ref: 'notes-panel', component: 'region', label: 'Notes', testid: 'notes-panel' },
-          { ref: 'notes-count', component: 'text', label: 'Count', testid: 'notes-count' },
-        ],
+        nodes: settings.domNodes ? settings.domNodes : defaultNodes,
       };
     },
   };
+
+  // Spec #3572: the app-exposed global the ST-1 reporter reads
+  // (`window.__FREDO_APP_MODE__`). Absent unless the arm supplies a fixture.
+  if (Object.prototype.hasOwnProperty.call(settings, 'appMode')) {
+    windowStub.__FREDO_APP_MODE__ = settings.appMode;
+  }
 
   var sandbox = {
     window: windowStub,
@@ -229,8 +238,8 @@ function createHarness(appId, onEvent) {
 }
 
 /** Evaluate ONE seam source in a fresh VM and return its handles. */
-function loadSeam(source, appId, onEvent) {
-  var harness = createHarness(appId, onEvent);
+function loadSeam(source, appId, onEvent, options) {
+  var harness = createHarness(appId, onEvent, options);
   var context = vm.createContext(harness.sandbox);
   vm.runInContext(source, context, { filename: 'agent_seam.js' });
   harness.context = context;
@@ -331,6 +340,66 @@ function runScenario(source, options) {
     wireSteps: wireSteps,
     stepsJson: stepsJson,
   };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3572 -- the READ leg with the app-exposed global.                    */
+/* ------------------------------------------------------------------------- */
+
+var APP_MODE_GLOBAL = '__FREDO_APP_MODE__';
+var APP_MODE_PROMPT_MAX_BYTES = 4096;
+var APP_MODE_CONTEXT_MAX_BYTES = 8192;
+var APP_MODE_MAX_BYTES = 16384;
+var APP_MODE_APP_ID = 'qa3433-notes';
+var APP_MODE_PROMPT = 'Control the notes fixture through its declared actions only.';
+
+/** The read-leg call shape (beacon.rs report statement: RAW wire literal). */
+function reportScenario(source, options) {
+  var harness = loadSeam(source, APP_MODE_APP_ID, function () {}, options || {});
+  var threw = null;
+  try {
+    harness.window[REPORT_FUNCTION](wireValue(RUN_NONCE), 120);
+  } catch (error) {
+    threw = String((error && error.message) || error);
+  }
+  var beacons = harness.images.map(decodeBeacon).filter(function (value) {
+    return value !== null;
+  });
+  return {
+    threw: threw,
+    images: harness.images,
+    beacons: beacons,
+    body: beacons.length > 0 && beacons[0].body !== null ? beacons[0].body : null,
+    nonce: beacons.length > 0 ? beacons[0].nonce : null,
+    rawJsonBytes:
+      beacons.length > 0 && beacons[0].body !== null
+        ? Buffer.byteLength(JSON.stringify(beacons[0].body), 'utf8')
+        : -1,
+  };
+}
+
+/** A fixture global with a FRESH context provider (the provider counts reads). */
+function appModeFixture(calls) {
+  return {
+    prompt: APP_MODE_PROMPT,
+    context: function () {
+      calls.n += 1;
+      return {
+        version: 1,
+        appId: APP_MODE_APP_ID,
+        entries: [{ key: 'reads', value: 'read-' + calls.n }],
+      };
+    },
+  };
+}
+
+function hasKey(object, key) {
+  return object !== null && object !== undefined && Object.prototype.hasOwnProperty.call(object, key);
+}
+
+/** Serialized context of a fixture entry list, as the reporter emits it. */
+function serializedContext(entries) {
+  return JSON.stringify({ version: 1, appId: APP_MODE_APP_ID, entries: entries });
 }
 
 /* ------------------------------------------------------------------------- */
@@ -507,6 +576,317 @@ function armReadLeg(source) {
 }
 
 /* ------------------------------------------------------------------------- */
+/* Spec #3572 -- the app-mode arms (the ST-1 reporter + host wire shape).     */
+/* ------------------------------------------------------------------------- */
+
+/** A large projected DOM: `count` leaf nodes whose labels pad to a byte budget. */
+function bigDomNodes(count, labelLength) {
+  var nodes = [];
+  for (var index = 0; index < count; index += 1) {
+    nodes.push({
+      testid: 'n' + index,
+      role: 'text',
+      name: new Array(labelLength + 1).join('x'),
+    });
+  }
+  return nodes;
+}
+
+/** The app-mode binding names the reporter must carry (source scan, G-419). */
+function armAppModeLockstep(source) {
+  var literals = [
+    'APP_MODE_GLOBAL = "__FREDO_APP_MODE__"',
+    'APP_MODE_VERSION = 1',
+    'APP_MODE_PROMPT_MAX_BYTES = 4096',
+    'APP_MODE_CONTEXT_MAX_BYTES = 8192',
+    'BEACON_MAX_BYTES = 16384',
+    'function readAppMode(',
+  ];
+  for (var index = 0; index < literals.length; index += 1) {
+    checkTrue(
+      'appmode.lockstep[' + index + '] ' + literals[index],
+      source.indexOf(literals[index]) >= 0,
+      literals[index],
+    );
+  }
+}
+
+/** The carrier: the global is read fresh per report and crosses as `appMode`. */
+function armAppModeCarrier(source) {
+  var calls = { n: 0 };
+  var first = reportScenario(source, { appMode: appModeFixture(calls) });
+  checkEqual('appmode.carrier.no-throw', first.threw, null);
+  checkEqual('appmode.carrier.beacon-count', first.beacons.length, 1);
+  checkTrue('appmode.carrier.body-parses', first.body !== null, 'a JSON payload');
+  if (first.body === null) return;
+
+  checkTrue('appmode.carrier.has-appmode-key', hasKey(first.body, 'appMode'), 'body.appMode present');
+  checkEqual('appmode.carrier.appId', first.body.appId, APP_MODE_APP_ID);
+  checkEqual(
+    'appmode.carrier.components',
+    Array.isArray(first.body.components) ? first.body.components.length : -1,
+    2,
+  );
+  checkTrue(
+    'appmode.carrier.read-leg-no-outcomes',
+    !hasKey(first.body, 'outcomes'),
+    'the read reply carries no outcomes key',
+  );
+  if (!hasKey(first.body, 'appMode')) return;
+
+  checkEqual('appmode.carrier.prompt', first.body.appMode.prompt, APP_MODE_PROMPT);
+  checkTrue('appmode.carrier.has-context', hasKey(first.body.appMode, 'context'), 'appMode.context present');
+  var firstContext = null;
+  try {
+    firstContext = JSON.parse(first.body.appMode.context);
+  } catch (error) {
+    fail('appmode.carrier.context-parses', 'JSON text', String(error && error.message));
+  }
+  checkEqual(
+    'appmode.carrier.context-shape',
+    JSON.stringify(firstContext),
+    JSON.stringify({ version: 1, appId: APP_MODE_APP_ID, entries: [{ key: 'reads', value: 'read-1' }] }),
+  );
+  checkEqual(
+    'appmode.carrier.entry-keys',
+    firstContext && firstContext.entries && firstContext.entries[0]
+      ? JSON.stringify(Object.keys(firstContext.entries[0]))
+      : 'none',
+    JSON.stringify(['key', 'value']),
+  );
+  checkEqual('appmode.carrier.provider-calls-after-first', calls.n, 1);
+
+  var second = reportScenario(source, { appMode: appModeFixture(calls) });
+  // A fresh provider per report: the SECOND report's context differs from the
+  // first (a cached read repeats read-1 and reddens here).
+  checkEqual('appmode.fresh.provider-calls-after-second', calls.n, 2);
+  checkTrue(
+    'appmode.fresh.second-context-differs',
+    second.body !== null &&
+      hasKey(second.body, 'appMode') &&
+      hasKey(second.body.appMode, 'context') &&
+      second.body.appMode.context !== first.body.appMode.context,
+    'second report context differs from the first',
+  );
+  var secondContext = null;
+  try {
+    secondContext = second.body && hasKey(second.body, 'appMode') ? JSON.parse(second.body.appMode.context) : null;
+  } catch (error) {
+    secondContext = null;
+  }
+  checkEqual(
+    'appmode.fresh.second-value',
+    secondContext && secondContext.entries && secondContext.entries[0] ? secondContext.entries[0].value : 'none',
+    'read-2',
+  );
+}
+
+/** The absent / malformed global omits the key -- never `null`, never a throw. */
+function armAppModeAbsent(source) {
+  var cases = [
+    ['absent', {}],
+    ['non-object', { appMode: 'not-an-object' }],
+    ['blank-prompt', { appMode: { prompt: '   ' } }],
+    ['missing-prompt', { appMode: { context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: [] }; } } }],
+  ];
+  for (var index = 0; index < cases.length; index += 1) {
+    var name = cases[index][0];
+    var result = reportScenario(source, cases[index][1]);
+    checkEqual('appmode.' + name + '.no-throw', result.threw, null);
+    checkEqual('appmode.' + name + '.beacon-count', result.beacons.length, 1);
+    checkTrue(
+      'appmode.' + name + '.no-appmode-key',
+      result.body !== null && !hasKey(result.body, 'appMode'),
+      'no appMode key (absent, never null)',
+    );
+    checkEqual(
+      'appmode.' + name + '.control-appId',
+      result.body === null ? null : result.body.appId,
+      APP_MODE_APP_ID,
+    );
+  }
+}
+
+/** A malformed / throwing provider degrades to PROMPT-ONLY (no context key). */
+function armAppModeMalformedProvider(source) {
+  var shapes = [
+    ['throwing', { prompt: APP_MODE_PROMPT, context: function () { throw new Error('boom'); } }],
+    ['wrong-version', { prompt: APP_MODE_PROMPT, context: function () { return { version: 2, appId: APP_MODE_APP_ID, entries: [] }; } }],
+    ['non-array-entries', { prompt: APP_MODE_PROMPT, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: 'nope' }; } }],
+    ['context-not-function', { prompt: APP_MODE_PROMPT, context: 'nope' }],
+    ['context-null', { prompt: APP_MODE_PROMPT, context: function () { return null; } }],
+  ];
+  for (var index = 0; index < shapes.length; index += 1) {
+    var name = shapes[index][0];
+    var result = reportScenario(source, { appMode: shapes[index][1] });
+    checkEqual('appmode.provider.' + name + '.no-throw', result.threw, null);
+    checkEqual('appmode.provider.' + name + '.beacon-count', result.beacons.length, 1);
+    checkTrue(
+      'appmode.provider.' + name + '.prompt-kept',
+      result.body !== null && hasKey(result.body, 'appMode') && result.body.appMode.prompt === APP_MODE_PROMPT,
+      'appMode.prompt present',
+    );
+    checkTrue(
+      'appmode.provider.' + name + '.no-context-key',
+      result.body !== null && hasKey(result.body, 'appMode') && !hasKey(result.body.appMode, 'context'),
+      'no context key',
+    );
+  }
+}
+
+/** Hidden / secret entries are dropped before serialization and before the cap. */
+function armAppModeFilter(source) {
+  var hidden = {
+    prompt: APP_MODE_PROMPT,
+    context: function () {
+      return {
+        version: 1,
+        appId: APP_MODE_APP_ID,
+        entries: [
+          { key: 'visible', value: 'shown' },
+          { key: 'hidden-key', value: 'hidden-value', hidden: true },
+          { key: 'secret-key', value: 'secret-value', secret: true },
+          { key: 'both-key', value: 'both-value', hidden: true, secret: true },
+          { key: 'oversize-hidden', value: new Array(20001).join('h'), hidden: true },
+        ],
+      };
+    },
+  };
+  var result = reportScenario(source, { appMode: hidden });
+  checkEqual('appmode.filter.no-throw', result.threw, null);
+  checkTrue(
+    'appmode.filter.has-appmode',
+    result.body !== null && hasKey(result.body, 'appMode') && hasKey(result.body.appMode, 'context'),
+    'appMode.context present (the filtered context is under the 8192 cap)',
+  );
+  if (result.body === null || !hasKey(result.body, 'appMode') || !hasKey(result.body.appMode, 'context')) return;
+  var context = JSON.parse(result.body.appMode.context);
+  var serialized = result.body.appMode.context;
+  checkEqual(
+    'appmode.filter.kept-entries',
+    JSON.stringify(context.entries),
+    JSON.stringify([{ key: 'visible', value: 'shown' }]),
+  );
+  for (var index = 0; index < ['hidden-key', 'hidden-value', 'secret-key', 'secret-value', 'both-key', 'both-value'].length; index += 1) {
+    var token = ['hidden-key', 'hidden-value', 'secret-key', 'secret-value', 'both-key', 'both-value'][index];
+    checkTrue('appmode.filter.absent:' + token, serialized.indexOf(token) < 0, 'absent from appMode.context');
+  }
+  checkTrue(
+    'appmode.filter.oversize-hidden-not-omitted',
+    serialized.length <= APP_MODE_CONTEXT_MAX_BYTES,
+    'the 20000-byte hidden entry was dropped BEFORE the cap (context present)',
+  );
+}
+
+/** Prompt cap 4096 and context cap 8192 (prompt-only, never truncated). */
+function armAppModeCaps(source) {
+  // Prompt at exactly 4096 UTF-8 bytes including a multi-byte character.
+  var prompt4096 = new Array(4094 + 1).join('a') + '\u00e9';
+  checkEqual('appmode.caps.prompt4096-bytes', Buffer.byteLength(prompt4096, 'utf8'), 4096);
+  var accepted = reportScenario(source, {
+    appMode: { prompt: prompt4096, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: [] }; } },
+  });
+  checkTrue(
+    'appmode.caps.prompt4096-accepted',
+    accepted.body !== null && hasKey(accepted.body, 'appMode') && accepted.body.appMode.prompt === prompt4096,
+    'a 4096-byte multi-byte prompt is carried verbatim',
+  );
+
+  // Prompt at 4097 UTF-8 bytes -> no appMode key.
+  var prompt4097 = new Array(4095 + 1).join('a') + '\u00e9';
+  checkEqual('appmode.caps.prompt4097-bytes', Buffer.byteLength(prompt4097, 'utf8'), 4097);
+  var refused = reportScenario(source, {
+    appMode: { prompt: prompt4097, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: [] }; } },
+  });
+  checkTrue(
+    'appmode.caps.prompt4097-omitted',
+    refused.body !== null && !hasKey(refused.body, 'appMode'),
+    'no appMode key at 4097 bytes',
+  );
+
+  // Context at exactly 8192 serialized UTF-8 bytes -> carried verbatim.
+  var base8192 = serializedContext([{ key: 'k', value: '' }]).length;
+  var fill8192 = APP_MODE_CONTEXT_MAX_BYTES - base8192;
+  var entries8192 = [{ key: 'k', value: new Array(fill8192 + 1).join('x') }];
+  checkEqual('appmode.caps.context8192-bytes', serializedContext(entries8192).length, 8192);
+  var atCap = reportScenario(source, {
+    appMode: { prompt: APP_MODE_PROMPT, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: entries8192 }; } },
+  });
+  checkTrue(
+    'appmode.caps.context8192-carried',
+    atCap.body !== null && hasKey(atCap.body, 'appMode') && hasKey(atCap.body.appMode, 'context'),
+    'an 8192-byte serialized context is carried',
+  );
+
+  // One byte over -> prompt-only (context key ABSENT, never truncated).
+  var entries8193 = [{ key: 'k', value: new Array(fill8192 + 2).join('x') }];
+  checkEqual('appmode.caps.context8193-bytes', serializedContext(entries8193).length, 8193);
+  var overCap = reportScenario(source, {
+    appMode: { prompt: APP_MODE_PROMPT, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: entries8193 }; } },
+  });
+  checkTrue(
+    'appmode.caps.context8193-omitted',
+    overCap.body !== null &&
+      hasKey(overCap.body, 'appMode') &&
+      overCap.body.appMode.prompt === APP_MODE_PROMPT &&
+      !hasKey(overCap.body.appMode, 'context'),
+    'appMode present with prompt only, NO context key at 8193 bytes',
+  );
+}
+
+/** The 16384 beacon guard: drop context first, then appMode; the beacon lands. */
+function armAppModeSizeGuard(source) {
+  // (a) prompt + context + components > 16384, but prompt + components <= 16384:
+  //     the guard drops CONTEXT and keeps the prompt.
+  var prompt3000 = new Array(3001).join('p');
+  var base7000 = serializedContext([{ key: 'k', value: '' }]).length;
+  var fill7000 = 7000 - base7000;
+  var entries7000 = [{ key: 'k', value: new Array(fill7000 + 1).join('x') }];
+  checkEqual('appmode.guard.context7000-bytes', serializedContext(entries7000).length, 7000);
+  var nodesA = bigDomNodes(40, 130);
+  var armA = reportScenario(source, {
+    appMode: { prompt: prompt3000, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: entries7000 }; } },
+    domNodes: nodesA,
+  });
+  checkEqual('appmode.guardA.no-throw', armA.threw, null);
+  checkEqual('appmode.guardA.beacon-count', armA.beacons.length, 1);
+  checkTrue('appmode.guardA.under-cap', armA.rawJsonBytes > 0 && armA.rawJsonBytes <= APP_MODE_MAX_BYTES, 'payload <= 16384');
+  checkEqual('appmode.guardA.components', armA.body && Array.isArray(armA.body.components) ? armA.body.components.length : -1, 40);
+  checkTrue(
+    'appmode.guardA.prompt-kept',
+    armA.body !== null && hasKey(armA.body, 'appMode') && armA.body.appMode.prompt === prompt3000,
+    'prompt kept after the context drop',
+  );
+  checkTrue(
+    'appmode.guardA.context-dropped',
+    armA.body !== null && hasKey(armA.body, 'appMode') && !hasKey(armA.body.appMode, 'context'),
+    'context dropped first',
+  );
+  checkTrue(
+    'appmode.guardA.would-have-exceeded',
+    armA.rawJsonBytes + serializedContext(entries7000).length + 40 > APP_MODE_MAX_BYTES,
+    'the with-context payload exceeds 16384 (so the guard, not the cap, dropped it)',
+  );
+
+  // (b) prompt + components > 16384: the guard drops the WHOLE appMode key.
+  var nodesB = bigDomNodes(80, 130);
+  var armB = reportScenario(source, {
+    appMode: { prompt: prompt3000, context: function () { return { version: 1, appId: APP_MODE_APP_ID, entries: entries7000 }; } },
+    domNodes: nodesB,
+  });
+  checkEqual('appmode.guardB.no-throw', armB.threw, null);
+  checkEqual('appmode.guardB.beacon-count', armB.beacons.length, 1);
+  checkTrue('appmode.guardB.under-cap', armB.rawJsonBytes > 0 && armB.rawJsonBytes <= APP_MODE_MAX_BYTES, 'payload <= 16384');
+  checkEqual('appmode.guardB.components', armB.body && Array.isArray(armB.body.components) ? armB.body.components.length : -1, 80);
+  checkTrue(
+    'appmode.guardB.appmode-dropped',
+    armB.body !== null && !hasKey(armB.body, 'appMode'),
+    'the whole appMode key is dropped (snapshot leg still lands)',
+  );
+  checkEqual('appmode.guardB.appId', armB.body === null ? null : armB.body.appId, APP_MODE_APP_ID);
+}
+
+/* ------------------------------------------------------------------------- */
 /* RED arms -- each proves the green reading is discriminating.              */
 /* ------------------------------------------------------------------------- */
 
@@ -643,6 +1023,14 @@ function main() {
   armHalt(source);
   armNegatives(source);
   armReadLeg(source);
+
+  armAppModeLockstep(source);
+  armAppModeCarrier(source);
+  armAppModeAbsent(source);
+  armAppModeMalformedProvider(source);
+  armAppModeFilter(source);
+  armAppModeCaps(source);
+  armAppModeSizeGuard(source);
 
   armRedDecode(source);
   armRedNonce(source);
