@@ -97,10 +97,10 @@ function Compare-Value {
   $ok = ([string]$Expected -eq [string]$Actual)
   if ($ok) {
     $script:CasePassed++
-    Write-Output ('CASE ' + $Name + ' PASS')
+    [Console]::Out.WriteLine('CASE ' + $Name + ' PASS')
   } else {
     $script:CaseFailed++
-    Write-Output ('CASE ' + $Name + ' FAIL expected=[' + [string]$Expected + '] actual=[' + [string]$Actual + ']')
+    [Console]::Out.WriteLine('CASE ' + $Name + ' FAIL expected=[' + [string]$Expected + '] actual=[' + [string]$Actual + ']')
   }
   return $ok
 }
@@ -263,7 +263,9 @@ function Write-DesignSeed {
   [void](New-Item -ItemType Directory -Path $designsDir -Force)
   $json = '{"version":1,"id":"default","name":' + (ConvertTo-JsonString $DesignName) +
     ',"files":{"index.tsx":"export default () => <board />"},"updatedAt":"2026-01-01T00:00:00Z"}'
-  Set-Content -LiteralPath (Join-Path $designsDir 'default.json') -Value $json -Encoding UTF8 -NoNewline
+  # Write UTF-8 WITHOUT a BOM: Windows PowerShell 5.1's `Set-Content -Encoding UTF8` emits a
+  # BOM, which the backend's minimal JSON parser rejects (the seeded design would be ignored).
+  [System.IO.File]::WriteAllText((Join-Path $designsDir 'default.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Get-ExportDirEntries {
@@ -481,7 +483,10 @@ function Run-Matrix {
   [void](Compare-Value -Name 'write-limits-file-count' -Expected '64' -Actual $fc)
 
   # ---- F-80: boundary-valid 512-char path accepted ---------------------------------
-  $path512 = ('a' * 508) + '.csv'
+  # A 512-char POSIX path split across segments each under the Windows 255-char component
+  # limit (251 + 1 + 251 + 1 + 8 = 512): a single 512-char component exceeds NTFS's limit
+  # and is a filesystem failure (500), not a containment-boundary reading.
+  $path512 = ('a' * 251) + '/' + ('b' * 251) + '/file.csv'
   $path512Body = '{"export_id":"export-probe-path512","files":[{"path":"' + $path512 + '","content":"max"}]}'
   $r = Send-ProbeHttp -Port $Port -Method 'POST' -Path '/api/exports/write' -Token $Token -Body $path512Body
   [void](Check-Status -Name 'write-path512-status' -Response $r -ExpectedStatus 200)
