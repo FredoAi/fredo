@@ -51,6 +51,29 @@
 > (v2 stub bridge + new cases), the extended `scripts/tscircuit-backend-probe.ps1`, and the token
 > files `fixtures/slice2a-absence-tokens.txt` and `fixtures/slice2a-stale-claims.txt`.
 >
+> **EXTENDED IN PLACE by Spec #3584 (Slice 2B-1)** — the editor's **offline export substrate**
+> (the export half moved off Slice 2A; 15 SP): the local backend's `POST /api/exports/write` route
+> behind the existing loopback bearer gate with containment validation under
+> `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/` (rebuilt and staged
+> `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`), the editor control bridge
+> **v3** additive `exportManufacture` fabrication composition and the bundled/vendored
+> `circuit-json-to-gerber` / `circuit-json-to-bom-csv` / `circuit-json-to-pnp-csv` converters served
+> through `globalThis.tscircuitDynamicImportResolver(name, fallback)` (regenerated
+> `third-party-apps/tscircuit-editor/editor/**` bundle), and the converter provenance co-change
+> (`third-party-apps/tscircuit-editor/NOTICE`, `docs/THIRD_PARTY_NOTICES.md` §8, hash-only
+> `apps/ui/src/applications/settings-app/credits/credits.generated.ts`). The **declared export
+> action** (`tscircuit.export.manufacture` row), the `main.js` handler arm and the docs stay on
+> child **#3587 (2B-2)** — the export action is still NOT declared on this slice (six-row surface).
+> Rows `F-80`..`F-99` are the Slice 2B-1 QA Plan (same ids and order as the plan's `## QA Expert`
+> table). **Re-cut in place (G-555, rewritten — not annotated beside the superseded sentence):**
+> `F-57`, `F-58`, `F-61`, `F-62`, `F-74`, `F-75`, `F-78`, `F-DOC-4` (the "no `/api/exports/*` route
+> or `exports/` dir", "no export method / zero hits for `exportManufacture`", "bridge v2 only",
+> "notices/credits byte-identical" and "`slice2a-absence-tokens.txt` HITS: 0" clauses are
+> superseded by the export-route / bridge-v3 / bundled-converter / notices co-change world; the
+> six declared rows, no declaration row, the gate invariants and every ACL/CSP/consent assertion
+> stay true and untouched). The Slice 2B-1 QA-authored instruments are the new
+> `scripts/tscircuit-export-probe.ps1` (the live route harness) and `fixtures/slice2b1-absence-tokens.txt`.
+>
 > Every case below is the executable form of the `## QA Expert` → `### QA Plan` table in the
 > implementation plan (same `F-` ids, same order). The plan declares `> Verification policy: live`;
 > this feature ships **no OTLP producer of its own**, so the live receipts are rendered-webview /
@@ -1323,17 +1346,18 @@
     carries `RULE:` or an action id; or a risk class is widened/downgraded. Retained reddening
     controls: the shipped `order_offer` / observe-only pins keep their mutation legs.
 
-- [ ] **F-57 (R-4.1, R-4.3, ST-5, ST-1a, ST-2a, ST-3a, ST-4a) [structural] — RE-CUT by the
-  round-2 Fix Plan, RE-CUT by Spec #3581 (Slice 2A)** — the third-party boundary holds: this slice
-  touches no host source, and under `apps/ui` only the two gate source files and their two
-  QA-owned suites change.
+- [ ] **F-57 (R-3.1, R-3.2, ST-1, ST-2, ST-4) [structural] — RE-CUT by the
+  round-2 Fix Plan, RE-CUT by Spec #3581 (Slice 2A), RE-CUT by Spec #3584 (Slice 2B-1)** — the
+  third-party boundary holds: this slice touches no host source, and under `apps/ui` only the
+  regenerated `credits.generated.ts` hash artifact changes; the only write surface added is the
+  editor's local-backend `POST /api/exports/write` route under its existing #3504 consent.
   Steps: `git diff origin/main HEAD --stat -- apps/tauri/**` (must be EMPTY — the Slice 1
   deliberate host change set is already on `origin/main`, so this slice adds none);
   `git diff origin/main HEAD --stat -- apps/opencode-plugin/**` (EMPTY); `git diff origin/main
-  HEAD --stat -- apps/ui/**` (must be EXACTLY `apps/ui/src/shared/order/orderRun.ts`,
-  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
-  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
-  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx`); Read `scheme.rs`
+  HEAD --stat -- apps/ui/**` (must be EXACTLY
+  `apps/ui/src/applications/settings-app/credits/credits.generated.ts` — the four Slice 2A paths
+  are already on `origin/main`, so this slice adds only the regenerated credits hash artifact);
+  Read `scheme.rs`
   `INSTALLED_APP_CSP` and `capabilities/installed-app-commands.json`; run the installed-tier pins
   (`exactly_one_capability_reaches_the_installed_tier`,
   `every_other_capability_matches_no_installed_label`,
@@ -1344,32 +1368,35 @@
   acknowledgement gate (F-2) and the #3504 consent gate (F-25).
   - EXPECTED: the `apps/tauri/**` diff is EMPTY (no `capabilities/**`, `tauri.conf.json`,
     command/permission/event file, `scheme.rs` or CSP change); the `apps/opencode-plugin/**` diff
-    is EMPTY; the `apps/ui/**` diff is EXACTLY the four paths above (two `apps/ui/src` source files
-    + two QA-owned suites; no `credits.generated.ts`, no other `apps/ui` path); `INSTALLED_APP_CSP`
+    is EMPTY; the `apps/ui/**` diff is EXACTLY `credits.generated.ts` (the four Slice 2A paths are
+    already on `origin/main`; no other `apps/ui` path); `INSTALLED_APP_CSP`
     byte-identical (the 8-directive baseline); `installed-app-commands.json` the ordered 8-entry
     named set; both CSPs carry only the one appended `frame-src http://fredoapp.localhost
     fredoapp:`; `app.withGlobalTauri` false; the named pins green with their reddening controls
     (the ACL audit's widening legs, the CSP audit's widening legs, the `capability_guard` pins);
-    the four editing rows are app-local (no `hostAction`; `mode: 'local'`); save/load write only
-    through the local backend under the #3504 consent inside the data dir; the editor still opens
-    only behind #3463's acknowledgement and #3504's `high-risk.local-backend` consent; no new host
-    command, capability, `core:*` grant, CSP change, consent scope, transport or general
-    file-write surface; no `/api/exports/*` route or `exports/` dir.
-  - FAIL IF: any `apps/tauri/**` or `apps/opencode-plugin/**` path changed; an `apps/ui/**` path
-    outside the four-file set changed (e.g. `credits.generated.ts` or another companion file); a
-    new command/capability/permission/CSP directive appears; a pin is red, deleted or re-cut
-    without a replacement assertion and a reddening control; an editing row carries `hostAction`;
-    or the editor opens without the acknowledgement/consent. **Base note (G-550):** the exact-set
-    diff is read at the tested commit against `origin/main`.
+    the six declared rows are app-local (no `hostAction`; `mode: 'local'`) and unchanged; save/load
+    write only through the local backend under the #3504 consent inside the data dir; the ONLY new
+    write surface is the editor's local-backend `POST /api/exports/write` route under its existing
+    #3504 consent, writing only inside `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/`
+    with containment validation (F-80..F-84); the editor still opens only behind #3463's
+    acknowledgement and #3504's `high-risk.local-backend` consent; no new host command, capability,
+    `core:*` grant, CSP change, consent scope, transport or general file-write surface.
+  - FAIL IF: any `apps/tauri/**` or `apps/opencode-plugin/**` path changed; any `apps/ui/**` path
+    other than `credits.generated.ts` changed; a new command/capability/permission/CSP directive
+    appears; a pin is red, deleted or re-cut without a replacement assertion and a reddening
+    control; an editing row carries `hostAction`; a write surface other than the contained
+    `/api/exports/write` route appears; or the editor opens without the acknowledgement/consent.
+    **Base note (G-550):** the exact-set diff is read at the tested commit against `origin/main`.
 
-- [ ] **F-58 (R-4.2, ST-1a, ST-2a, ST-3a) [live + structural] — RE-CUT by Spec #3581 (Slice 2A)**
-  — the read actions AND the four editing actions need no network.
+- [ ] **F-58 (R-2.6, ST-1, ST-2, ST-3, ST-4) [live + structural] — RE-CUT by Spec #3581
+  (Slice 2A), RE-CUT by Spec #3584 (Slice 2B-1)** — the read actions, the four editing actions AND
+  the editor's export control flow need no network.
   Steps: LIVE — with the editor open and the companion bound, run the reads (F-49/F-52) and the
-  confirmed create/edit/save/load flow (F-71/F-74); probe
+  confirmed create/edit/save/load flow (F-71/F-74); the export control flow is F-91; probe
   `-Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`; read
   the current-boot host log serve lines. STRUCTURAL — the two absence scans
   `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice1-absence-tokens.txt`
-  and `... -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2a-absence-tokens.txt`; read
+  and `... -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2b1-absence-tokens.txt`; read
   the served document `connect-src`.
   - EXPECTED: every `backend-access.log` line is a loopback `/api` request (`ACCESS_EXTERNAL=0`,
     `ACCESS_NON_API=0`), with the confirmed save/list/load lines at status 200; every host serve
@@ -1449,53 +1476,58 @@
     `no write or undo method`, `read-only editor control bridge`, `Both declared actions are`,
     `two rows at`); or the README contradicts the manifest.
 
-- [ ] **F-61 (R-5.2, R-4.1, ST-5, ST-3a) [structural] — RE-CUT by the round-2 Fix Plan, RE-CUT by
-  Spec #3581 (Slice 2A)** — provenance and notices are byte-identical, the catalogue stays honest,
-  and the `apps/ui` diff is exactly the two gate source files + two QA-owned suites.
+- [ ] **F-61 (R-3.1, R-4.1, R-4.2, ST-4, ST-1, ST-2) [structural] — RE-CUT by the round-2 Fix
+  Plan, RE-CUT by Spec #3581 (Slice 2A), RE-CUT by Spec #3584 (Slice 2B-1)** — provenance and the
+  catalogue stay honest, the converter notices co-change with the bundled converters, and the
+  `apps/ui` diff is exactly the regenerated credits hash artifact.
   Steps: Read `third-party-apps/tscircuit-editor/provenance.json`, `NOTICE`,
   `docs/THIRD_PARTY_NOTICES.md` §8; `git diff origin/main HEAD --stat --
-  third-party-apps/tscircuit-editor/provenance.json third-party-apps/tscircuit-editor/NOTICE
-  docs/THIRD_PARTY_NOTICES.md` (empty); `git diff origin/main HEAD --stat -- apps/ui` (must be
-  EXACTLY `apps/ui/src/shared/order/orderRun.ts`,
-  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
-  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
-  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx` — no
-  `credits.generated.ts`); `git diff origin/main HEAD --stat -- apps/tauri/**` (empty — F-57);
-  compare the 40-hex upstream commit across the build script, `provenance.json`, `NOTICE`, §8;
-  run `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui
-  test:run"` (the credits staleness gate — quote its pass lines and exit code).
-  - EXPECTED: `provenance.json`, `NOTICE` and `docs/THIRD_PARTY_NOTICES.md` §8 are byte-identical
-    (no new third-party dependency on Slice 2A — no converter bundling, no notices/credits
-    co-change, `pnpm credits:generate` NOT run); the 40-hex upstream commit is one value across
-    the build script, `provenance.json`, `NOTICE` and §8; the `apps/ui` diff is EXACTLY the four
-    paths above (credits artifact unchanged); the credits gate is green; when the editor declares
-    no action that fits a request the companion says so plainly and dispatches nothing (F-55).
-  - FAIL IF: a notices/provenance file changed with no new dependency; the commit differs between
-    any two places; the credits gate is red or was regenerated; an `apps/ui` path outside the
-    four-file set changed; or the companion claims an action the editor does not declare. No
-    carve-out is needed because `docs/THIRD_PARTY_NOTICES.md` is untouched (G-666 not triggered).
+  third-party-apps/tscircuit-editor/provenance.json` (empty); `git diff origin/main HEAD --stat --
+  third-party-apps/tscircuit-editor/NOTICE docs/THIRD_PARTY_NOTICES.md
+  apps/ui/src/applications/settings-app/credits/credits.generated.ts` (the three 2B-1 co-change
+  paths); `git diff origin/main HEAD --stat -- apps/ui` (must be EXACTLY
+  `apps/ui/src/applications/settings-app/credits/credits.generated.ts`); `git diff origin/main HEAD
+  --stat -- apps/tauri/**` (empty — F-57); compare the 40-hex upstream commit across the build
+  script, `provenance.json`, `NOTICE`, §8; run `powershell -File .opencode/scripts/run-exitcode.ps1
+  -Command "pnpm --filter @fredo/ui test:run -- src/applications/settings-app/credits"` (the
+  credits staleness gate — quote its pass lines and exit code).
+  - EXPECTED: `provenance.json` is byte-identical; `NOTICE`, `docs/THIRD_PARTY_NOTICES.md` §8 and
+    `credits.generated.ts` changed ONLY as ST-4's notices/credits co-change (F-97/F-98: converter
+    entries + count sentences; hash-only credits diff); the 40-hex upstream commit is one value
+    across the build script, `provenance.json`, `NOTICE` and §8; the `apps/ui` diff is EXACTLY
+    `credits.generated.ts`; the credits gate is green; when the editor declares no action that fits
+    a request the companion says so plainly and dispatches nothing (F-55).
+  - FAIL IF: `provenance.json` changed; a notice/credits path changed beyond F-97/F-98's co-change
+    or a credits `CREDIT_ENTRIES` row changed; the commit differs between any two places; the
+    credits gate is red; an `apps/ui` path outside `credits.generated.ts` changed; or the companion
+    claims an action the editor does not declare.
 
-- [ ] **F-62 (R-2.1, R-2.5, R-3.5, ST-2a) [structural] — RE-CUT by the round-2 Fix Plan (ST-1),
-  RE-CUT by Spec #3581 (Slice 2A): the bridge is `version: 2` and its write/undo half is bound by
-  STRUCTURAL PINS over the patch source + the regenerated bundle** — the seam harness does NOT
-  exercise the real bridge (it stubs `window.__FREDO_TSCIRCUIT_EDITOR__`; method note, G-583).
+- [ ] **F-62 (R-2.7, ST-2) [structural] — RE-CUT by the round-2 Fix Plan (ST-1),
+  RE-CUT by Spec #3581 (Slice 2A), RE-CUT by Spec #3584 (Slice 2B-1): the bridge is `version: 3`
+  (the v2 members keep their pins; the v3 export addition is pinned by F-86..F-92)** — the seam
+  harness does NOT exercise the real bridge (it stubs `window.__FREDO_TSCIRCUIT_EDITOR__`; method
+  note, G-583).
   Steps: Read `scripts/tscircuit-app/upstream.patch` (the bridge source `src/fredo-editor-bridge.ts`
   + the `CodeAndPreview.tsx` wiring) and the regenerated
-  `third-party-apps/tscircuit-editor/editor/**`; read the posted `## Developer ST-2a — verification`
+  `third-party-apps/tscircuit-editor/editor/**`; read the posted `## Developer ST-2 — verification`
   comment (the executed build: exit status, toolchain, the checked-out commit equal to the pin,
   the bundle measurement, the absence scan). **Structural pins — execute each read and quote the
   evidence:**
   1. **constants:** `TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"`,
-     `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 2`, `TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000` in
+     `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 3`, `TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000` in
      `upstream.patch` and carried into the regenerated bundle (`editor/chunks/CodeAndPreview-*.js`
      or the chunk carrying the bridge);
-  2. **bridge shape:** `createFredoTscircuitEditorBridge()` returns `{ version: 2, getState,
-     runPreview, createDesign, editCode, undoLastChange, saveDesign, loadDesign }` and nothing
-     else; the types `FredoTscircuitBridgeFailure` (`invalid-arguments`, `design-not-found`,
+  2. **bridge shape — RE-CUT by Spec #3584 (Slice 2B-1):** `createFredoTscircuitEditorBridge()`
+     returns `{ version: 3, getState, runPreview, createDesign, editCode, undoLastChange,
+     saveDesign, loadDesign, exportManufacture }` and nothing else; the v2 types
+     `FredoTscircuitBridgeFailure` (`invalid-arguments`, `design-not-found`,
      `backend-unavailable`, `handler-error`), `FredoTscircuitEditorSavedDesign {designId, name}`,
-     `FredoTscircuitEditorMutationResult` and `FredoTscircuitEditorBackendResult` exist; **zero
-     hits** for `exportManufacture`, `FredoTscircuitExportFormat`, `buildFabricationFiles` and
-     `fredo-fabrication` (the export half moved to child #3584);
+     `FredoTscircuitEditorMutationResult` and `FredoTscircuitEditorBackendResult` still exist; the
+     v3 export types `TscircuitExportFormat` (`all`, `gerber`, `bom`, `pnp`),
+     `FredoTscircuitEditorExportFailure` (`invalid-arguments`, `unsupported-format`, `no-circuit`,
+     `backend-unavailable`, `handler-error`) and `FredoTscircuitEditorExportResult` exist (F-87,
+     F-92); `tscircuit.export.manufacture` appears in NO declaration row and in NO `main.js`
+     handler arm (F-95; the declaration is child #3587);
   3. **`getState()` field set:** `{designName, files[{path, content}], mainFilePath, currentFile,
      previewStatus, previewError, lastRunCode, hasCircuitJson, savedDesigns}` — `savedDesigns` is
      `{designId, name}[]` sorted by `designId`, refreshed on mount / after save / after load via
@@ -1524,12 +1556,17 @@
      detail:'invalid-arguments'}`; `saveDesign`/`loadDesign` succeed with
      `{status:'performed', designId?, name?}`; `createDesign`/`editCode` return the
      `FredoTscircuitEditorMutationResult` synchronously;
-  8. **install/re-mount + bundle identity:** installed on mount and replaced idempotently on a
-     re-mount (`installFredoTscircuitEditorBridge` / `uninstallFredoTscircuitEditorBridge` in the
-     mount effect); the bundle is regenerated by `scripts/tscircuit-app/build-tscircuit-app.mjs` at
-     the pinned upstream commit `95769bbb4c13abfa9eab68f0b088ca11d571aa67` with the absence scan
-     `HITS: 0`, the zip budgets green, no new dependency, and `provenance.json` / `NOTICE` /
-     `docs/THIRD_PARTY_NOTICES.md` / `credits.generated.ts` byte-identical.
+  8. **install/re-mount + bundle identity — RE-CUT by Spec #3584 (Slice 2B-1):** installed on mount
+     and replaced idempotently on a re-mount (`installFredoTscircuitEditorBridge` /
+     `uninstallFredoTscircuitEditorBridge` in the mount effect); the bundle is regenerated by
+     `scripts/tscircuit-app/build-tscircuit-app.mjs` at the pinned upstream commit
+     `95769bbb4c13abfa9eab68f0b088ca11d571aa67` with the absence scans `HITS: 0` (the
+     `slice1-absence-tokens.txt` hosted-token list + F-86/F-91's resolver/bundled pin), the zip
+     budgets green (`RESULT` within 4,096 entries / 256 MiB / 64 MiB per file), `provenance.json`
+     byte-identical, and the converter provenance co-changed in `NOTICE`, `docs/THIRD_PARTY_NOTICES.md`
+     §8 and the hash-only `credits.generated.ts` (F-97/F-98/F-99); the new dependency rows exist
+     ONLY in the patched upstream `package.json` hunk (`upstream.patch:152-177`, exact-pinned) and
+     in the regenerated bundle — no dependency added to Fredo's own manifests.
   - METHOD NOTE: the harness `fixtures/tscircuit-order-handler.mjs` mounts `main.js` with a STUB
     `window.__FREDO_TSCIRCUIT_EDITOR__` and never imports or executes the real bridge (the bridge
     is TypeScript compiled into the content-hashed editor bundle, not a module the harness can
@@ -1537,17 +1574,17 @@
     harness; the harness's `order-preview-*` and `order-*-performed` cases cover the `main.js`
     handler arms only (F-51/F-67). E-32 stays `UNVERIFIED-by-method` with these pins as its
     receipt.
-  - EXPECTED: all eight pins quote their evidence; the ST-2a build comment is present with exit 0
+  - EXPECTED: all eight pins quote their evidence; the ST-2 build comment is present with exit 0
     and the checked-out commit equal to the pin.
-  - FAIL IF: the bridge global/version/shape differs (`version` still 1, a listed method absent);
-    `runPreview()` rejects, has no timeout arm, or is not one-shot; `onRunCompleted` is not wired
-    (or the error status is derived only from the global); `markEditorPreviewStarted` clears the
-    global; `getState()` throws or omits `savedDesigns`; a `savedDesigns` refresh path is absent;
-    an export method/type appears; an undo rule of F-72 is absent; a backend method rejects
-    instead of resolving a `{status:'failed', detail}`; the build script's pin changed; the ST-2a
-    build comment is absent or records a non-zero exit; or the scan/budgets fail. Mutation:
-    revert the bridge version to 1 or drop `createDesign` from the constructor → the pins redden.
-    `runPreview()` never rejects.
+  - FAIL IF: the bridge global/version/shape differs (`version` still 2, a listed v2 method
+    absent, or an extra method outside F-87/F-92); `runPreview()` rejects, has no timeout arm, or
+    is not one-shot; `onRunCompleted` is not wired (or the error status is derived only from the
+    global); `markEditorPreviewStarted` clears the global; `getState()` throws or omits
+    `savedDesigns`; a `savedDesigns` refresh path is absent; an undo rule of F-72 is absent; a
+    backend method rejects instead of resolving a `{status:'failed', detail}`; the build script's
+    pin changed; the ST-2 build comment is absent or records a non-zero exit; or the scan/budgets
+    fail. Mutation: revert the bridge version to 2 or drop `createDesign` from the constructor →
+    the pins redden. `runPreview()` never rejects.
 
 ---
 
@@ -1746,14 +1783,16 @@
     design's name; the list is ordered ascending by `design_id` with `name`/`updated_at`/
     `file_count`; load replaces the working design's files+name, rewrites `designs/default.json`
     and the editor displays the loaded design; the `/api/files/*` flow (F-28) still works and
-    `designs/default.json` keeps `{version, id, name, files, updatedAt}`; no `exports/` dir.
+    `designs/default.json` keeps `{version, id, name, files, updatedAt}`; the save/list/load flow
+    creates no `exports/` entry (an export route exists on this slice — F-80).
   - FAIL IF: a write lands outside the data dir or without a slug; the saved file lacks the
     files/name/updatedAt; a same-name save creates a second file or keeps stale files; the list is
-    unordered; load does not replace/display; `/api/files/*` regresses; or an `exports/` path
-    appears.
+    unordered; load does not replace/display; `/api/files/*` regresses; or the save/list/load flow
+    creates an `exports/` entry.
 
-- [ ] **F-75 (R-4.4, R-2.7, ST-1a) [live + structural]** — the three new backend routes apply the
-  existing loopback/auth/CORS/access-log/error contract.
+- [ ] **F-75 (R-2.7, R-3.2, ST-1) [live + structural] — RE-CUT by Spec #3584 (Slice 2B-1)** — the
+  design routes AND the Slice 2B-1 export write route apply the existing
+  loopback/auth/CORS/access-log/error contract.
   Steps: LIVE — probe `-Action Http -Port <P> -Path /api/designs/list` (no token); probe
   `-Action Http -Port <P> -Method POST -Body "{\"name\":\"x\"}" -Path /api/designs/save` (no
   token); the same for `/api/designs/load`; read `-Action AccessLog`; `-Action Listeners`; drive
@@ -1766,11 +1805,12 @@
     500 body → `internal_error`; structural: `designs_save`, `designs_list`, `designs_load` wired
     as `POST /api/designs/save`, `GET /api/designs/list`, `POST /api/designs/load`; `store.rs` has
     `save_design_copy`, `list_saved_designs`, `load_design_copy`, `design_slug`,
-    `SAVED_DESIGNS_SUBDIR = "saved"`, writes confined under `FREDO_LOCAL_BACKEND_DATA_DIR`, no
-    `/api/exports/write`; existing routes byte-unchanged.
+    `SAVED_DESIGNS_SUBDIR = "saved"`, writes confined under `FREDO_LOCAL_BACKEND_DATA_DIR`; plus
+    the Slice 2B-1 export route `POST /api/exports/write` with `Store::write_export` / `EXPORTS_DIR`
+    (F-80..F-84); the existing routes are unchanged.
   - FAIL IF: a new route answers 200 without a token or writes on a no-token POST; CORS/`Vary`
     missing; a log line carries the token or an external host; a write leaves the data dir; an
-    error code outside the vocabulary; an existing route changed; or `exports` appears.
+    error code outside the vocabulary; or an existing route changed.
 
 - [ ] **F-CODE-1b `[pin]` (R-2.3, ST-5) [live]** — the pinned direction `Code Payload Ledger` is
   what the code payload group paints.
@@ -1893,17 +1933,18 @@
     `RULE:`/an action id, or claims authority; a context key is missing/extra or exceeds its cap;
     or a harness case is red.
 
-- [ ] **F-78 (R-4.3, ST-1a, ST-2a) [structural]** — rebuilds executed, artifacts staged and
-  identified, budgets and absence scans green, std-only backend.
-  Steps: read the posted `## Developer ST-1a — verification` and `## Developer ST-2a —
-  verification` comments; verify the `build-backend.ps1` EXE_SHA256 (built and staged), the package
-  entry/total/max measurements, an up-to-date second build control; `Cargo.toml` (no
-  `[dependencies]`); the `build-tscircuit-app.mjs` exit/toolchain/commit/bundle list/budgets/
-  absence hits; both `slice2a-absence-tokens.txt` scans over `scripts/tscircuit-app` and
-  `third-party-apps/tscircuit-editor`; Read `build-backend.ps1` and `build-tscircuit-app.mjs`
-  (unchanged).
-  - EXPECTED: both build comments present with exit 0; the staged exe's SHA-256 equals the built
-    output's (and the second build is up to date); the crate is std-only; the bundle is within
+- [ ] **F-78 (R-1.6, R-4.3, ST-1, ST-2, ST-3, ST-4) [structural] — RE-CUT by Spec #3584 (Slice
+  2B-1)** — rebuilds executed, artifacts staged and identified, budgets and absence scans green,
+  std-only backend.
+  Steps: read the posted `## Developer ST-1 — verification`, `## Developer ST-2 — verification`,
+  `## Developer ST-3 — verification` and `## Developer ST-4 — verification` comments; verify the
+  `build-backend.ps1` EXE_SHA256 (built and staged), the package entry/total/max measurements;
+  `Cargo.toml` (no `[dependencies]`); the `build-tscircuit-app.mjs` exit/toolchain/commit/bundle
+  list/budgets/absence hits; the two absence scans over `third-party-apps/tscircuit-editor`
+  (`slice1-absence-tokens.txt` and `slice2b1-absence-tokens.txt`); Read `build-backend.ps1` and
+  `build-tscircuit-app.mjs` (unchanged).
+  - EXPECTED: all four build comments present with exit 0; the staged exe's SHA-256 equals the
+    built output's; the crate is std-only; the bundle is within
     ≤4,096 entries / ≤256 MiB total / ≤64 MiB per file with numbers; both absence scans `HITS: 0`
     with `SCANNED:`/`EXCLUDED:`; neither build script changed.
   - FAIL IF: a comment is absent/non-zero-exit; the staged SHA differs; a dependency appears; the
@@ -1922,11 +1963,13 @@
   the bounded `code` disclosure (quote the bullet and the preserved protections; `[RETAINED]`
   existing protections byte-identical).
 
-- [ ] **F-DOC-4 (R-5.2, ST-4a, ST-3a) [structural]** — preservation and scope controls:
-  `docs/authoring-applications.md` diff EMPTY; `NOTICE`, `docs/THIRD_PARTY_NOTICES.md` (incl. §8),
-  `credits.generated.ts`, `provenance.json` byte-identical; `pnpm --filter @fredo/ui test:run
-  creditsGenerator` green with its assertions quoted; the 40-hex upstream commit is one value;
-  both `slice2a-absence-tokens.txt` scans `HITS: 0`.
+- [ ] **F-DOC-4 (R-3.1, R-4.1, R-4.2, ST-4) [structural] — RE-CUT by Spec #3584 (Slice 2B-1)** —
+  preservation and scope controls: `docs/authoring-applications.md` diff EMPTY; `provenance.json`
+  byte-identical; `NOTICE`, `docs/THIRD_PARTY_NOTICES.md` (only §8's count sentence + list) and
+  `credits.generated.ts` (source-doc hash only) changed per F-97/F-98/F-99; `pnpm --filter @fredo/ui
+  test:run -- src/applications/settings-app/credits` green with its assertions quoted; the 40-hex
+  upstream commit is one value; the `slice2b1-absence-tokens.txt` scan over
+  `third-party-apps/tscircuit-editor` reports `HITS: 0` with `SCANNED:`/`EXCLUDED:`.
 
 - [ ] **A11Y-FOCUS (R-2.3, ST-5) [live]** — focus visibility on the code payload scroll region and
   the dialog's two controls, in BOTH presets.
@@ -1970,3 +2013,444 @@
     decorative icon is NOT scored and MUST NOT fail this row (AC5).
   - FAIL IF: an interactive control measures below 24×24 CSS px on either dimension; or the row
     fails on a decorative non-interactive element instead of a control.
+
+---
+
+## Slice 2B-1 (Spec #3584) — the offline export substrate: the local-backend export write route, bridge v3 fabrication composition + bundled converters, the rebuilt/staged backend binary and converter provenance
+
+> Every case below is the Slice 2B-1 QA Plan as `- [ ]` cases (same ids and order as the plan's
+> `## QA Expert` → `### QA Plan` table): `F-80`..`F-99`. **Row ids are PROVISIONAL**, reserved at
+> the tail read (`F-79` / `F-DOC-4` / `A11Y-TARGET-SIZE`) at the tested tip (G-549).
+>
+> **QA-authored (no ST ships them):** `scripts/tscircuit-export-probe.ps1` (the live route
+> harness), `fixtures/slice2b1-absence-tokens.txt`, this section, and the re-cut rows
+> (`F-57`, `F-58`, `F-61`, `F-62`, `F-74`, `F-75`, `F-78`, `F-DOC-4`, `R-21`, `R-29`, `R-32`,
+> `S-25`). **Pre-state for live rows:** the `README.md` Slice 2A pre-state (addon folder →
+> `<repo>/third-party-apps`; grant `high-risk.local-backend` AFTER the final manifest bytes;
+> `installed_app_open { appId: "tscircuit-editor", acknowledge: true }` → `"opened"`; probe
+> `-Action SelfTest` first-green) + the new harness first-green leg:
+> `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action SelfTest"`
+> → `SELFTEST=pass positive=true negative=true pid=<n>`, `EXITCODE=0`.
+> **Harness invocation (the live route rows F-80..F-85 / F-94):**
+> `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action ExportMatrix"`
+> — it launches the staged `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` with
+> its own fresh loopback port, bearer token and scratch data dir under
+> `.opencode/tmp/3584/export-probe/<run>/`, prints `EXE=`, `EXE_EXISTS=true`, `EXE_SHA256=`,
+> `DATA_DIR=`, `PORT=`, `CASE <name> PASS|FAIL`, `ACCESS_*` / `TOKEN_HITS=` / `BODY_HITS=` and
+> `RESULT=pass PASSED=<n> FAILED=0 EXITCODE=0`.
+>
+> **Named limitations (carried, not hidden):**
+> - **Bridge v3 has no live caller on this slice (R-3.3):** `exportManufacture`, its no-circuit
+>   guard, argument/format validation, failure mapping and the resolver seam are bound by the
+>   structural pins F-86..F-90 / F-92 (and the re-cut F-62); the framed `fredoapp` document's JS
+>   is unreachable (`tauri_webview_*` does not reach `installed-*` child windows;
+>   `window-a11y.ps1` is UIA). The AC2 live leg is the editor's own Fabrication Files control
+>   flow (F-91).
+> - **Offline lever** (carried): the OS-level network-disconnect toggle is not in the tester
+>   sandbox (G-414); the machine-checkable half is the access-log zero-hit reading + the absence
+>   scans + the served `connect-src`.
+> - **Token value** (carried): the app's per-instance token is never readable; a 200 in
+>   `backend-access.log` proves attachment. The route harness uses its OWN scratch token and
+>   checks `TOKEN_HITS=0` on the log it produces.
+> - **Docs stale until #3587 (D-SA-5, disclosed):** `docs/ARCHITECTURE.md:1400-1403,1472-1473`,
+>   `docs/FAQ.md:70` and `third-party-apps/tscircuit-editor/README.md:35-36,234-237,330-331,386-388`
+>   still state "no export bridge method / route / converter / action"; those are #3587's re-cut and
+>   are NOT this slice's FAIL (no doc row reddens on them; this slice leaves those docs zero-diff).
+> - **Harness not executed at authoring:** authored in the planning dispatch (no shell run grant,
+>   G-314); the `-Action SelfTest` first-green leg runs before the first case in the testing round.
+
+- [ ] **F-80 (R-1.1, ST-1) [live]** — a valid confirmed export write stores the files only under
+  `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/` and answers the documented 200
+  envelope.
+  Steps: run the harness `-Action ExportMatrix`; quote `CASE write-valid-*`, `write-client-design-*`,
+  `write-repeat-*`, `write-empty-content-*`, `write-limits-*`, `write-path512-*` and the
+  `fallback-default-*` cases. Shipped call chain reached by the harness POST:
+  `handle_connection` (bearer gate) -> `route("POST", "/api/exports/write")` -> `exports_write` ->
+  `Store::write_export` -> `fs::create_dir_all` + `fs::write` under `exports/<designId>/<exportId>/`
+  -> `log_access`.
+  - EXPECTED: `write-valid`: HTTP 200, `{"export":{"design_id":"blink-blaster","export_id":"export-probe-1",
+    "files":["gerber/F_Cu.gbr","bom.csv","pick_and_place.csv"],"file_count":3}}`,
+    `Access-Control-Allow-Origin: http://fredoapp.localhost`, `Vary: Origin`; the three files exist
+    at `<DATA_DIR>/exports/blink-blaster/export-probe-1/{gerber/F_Cu.gbr,bom.csv,pick_and_place.csv}`
+    with the exact request content (`gerber/F_Cu.gbr` = `G04 PROBE-BODY-SENTINEL*`);
+    `write-client-design` (body adds `"design_id":"evil"`): response `design_id` is still
+    `blink-blaster` and `<DATA_DIR>/exports/evil` does not exist;
+    `write-repeat` (same `export_id`, changed `bom.csv` + new `gerber/F_Cu.gbr`): changed file
+    replaced, sibling `pick_and_place.csv` kept;
+    `write-empty-content`: 0-byte `empty.txt` exists;
+    `write-limits`: 64-char export id + 64 files -> 200 `file_count: 64`;
+    `write-path512`: a 512-char path -> 200 and the file exists;
+    `fallback-default` (fresh data dir with no `designs/default.json`): `design_id: "default"` and
+    `exports/default/export-fallback-1/bom.csv` exists.
+  - FAIL IF: the route answers 404/500; any file lands outside `exports/<designId>/<exportId>/`;
+    the client-supplied `design_id` is used; response keys/order differ; a repeated `export_id`
+    deletes a sibling; or a boundary-valid path/id is refused.
+    Defect world: pre-slice, every POST answers 404 `not_found` and no `exports/` directory exists.
+
+- [ ] **F-81 (R-1.2, ST-1) [live]** — the route sits behind the existing loopback bearer gate: an
+  absent or wrong token is `401 unauthorized` and writes nothing.
+  Steps: quote `CASE health-no-token-*`, `preflight-*`, `write-no-token-*`, `write-wrong-token-*`,
+  `auth-refusal-no-new-entry`.
+  - EXPECTED: `GET /api/health` without token -> `401` `{"error":{"error_code":"unauthorized",...}}`
+    (probe reaches the right server); `OPTIONS /api/exports/write` without token -> `204` with the
+    shipped CORS origin (the existing preflight exemption, control the gate is not the whole
+    server); `POST /api/exports/write` without token -> `401 unauthorized`; with a wrong token ->
+    `401 unauthorized`; the `exports/blink-blaster` entry snapshot is unchanged after both refusals
+    (no directory/file created).
+  - FAIL IF: a write route answers 200 without/with a wrong token; an export directory appears;
+    the error body differs; or `OPTIONS` requires auth (the existing contract would have
+    regressed).
+
+- [ ] **F-82 (R-1.3, ST-1) [live]** — export_id / files shape / entry shape / containment
+  validation refuses with `400 invalid_request` and performs no write and creates no directory.
+  Steps: quote the `CASE refuse-*` lines and `refusals-no-new-entry`; the controls are `write-valid`
+    (F-80), `write-path512` (512 accepted) and `write-limits` (64 files accepted).
+  - EXPECTED: every one of the 28 refusal cases answers `400 invalid_request`: export id missing /
+    empty / uppercase `Export-1` / leading hyphen `-lead` / 65 chars / non-string; files missing /
+    empty array / object not array / 65 entries; entry not object / missing path / non-string path
+    / missing content / non-string content; paths `""` / `/abs/file.csv` / `../escape.csv` /
+    `a/../../escape.csv` / `a/./b.csv` / `a//b.csv` / `a/` / `a\b.csv` / `C:evil.csv` / `a:b.csv` /
+    513 chars / control char U+0001 / duplicate `bom.csv`; the `exports/blink-blaster` directory
+    entry list is byte-identical before and after the refusal block (no new dir; nothing written).
+  - FAIL IF: any vector answers non-400; a refused request creates a directory or file; the error
+    code differs; or a boundary-valid input is refused. Defect world: a route without containment
+    writes `../escape.csv` outside the export dir (or answers 200 for a traversal).
+
+- [ ] **F-83 (R-1.4, ST-1) [live]** — malformed JSON, wrong method/path, oversize body and a
+  filesystem failure map to the existing error vocabulary, and no file is written outside the
+  export directory.
+  Steps: quote `CASE write-malformed-json-*`, `write-empty-body-*`, `write-get-method-*`,
+    `write-unknown-route-*`, `write-payload-too-large-*`, `write-fs-failure-*`,
+    `write-after-500-*`, `final-health-*`.
+  - EXPECTED: malformed body `{not json` -> `400 invalid_request`; empty body -> `400
+    invalid_request`; `GET /api/exports/write` (token) -> `404 not_found`; `GET /api/exports/nope`
+    (token) -> `404 not_found`; raw header-only POST with `Content-Length: 67108865` + token ->
+    `413` body contains `payload_too_large`; the 500 lever (directory pre-created at
+    `exports/blink-blaster/export-probe-fs/bom.csv`, POST that export id) -> `500 internal_error`;
+    a following valid POST (`export-probe-after-500`) -> `200` (server healthy); no directory is
+    created for the 400/404/413 refusals.
+  - FAIL IF: any status/code differs; the 413 or 500 arms leave the server unusable; a file lands
+    outside the export directory; or the 400/404/413 arm creates a directory.
+    Defect world: pre-slice `POST /api/exports/write` answers 404 for every body (no route).
+
+- [ ] **F-84 (R-1.5, ST-1) [live]** — the backend appends one `<method> <target> <status>` line
+  per request to `<DATA_DIR>/backend-access.log`, never the token and never the body.
+  Steps: quote the `CASE access-log-*` lines and the `ACCESS_LOG=`, `ACCESS_LINES=`,
+    `ACCESS_MALFORMED=`, `ACCESS_NON_API=`, `ACCESS_EXTERNAL=`, `TOKEN_HITS=`, `BODY_HITS=` lines
+    from the run; also cross-read with the read-only probe `-Action AccessLog -DataDir <DATA_DIR>`.
+  - EXPECTED: `ACCESS_MALFORMED=0` (every line has exactly 3 whitespace-separated fields),
+    `ACCESS_NON_API=0`, `ACCESS_EXTERNAL=0`, `TOKEN_HITS=0` (the harness token never appears),
+    `BODY_HITS=0` (the body sentinel `PROBE-BODY-SENTINEL` never appears); the log contains
+    `POST /api/exports/write 200`, `POST /api/exports/write 401`, `POST /api/exports/write 400`,
+    `POST /api/exports/write 500`, `GET /api/exports/write 404`, `GET /api/exports/nope 404`,
+    `OPTIONS /api/exports/write 204`, `UNKNOWN / 413` (the existing header-level refusal line),
+    `GET /api/health 401`; `ACCESS_LINES` counts every request made.
+  - FAIL IF: a request has no line; the token or a body sentinel appears; a line names an external
+    host; or a status in the log differs from the response.
+
+- [ ] **F-85 (R-1.6, ST-3, ST-1) [live]** — the staged
+  `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` serves the route and is the
+  `--release --locked` build of the ST-1 sources.
+  Steps: the `-Action ExportMatrix` default run prints `EXE=` (ends with
+    `third-party-apps\tscircuit-editor\backend\tscircuit-backend.exe`), `EXE_EXISTS=true`,
+    `EXE_SHA256=`; read the posted `## Developer ST-3 — verification` comment (`EXE_SHA256=`,
+    `RESULT=OK`, `ZIP_BUDGET_WITHIN=<n>`); run
+    `git diff origin/main HEAD --stat -- third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe scripts/tscircuit-app/backend/src/main.rs scripts/tscircuit-app/backend/src/store.rs`
+    and `git diff origin/main HEAD --stat -- scripts/tscircuit-app/build-backend.ps1 scripts/tscircuit-app/backend/Cargo.toml`.
+  - EXPECTED: the harness run against the staged binary reports `RESULT=pass` with `write-valid-*`
+    PASS (the route exists in the staged binary); `EXE_SHA256` equals the `EXE_SHA256=` recorded
+    in the ST-3 comment; the ST-3 comment records `RESULT=OK` and `ZIP_BUDGET_WITHIN`; the diff
+    names the binary + the two ST-1 sources; `build-backend.ps1` and `Cargo.toml` are unchanged.
+  - FAIL IF: the staged binary answers 404 on the route (stale binary); the sha differs from the
+    ST-3 recording; the ST-3 comment is absent or non-OK; or the build script / Cargo manifest
+    changed. Defect world: the staged binary predates ST-1's route source (a source build passes
+    while the packaged exe still answers 404).
+
+- [ ] **F-86 (R-2.1, ST-2) [structural]** — the installed `globalThis.tscircuitDynamicImportResolver`
+  serves exactly the three bundled converters and delegates every other module name.
+  Steps: Read `scripts/tscircuit-app/upstream.patch` (the new `src/fredo-export-converters.ts` hunk
+  and the `src/main.tsx` import hunk) and the regenerated
+  `third-party-apps/tscircuit-editor/editor/**` chunks; quote the matched lines:
+  `TSCIRCUIT_CONVERTER_MODULES` = `["circuit-json-to-gerber","circuit-json-to-bom-csv","circuit-json-to-pnp-csv"]`;
+  the resolver handler returns the bundled module for those three ids only and calls the previously
+  installed resolver else `fallback(name)` for every other name; the install guard makes a second
+  install a no-op (no double wrap); the installer is imported and called at bundle boot from the
+  patched `src/main.tsx`; the regenerated bundle carries the three module ids + a
+  `tscircuitDynamicImportResolver` assignment. Live corroboration: F-91's zero
+  `/api/circuit-json-to-*` and zero `/api/.../+esm` access-log lines.
+  - EXPECTED: each quoted line is present in both the patch source and the regenerated bundle
+    chunk; the id set is exactly 3; the fall-through branch delegates; the boot import is present.
+  - FAIL IF: a fourth id is handled; a non-listed name is swallowed (no previous-resolver /
+    `fallback(name)` delegation); a double wrap exists; the installer is never called at boot; or
+    the bundle lacks the assignment/ids. Mutation: replace the delegation with the bundled module
+    for all names, or drop the `main.tsx` import → the quoted pin reddens.
+
+- [ ] **F-87 (R-2.2, ST-2) [structural]** — `exportManufacture` composes Gerber/BOM/pick-and-place
+  through the bundled converters with the documented options, order and format subsets, POSTs
+  `{export_id, files}` to `/api/exports/write` and resolves the documented result.
+  Steps: Read `scripts/tscircuit-app/upstream.patch` (`src/fredo-editor-bridge.ts` +
+  `src/fredo-export-converters.ts` hunks) and the regenerated bundle chunks; quote each contract
+  line:
+  - `TSCIRCUIT_EXPORT_FORMATS` = `["all","gerber","bom","pnp"]`, default `"all"`;
+  - `convertCircuitJsonToGerberFiles(circuitJson, { flip_y_axis: false })` -> `gerber/<filename>`
+    per `[filename, text]` entry; `convertCircuitJsonToBomRows({ circuitJson })` +
+    `convertBomRowsToCsv(rows)` -> `bom.csv`; `convertCircuitJsonToPickAndPlaceCsv(circuitJson, { supplier: "jlcpcb" })`
+    -> `pick_and_place.csv`; composed order gerber entries, then `bom.csv`, then
+    `pick_and_place.csv`; format subsets: omitted/`all` = all three groups, `gerber` = gerber
+    entries only, `bom` = `bom.csv` only, `pnp` = `pick_and_place.csv` only;
+  - `TSCIRCUIT_EXPORTS_WRITE_PATH = "/api/exports/write"`; `fetch(path, { method: "POST", headers:
+    { "content-type": "application/json" }, body: JSON.stringify({ export_id, files }) })`;
+  - `exportId` = `"export-" + Date.now().toString(36) + "-" + <8 lowercase base36 chars>` (matches
+    `^[a-z0-9][a-z0-9-]*$`, <= 64);
+  - pre-check `window.__FREDO_INSTALLED__?.backend?.state !== "running"` -> `backend-unavailable`;
+  - on HTTP 200 + a parsed `body.export.export_id` string + `body.export.files` string array ->
+    `{ status: "performed", exportId, files }`.
+  - EXPECTED: all lines quoted from the patch source and carried into the regenerated bundle; the
+    three converter calls carry the exact options; the format selection matches the four-value
+    matrix; the result shape matches.
+  - FAIL IF: a path name/order differs; an option is omitted (`flip_y_axis: false`, `supplier:
+    "jlcpcb"`); a format selects the wrong subset (e.g. `bom` still composes gerber entries); the
+    POST body lacks `export_id`/`files`; or the result shape differs. Mutation: swap the
+    `bom.csv`/`pick_and_place.csv` order, or omit `flip_y_axis: false` → the pin reddens.
+  - NAMED LIMITATION: no live caller on this slice (R-3.3 keeps the handler arm on #3587) and
+    child-window JS is unreachable — structural class; never credited as live evidence.
+
+- [ ] **F-88 (R-2.3, ST-2) [structural]** — the no-circuit guard: `lastCircuitJson` is retained by
+  a successful render, cleared by an error render / a design-state replacement, and
+  `exportManufacture` returns `{ status: "failed", detail: "no-circuit" }` with no POST when no
+  circuit is rendered or the composed file list is empty.
+  Steps: Read `upstream.patch` `src/fredo-editor-bridge.ts` + regenerated bundle; quote:
+  `let lastCircuitJson: unknown = null`; `markEditorPreviewFinished(circuitJson)` assigns
+  `lastCircuitJson = circuitJson` alongside `hasCircuitJson: circuitJson != null`;
+  `recordPreviewError` and `applyLiveDesignState` set `lastCircuitJson = null`;
+  `exportManufacture` checks `!Array.isArray(lastCircuitJson) || lastCircuitJson.length === 0`
+  (and an empty composed list) and returns `{ status: "failed", detail: "no-circuit" }` BEFORE any
+  compose/fetch call.
+  - EXPECTED: all four sites quoted; the guard precedes the compose/fetch in the function body.
+  - FAIL IF: the guard is absent/inverted; `recordPreviewError` or `applyLiveDesignState` does not
+    clear the retained JSON (a stale circuit composes after an error/load); or a POST happens
+    before the guard. Mutation: remove the `applyLiveDesignState` clear or the array/empty check →
+    the pin reddens.
+
+- [ ] **F-89 (R-2.4, ST-2) [structural]** — argument and format validation: non-plain-object
+  `args` → `invalid-arguments`; unsupported/non-string `format` → `unsupported-format`; neither
+  composes nor POSTs.
+  Steps: Read `upstream.patch` `src/fredo-editor-bridge.ts` + bundle; quote the plain-object check
+  on `args` (arrays/null/primitives rejected) and the `TSCIRCUIT_EXPORT_FORMATS.includes(format)`
+  style membership check; quote that both failure returns precede the compose/fetch.
+  - EXPECTED: `args` absent/undefined accepted; `args` present and not a plain object ->
+    `{ status: "failed", detail: "invalid-arguments" }`; `format` present and not one of the four
+    strings (incl. non-string) -> `{ status: "failed", detail: "unsupported-format" }`; no compose
+    call and no POST in both arms.
+  - FAIL IF: an invalid input reaches compose/fetch; a non-string format is coerced (e.g.
+    `String(format)`); or another detail token is returned. Mutation: drop the plain-object check
+    or replace the format membership test with truthiness → the pin reddens.
+
+- [ ] **F-90 (R-2.5, ST-2) [structural]** — failure mapping: backend not running / network
+  failure / non-2xx / missing-or-unreadable `export` object → `backend-unavailable`; a thrown
+  converter or composition step → `handler-error`; every branch resolves, never rejects.
+  Steps: Read `upstream.patch` `src/fredo-editor-bridge.ts` + bundle; quote the `try/catch` around
+  the composition and the fetch-result mapping; quote the exact closed union
+  `FredoTscircuitEditorExportFailure = "invalid-arguments" | "unsupported-format" | "no-circuit" |
+  "backend-unavailable" | "handler-error"`; confirm every return is a resolved value/promise (no
+  `throw` escapes the public method).
+  - EXPECTED: the five tokens are the whole failure union; the catch maps a thrown compose step to
+    `handler-error`; non-2xx or a body without a string `export.export_id`/string-array
+    `export.files` maps to `backend-unavailable`; the method returns a resolved promise in every
+    arm.
+  - FAIL IF: an error escapes as a rejection; an unknown token appears; a non-2xx resolves
+    `performed`; or the catch token is `backend-unavailable` for a thrown compose step. Mutation:
+    remove the try/catch around the composition → the pin reddens.
+
+- [ ] **F-91 (R-2.6, ST-2) [live + structural]** — the editor's own export control flow composes
+  fabrication files offline through the bundled converters with no `/api/<name>/latest/+esm` or
+  external request.
+  Steps: LIVE — with the editor open on a rendered design (pre-state; if needed create/type a valid
+  board per the F-23 recipe so the preview has a circuit), drive the editor's own Download menu →
+  `Fabrication Files` via SendInput clicks at the UIA bounds (`overlay-evidence.ps1 -Action Click`
+  receipts `FOREGROUND_AFTER_CLICK=<hwnd> title=[tscircuit Editor]`; shipped chain: the editor's
+  download dispatcher -> `Promise.all` of the three dynamic loads -> the installed
+  `globalThis.tscircuitDynamicImportResolver` serving the bundled modules -> `convertCircuitJsonToGerberFiles`
+  / `convertCircuitJsonToBomRows`+`convertBomRowsToCsv` / `convertCircuitJsonToPickAndPlaceCsv` ->
+  the zip); read the child UIA
+  (`window-a11y.ps1 -TitleLike "tscircuit"`), native capture, and the read-only probe
+  `-Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`.
+  If a native download dialog/save prompt appears (the composed zip succeeded), dismiss it — it is
+  corroboration, not required. STRUCTURAL — run
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice1-absence-tokens.txt"`
+  and read the served document `connect-src`.
+  - EXPECTED: the shipped busy toast `Preparing fabrication files...` appears and NO `Error
+    Downloading Fabrication Files` toast; `ACCESS_EXTERNAL=0`, `ACCESS_NON_API=0`, ZERO log lines
+    for `/api/circuit-json-to-gerber`, `/api/circuit-json-to-bom-csv`, `/api/circuit-json-to-pnp-csv`
+    and ZERO `+esm` lines; the editor stays usable; the absence scan reports `HITS: 0`,
+    `EXITCODE=0` with `SCANNED:`/`EXCLUDED:`; the document `connect-src` names only `ipc:`,
+    `http://ipc.localhost`, `http://127.0.0.1:<P>`.
+  - FAIL IF: `/api/circuit-json-to-*` or `+esm` request lines appear (defect world: the loader falls
+    back to `/api/<name>/latest/+esm` → 404 + the `Error Downloading Fabrication Files` toast);
+    the error toast appears; an external host appears in the log; or the policy admits an external
+    origin. NAMED LIMITATION: the OS-level network-disconnect toggle is not in the tester sandbox
+    (G-414) — the machine-checkable half above is the receipt.
+
+- [ ] **F-92 (R-2.7, ST-2) [structural]** — the bridge is `version: 3`; `exportManufacture` is
+  added with the pinned types/constants; every v2 member keeps its interface and behaviour.
+  Steps: Read `upstream.patch` (`src/fredo-editor-bridge.ts` + `src/fredo-export-converters.ts`)
+  and the regenerated bundle chunks; quote:
+  `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 3`; the `FredoTscircuitEditorBridge` interface and
+  `createFredoTscircuitEditorBridge()` object carry `version: 3` plus exactly the v2 members
+  (`getState`, `runPreview`, `createDesign`, `editCode`, `undoLastChange`, `saveDesign`,
+  `loadDesign`) and the new `exportManufacture(args?: { format?: string }):
+  Promise<FredoTscircuitEditorExportResult>`; global `"__FREDO_TSCIRCUIT_EDITOR__"` unchanged;
+  types `TscircuitExportFormat`, `FredoTscircuitEditorExportFailure`,
+  `FredoTscircuitEditorExportResult`, `TSCIRCUIT_EXPORTS_WRITE_PATH = "/api/exports/write"`,
+  `TSCIRCUIT_EXPORT_GERBER_DIR = "gerber"`, `TSCIRCUIT_EXPORT_BOM_FILENAME = "bom.csv"`,
+  `TSCIRCUIT_EXPORT_PNP_FILENAME = "pick_and_place.csv"`. Re-run F-62's v2 pins.
+  - EXPECTED: version 3 in both the patch source and the bundle; the member set is the 7 v2
+    members + `exportManufacture` and nothing else; v2 signatures/results unchanged; the constants
+    exist with the pinned values.
+  - FAIL IF: the version is still 2; a v2 member's signature/result changed or a v2 member is
+    missing; an extra method appears; or a constant differs. Mutation: revert the version to 2 or
+    drop `loadDesign` → the pin reddens.
+
+- [ ] **F-93 (R-3.1, ST-1, ST-2, ST-4, ST-3) [structural]** — the third-party boundary holds: no
+  host / opencode-plugin diff, `apps/ui` diff is only the regenerated credits hash artifact, the
+  boundary pins are green with their reddening controls, and the six declared rows + `main.js` +
+  the docs are unchanged.
+  Steps: run the diffs —
+  `git diff origin/main HEAD --stat -- apps/tauri/** apps/opencode-plugin/**` (EMPTY);
+  `git diff origin/main HEAD --stat -- apps/ui/**` (EXACTLY
+  `apps/ui/src/applications/settings-app/credits/credits.generated.ts`);
+  `git diff origin/main HEAD --stat -- docs/ARCHITECTURE.md docs/SECURITY.md docs/FAQ.md docs/authoring-applications.md third-party-apps/tscircuit-editor/fredo-app.json third-party-apps/tscircuit-editor/main.js third-party-apps/tscircuit-editor/README.md third-party-apps/tscircuit-editor/provenance.json scripts/generate-credits.mjs scripts/tscircuit-app/build-tscircuit-app.mjs scripts/tscircuit-app/build-backend.ps1 scripts/tscircuit-app/backend/Cargo.toml`
+  (EMPTY); Read `scheme.rs` `INSTALLED_APP_CSP`, `capabilities/installed-app-commands.json`,
+  `tauri.conf.json`; run the installed-tier pins
+  (`exactly_one_capability_reaches_the_installed_tier`,
+  `every_other_capability_matches_no_installed_label`,
+  `the_host_csp_frames_only_the_fredoapp_origin`,
+  `the_local_backend_adds_no_command_no_capability_no_permission`,
+  `the_csp_is_the_baseline_plus_one_exact_port`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`); re-run F-2 / F-25.
+  - EXPECTED: both diff sets are exactly as above; `INSTALLED_APP_CSP` the 8-directive baseline
+    byte-identical; `installed-app-commands.json` the ordered 8-entry named set byte-identical;
+    both CSPs carry only the one appended `frame-src http://fredoapp.localhost fredoapp:`;
+    `withGlobalTauri` false; every pin green with its reddening control; `DISPATCH_TABLE` 8 rows;
+    no new host command/capability/grant/CSP/consent surface; the order surface is the unchanged
+    six rows; the docs named above are zero-diff (the stale export-absence sentences are
+    #3587's — D-SA-5).
+  - FAIL IF: any host or opencode-plugin path changed; an `apps/ui` path other than
+    `credits.generated.ts` changed; any named doc/manifest/script changed; a pin reddens or is
+    re-cut without a replacement assertion and a reddening control; or a new
+    command/capability/permission/CSP surface appears. **Base:** the tested commit vs `origin/main`.
+
+- [ ] **F-94 (R-3.2, ST-1, ST-2) [live]** — the only write surface added is the editor's
+  local-backend `POST /api/exports/write` under the existing #3504 consent, writing only inside
+  `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/`.
+  Steps: LIVE — (a) the harness run (F-80/F-82) confined every write to the scratch `exports/` tree
+    and refused every escape vector; quote `write-valid-*` PASS and `refusals-no-new-entry` PASS
+    and list the scratch data dir (`DATA_DIR`); (b) in a fresh env with the `high-risk.local-backend`
+    consent NOT granted (F-25 recipe), open the app: `PROCESSES=0`, `LISTENERS=0` for
+    `tscircuit-backend.exe`, host log `installed-app backend consent required
+    app_id=tscircuit-editor`, ZERO `installed-app backend started`; (c) with the consent granted
+    (F-21/F-22), run the read-only probe
+    `-Action Http -Method POST -Path /api/exports/write -Body "{}"` WITHOUT a token → `HTTP=401`
+    and `{"error":{"error_code":"unauthorized",...}}`; `-Action Listeners` → `LISTENER
+    local=127.0.0.1:<P>`.
+  - EXPECTED: every written path is under `<DATA_DIR>/exports/<designId>/<exportId>/` (no file
+    outside); without consent no backend runs and the route is unreachable; with consent a
+    no-token POST to the export route is refused 401; the listener is loopback-only.
+  - FAIL IF: a write lands outside the per-export directory; the route is reachable without the
+    #3504 consent; or a no-token POST is accepted.
+
+- [ ] **F-95 (R-3.3, ST-2, ST-1) [structural + seam]** — the bridge's fabrication composition is
+  reachable only through `window.__FREDO_TSCIRCUIT_EDITOR__.exportManufacture`; no handler arm,
+  declaration row, skill, catalogue change or second dispatch path is added.
+  Steps: run an executed search over `third-party-apps/tscircuit-editor/main.js` and
+  `fredo-app.json` for `exportManufacture`, `tscircuit.export.manufacture`, `fredo-export` (must
+  be ZERO hits); read `fredo-app.json` `capabilities.orderActions` (six rows); run the seam harness
+  `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` then
+  the subject run → `CASES=34 FAILED=0 EXITCODE=0` (quote `manifest-rows`,
+  `manifest-handler-census`, `order-undeclared-id`); Read `main.js` (one document-level
+  `fredo-order-step` listener; no per-app skill); Read `upstream.patch` (`installFredoTscircuitEditorBridge`
+  is the only install site writing `window.__FREDO_TSCIRCUIT_EDITOR__`).
+  - EXPECTED: zero hits in `main.js`/`fredo-app.json`; the six-row set unchanged; the harness
+    green with `order-undeclared-id` still `{status:'refused', detail:'action_not_declared'}`; one
+    listener; no skill; one bridge install site.
+  - FAIL IF: `main.js` or the manifest names `exportManufacture` or the export action id; a row
+    is added; the handler census changes; a second listener/skill appears; or the harness reddens.
+
+- [ ] **F-96 (R-3.4, ST-2, ST-1) [live]** — the editor stays behind #3463's acknowledgement gate
+  and #3504's local-backend consent; the export route changes neither gate.
+  Steps: re-run F-2 (acknowledgement gate) and F-25 (consent gate) on the tested tip; quote the
+    outcomes and the host-log lines.
+  - EXPECTED: unacknowledged `installed_app_open { appId: "tscircuit-editor" }` →
+    `acknowledgement_required`, no `installed-tscircuit-editor` window, no serve lines; with
+    `acknowledge: true` → `"opened"` + recorded store; with the `high-risk.local-backend` consent
+    ungranted: window opens `consent_required`, host log `installed-app backend consent required
+    app_id=tscircuit-editor`, `PROCESSES=0 LISTENERS=0` for `tscircuit-backend.exe`, no editor UI;
+    CONTROL: after grant + open the backend starts (`installed-app backend started
+    app_id=tscircuit-editor port=<P>`).
+  - FAIL IF: the editor opens without acknowledgement; a backend starts without consent; or the
+    consent shell shows the editor.
+
+- [ ] **F-97 (R-4.1, ST-4, ST-2) [structural]** — the converter provenance is recorded truthfully
+  in the package `NOTICE` and `docs/THIRD_PARTY_NOTICES.md` §8, with count sentences matching the
+  lists.
+  Steps: Read `third-party-apps/tscircuit-editor/NOTICE` and `docs/THIRD_PARTY_NOTICES.md` §8; read
+  the posted `## Developer ST-4 — verification` comment (the enumerated newly bundled set:
+  `circuit-json-to-gerber`, `circuit-json-to-bom-csv`, `circuit-json-to-pnp-csv` + every other
+  newly bundled third-party package, with installed version / licence / author-copyright from the
+  ST-2 build's installed `node_modules/*/package.json`); count the list entries in each document
+  and quote both counts + both count sentences; run an executed search for `87` in the count
+  sentences.
+  - EXPECTED: each of the three converters and each newly bundled transitive package (N total)
+    has ONE entry in BOTH lists in the line shape `- \`<pkg>@<ver>\` — <licence> —
+    <copyright/attribution>` with the installed exact version (matching the exact-pinned
+    `package.json` hunk in `upstream.patch`), the licence the installed package declares and a
+    matching copyright/attribution; the "bundled third-party packages" count sentence in each
+    document equals the number of entries listed beneath it in that SAME document (old 87 + N; the
+    two documents' counts agree); the existing #3505 tscircuit.com MIT notice/attribution and §8's
+    component/MIT fields are intact; every named package is a member of the ST-2 build's installed
+    dependency set (no non-bundled package); the notices make no hosted-ordering/fabrication/
+    publishing or network-fetch claim for the converters and the converter entries describe them
+    as bundled into the editor bundle / local fabrication files only (no notice sentence promises
+    a hosted tscircuit.com ordering, fabrication, publishing or account service, and no converter
+    is described as fetched from the network).
+  - FAIL IF: the count sentence and the list beneath it disagree (e.g. a stale "87"); a converter
+    or newly bundled transitive package is missing from either document; a version/licence/
+    copyright is fabricated or absent; a non-bundled package is named; or a hosted/fetch claim
+    appears (the UI/UX copy-contract `false` lines for R-4.1).
+
+- [ ] **F-98 (R-4.2, ST-4) [structural]** — the regenerated credits artifact differs from its
+  predecessor only by the source-document hash; the six-entry set is unchanged and the credits
+  gate is green.
+  Steps: Read `apps/ui/src/applications/settings-app/credits/credits.generated.ts`; run
+  `git diff origin/main HEAD -- apps/ui/src/applications/settings-app/credits/credits.generated.ts`
+  and quote the hunks; hash `docs/THIRD_PARTY_NOTICES.md` (EOL-normalised, as the generator does)
+  and compare with `CREDITS_SOURCE.docSha256`; re-run `pnpm credits:generate` and confirm the file
+  is byte-identical; run
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run -- src/applications/settings-app/credits"`
+  and quote the pass lines + exit code.
+  - EXPECTED: the diff touches ONLY the header line's `sha256:` token and
+    `CREDITS_SOURCE.docSha256`; `CREDITS_SOURCE.docPath` and `generatorVersion` are unchanged (the
+    Settings Credits pane shows the same six entries and the same source-document line);
+    `CREDIT_ENTRIES` (six), `FREDO_LICENCE` and `DOOM_TRADEMARK` are
+    byte-identical; `docSha256` equals the current doc hash; `pnpm credits:generate` leaves the
+    file unchanged; the credits test is green quoting `is byte-identical to a fresh generation`,
+    `pins its header hash to the doc content` and the six-entry exact-set case.
+  - FAIL IF: a `CREDIT_ENTRIES`/`FREDO_LICENCE`/`DOOM_TRADEMARK` line differs; the hash does not
+    match the doc; the generator was not run (stale hash); or the test is red. Mutation: add a
+    seventh `CREDIT_ENTRIES` row → the six-entry pin reddens.
+
+- [ ] **F-99 (R-4.3, ST-4) [structural]** — the credits generator, its test pin and
+  `docs/THIRD_PARTY_NOTICES.md` §§1–7 are unchanged; §8's field table stays intact.
+  Steps: run
+  `git diff origin/main HEAD --stat -- scripts/generate-credits.mjs apps/ui/src/applications/settings-app/credits/__tests__/creditsGenerator.test.ts`
+  (EMPTY); Read `scripts/generate-credits.mjs` (quote `SECTION_SHAPES`, `SKIPPED_SECTIONS`,
+  `CREDIT_NAMES`); run
+  `git diff origin/main HEAD -- docs/THIRD_PARTY_NOTICES.md` and quote the hunk headers; Read
+  `docs/THIRD_PARTY_NOTICES.md` §8's component/MIT field lines.
+  - EXPECTED: the generator and the test file are unchanged (`SECTION_SHAPES` = sections 1,2,3,4,7;
+    `SKIPPED_SECTIONS` = [5,6]; `CREDIT_NAMES` = the exact six); the
+    `docs/THIRD_PARTY_NOTICES.md` diff is confined to §8's bundled-deps count sentence and list
+    (§§1–7 and the §8 field table are byte-identical); no `circuit-json` entry appears in
+    `CREDIT_ENTRIES`.
+  - FAIL IF: the generator or its test changed; any §1–§7 hunk changed; a §8 field-table line
+    changed; or a converter entry appears in `CREDIT_ENTRIES`.
