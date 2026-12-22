@@ -4,7 +4,9 @@
 > Nothing here is an AC — findings are observations, and any error/failure state probed MUST name an
 > in-repo induction lever or be marked non-AC (G-300). **A confirmed finding PROMOTES to
 > `functional.md` as a new row** (keep the origin note). No filesystem hunts for out-of-repo assets.
-> Part 2 (#3572 — the third-party carrier/verification) is out of scope: do not probe it here.
+> **Re-cut #3572:** the prior sentence read "Part 2 (#3572 — the third-party carrier/verification) is
+> out of scope: do not probe it here." — replaced: the `Spec #3572` probe block below probes the
+> third-party carrier / installed bound-turn read / scope re-cut on the same induction levers.
 
 ## The registration seam and the registry
 
@@ -106,6 +108,62 @@
 
 - Unarmed lever control (G-469): with `FREDO_ORDER_SKILL_LEVER` unset, call `order_skill_lever_take`
   — does it read `armed:false` and emit nothing? (Every lever-driven row depends on this.)
+
+## Spec #3572 — third-party app-mode carrier, installed bound-turn read, scope re-cut
+
+> Induction levers only (G-275/G-300): the `seam-run-harness.mjs` app-mode arms (a fixture
+> `window.__FREDO_APP_MODE__` global evaluated against the ST-1 `agent_seam.js`), the
+> `qa3572-app-mode` fixture package (`build-app-mode-fixture.mjs`), the #3564 `qa3564-relay`
+> fixture (no app-mode provider), and the shipped `registerAppMode` / `readInstalledAppMode` /
+> `orderSurfaceScopeFor` seams in unit fixtures. No out-of-repo asset.
+
+- With the fixture global's `context` provider returning a DIFFERENT entry value on every call,
+  run two read-leg reports in the harness: do the two decoded `appMode.context` strings differ,
+  and does the provider's call count reach 2? Then swap the provider for one that throws only on
+  the SECOND report — is the second report prompt-only (no `context` key) with no throw, and is
+  the beacon still sent? (Seam rows F-41 / F-39.)
+
+- Set the fixture global's prompt to 4096 UTF-8 bytes made of multi-byte characters, then 4097:
+  is the first carried verbatim and the second omitted (no `appMode` key)? Then a serialized
+  context of exactly 8192 bytes and 8193: is the first carried and the second omitted (prompt
+  only, no truncation, no `CONTEXT OMITTED` marker)? (Seam row F-43.)
+
+- Build a projected DOM large enough that prompt + context + components exceed 16384 bytes while
+  prompt + components stay under it: does the guard drop `context` and keep the prompt, and is the
+  decoded payload ≤ 16384? Then grow the components so prompt + components exceed 16384: is the
+  whole `appMode` key dropped and the snapshot leg still lands? (Seam row F-44.)
+
+- Reply with `appMode: null` and `context: null` as non-conforming boundary inputs to the TS
+  consumer (`readInstalledAppMode` / the reply parser): does each read as no app mode / prompt-only
+  (never a throw, never a `null` key on the wire)? (Seam row F-39.)
+
+- Bound over `qa3564-relay` (an installed app with NO `window.__FREDO_APP_MODE__`): is the turn's
+  `companion.injection` span zero app mode (0 / 0 / `''` / false) AND `orderSurfaceScope='host'`
+  with `orderActionCount=1` (its registered `relay.mark`)? Then bind over the app-mode fixture and
+  read a second turn: does the fixture mirror's read count grow and does the digest change?
+  (Live rows F-49 / F-48.)
+
+- With the app-mode fixture bound (the turn's span shows `appModePromptBytes` > 0), drive the
+  order lever with the prompt's undeclared id: does the shipped question/refusal render with zero
+  confirmation dialog and an unchanged fixture mirror? Then the declared changing action: does the
+  dialog render in the host window and the mirror stay unchanged until confirm? (Live row F-50.)
+
+- Register an installed-origin app's surface through `registerOrderSurface` in a unit fixture,
+  then read `orderSurfaceScopeFor`, `buildOrderCatalogue` and `buildCompanionInjectionFacts` for
+  the same id: do all three agree (`host`, the surface's action count, the same digest)? Remove the
+  registration: does the scope fall back to `otherWebview` only for an installed-origin id, while a
+  built-in zero-actions app (`mission-monitor`) stays `host` with `DECLARED ACTIONS: none`?
+  (Seam rows F-51 / F-52 / F-53.)
+
+- Register a built-in app-mode fixture whose provider returns a serialized context one byte over
+  8192: does the built-in path still render `CONTEXT OMITTED: over cap` (control), while an
+  installed app whose reply has no `context` renders prompt-only with no such line? (Seam row
+  F-55; D-4.)
+
+- A stale installed registration: reply `{ok:true, appMode:{prompt:'A'}}`, then `{ok:true}` (no
+  appMode) for the same appId — is the app-mode query `null` after the second reply (no stale
+  app mode)? Then reply `{ok:true, appMode:{prompt:'B'}}` and dispose the FIRST registration's
+  disposer — is `'B'` still registered? (Seam row F-46.)
 
 ---
 
