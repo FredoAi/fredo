@@ -107,13 +107,20 @@
 
 ## R-2g — an unrenderable run is REFUSED, named, and never narrowed
 
-- [ ] **F-CF-3 `[live]` — an unrenderable run is REFUSED with its own CAUSE, and a partial run is never painted or clipped.**
+- [ ] **F-CF-3 `[live]` — RE-CUT by Spec #3581 (Slice 2A): an unrenderable run is REFUSED with its own CAUSE, and a partial run is never painted or clipped.**
   Drive each of the surface's live states: (a) **9** steps (`step-count`); (b) a step whose rendered
-  argument text exceeds `ORDER_RUN_MAX_STEP_TEXT` (**192**) → cause `over-budget`; (c) a SECOND step
-  declaring the payload argument → cause `second-payload`; (d) zero steps (`no-steps`).
+  argument text exceeds `ORDER_RUN_MAX_STEP_TEXT` (**192**) → cause `over-budget` — **re-cut:**
+  `code` is excluded from the rendered argument lines, so the 192 bound covers the step's OTHER
+  arguments (a `name` of 200 chars refuses; `name` of 186 chars plus a large `code` is renderable);
+  (c) a SECOND step owning the payload argument — **re-cut:** a payload-bearing step is one owning
+  `text` OR `code`, so two `code` steps, two `text` steps, or one `text` plus one `code` all refuse
+  → cause `second-payload`; (d) zero steps (`no-steps`); (e) **new (Spec #3581):** a step whose
+  `code` is over `ORDER_RUN_MAX_CODE_BYTES = 16_384` UTF-8 bytes (16 385 bytes or more) → cause
+  `over-budget` (the SAME cause and the SAME shipped sentence — no new cause); exactly 16 384 UTF-8
+  bytes is admitted.
   **Expected:** in every case `[data-testid="fredo-order-confirmation-confirm"]` count **0**; the
   settle sentence is the matching formatter — (a) `orderRunTooLongReply` naming **8** (read from
-  `ORDER_RUN_MAX_STEPS`, never a typed literal); (b)(c) `orderRunUnrenderableReply(appName, cause)` —
+  `ORDER_RUN_MAX_STEPS`, never a typed literal); (b)(c)(e) `orderRunUnrenderableReply(appName, cause)` —
   the REAL landed signature (`appName: string, cause: OrderRunUnrenderableCause`), whose sentence carries
   the APP CLAUSE the plan's sketch omitted: `I can't show you exactly <noun> would do in <App>, so I did
   not run it.` with the per-cause noun bound verbatim from `ORDER_RUN_UNRENDERABLE_NOUNS` —
@@ -126,17 +133,24 @@
   **An UNRESOLVED action id is deliberately NOT this row's live leg** (ruling 3): such a step classifies
   `unknown`, so the surface is the SHIPPED `orderRefusedUnknownReply` — F-CF-4 / F-RUN-8.
   `canRenderOrderRun`'s `unresolved-step` reason is bound at UNIT level only, by `order-run-model`
-  F-RM-3, and reaches no sentence.
+  F-RM-3, and reaches no sentence. **The code-bound unit legs** live in the QA-owned
+  `orderRun.test.ts` case set named at F-RM-6 and the code-payload rendering cases at F-CF-5.
   **FAILS IF:** the dialog renders a SUBSET of the steps with a confirm control (the narrowing R-2g
   forbids — this is the decisive FAIL), a step's over-budget arguments are CLIPPED or `title`-only
-  instead of refusing the run (the clip ruling 6 removed), the refusal names no cause, or the too-long
-  sentence names a number that disagrees with the constant.
+  instead of refusing the run (the clip ruling 6 removed), the refusal names no cause, the too-long
+  sentence names a number that disagrees with the constant, a 16 385-byte `code` reaches the dialog
+  or a 16 384-byte one refuses, or the bound is counted in chars/UTF-16 units instead of UTF-8
+  bytes. **Precedence unchanged:** `over-budget` is checked before `second-payload` (a second
+  payload plus an over-bound code refuses as `over-budget`).
   **Edge:** exactly **8** steps (the boundary MUST render and be confirmable); a step's rendered
   arguments at exactly **192** chars (MUST render — one char more refuses: the arithmetic control); an
   argument value of the EMPTY string (admitted by the shipped payload rule — `''` is a string, not a
-  missing value); a one-step run MUST render the block (`count === 1` is a run — the UI/UX GAP-1
-  reading, and the reason the regression row is `order-run` R-RUN-1's *shipped body plus exactly one
-  added block*, never a whole-dialog byte comparison).
+  missing value; for `code` `''` is admitted at renderability and the handler rejects it as
+  `invalid-arguments` after confirmation); a `code` of exactly 16 384 UTF-8 bytes (admitted, shown in
+  full) vs 16 385 bytes (refused); a multi-byte `code` (`é` × 8192 = 16 384 bytes admitted; `é` ×
+  8192 + `a` = 16 385 refused); a one-step run MUST render the block (`count === 1` is a run — the
+  UI/UX GAP-1 reading, and the reason the regression row is `order-run` R-RUN-1's *shipped body plus
+  exactly one added block*, never a whole-dialog byte comparison).
 
 ## R-2f — an `unknown` run cannot be confirmed
 
@@ -150,6 +164,34 @@
   **Edge:** the `unknown` at index 0 vs the last index; an `unknown` beside a `destructive` step
   (`unknown` dominates — the dialog must not present the destructive step as the run's max).
 
+## R-2h — the bounded `code` payload group (Spec #3581, Slice 2A)
+
+- [ ] **F-CF-5 `[seam]` — the CODE payload group renders from a declaration-driven payload kind: label, verbatim block, byte summary, no submit row, no session line, the two empty/missing lines and the `text` precedence.**
+  **The row is bound to the QA-owned `OrderConfirmation.test.tsx` code cases (QA-authored spec in
+  the plan's `## QA Expert` section; the ST-5 developer lands them verbatim):** a synthetic
+  `code-probe` surface (actions `probe.code.edit` args `code` required; `probe.design.create` args
+  `name` + `code` optional; plus one action declaring BOTH `text` and `code`) registered in
+  `beforeEach` and disposed in `afterEach`.
+  **Expected (the QA-authored `it()` set, verbatim):** `renders the code payload group: label,
+  verbatim block, byte summary, and NO submit row and NO session line`; `the FULL code text is in
+  the DOM and the payload group is the only scroll region`; `an EMPTY code renders (empty), the
+  code empty line, zero payload bytes and no submit row or session line`; `a MISSING code renders
+  (missing), the code missing line and NO payload hooks, and stays confirmable`; `the payload kind
+  is declaration-driven: a declaration naming BOTH text and code renders the TEXT branch (text
+  precedence) and a payload-less action renders no group`; `a run whose single payload-bearing step
+  owns code renders the code group and no step-row Then Enter claim`; and the mirror pin `the DIALOG
+  BACKDROP slot carries the same important reduce condition as the content slot (mirror pin with
+  planted-defect control)`.
+  **FAILS IF:** a `code` declaration renders the terminal `The text that will be typed` label, a
+  `[data-order-submit]` row, a `[data-order-session]` line or any `Then Enter` claim; the block is
+  clipped/truncated (the full text is missing) or a second `[role="group"]` exists; the empty or
+  missing glyph/line borrows the terminal wording; a payload attribute is fabricated for the
+  missing state; the text-precedence declaration renders the code branch; or an existing payload
+  assertion (other than the `_motionReduce` file-wide count) was changed.
+  **Edge:** an empty string (`''` is admitted, 0 bytes); a `code` missing from an optional-code
+  declaration (`design.create { name }`); a code with LF/TAB and a control byte (the shipped
+  `renderPayloadGlyphs` substitution, preserved); a declaration naming both `text` and `code`.
+
 ## Perceptual a11y rows (single-sourced definitions — cited by id, never restated)
 
 - [ ] **A11Y-FOCUS `[live]` — focus visibility on the run confirmation's controls, driven by `Tab`.**
@@ -161,13 +203,20 @@
   defect reading is a keyboard-focused control with no visible indicator in both presets. **The
   second reading (also a FAIL, the opposite direction):** a STATIC step row paints a focus ring, making
   a non-interactive row look operable.
-- [ ] **A11Y-REDUCED-MOTION `[live]` — `prefers-reduced-motion` honoured by the run dialog's surface.**
-  Surface: the run dialog and its step-list block. **FAILS IF:** the step block adds an `animation`/
-  `transition` with NO `@media (prefers-reduced-motion: reduce)` suppression in the loaded CSSOM AND
-  ST-4 ships no static/unit pin for it — or the dialog's shipped suppression (`_motionReduce`) is
-  DROPPED on the run branch while the block inherits the motion. The additive clause is the check:
-  ST-4 adds no new animated property, so the row's control is the same surface's shipped behaviour
-  with the suppression present.
+- [ ] **A11Y-REDUCED-MOTION `[live]` — `prefers-reduced-motion` honoured by the run dialog's surface.
+  (RE-CUT by Spec #3581, Slice 2A: BOTH dialog recipe slots are bound.)**
+  Surface: the run dialog and its step-list block, PLUS the dialog's two animated slots — the Chakra
+  dialog recipe animates `Dialog.Content` (`scale-in, fade-in`) AND `Dialog.Backdrop` (`fade-in`,
+  slow) unconditionally, so the dialog component sets `_motionReduce={{ animation: 'none !important' }}`
+  on BOTH, pinned by the QA-owned `OrderConfirmation.test.tsx` (anchored opening-tag pins on both
+  slots + planted-defect controls; the file-wide fragment count is 3 for the two slots).
+  **FAILS IF:** the step block adds an `animation`/`transition` with NO
+  `@media (prefers-reduced-motion: reduce)` suppression in the loaded CSSOM AND ST-4 ships no
+  static/unit pin for it; the dialog's shipped suppression (`_motionReduce`) is DROPPED on the run
+  branch while the block inherits the motion; OR either dialog slot (Content or Backdrop) animates
+  under reduce / loses its `_motionReduce` (Spec #3581's G-663 reading at the installed recipe). The
+  additive clause is the check: the slice adds no new animated property, so the row's control is the
+  same surface's shipped behaviour with the suppression present.
 - [ ] **A11Y-TARGET-SIZE `[live]` — minimum target size on the dialog's interactive controls.**
   Surface: the Cancel and Confirm controls (the dialog's only interactive nodes), and any interactive
   element in the step list — none is expected, because the block is static text; **assert that fact**
@@ -183,11 +232,12 @@
 | F-CF-1b | R-2c + the pinned direction (`Consent Ledger`) | ST-4 | live |
 | F-CF-1 | R-2c | ST-4 | live |
 | F-CF-2 | R-2b | ST-4 | live |
-| F-CF-3 | R-2g | ST-4 (+ST-2) | live |
+| F-CF-3 | R-2g (+ Spec #3581 re-cut: 192 covers non-`code` args; payload step `text` OR `code`; code bound 16 384 bytes) | ST-4 (+ST-2, #3581 ST-5) | live |
 | F-CF-4 | R-2f | ST-4 | live |
-| A11Y-FOCUS | NFR a11y | ST-4 | live |
-| A11Y-REDUCED-MOTION | NFR a11y | ST-4 | live |
-| A11Y-TARGET-SIZE | NFR a11y | ST-4 | live |
+| F-CF-5 | R-2h (Spec #3581 — the bounded `code` payload group, declaration-driven kind, text precedence) | #3581 ST-5 | seam |
+| A11Y-FOCUS | NFR a11y | ST-4 (+ #3581 ST-5 scroll region) | live |
+| A11Y-REDUCED-MOTION | NFR a11y (re-cut: BOTH dialog slots, #3581 ST-5 backdrop clause) | ST-4 (+ #3581 ST-5) | live |
+| A11Y-TARGET-SIZE | NFR a11y | ST-4 (+ #3581 ST-5) | live |
 
 ## What a FAIL looks like
 
