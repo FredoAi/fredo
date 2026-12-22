@@ -12,6 +12,17 @@
 > "no `capabilities` key / no local backend / no editor mount" claims are superseded — G-555); `F-6`'s
 > baseline `INSTALLED_APP_CSP` claim stays a control.
 >
+> **EXTENDED IN PLACE by Spec #3507 (Slice 1)** — the editor's read observe/preview surface
+> (`tscircuit.design.read`, `tscircuit.preview.run`, both `read`, `undoable: false`) and its
+> app-bound mode (the tscircuit app-mode prompt + fresh live circuit context, the read-only editor
+> control bridge `window.__FREDO_TSCIRCUIT_EDITOR__` and the `fredo-order-step` handler). Rows
+> `F-43`..`F-62` are the Slice 1 QA Plan (same ids, same order); **F-5 was RE-CUT in place** for
+> the two read rows in `capabilities.orderActions` and the `main.js` app-mode/handler additions.
+> Verification policy: live (the bound-turn `companion.injection` span is the live receipt; the
+> producer is the bound companion turn, never app boot or `fredo emit`). The Slice 1 harness is
+> `fixtures/tscircuit-order-handler.mjs`; the absence token list is
+> `fixtures/slice1-absence-tokens.txt`.
+>
 > Every case below is the executable form of the `## QA Expert` → `### QA Plan` table in the
 > implementation plan (same `F-` ids, same order). The plan declares `> Verification policy: live`;
 > this feature ships **no OTLP producer of its own**, so the live receipts are rendered-webview /
@@ -175,7 +186,7 @@
   - CONTROL (the Slice A control): with the consent granted and the backend running, F-22 shows the
     editor mounted and the host log carries `installed-app backend started`.
 
-- [ ] **F-5 (R-1.1, R-1.2, ST-2) [structural] — RE-CUT by Spec #3568** — the manifest declares the
+- [ ] **F-5 (R-1.1, R-1.2, ST-2) [structural] — RE-CUT by Spec #3568, RE-CUT by Spec #3507 (Slice 1)** — the manifest declares the
   local backend and `main.js` is the state-dispatching bridge + mount adapter with the Binding
   Names Block's hooks. (The Slice A "no `capabilities` key / no Slice B surface" claim is RETIRED —
   the package now declares `capabilities.localBackend` and carries the runtime bridge.)
@@ -184,8 +195,10 @@
     `displayName: tscircuit Editor`, `version: 1.0.0`, `engines.fredo: ">=0.2.0"` (admitting the
     running host `0.2.5`, `apps/tauri/src-tauri/Cargo.toml`), `entry.document: index.html`,
     `entry.module: main.js`, and `capabilities: { "version": 1, "localBackend": { "entry":
-    "backend/tscircuit-backend.exe" } }` (never `capabilities.highRisk` naming
-    `high-risk.local-backend`); the backend entry `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`
+    "backend/tscircuit-backend.exe" }, "orderActions": [<the two read rows owned by F-43>] }`
+    (never `capabilities.highRisk` naming `high-risk.local-backend`; the two `orderActions` rows
+    and their exact shape are asserted by **F-43** — Slice 1, Spec #3507); the backend entry
+    `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`
     exists; `main.js` reads `window.__FREDO_INSTALLED__.backend`, dispatches on `backend.state`
     (`running` → install bridge + `import('./editor/main.js')` + `mount(ctx.root)`;
     `consent_required`/`failed` → honest shell, no import), sets
@@ -198,12 +211,16 @@
     `data-testid="tscircuit-editor-no-backend"` and the editor host
     `data-testid="tscircuit-editor-editor"` (present only when running); the retired sentence
     `declares no local backend` has zero hits in `main.js`; `main.js` creates no `#root` and reads
-    only `ctx` and `window.__FREDO_INSTALLED__`.
+    only `ctx`, `window.__FREDO_INSTALLED__`, and (Slice 1, Spec #3507) the shipped app-mode /
+    handler surfaces — it sets `window.__FREDO_APP_MODE__`, installs the one document-level
+    `fredo-order-step` listener and reads `window.__FREDO_TSCIRCUIT_EDITOR__` through the app-mode
+    provider / handler (F-45/F-46/F-51; no other undocumented surface).
   - FAIL IF: `fredo-app.json` lacks the `capabilities.localBackend` declaration or names another
     entry; the backend exe is absent; a hook or the bridge/globals is absent from `main.js`;
     `main.js` imports `./editor/main.js` in `consent_required`/`failed`; `main.js` carries the
-    retired `declares no local backend` sentence; or `main.js` creates a `#root` or reads an
-    undocumented surface.
+    retired `declares no local backend` sentence; `main.js` creates a `#root` or reads an
+    undocumented surface; or the manifest/`main.js` contradicts the Slice 1 rows F-43/F-45/F-46/F-51
+    (Spec #3507).
 
 - [ ] **F-6 (R-1.3, R-4.1, ST-2, ST-4) [structural] — RE-CUT by Spec #3568 (baseline claim stays a
   CONTROL)** — the entry document is CSP-clean and the installed-tier baseline constant
@@ -933,3 +950,331 @@
   - FAIL IF: `provenance.json` omits the backend build script or source root; `NOTICE` changed with
     no new dependency; `editor/main.js` does not export `mount`; the scan hits; a budget is exceeded
     with no recorded route decision; or the 40-hex commit differs between any two places.
+
+---
+
+## Slice 1 (Spec #3507) — the read observe/preview surface + the editor's app-bound mode
+
+> Every case below is the Slice 1 QA Plan as `- [ ]` cases (same ids `F-43`..`F-62`, same order).
+> **Pre-state** (`README.md`): addon folder → `<repo>/third-party-apps`; grant
+> `high-risk.local-backend`; `installed_app_open { appId: "tscircuit-editor", acknowledge: true }`
+> → `"opened"`; probe `-Action SelfTest` first-green. **Companion bound** to
+> `installed-tscircuit-editor` (`addressee.source === 'binding'`). **Live receipt:** the
+> `companion.injection` span (`telemetry_spans`, `span_name = 'companion.injection'`) produced by
+> the bound companion turn (env live before the turn; never app boot, never `fredo emit`).
+> **Harness:** `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs`
+> (`--selftest` first-green). Row ids `F-43`..`F-62` are PROVISIONAL, reserved at the tail read
+> (`F-42`) at the tested tip (G-549). Child-window JS is unreachable (named limitation): read the
+> editor with `window-a11y.ps1` + `overlay-evidence.ps1 -Action Capture`; read the backend with
+> `scripts/tscircuit-backend-probe.ps1`.
+
+- [ ] **F-43 (R-1.1, ST-2) [structural]** — the manifest declares exactly the two read rows.
+  Steps: Read `third-party-apps/tscircuit-editor/fredo-app.json`; read the `orders` source
+  (`beacon.rs:1352-1435`) and the validator (`order_actions.rs`).
+  - EXPECTED: `manifestVersion: 4`; `capabilities.version: 1`; `capabilities.localBackend.entry`
+    `backend/tscircuit-backend.exe` unchanged; `capabilities.orderActions` is exactly 2 rows in
+    declaration order: `tscircuit.design.read` (label `Read the design`, risk `read`,
+    `undoable: false`, `args: []`) and `tscircuit.preview.run` (label `Run preview`, risk `read`,
+    `undoable: false`, `args: []`); neither row carries `hostAction` or `consequence`; the
+    installed-agent reply's `orders` key carries the 2 rows. Receipt: committed `fredo-app.json` +
+    the reply `orders` read in the posted `## Tests Runs` verdict.
+  - FAIL IF: a row is missing/extra; any id/label/risk/undoable/args differs; a
+    `hostAction`/`consequence` appears; or `localBackend` changed. Defect world: no `orderActions`
+    key (catalogue empty) or a `changing`/`destructive`/Slice-2 id present. Control:
+    `tscircuit.design.create` absent from the manifest and refused (F-55).
+
+- [ ] **F-44 (R-1.1, R-5.1, ST-2) [live]** — the catalogue carries exactly the two declared rows at
+  host scope.
+  Steps: bind the companion to the editor; run a bound turn; query `telemetry_spans` for the
+  `companion.injection` row of that turn (`span_name = 'companion.injection'`).
+  - EXPECTED: `orderActionCount: 2`; `orderSurfaceDigest` non-empty and not
+    `EMPTY_ORDER_SURFACE_DIGEST`; `orderSurfaceScope: 'host'`.
+  - FAIL IF: `orderActionCount` is 0, 1 or 3; `orderSurfaceScope` is not `'host'`; or the digest is
+    empty. Defect world: the manifest has no rows (count 0, empty digest) or the catalogue is not
+    visible at host scope. Control: a turn outside the editor has `orderActionCount: 0` (F-48).
+
+- [ ] **F-45 (R-1.2, ST-2) [live]** — the bound turn carries the editor's app-mode `system` message
+  (prompt + context) after the global persona and before the user message, alongside the catalogue.
+  Steps: bind/teleport the companion to `installed-tscircuit-editor`; read the `companion.injection`
+  span of the bound turn; read `TSCIRCUIT_APP_MODE_PROMPT` in `main.js` and compute its UTF-8 byte
+  length (`node -e "console.log(Buffer.byteLength(require('fs').readFileSync(...)))"` or PowerShell
+  `[Text.Encoding]::UTF8.GetByteCount`).
+  - EXPECTED: the shipped header `APP MODE (tscircuit Editor / tscircuit-editor):` with `PROMPT:`
+    and `CONTEXT:` (when a context exists) in the shipped slot order after the persona and before
+    the user message, alongside the catalogue; `appModePromptBytes` equals the UTF-8 byte length of
+    `TSCIRCUIT_APP_MODE_PROMPT` (>0, ≤4096); `appModeContextBytes` >0 and ≤8192;
+    `appModeContextDigest` non-empty; `appModeContextOmitted` false.
+  - FAIL IF: `appModePromptBytes` is 0 (global-persona-only defect world) or differs from the
+    prompt literal's byte length; `appModeContextBytes` is 0 or >8192; the digest is empty; or
+    `appModeContextOmitted` is true. The slot order is the shipped `companionDispatch.ts` order
+    (unchanged — F-56). Control: a turn outside the editor has `appModePromptBytes: 0` (F-48).
+
+- [ ] **F-46 (R-1.2, ST-1, ST-2) [live + seam]** — the app-mode context carries the editor's live
+  state entries and self-bounds.
+  Steps: LIVE — read the bound turn's `companion.injection` span. SEAM — run the harness
+  (`fixtures/tscircuit-order-handler.mjs`), which calls `window.__FREDO_APP_MODE__.context()` with
+  stub bridges.
+  - EXPECTED: live: `appModeContextBytes` >0 and ≤8192, `appModeContextDigest` non-empty,
+    `appModeContextOmitted` false. Seam: `context()` returns `{ version: 1, appId:
+    'tscircuit-editor', entries }` with `entries` an array of `{key, value}` string pairs whose keys
+    are exactly `design.name`, `design.mainFile`, `design.fileCount`, `design.files`,
+    `design.code`, `preview.status` (plus `design.codeTruncated: 'true'` iff `design.code` was cut
+    and `preview.error` only when `preview.status === 'error'`); caps: `design.code` ≤4096 UTF-8
+    bytes on a code-point boundary, `design.files` ≤512 chars and omitted when longer,
+    `preview.error` ≤512 bytes, `design.name` ≤128 chars, `design.mainFile` ≤256 chars; `context()`
+    returns `null` when the bridge is absent (prompt-only).
+  - FAIL IF: a key is missing or extra; `design.code` exceeds 4096 bytes or `design.codeTruncated`
+    is absent when cut; `design.files` is present when >512 chars; `context()` is non-null with no
+    bridge; or the live span shows `appModeContextBytes` 0 or >8192. NAMED LIMITATION: the span
+    carries bytes/digest only — the entries are asserted on the seam leg (G-404).
+
+- [ ] **F-47 (R-1.3, ST-1, ST-2) [live]** — the next bound turn's app-mode context reflects the
+  fresh state (the provider is invoked per installed-agent report, never cached).
+  Steps: bound turn 1 → read the span digest D1; edit the code in the editor
+  (`overlay-evidence.ps1 -Action Click` + `-Action Type`) or let the preview re-render; bound turn 2
+  → read the span digest D2.
+  - EXPECTED: D2 ≠ D1 after a real state change; turn 2's `appModeContextBytes` >0 and ≤8192; the
+    reporter reads `window.__FREDO_APP_MODE__` on every report (`agent_seam.js` — structural
+    corroboration).
+  - FAIL IF: D2 === D1 after a real state change (the context was cached — the defect world).
+    Control: two back-to-back turns with no state change keep the same digest (no spurious churn).
+
+- [ ] **F-48 (R-1.4, ST-2) [live]** — the app-mode is cleared on unbind, binding loss or return
+  home.
+  Steps: bound turn (F-45 control); then each lever once — explicit unbind; return home; close the
+  editor window while bound (binding loss); read the next companion turn's `companion.injection`
+  row.
+  - EXPECTED: the next turn's `appModePromptBytes: 0`, `appModeContextBytes: 0`,
+    `appModeContextDigest: ''`, `appModeContextOmitted: false`; no tscircuit token in the turn; the
+    turn is the global persona only.
+  - FAIL IF: `appModePromptBytes` >0 or a tscircuit token remains on the post-unbind turn. Control:
+    the same companion bound again carries the app-mode again (F-45).
+
+- [ ] **F-49 (R-2.1, ST-2) [live]** — `tscircuit.design.read` runs granted, unconfirmed, and changes
+  nothing.
+  Steps: companion bound → ask to read the design → the `order` skill selects
+  `tscircuit.design.read` → read the companion settle text on `main` (`tauri_webview_dom_snapshot`),
+  the reply `outcomes`, `backend-access.log` (probe `-Action AccessLog`), and the `probe -Action
+  DesignFile` content before/after; then a next bound turn → read its `companion.injection` span.
+  - EXPECTED: no confirmation dialog and no grant minted/consumed; settle sentence
+    `Done - Read the design in tscircuit Editor`; outcome `{status:'unchanged'}` with no `detail`;
+    record entry status `unchanged`; no design/persisted-state change (`backend-access.log` carries
+    no `/api/files/*` write line for the run; `designs/default.json` byte-identical before/after);
+    the next bound turn's `companion.injection` carries the fresh app-mode context
+    (`appModeContextBytes` >0, digest of the current design state).
+  - FAIL IF: a confirmation dialog or grant appears for the read; the settle sentence names another
+    action/app or is absent; the outcome is `performed`/`failed`/`refused` for a design with files;
+    a design/persisted write occurs; or the companion claims a design change.
+  - NAMED LIMITATION (disclosed, R-2.3): the installed carrier's outcome carries only
+    `status`/`detail` and `applyInstalledOutcomes` drops detail for a performed/unchanged step
+    (`attemptedEntry(step,'granted',outcome.status,'')`), so the read's content is NOT in the
+    settle sentence — it reaches the companion on the NEXT bound turn through the fresh app-mode
+    context; the row asserts that shipped shape, never an unshipped content channel.
+
+- [ ] **F-50 (R-2.1, ST-2) [live]** — the `editor-unavailable` refusal arm.
+  Steps: with the consent NOT granted (the `consent_required` state, F-25 — the editor is not
+  mounted and `window.__FREDO_TSCIRCUIT_EDITOR__` is absent) bind the companion to the editor; ask
+  to read; read the reply `outcomes` + the settle/refusal text.
+  - EXPECTED: outcome `{status:'refused', detail:'editor-unavailable'}`; the run halts with a
+    refused record entry naming `editor-unavailable`; no design change.
+  - FAIL IF: the handler answers `unchanged`/`performed` with the bridge absent, or the run settles
+    as done. Control: the same request in the `running` state answers `unchanged` (F-49).
+
+- [ ] **F-51 (R-2.1, ST-2) [seam]** — the handler's closed outcome arms and one-shot respond.
+  Steps: `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs`
+  (first-green leg: `--selftest` → `SELFTEST=pass`, exit 0, before the first case). The harness
+  mounts `main.js` in the `consent_required` state (no editor import) and drives the shipped
+  `fredo-order-step` contract (`agent_seam.js:419-456`) with a stub bridge.
+  - EXPECTED: `tscircuit.design.read` with `files: []` → `{status:'failed', detail:'no-design'}`;
+    bridge absent → `{status:'refused', detail:'editor-unavailable'}`; `getState` throws →
+    `{status:'failed', detail:'handler-error'}`; `tscircuit.preview.run` with `runPreview` resolving
+    `{status:'rendered', error:''}` → `{status:'performed'}`; resolving `{status:'error',
+    error:'boom'}` → `{status:'failed', detail:'preview-error'}`; a `runPreview` that throws →
+    `{status:'failed', detail:'handler-error'}`; an undeclared id (`tscircuit.design.create`) →
+    `{status:'refused', detail:'action_not_declared'}`; each dispatch calls `respond` exactly once;
+    `window.__FREDO_APP_MODE__.prompt` is ≤4096 UTF-8 bytes, carries no `RULE:` line and neither
+    declared id; `context()` returns `null` with no bridge.
+  - FAIL IF: any arm answers a different status/detail; `respond` is called 0 or 2+ times; the
+    prompt carries `RULE:` or an action id; or the handler listener is not installed at mount
+    (`SUBJECT=absent`). What the fixture supplies that production supplies (G-583 seam): the stub
+    DOM + the stub `window.__FREDO_TSCIRCUIT_EDITOR__` bridge (`getState`/`runPreview`). The
+    undeclared-id arm is unreachable via the host path (the gate refuses an undeclared id before
+    any step — F-55) and is bound to this seam only (G-626). `SELFTEST=fail` is an instrument
+    defect, reported distinctly from a subject FAIL (G-315).
+
+- [ ] **F-52 (R-2.2, ST-2) [live]** — `tscircuit.preview.run` runs granted, unconfirmed, and
+  rebuilds the editor's own preview.
+  Steps: companion bound → ask to run/preview → the `order` skill selects `tscircuit.preview.run` →
+  capture the editor child before/after (`overlay-evidence.ps1 -Action Capture -WindowLabel
+  installed-tscircuit-editor -Port <mcp>`); read the settle text, the reply `outcomes`, and
+  `backend-access.log`.
+  - EXPECTED: no confirmation dialog and no grant; settle `Done - Run preview in tscircuit Editor`;
+    outcome `{status:'performed'}`; record entry `unchanged` (the read-risk mapping in
+    `attemptedEntry`, `orderDispatch.ts:495-504`); the preview reflects the rebuild (schematic and
+    PCB views update — captures before/after differ); no design/persisted change
+    (`backend-access.log` no write line).
+  - FAIL IF: a dialog/grant appears; the settle sentence differs; the preview does not update; a
+    design write occurs; or the record entry claims a design change. Control: the failing-preview
+    world is F-53.
+
+- [ ] **F-53 (R-2.2, ST-2) [live]** — the `preview-error` failure arm.
+  Steps: companion bound → edit the code to an invalid circuit (e.g. a syntax error) so
+  `window.__TSCIRCUIT_LAST_EXECUTION_ERROR` is set and `preview.status: 'error'`; ask to run
+  preview; read the reply `outcomes`, the record, and the next turn's `companion.injection`.
+  - EXPECTED: outcome `{status:'failed', detail:'preview-error'}`; the run halts and records a later
+    step in the same selection as not-run (a two-step selection [preview.run, design.read] records
+    the second not-run); the next turn's context carries `preview.status: 'error'` and
+    `preview.error` ≤512 bytes; the companion reports the failure honestly.
+  - FAIL IF: the handler answers `performed` with an execution error set; the run does not halt; or
+    the context omits `preview.error` when status is error. The error is induced by the editor's
+    own evaluation of invalid code (no fabricated payload); the harness covers the same arm
+    deterministically (F-51).
+
+- [ ] **F-54 (R-2.3, ST-2) [live]** — the companion reports only what the outcome says and never
+  claims a design change.
+  Steps: a two-step selection whose first step fails or is refused (F-53 or F-50) and a read
+  second → read the run record + settle; a performed/unchanged read (F-49/F-52) → read the settle.
+  - EXPECTED: a `failed`/`refused` outcome halts the run and records later steps as not-run; a
+    `performed`/`unchanged` outcome settles `Done - <label> in tscircuit Editor`; the companion
+    never claims a design change it did not make (read record entry `unchanged`, no change claim).
+  - FAIL IF: a later step runs after a failed/refused one; the settle claims success after a
+    failure; or the companion reports a design change.
+
+- [ ] **F-55 (R-3.1, ST-2) [live + structural]** — an undeclared or unknown id classifies `unknown`
+  and is refused before any handler runs.
+  Steps: companion bound → ask for something no declared action covers (e.g. "create a new design",
+  "edit the code") → read the refusal text on `main`, the run record, `backend-access.log`, and
+  confirm no `fredo-order-step` outcome reached the frame; structural: read the `order` skill offer
+  ids and the `unknown` fail-closed classifier (`orderClassification.ts`).
+  - EXPECTED: the id classifies `unknown`; the run is refused before any handler runs (no
+    `fredo-order-step` on the frame; no design change; `backend-access.log` no write line); the
+    companion says plainly the editor cannot do that and dispatches nothing; the refusal text names
+    the refusal.
+  - FAIL IF: the undeclared id reaches a handler or runs; the design changes; the companion claims
+    it did something; or no refusal is shown. Control: the two declared reads run (F-49/F-52). The
+    AC3 scenario (`tscircuit.design.load`/`create` are Slice-2 ids, absent from the manifest —
+    F-43).
+
+- [ ] **F-56 (R-3.1, R-3.2, ST-2) [structural]** — the shipped gate/offer/observe-only and the
+  prompt's no-authority clauses are preserved.
+  Steps: Read `apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`; run the named pins
+  (`useOrderSkillDispatch.test.tsx` and `orderDispatch.test.ts` observe-only pins,
+  `orderScopeSeparation.test.ts`); Read `main.js` `TSCIRCUIT_APP_MODE_PROMPT`.
+  - EXPECTED: the `order` offer schema is exactly `action` plus optional `arguments` (no
+    confirmation-shaped property); observe-only refuses every act (reads included) while permitting
+    catalogue/observation reads; a run halts on the first failed/refused step and records later
+    steps as not-run; no second dispatch path or per-app companion skill is added; the closed risk
+    vocabulary is `read`/`changing`/`destructive` with `unknown` fail-closed; the prompt carries no
+    `RULE:` line and no declared action id; the catalogue is the sole declared-action list.
+  - FAIL IF: a confirmation-shaped property appears in the offer; an observe-only act is allowed; a
+    read is exempted from the halt; a per-app skill or second dispatch path is added; the prompt
+    carries `RULE:` or an action id; or a risk class is widened/downgraded. Retained reddening
+    controls: the shipped `order_offer` / observe-only pins keep their mutation legs.
+
+- [ ] **F-57 (R-4.1, ST-1, ST-2) [structural]** — the third-party boundary is unchanged and no host
+  capability is added.
+  Steps: `git diff origin/main HEAD --stat` over `apps/tauri/**`, `apps/ui/**`,
+  `apps/opencode-plugin/**` (must be empty); Read `scheme.rs` `INSTALLED_APP_CSP` and
+  `capabilities/installed-app-commands.json`; run the installed-tier pins
+  (`exactly_one_capability_reaches_the_installed_tier`,
+  `every_other_capability_matches_no_installed_label`,
+  `the_host_csp_frames_only_the_fredoapp_origin`,
+  `the_local_backend_adds_no_command_no_capability_no_permission`,
+  `the_csp_is_the_baseline_plus_one_exact_port`); re-run the #3463 acknowledgement gate (F-2) and the
+  #3504 consent gate (F-25).
+  - EXPECTED: zero changed paths under `apps/tauri/**`, `apps/ui/**`, `apps/opencode-plugin/**`;
+    `INSTALLED_APP_CSP` byte-identical (the 8-directive baseline); `installed-app-commands.json` the
+    ordered 8-entry named set; both CSPs carry only the one appended
+    `frame-src http://fredoapp.localhost fredoapp:`; `app.withGlobalTauri` false; the named pins
+    green; the editor still opens only behind #3463's acknowledgement and #3504's
+    `high-risk.local-backend` consent; no new host command, capability, `core:*` grant, CSP change,
+    transport or general file-write surface.
+  - FAIL IF: any host path changed; a new command/capability/permission/CSP directive appears; a pin
+    is red, deleted or re-cut without a replacement assertion and a reddening control; or the
+    editor opens without the acknowledgement/consent. Retained reddening controls: the ACL audit's
+    mutation legs, the CSP audit's widening legs, the acknowledgement/consent gate pins.
+
+- [ ] **F-58 (R-4.2, ST-1, ST-2) [structural + live]** — the read actions and app-mode need no
+  network.
+  Steps: LIVE — with the editor open and the companion bound, run the reads (F-49/F-52) and probe
+  `-Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`; read
+  the current-boot host log serve lines. STRUCTURAL — the absence scan
+  `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice1-absence-tokens.txt`;
+  read the served document `connect-src`.
+  - EXPECTED: every `backend-access.log` line is a loopback `/api` request (`ACCESS_EXTERNAL=0`,
+    `ACCESS_NON_API=0`); every host serve line names `fredoapp://localhost/tscircuit-editor/...`;
+    the absence scan reports `HITS: 0`, `EXITCODE=0` with `SCANNED`/`EXCLUDED`; the document
+    `connect-src` names only `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:<P>`; the bridge
+    reads in-document state and the preview runs the bundled eval worker offline (structural: no
+    new external origin in `upstream.patch` / the regenerated bundle).
+  - FAIL IF: any access-log or serve line names an external host; the scan reports a hit; the policy
+    admits an external origin; or the read flow requires a hosted response. NAMED LIMITATION: the
+    OS-level network-disconnect toggle is not in the tester's sandbox (G-414) — the
+    machine-checkable half above is the receipt.
+
+- [ ] **F-59 (R-4.3, ST-3) [structural]** — the docs record the third-party companion-control
+  contract and the retained statements stay accurate.
+  Steps: Read `docs/ARCHITECTURE.md` (the third-party companion-control contract),
+  `docs/SECURITY.md` (`:65` app-mode-as-data; `:237,240,261` installed boundary),
+  `docs/authoring-applications.md` §3.1/§3.1.4/§3.2; `git diff origin/main HEAD --stat -- docs/`.
+  - EXPECTED: `docs/ARCHITECTURE.md` records the editor's read surface, the app-mode declaration and
+    the catalogue visibility in the installed host window (the companion-control contract);
+    `docs/SECURITY.md` `:65` and `:237,240,261` and `docs/authoring-applications.md`
+    §3.1/§3.1.4/§3.2 remain accurate (retained sentences unedited); the `docs/` diff is only the
+    named paths (no `docs/THIRD_PARTY_NOTICES.md`, no `docs/SECURITY.md` /
+    `docs/authoring-applications.md` change).
+  - FAIL IF: the contract is absent from `docs/ARCHITECTURE.md`; a retained sentence is removed or
+    falsified; or an unexpected doc changed. Doc row tags: `[NEW]` the ARCHITECTURE contract;
+    `[RETAINED]` the SECURITY/authoring statements.
+
+- [ ] **F-60 (R-5.1, ST-3) [structural]** — the package README records the declared surface, the
+  app-mode prompt/context and the bridge contract.
+  Steps: Read `third-party-apps/tscircuit-editor/README.md`; compare against `fredo-app.json` (F-43)
+  and `main.js` (F-45/F-46).
+  - EXPECTED: the README records the declared action list (ids, labels, risk, args, undoable), the
+    app-mode prompt/context entries (the context keys and caps), and the editor control bridge
+    contract (`window.__FREDO_TSCIRCUIT_EDITOR__`: `getState()`, `runPreview()`); it states only the
+    two read rows (no promise of the Slice-2 actions); the catalogue reflects exactly the manifest's
+    two rows (F-44 live).
+  - FAIL IF: a declared action is undocumented; a Slice-2 action is promised; the prompt/context or
+    bridge contract is absent; or the README contradicts the manifest.
+
+- [ ] **F-61 (R-5.2, ST-1, ST-3) [structural]** — provenance and notices are byte-identical and the
+  catalogue stays honest.
+  Steps: Read `third-party-apps/tscircuit-editor/provenance.json`, `NOTICE`,
+  `docs/THIRD_PARTY_NOTICES.md` §8; `git diff origin/main HEAD --stat --
+  third-party-apps/tscircuit-editor/provenance.json third-party-apps/tscircuit-editor/NOTICE
+  docs/THIRD_PARTY_NOTICES.md` (empty); compare the 40-hex upstream commit across the build script,
+  `provenance.json`, `NOTICE`, §8; run `pnpm --filter @fredo/ui test:run` (the credits staleness
+  gate).
+  - EXPECTED: `provenance.json`, `NOTICE` and `docs/THIRD_PARTY_NOTICES.md` §8 are byte-identical
+    (no new third-party dependency in Slice 1); the 40-hex upstream commit is one value across the
+    build script, `provenance.json`, `NOTICE` and §8; the credits artifact unchanged and the
+    credits gate green; when the editor declares no action that fits a request the companion says
+    so plainly and dispatches nothing (F-55).
+  - FAIL IF: a notices/provenance file changed with no new dependency; the commit differs between
+    any two places; the credits gate is red; or the companion claims an action the editor does not
+    declare. No `apps/ui` diff (no credits artifact change) because `docs/THIRD_PARTY_NOTICES.md`
+    is untouched (the G-666 carve-out is not triggered).
+
+- [ ] **F-62 (R-1.2, R-2.2, ST-1) [structural + seam]** — the editor control bridge contract and the
+  regenerated bundle.
+  Steps: Read `scripts/tscircuit-app/upstream.patch` (the bridge source), the regenerated
+  `third-party-apps/tscircuit-editor/editor/**`; read the posted `## Developer ST-1 — verification`
+  comment (the executed build: exit status, toolchain, the checked-out commit equal to the pin, the
+  bundle measurement, the absence scan); harness leg: the bridge shape (`version: 1`, `getState()`
+  fields, `runPreview()`).
+  - EXPECTED: `window.__FREDO_TSCIRCUIT_EDITOR__` is `{ version: 1, getState(), runPreview() }`;
+    `getState()` returns `{designName, files[{path, content}], mainFilePath, currentFile,
+    previewStatus, previewError, lastRunCode, hasCircuitJson}` and never throws; `runPreview()`
+    resolves `{status:'rendered', error:''}` on the next `onRenderFinished` with no execution error,
+    `{status:'error', error}` on an execution error, `{status:'error', error:'timeout'}` at
+    `TSCIRCUIT_PREVIEW_TIMEOUT_MS` = 15000 and never rejects; read-only (no write/undo methods);
+    installed on mount and replaced idempotently on a re-mount; the bundle is regenerated by
+    `scripts/tscircuit-app/build-tscircuit-app.mjs` at the pinned upstream commit
+    `95769bbb4c13abfa9eab68f0b088ca11d571aa67` with the absence scan and zip budgets green and no new
+    dependency.
+  - FAIL IF: the bridge global/version/shape differs; `runPreview()` rejects or omits the timeout
+    arm; a write method appears; the build script's pin changed; the ST-1 build comment is absent or
+    records a non-zero exit; or the scan/budgets fail. The bridge is read-only in Slice 1 (the write
+    half is Slice 2, #3581 — absent here); `runPreview()` never rejects.
