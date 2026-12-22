@@ -99,8 +99,9 @@
 import { readInstalledAppSnapshot } from '../app-agent';
 import { agentBridgeFor } from '../app-agent/agentBridge';
 import { captureTargetRegion } from './captureTarget';
-import { resolveAppDescription } from './description';
+import { locateAppDescriptionSource, resolveAppDescription } from './description';
 import type { AppDescription } from './description';
+import { isInstalledAppHostWindow } from '../window-system/windowIdentity';
 import { classifyRegionCapture } from './regionSelection';
 import type { ScreenRegion } from './regionSelection';
 import {
@@ -223,6 +224,35 @@ type StructuredLegResult =
   | { readonly reason: ScreenContextUnavailableReason };
 
 /**
+ * Spec #3564 ST-5 — is this turn's screenshot capture SKIPPED because the turn
+ * runs in the installed host window against an installed-origin app?
+ *
+ * The `installed-*` host window holds the ordered eight-entry companion-host
+ * capability set, which grants neither `installed_app_screen_rect` nor
+ * `capture_target_region` (R-3.1 forbids widening it). The installed app's
+ * snapshot IS the structured leg and the host read delivers it; asking for a
+ * capture that can only be ACL-refused turned every bound/unbound installed turn
+ * into `captureUnavailable`. In this one window, for an installed-origin target
+ * on a whole-app turn, the pair is built with the empty-string screenshot
+ * sentinel (`screenshotPngBase64: ''`) and the receipt records `screenshotBytes: 0`.
+ *
+ * Every other world keeps the capture: any capture-capable window (`main`,
+ * `app-*`, `terminal`, `doom`), a built-in target in the installed host window,
+ * and ANY region turn (a region for an installed app is refused
+ * `regionUnsupported` before capture, and a region always needs its physical rect).
+ */
+function captureSkippedInInstalledHostWindow(
+  appId: string,
+  region: ScreenRegion | undefined,
+): boolean {
+  return (
+    isInstalledAppHostWindow() &&
+    locateAppDescriptionSource(appId)?.origin === 'installed' &&
+    region === undefined
+  );
+}
+
+/**
  * Build the turn's structured leg (Spec #3290 ST-1).
  *
  * Precedence, and each step's reason:
@@ -343,21 +373,22 @@ export async function buildTurnScreenContext(
   }
 
   const fitted = fitScreenContextStructuredLeg(structured.leg, description, region);
-  const captured = await captureTargetRegion(appId, region);
-  if (captured === null) {
+  const skipCapture = captureSkippedInInstalledHostWindow(appId, region);
+  const captured = skipCapture ? null : await captureTargetRegion(appId, region);
+  if (!skipCapture && captured === null) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
   }
 
   // R-2.3 — a region turn may not reach the receipt without the physical rect it
   // was cropped to: the pair would then claim a scope it cannot describe. Refuse
   // (typed) rather than emit a half-truth.
-  const regionCaptureRect = captured.regionRect;
+  const regionCaptureRect = captured?.regionRect;
   if (region !== undefined && regionCaptureRect === undefined) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
   }
 
   const pair: ScreenSnapshotPair = {
-    screenshotPngBase64: captured.screenshotPngBase64,
+    screenshotPngBase64: captured?.screenshotPngBase64 ?? '',
     structured: fitted,
     ...(region === undefined || regionCaptureRect === undefined
       ? {}
@@ -459,19 +490,22 @@ export async function buildBoundTurnScreenContext(
     description,
     region,
   );
-  const captured = await captureTargetRegion(appId, region, binding.hostingId);
-  if (captured === null) {
+  const skipCapture = captureSkippedInInstalledHostWindow(appId, region);
+  const captured = skipCapture
+    ? null
+    : await captureTargetRegion(appId, region, binding.hostingId);
+  if (!skipCapture && captured === null) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
   }
 
   // R-2.3 — a region turn may not reach the receipt without the physical rect.
-  const regionCaptureRect = captured.regionRect;
+  const regionCaptureRect = captured?.regionRect;
   if (region !== undefined && regionCaptureRect === undefined) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
   }
 
   const pair: ScreenSnapshotPair = {
-    screenshotPngBase64: captured.screenshotPngBase64,
+    screenshotPngBase64: captured?.screenshotPngBase64 ?? '',
     structured: fitted,
     ...(region === undefined || regionCaptureRect === undefined
       ? {}

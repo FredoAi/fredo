@@ -115,6 +115,8 @@ import {
   openWindow,
   resetWindowStoreForTests,
 } from '@/shared/window-system/windowStore';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
+import { contentDigest } from '@/shared/app-intelligibility/screenOutline';
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
@@ -237,6 +239,8 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // Spec #3564 ST-5 — every test starts from the shipped `main` identity.
+  resetHostingWebviewIdForTests();
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
@@ -285,6 +289,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  resetHostingWebviewIdForTests();
   resetApplicationRegistryForTests();
   resetCompanionComposerBridgeForTests();
   resetCompanionGroundingForTests();
@@ -621,6 +626,95 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
       expect(container.textContent).toContain("I can't read Wireframe's screen right now"),
     );
     expect(statusSpy).not.toHaveBeenCalled();
+  });
+
+  // ── Spec #3564 ST-5 — the installed host window's snapshot-only turn ────────
+
+  it('#3564 ST-5 — an installed-host-window turn carries the snapshot leg with NO image part (ABSENT key) and a screenshotBytes: 0 receipt', async () => {
+    // The installed host window grants neither `installed_app_screen_rect` nor
+    // `capture_target_region` (R-3.1). The bound installed turn's pair is the
+    // snapshot leg with the empty-string screenshot sentinel, and
+    // `screenTurnExtras` OMITS `imageBase64` (never an empty image part, G-413).
+    vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('installed-qa3564-relay');
+    resetHostingWebviewIdForTests();
+    recordInstalledApp({
+      id: 'qa3564-relay',
+      displayName: 'QA3564 Relay',
+      description: 'Runs in its own window.',
+      version: '1.0.0',
+      enginesFredo: '>=0.0.0',
+      installedAt: '2026-01-01T00:00:00Z',
+      windowLabel: 'installed-qa3564-relay',
+      state: 'working',
+      capabilities: { appId: 'qa3564-relay', declared: [], highRisk: [], consented: [] },
+    });
+    const binding = { appId: 'qa3564-relay', hostingId: 'installed-qa3564-relay' } as const;
+    gatherRows.rows = [
+      {
+        hostingId: binding.hostingId,
+        appId: binding.appId,
+        snapshot: {
+          appId: binding.appId,
+          components: [
+            { ref: 'relay-note', component: 'application', label: 'Note', value: 'alpha', actions: [] },
+          ],
+        },
+      },
+    ];
+    const invoked: string[] = [];
+    vi.spyOn(adapterBridge, 'invoke').mockImplementation(async (command: string) => {
+      invoked.push(command);
+      if (command === 'capture_target_region') return 'iVBORw0KGgo=';
+      return undefined;
+    });
+    const statusSpy = vi
+      .spyOn(adapterBridge, 'llmChatWithStatus')
+      .mockImplementation(() => Promise.resolve());
+
+    const { getByTestId, queryByTestId } = renderWithChakra(
+      <CompanionProvider>
+        <AppRoot />
+        <OverlayHarness />
+      </CompanionProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('.fredo-companion-avatar')).not.toBeNull());
+    await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
+
+    act(() => {
+      requestCompanionComposerOpen({ source: 'command-bar-ask', appId: 'qa3564-relay', focus: true });
+    });
+    await waitFor(() => expect(queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
+    act(() => {
+      hydrateCompanionBinding(binding);
+    });
+
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'what is on screen' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+    const [, options] = statusSpy.mock.calls[0];
+    // The ABSENT-key rule: no image part at all (not even an empty string).
+    expect(Object.prototype.hasOwnProperty.call(options, 'imageBase64')).toBe(false);
+    // The receipt carries the snapshot leg and the zero-byte screenshot facts.
+    expect(options.injection).toMatchObject({
+      appId: 'qa3564-relay',
+      structuredLegSource: 'snapshot',
+      snapshotComponentCount: 1,
+      fellBackForAppId: '',
+      boundHostingId: 'installed-qa3564-relay',
+    });
+    expect(options.injection?.screenshotBytes).toBe(0);
+    expect(options.injection?.screenshotDigest).toBe(contentDigest(''));
+    expect(options.injection?.snapshotBytes).toBeGreaterThan(0);
+    expect(options.injection?.snapshotDigest).not.toBe('');
+    // ZERO capture invokes: the two capture commands were never called (other
+    // boot-time commands on the same invoke stub are irrelevant to this claim).
+    expect(
+      invoked.filter(
+        (command) => command === 'installed_app_screen_rect' || command === 'capture_target_region',
+      ),
+    ).toEqual([]);
   });
 
   it('an empty submit is a no-op and keeps focus in the input', async () => {

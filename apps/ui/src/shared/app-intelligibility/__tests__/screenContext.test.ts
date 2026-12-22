@@ -48,6 +48,7 @@ import {
 } from '@/shared/installed-apps/store';
 import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
 import { resetPlacementForTests } from '@/shared/placement/placementStore';
 import { resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
 import {
@@ -140,6 +141,16 @@ function stubInvoke(answers: Record<string, unknown>): Call[] {
 }
 
 /**
+ * Spec #3564 ST-5 — set THIS test's window identity (`main`, `installed-<id>`,
+ * `app-<id>`, …). The identity is resolved once into a module-scoped cache, so the
+ * cache is dropped after installing the label; the shared teardown resets it again.
+ */
+function useWindowLabel(label: string): void {
+  vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(label);
+  resetHostingWebviewIdForTests();
+}
+
+/**
  * Mount the placed app's frame (400 × 300 at the viewport origin) with two named
  * controls: one in the top-left quarter, one at the far corner.
  */
@@ -207,6 +218,8 @@ beforeEach(() => {
   resetInstalledAppsStoreForTests();
   resetPlacementForTests();
   resetOrderSurfacesForTests();
+  // Spec #3564 ST-5 — every test starts from the shipped `main` identity.
+  resetHostingWebviewIdForTests();
   for (const id of [SNAPSHOT_APP, EMPTY_SNAPSHOT_APP, FALLBACK_APP, REGION_APP]) {
     registerApplication(new StubFeature(id, 'Wireframe', 'Draw wireframes.'));
   }
@@ -216,6 +229,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  resetHostingWebviewIdForTests();
   resetApplicationRegistryForTests();
   resetInstalledAppsStoreForTests();
   document.body.innerHTML = '';
@@ -833,5 +847,186 @@ describe('buildBoundTurnScreenContext — the binding is read as a WHOLE (#3350 
     expect(calls.some((call) => call.hostingId === SIBLING.hostingId)).toBe(false);
     // Nothing was captured against a target that could not be read.
     expect(invokes).toEqual([]);
+  });
+
+  // ── Spec #3564 ST-5 — the installed host window's snapshot-only turn ────────
+
+  it('INACTIVE CONTROL → GREEN: in the installed host window the bound installed turn skips capture — snapshot leg + empty screenshot sentinel, ZERO capture invokes', async () => {
+    // Pre-fix this world returned `{kind:'unavailable', reason:'captureUnavailable'}`
+    // and invoked `installed_app_screen_rect` + `capture_target_region`; the
+    // installed-* host window holds neither command (R-3.1 forbids widening its
+    // eight-entry set). Post-fix the snapshot leg IS the pair, the screenshot leg
+    // is the empty-string sentinel, and neither command is touched.
+    useWindowLabel(BOUND.hostingId);
+    const bound = boundSnapshot('Bound Canvas');
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },
+      { hostingId: BOUND.hostingId, appId: BOUND_APP, snapshot: bound },
+    ]);
+    // The ACL-refusal world: both capture commands settle `null`/refused in the
+    // installed host window, so a pre-fix turn returned `captureUnavailable`.
+    const invokes = stubInvoke({});
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+
+    // The structured leg is unchanged: the BOUND hosting's snapshot (never the
+    // sibling, never a projection).
+    expect(context.pair.structured.leg).toBe('snapshot');
+    if (context.pair.structured.leg !== 'snapshot') return;
+    expect(context.pair.structured.snapshot).toStrictEqual(bound);
+    expect(calls).toEqual([BOUND]);
+    // The screenshot leg is the empty-string sentinel — NOT a capture result.
+    expect(context.pair.screenshotPngBase64).toBe('');
+    // ZERO capture invokes: neither the rect read nor the capture command ran.
+    expect(invokes).toEqual([]);
+
+    // The receipt the production `screenTurnExtras` derives from this pair.
+    const facts = buildCompanionInjectionFacts({
+      appId: BOUND_APP,
+      structured: context.pair.structured,
+      screenshotPngBase64: context.pair.screenshotPngBase64,
+      boundHostingId: BOUND.hostingId,
+    });
+    expect(facts.screenshotBytes).toBe(0);
+    expect(facts.screenshotDigest).toBe(contentDigest(''));
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(1);
+    expect(facts.snapshotBytes).toBeGreaterThan(0);
+    expect(facts.snapshotDigest).not.toBe('');
+    expect(facts.fellBackForAppId).toBe('');
+    expect(facts.boundHostingId).toBe(BOUND.hostingId);
+  });
+
+  it('GREEN-GREEN CONTROL: the same bound installed turn in `main` still invokes both capture commands and returns the PNG', async () => {
+    // The skip predicate is scoped to the installed host window; the main-window
+    // turn is the right-today behaviour and stays byte-identical.
+    const bound = boundSnapshot('Bound Canvas');
+    const { reader } = rowsReader([
+      { hostingId: BOUND.hostingId, appId: BOUND_APP, snapshot: bound },
+    ]);
+    const invokes = stubInvoke({
+      installed_app_screen_rect: BOUND_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(context.pair.screenshotPngBase64).toBe('PNG');
+    expect(invokes).toEqual([
+      { command: 'installed_app_screen_rect', args: { appId: BOUND_APP } },
+      { command: 'capture_target_region', args: { rect: BOUND_RECT } },
+    ]);
+  });
+});
+
+describe('buildTurnScreenContext — the installed host window keeps the snapshot leg without capture (#3564 ST-5)', () => {
+  const HOST_APP = 'qa3564-installed-host';
+  const HOST_LABEL = `installed-${HOST_APP}`;
+  const HOST_RECT = { x: 80, y: 160, width: 720, height: 540 };
+
+  function hostSnapshot(): AppSnapshot {
+    return {
+      appId: HOST_APP,
+      components: [component('host-canvas', 'Host Canvas')],
+    };
+  }
+
+  /** The installed-agent transport: answer the request with `reply`. */
+  function stubInstalledTransport(reply: AppSnapshot | null): { readonly events: string[] } {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const events: string[] = [];
+    vi.spyOn(adapterBridge, 'listen').mockImplementation(
+      async (event: string, onEvent: (payload: unknown) => void) => {
+        handlers.set(event, onEvent);
+        return () => {};
+      },
+    );
+    vi.spyOn(adapterBridge, 'emit').mockImplementation(async (event: string, payload?: unknown) => {
+      events.push(event);
+      if (event !== INSTALLED_SNAPSHOT_REQUEST_EVENT || reply === null) return;
+      const request = payload as { requestId: string };
+      handlers.get(INSTALLED_SNAPSHOT_REPLY_EVENT)?.({
+        requestId: request.requestId,
+        ok: true,
+        snapshot: reply,
+      });
+    });
+    return { events };
+  }
+
+  it('INACTIVE CONTROL → GREEN: an unbound installed turn in the installed host window skips capture — snapshot leg + empty screenshot sentinel, ZERO capture invokes', async () => {
+    replaceInstalledApp(
+      installedEntry(HOST_APP, 'Installed Host Fixture', 'Runs in its own window.'),
+    );
+    useWindowLabel(HOST_LABEL);
+    const transport = stubInstalledTransport(hostSnapshot());
+    // The ACL-refusal world: both capture commands settle `null`/refused in the
+    // installed host window, so a pre-fix turn returned `captureUnavailable`.
+    const calls = stubInvoke({});
+
+    const context = await buildTurnScreenContext(HOST_APP);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(context.pair.structured.leg).toBe('snapshot');
+    if (context.pair.structured.leg !== 'snapshot') return;
+    expect(context.pair.structured.snapshot.appId).toBe(HOST_APP);
+    expect(context.pair.screenshotPngBase64).toBe('');
+    // The snapshot was REALLY read (the capability-scoped channel ran) and the
+    // capture seam was NEVER invoked.
+    expect(transport.events).toContain(INSTALLED_SNAPSHOT_REQUEST_EVENT);
+    expect(calls).toEqual([]);
+
+    const facts = factsFromPair(context.pair, HOST_APP);
+    expect(facts.screenshotBytes).toBe(0);
+    expect(facts.screenshotDigest).toBe(contentDigest(''));
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(1);
+    expect(facts.snapshotBytes).toBeGreaterThan(0);
+    expect(facts.snapshotDigest).not.toBe('');
+    expect(facts.fellBackForAppId).toBe('');
+  });
+
+  it('GREEN-GREEN CONTROL: a BUILT-IN target in the installed host window still captures (the skip needs installed origin)', async () => {
+    // The predicate is not "any turn in the installed host window": a built-in
+    // origin keeps the shipped capture leg.
+    useWindowLabel(HOST_LABEL);
+    mountApp(SNAPSHOT_APP);
+    registerAppAgent(SNAPSHOT_APP, { components: () => [component('w-1', 'Left control')] });
+    const calls = stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildTurnScreenContext(SNAPSHOT_APP);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(context.pair.screenshotPngBase64).toBe('PNG');
+    expect(calls).toEqual([
+      { command: 'capture_target_region', args: { rect: physical(0, 0, 400, 300) } },
+    ]);
+  });
+
+  it('GREEN-GREEN CONTROL: a REGION turn for an installed app in the installed host window still refuses `regionUnsupported` before any read or capture', async () => {
+    replaceInstalledApp(
+      installedEntry(HOST_APP, 'Installed Host Fixture', 'Runs in its own window.'),
+    );
+    useWindowLabel(HOST_LABEL);
+    const calls = stubInvoke({
+      installed_app_screen_rect: HOST_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildTurnScreenContext(HOST_APP, TOP_LEFT);
+
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: HOST_APP,
+      reason: 'regionUnsupported',
+    });
+    expect(calls).toEqual([]);
   });
 });

@@ -157,7 +157,12 @@ type ReplySurfaceProtectionProps = {
  * live injection receipt.
  */
 type ScreenTurnExtras = {
-  readonly imageBase64: string;
+  /**
+   * Spec #3564 ST-5 — the turn's screenshot leg, ABSENT when the turn carries no
+   * screenshot (the installed host window's snapshot-only turn). Never an empty
+   * image part (`''` is the pair's no-capture sentinel, not an attachment).
+   */
+  readonly imageBase64?: string;
   readonly injection: CompanionInjectionFacts;
 };
 
@@ -439,7 +444,11 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
   if (screen === undefined) return undefined;
   const description = options?.description;
   return {
-    imageBase64: screen.screenshotPngBase64,
+    // Spec #3564 ST-5 — the ABSENT-key rule (G-413): the installed host window's
+    // snapshot-only turn carries `screenshotPngBase64: ''` (no capture available in
+    // that window), and an empty image part must never be sent — the key is
+    // omitted, never `''`.
+    ...(screen.screenshotPngBase64 === '' ? {} : { imageBase64: screen.screenshotPngBase64 }),
     injection: buildCompanionInjectionFacts({
       appId: description?.appId ?? options?.context?.appId ?? '',
       ...(description !== undefined ? { description: description.description } : {}),
@@ -1827,7 +1836,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         : screenTurn !== undefined
           ? {
               offerSkills: withSkills,
-              imageBase64: screenTurn.imageBase64,
+              // Spec #3564 ST-5 — the screenshot attachment is ABSENT when the turn
+              // has none (the installed host window's snapshot-only turn), never an
+              // empty image part (G-413).
+              ...(screenTurn.imageBase64 !== undefined
+                ? { imageBase64: screenTurn.imageBase64 }
+                : {}),
               injection: screenTurn.injection,
             }
           : { offerSkills: withSkills };
