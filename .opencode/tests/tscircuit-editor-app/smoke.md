@@ -78,3 +78,31 @@
 > `tscircuit-backend.exe` process or a leftover `installed-app backend` line with no stop line is a
 > smoke FAIL (F-29), not a cleanup step. The Slice A note "there is no backend process to stop" is
 > retired: the package now declares a local backend.
+
+## Slice 1 (Spec #3507) — the companion-control quick paths
+
+> Pre-state: the `README.md` recipe (addon folder → `<repo>/third-party-apps`; grant
+> `high-risk.local-backend`; open with `acknowledge: true`); the companion bound to
+> `installed-tscircuit-editor`; the harness first-green leg `node
+> .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` →
+> `SELFTEST=pass` (F-51).
+
+- [ ] **S-17: the manifest declares the two read rows and the addon scan lists the app** — Read
+  `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has the two rows
+  `tscircuit.design.read`, `tscircuit.preview.run`); `installed_apps_list` → zero `invalidFolders`,
+  the `tscircuit-editor` entry lists. Expected: `manifestVersion: 4`; the two rows with `risk:
+  read`, `undoable: false`, `args: []`, no `hostAction`. A folder reported `entry_missing` is a
+  named blocker for every live case.
+- [ ] **S-18: the bound turn carries the app-mode prompt + context and the two-row catalogue** —
+  bind the companion to the editor; query `telemetry_spans` for the bound turn's
+  `companion.injection` row. Expected: `appModePromptBytes` >0 (≤4096), `appModeContextBytes` >0
+  (≤8192), `appModeContextDigest` non-empty, `appModeContextOmitted` false, `orderActionCount: 2`,
+  `orderSurfaceScope: 'host'`. A zero prompt or a count ≠ 2 is a smoke FAIL (F-44/F-45).
+- [ ] **S-19: `tscircuit.design.read` settles unconfirmed** — ask the companion to read the design;
+  read the settle text on `main` and the reply `outcomes`. Expected: no confirmation dialog; settle
+  `Done - Read the design in tscircuit Editor`; outcome `{status:'unchanged'}`; no design write in
+  `backend-access.log`. (F-49.)
+- [ ] **S-20: the handler harness is green** — `node
+  .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs` → `SELFTEST=pass` and
+  `CASES=... FAILED=0 EXITCODE=0`; quote the case lines. A `SUBJECT=absent` reading means the Slice
+  1 handler/app-mode declaration is not in `main.js` yet (a named blocker for the live rows, F-51).
