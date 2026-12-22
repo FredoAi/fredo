@@ -341,6 +341,7 @@
                 { "action": "skill", "resource": "references-query", "effect": "allow" },
                 { "action": "shell", "resource": "powershell -File .opencode/scripts/references-query.ps1*", "effect": "allow" },
                 { "action": "shell", "resource": "powershell -NoProfile -File .opencode/scripts/references-query.ps1*", "effect": "allow" },
+                { "action": "shell", "resource": "powershell -File scripts/tscircuit-app/build-backend.ps1*", "effect": "allow" },
                 { "action": "shell", "resource": "* && *", "effect": "deny" },
                 { "action": "shell", "resource": "*&*", "effect": "deny" },
                 { "action": "shell", "resource": "*;*", "effect": "deny" },
