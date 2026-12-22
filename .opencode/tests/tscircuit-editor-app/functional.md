@@ -28,6 +28,29 @@
 > editor bridge and never executes it); the absence token list is
 > `fixtures/slice1-absence-tokens.txt`.
 >
+> **EXTENDED IN PLACE by Spec #3581 (Slice 2A)** — the companion's four editing actions
+> (`tscircuit.design.create`, `tscircuit.code.edit`, `tscircuit.design.save`,
+> `tscircuit.design.load`; all app-local), the editor control bridge **v2** write/undo half
+> (`createDesign`, `editCode`, `undoLastChange`, `saveDesign`, `loadDesign`; `savedDesigns`), the
+> local backend's saved-design library (`POST /api/designs/save`, `GET /api/designs/list`,
+> `POST /api/designs/load`, `designs/saved/<designId>.json`), the app-mode `design.saved` /
+> `design.savedCount` context entries and the re-cut prompt, the package `README.md` re-cut, the
+> `docs/ARCHITECTURE.md` + `docs/SECURITY.md` docs re-cut, and the bounded `code` payload-style
+> disclosure in the order gate (`orderRun.ts` + `OrderConfirmation.tsx`, PO Option A). The
+> export/manufacture half moved to child #3584 and is NOT in this slice. Slice 2A rows are
+> `F-63`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4`
+> and the three perceptual a11y rows (`A11Y-FOCUS`, `A11Y-REDUCED-MOTION`, `A11Y-TARGET-SIZE`),
+> appended as a new section at the end of this file (same ids and order as the plan's `## QA Expert`
+> table). **Re-cut in place (G-555, rewritten — not annotated beside the old sentence):**
+> `F-5`, `F-43`, `F-44`, `F-46`, `F-51`, `F-55`, `F-57`, `F-58`, `F-59`, `F-60`, `F-61`, `F-62`
+> (the Slice 1 "two read rows", "read-only bridge", "no write/undo method", "Slice-2 ids absent",
+> "`orderActionCount: 2`" and "the docs diff is only ARCHITECTURE" pins are superseded by the
+> six-row / bridge-v2 / saved-design / bounded-code-disclosure world; the harness's undeclared-id
+> case now uses `tscircuit.export.manufacture`). `F-21`..`F-42` stay as the Slice B control rows.
+> The Slice 2A QA-authored instruments are the extended `fixtures/tscircuit-order-handler.mjs`
+> (v2 stub bridge + new cases), the extended `scripts/tscircuit-backend-probe.ps1`, and the token
+> files `fixtures/slice2a-absence-tokens.txt` and `fixtures/slice2a-stale-claims.txt`.
+>
 > Every case below is the executable form of the `## QA Expert` → `### QA Plan` table in the
 > implementation plan (same `F-` ids, same order). The plan declares `> Verification policy: live`;
 > this feature ships **no OTLP producer of its own**, so the live receipts are rendered-webview /
@@ -191,19 +214,21 @@
   - CONTROL (the Slice A control): with the consent granted and the backend running, F-22 shows the
     editor mounted and the host log carries `installed-app backend started`.
 
-- [ ] **F-5 (R-1.1, R-1.2, ST-2) [structural] — RE-CUT by Spec #3568, RE-CUT by Spec #3507 (Slice 1)** — the manifest declares the
-  local backend and `main.js` is the state-dispatching bridge + mount adapter with the Binding
-  Names Block's hooks. (The Slice A "no `capabilities` key / no Slice B surface" claim is RETIRED —
-  the package now declares `capabilities.localBackend` and carries the runtime bridge.)
+- [ ] **F-5 (R-1.1, R-1.2, ST-3a, ST-2a) [structural] — RE-CUT by Spec #3568, RE-CUT by Spec #3507
+  (Slice 1), RE-CUT by Spec #3581 (Slice 2A)** — the manifest declares the local backend and the
+  six-row order surface, and `main.js` is the state-dispatching bridge + mount adapter + app-mode
+  declaration + order-step handler. (The Slice A "no `capabilities` key / no Slice B surface" and
+  Slice 1 "two read rows only" claims are RETIRED — the six-row manifest is owned by F-63 and
+  the four editing handler arms by F-67/F-68.)
   Steps: Read `third-party-apps/tscircuit-editor/fredo-app.json`; Read `main.js`; quote the hooks.
   - EXPECTED: `fredo-app.json` parses with `manifestVersion: 4`, `id: tscircuit-editor`,
     `displayName: tscircuit Editor`, `version: 1.0.0`, `engines.fredo: ">=0.2.0"` (admitting the
     running host `0.2.5`, `apps/tauri/src-tauri/Cargo.toml`), `entry.document: index.html`,
     `entry.module: main.js`, and `capabilities: { "version": 1, "localBackend": { "entry":
-    "backend/tscircuit-backend.exe" }, "orderActions": [<the two read rows owned by F-43>] }`
-    (never `capabilities.highRisk` naming `high-risk.local-backend`; the two `orderActions` rows
-    and their exact shape are asserted by **F-43** — Slice 1, Spec #3507); the backend entry
-    `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`
+    "backend/tscircuit-backend.exe" }, "orderActions": [<the six rows owned by F-63>] }`
+    (never `capabilities.highRisk` naming `high-risk.local-backend`; the
+    `orderActions` rows and their exact shape are asserted by **F-63** — Slice 2A, Spec #3581); the
+    backend entry `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`
     exists; `main.js` reads `window.__FREDO_INSTALLED__.backend`, dispatches on `backend.state`
     (`running` → install bridge + `import('./editor/main.js')` + `mount(ctx.root)`;
     `consent_required`/`failed` → honest shell, no import), sets
@@ -216,16 +241,21 @@
     `data-testid="tscircuit-editor-no-backend"` and the editor host
     `data-testid="tscircuit-editor-editor"` (present only when running); the retired sentence
     `declares no local backend` has zero hits in `main.js`; `main.js` creates no `#root` and reads
-    only `ctx`, `window.__FREDO_INSTALLED__`, and (Slice 1, Spec #3507) the shipped app-mode /
-    handler surfaces — it sets `window.__FREDO_APP_MODE__`, installs the one document-level
-    `fredo-order-step` listener and reads `window.__FREDO_TSCIRCUIT_EDITOR__` through the app-mode
-    provider / handler (F-45/F-46/F-51; no other undocumented surface).
+    only `ctx`, `window.__FREDO_INSTALLED__`, and the shipped app-mode / handler surfaces — it sets
+    `window.__FREDO_APP_MODE__` (prompt + context provider), installs the ONE document-level
+    `fredo-order-step` listener (`handleTscircuitOrderStep`, Slice 2A extends it with the four
+    editing arms, detail tokens `invalid-arguments`/`design-not-found`/`backend-unavailable`,
+    action constants `TSCIRCUIT_ORDER_ACTION_DESIGN_CREATE`, `TSCIRCUIT_ORDER_ACTION_CODE_EDIT`,
+    `TSCIRCUIT_ORDER_ACTION_DESIGN_SAVE`, `TSCIRCUIT_ORDER_ACTION_DESIGN_LOAD`, and the
+    `design.saved`/`design.savedCount` context entries with
+    `TSCIRCUIT_APP_MODE_SAVED_MAX_CHARS = 512`), and reads `window.__FREDO_TSCIRCUIT_EDITOR__`
+    through the app-mode provider / handler (F-45/F-46/F-51/F-77; no other undocumented surface).
   - FAIL IF: `fredo-app.json` lacks the `capabilities.localBackend` declaration or names another
     entry; the backend exe is absent; a hook or the bridge/globals is absent from `main.js`;
     `main.js` imports `./editor/main.js` in `consent_required`/`failed`; `main.js` carries the
-    retired `declares no local backend` sentence; `main.js` creates a `#root` or reads an
-    undocumented surface; or the manifest/`main.js` contradicts the Slice 1 rows F-43/F-45/F-46/F-51
-    (Spec #3507).
+    retired `declares no local backend` sentence; `main.js` still carries only the two read ids or
+    the two read handler arms; `main.js` creates a `#root` or reads an undocumented surface; or the
+    manifest/`main.js` contradicts the rows F-63/F-66/F-45/F-46/F-51 (Spec #3581).
 
 - [ ] **F-6 (R-1.3, R-4.1, ST-2, ST-4) [structural] — RE-CUT by Spec #3568 (baseline claim stays a
   CONTROL)** — the entry document is CSP-clean and the installed-tier baseline constant
@@ -988,53 +1018,76 @@
 > (`applications/installed_apps/order_actions.rs` + `applications/installed_apps/beacon.rs`); `F-59`/
 > `F-60` assert the re-cut doc/README sentences; `E-24`/`E-26`/`E-30` carry their named reachability
 > annotations (no AC narrowed).
+>
+> **Slice 2A re-cut (Spec #3581; G-555 — rewritten in place, not annotated beside the superseded
+> sentence):** `F-5`/`F-43`/`F-44` now read the **six-row** order surface (two preserved read rows +
+> the four editing rows, all app-local; `orderActionCount: 6`, no `tscircuit.export.manufacture`);
+> `F-46`/`F-51` include the `design.saved`/`design.savedCount` context entries and the extended
+> harness cases (stub bridge v2; the undeclared-id example is now `tscircuit.export.manufacture`);
+> `F-55` uses an undeclared request/id that is STILL undeclared; `F-57` reads the Slice 2A
+> boundary (empty `apps/tauri/**` / `apps/opencode-plugin/**`, `apps/ui/**` exactly the two gate
+> source files + two QA-owned suites, capabilities/CSP unchanged); `F-58` covers the editing
+> actions' offline receipt too; `F-59`/`F-60`/`F-61` assert the re-cut docs/README and the Moved
+> Slice 2B export expectations; `F-62` binds the bridge **v2** contract (write/undo half, no
+> export). New Slice 2A rows `F-63`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`,
+> `F-DOC-1`..`F-DOC-4` and the three perceptual a11y rows are in the Slice 2A section at the end of
+> this file (PROVISIONAL ids reserved at the tail read `F-62`, G-549).
 
-- [ ] **F-43 (R-1.1, ST-2, ST-4) [structural] — RE-CUT by the round-2 Fix Plan (ST-4)** — the
-  manifest declares exactly the two read rows, and the installed-agent reply's `orders` key carries
-  them on the **addon-folder** pre-state (the primary install route).
+- [ ] **F-43 (R-1.1, ST-3a) [structural] — RE-CUT by the round-2 Fix Plan (ST-4), RE-CUT by
+  Spec #3581 (Slice 2A)** — the manifest declares the SIX rows, and the installed-agent reply's
+  `orders` key carries all six on the **addon-folder** pre-state (the primary install route).
   Steps: Read `third-party-apps/tscircuit-editor/fredo-app.json`; read the `orders` source
   (`beacon.rs:1352-1435`), the host read `read_installed_order_actions` (`order_actions.rs`) and
-  the ONE published-declaration reader it now delegates to (`addon_source::read_published_declaration`,
+  the ONE published-declaration reader it delegates to (`addon_source::read_published_declaration`,
   `addon_source.rs:323-329`); on the **addon-folder** pre-state (README: addon folder →
   `<repo>/third-party-apps`), bind the companion to `installed-tscircuit-editor`, run a bound turn,
   and read the installed-agent reply's `orders` key (the reply surface / the reply captured on
   `main`) and that turn's `companion.injection` row (`span_name = 'companion.injection'`). CONTROL
   (unchanged): the zip-install route (canonical `installed-apps/<id>/manifest.json`) reads the same
-  rows.
+  rows. Harness case `manifest-rows` asserts the same six-row set (F-63).
   - EXPECTED: `manifestVersion: 4`; `capabilities.version: 1`; `capabilities.localBackend.entry`
-    `backend/tscircuit-backend.exe` unchanged; `capabilities.orderActions` is exactly 2 rows in
-    declaration order: `tscircuit.design.read` (label `Read the design`, risk `read`,
-    `undoable: false`, `args: []`) and `tscircuit.preview.run` (label `Run preview`, risk `read`,
-    `undoable: false`, `args: []`); neither row carries `hostAction` or `consequence`; **on the
-    addon-folder route** the installed-agent reply's `orders` key carries the 2 rows and the bound
-    turn's `companion.injection` reads `orderActionCount: 2`, `orderSurfaceScope: 'host'`,
-    `orderSurfaceDigest` non-empty and **≠ `15202279b28c9e`** (the zero-catalogue digest); CONTROL:
-    the zip-install route reads the same `2` rows / `orderActionCount: 2` / `'host'` / non-empty
-    digest ≠ `15202279b28c9e` (the round-1 control read `1f85fbd951e99a` for `6f2dbe03…`,
-    `7f0563dc…`, `12becc64…`) — **both routes are expected green**. Receipt: committed
-    `fredo-app.json` + the reply `orders` and the span read in the posted `## Tests Runs` verdict.
-  - FAIL IF: a row is missing/extra; any id/label/risk/undoable/args differs; a
-    `hostAction`/`consequence` appears; `localBackend` changed; the addon-folder reply omits the
-    `orders` key or its span reads `orderActionCount: 0` / `orderSurfaceScope: 'otherWebview'` /
-    digest `15202279b28c9e` (the round-1 defect world: the order read resolved only the registry
-    copy, so the addon-folder declaration never reached the reply); or the zip-install control
-    regresses. Defect world: no `orderActions` key (catalogue empty) or a
-    `changing`/`destructive`/Slice-2 id present. Control: `tscircuit.design.create` absent from
-    the manifest and refused (F-55).
+    `backend/tscircuit-backend.exe` unchanged; `capabilities.orderActions` is EXACTLY 6 rows in
+    declaration order: the two preserved read rows — `tscircuit.design.read` (label
+    `Read the design`, risk `read`, `undoable: false`, `args: []`) and `tscircuit.preview.run`
+    (label `Run preview`, risk `read`, `undoable: false`, `args: []`), byte-identical — then the
+    four editing rows of the plan's API Contract §1 (`tscircuit.design.create` label
+    `Create design`, risk `changing`, undoable `true`, args `name` optional + `code` optional;
+    `tscircuit.code.edit` label `Edit circuit code`, risk `changing`, undoable `true`, args `code`
+    required; `tscircuit.design.save` label `Save design`, risk `changing`, undoable `false`,
+    consequence `Replaces a previously saved copy of this design.`, args `name` optional;
+    `tscircuit.design.load` label `Load design`, risk `destructive`, undoable `false`, consequence
+    `Replaces the design currently open; unsaved changes are lost.`, args `designId` required);
+    every editing row is app-local (no `hostAction`); no `tscircuit.export.manufacture` row
+    (moved to child #3584); **on the addon-folder route** the installed-agent reply's `orders` key
+    carries the 6 rows and the bound turn's `companion.injection` reads `orderActionCount: 6`,
+    `orderSurfaceScope: 'host'`, `orderSurfaceDigest` non-empty and **≠ `15202279b28c9e`** (the
+    zero-catalogue digest); CONTROL: the zip-install route reads the same `6` rows /
+    `orderActionCount: 6` / `'host'` / non-empty digest ≠ `15202279b28c9e` — **both routes are
+    expected green**. Receipt: committed `fredo-app.json` + the reply `orders` and the span read in
+    the posted `## Tests Runs` verdict.
+  - FAIL IF: a row is missing/extra; any id/label/risk/undoable/consequence/args differs; a
+    `hostAction` appears on an editing row; a read row gains a `consequence`; `localBackend`
+    changed; the addon-folder reply omits the `orders` key or its span reads
+    `orderActionCount: 0` / `orderSurfaceScope: 'otherWebview'` / digest `15202279b28c9e`; or the
+    zip-install control regresses. Defect world: the manifest still has exactly the two read rows
+    (catalogue count 2) or carries an export row. Control: `tscircuit.export.manufacture` absent
+    from the manifest and refused (F-55).
 
-- [ ] **F-44 (R-1.1, R-5.1, ST-2, ST-4) [live] — RE-CUT by the round-2 Fix Plan (ST-4)** — the
-  catalogue carries exactly the two declared rows at host scope on the **addon-folder** pre-state
-  (the primary install route).
+- [ ] **F-44 (R-1.1, R-5.1, ST-3a) [live] — RE-CUT by the round-2 Fix Plan (ST-4), RE-CUT by
+  Spec #3581 (Slice 2A)** — the catalogue carries exactly the SIX declared rows at host scope on the
+  **addon-folder** pre-state (the primary install route).
   Steps: addon folder → `<repo>/third-party-apps`; bind the companion to the editor; run a bound
   turn; query `telemetry_spans` for the `companion.injection` row of that turn
   (`span_name = 'companion.injection'`). CONTROL (unchanged): repeat on the zip-install route.
-  - EXPECTED: on the addon-folder route `orderActionCount: 2`; `orderSurfaceDigest` non-empty and
+  CONTROL: a turn outside the editor reads `orderActionCount: 0` (F-48).
+  - EXPECTED: on the addon-folder route `orderActionCount: 6`; `orderSurfaceDigest` non-empty and
     not `EMPTY_ORDER_SURFACE_DIGEST` (`15202279b28c9e`); `orderSurfaceScope: 'host'`. CONTROL: the
-    zip-install route reads the same `2` / `'host'` / non-empty digest ≠ `15202279b28c9e`.
-  - FAIL IF: `orderActionCount` is 0, 1 or 3; `orderSurfaceScope` is not `'host'` (the round-1
-    defect read `otherWebview`); or the digest is empty or `15202279b28c9e`. Defect world: the
-    manifest has no rows (count 0, empty digest) or the catalogue is not visible at host scope.
-    Control: a turn outside the editor has `orderActionCount: 0` (F-48).
+    zip-install route reads the same `6` / `'host'` / non-empty digest ≠ `15202279b28c9e`.
+  - FAIL IF: `orderActionCount` is 0, 2 or any value other than 6; `orderSurfaceScope` is not
+    `'host'` (the round-1 defect read `otherWebview`); or the digest is empty or `15202279b28c9e`.
+    Defect world: the manifest has no rows (count 0) or still only the two read rows (count 2), or
+    the catalogue is not visible at host scope. Control: a turn outside the editor has
+    `orderActionCount: 0` (F-48).
 
 - [ ] **F-45 (R-1.2, ST-2) [live]** — the bound turn carries the editor's app-mode `system` message
   (prompt + context) after the global persona and before the user message, alongside the catalogue.
@@ -1052,24 +1105,31 @@
     `appModeContextOmitted` is true. The slot order is the shipped `companionDispatch.ts` order
     (unchanged — F-56). Control: a turn outside the editor has `appModePromptBytes: 0` (F-48).
 
-- [ ] **F-46 (R-1.2, ST-1, ST-2) [live + seam]** — the app-mode context carries the editor's live
-  state entries and self-bounds.
+- [ ] **F-46 (R-1.2, ST-3a) [live + seam] — RE-CUT by Spec #3581 (Slice 2A)** — the app-mode
+  context carries the editor's live state entries plus the saved-design entries and self-bounds.
   Steps: LIVE — read the bound turn's `companion.injection` span. SEAM — run the harness
   (`fixtures/tscircuit-order-handler.mjs`), which calls `window.__FREDO_APP_MODE__.context()` with
-  stub bridges.
+  stub v2 bridges (cases `context-entries`, `context-caps`, `context-saved-caps`).
   - EXPECTED: live: `appModeContextBytes` >0 and ≤8192, `appModeContextDigest` non-empty,
     `appModeContextOmitted` false. Seam: `context()` returns `{ version: 1, appId:
     'tscircuit-editor', entries }` with `entries` an array of `{key, value}` string pairs whose keys
     are exactly `design.name`, `design.mainFile`, `design.fileCount`, `design.files`,
-    `design.code`, `preview.status` (plus `design.codeTruncated: 'true'` iff `design.code` was cut
-    and `preview.error` only when `preview.status === 'error'`); caps: `design.code` ≤4096 UTF-8
-    bytes on a code-point boundary, `design.files` ≤512 chars and omitted when longer,
-    `preview.error` ≤512 bytes, `design.name` ≤128 chars, `design.mainFile` ≤256 chars; `context()`
-    returns `null` when the bridge is absent (prompt-only).
-  - FAIL IF: a key is missing or extra; `design.code` exceeds 4096 bytes or `design.codeTruncated`
-    is absent when cut; `design.files` is present when >512 chars; `context()` is non-null with no
-    bridge; or the live span shows `appModeContextBytes` 0 or >8192. NAMED LIMITATION: the span
-    carries bytes/digest only — the entries are asserted on the seam leg (G-404).
+    `design.code`, `preview.status`, `design.saved`, `design.savedCount` (plus
+    `design.codeTruncated: 'true'` iff `design.code` was cut and `preview.error` only when
+    `preview.status === 'error'`); `design.saved` is the comma-joined `savedDesigns[].designId`
+    ascending (`alpha,beta` for the fixture's two saved designs) and `design.savedCount` is the
+    decimal count (`2`); `design.saved` is emitted after `preview.error` and before
+    `design.files`; caps: `design.code` ≤4096 UTF-8 bytes on a code-point boundary,
+    `design.files` ≤512 chars and omitted when longer, `design.saved` ≤512 chars and omitted when
+    longer (with `design.savedCount` still the full decimal count), `preview.error` ≤512 bytes,
+    `design.name` ≤128 chars, `design.mainFile` ≤256 chars; `context()` returns `null` when the
+    bridge is absent (prompt-only).
+  - FAIL IF: a key is missing or extra; `design.saved` is unsorted or present when >512 chars or
+    absent when ≤512 chars; `design.savedCount` is not the decimal count; `design.code` exceeds
+    4096 bytes or `design.codeTruncated` is absent when cut; `design.files` is present when >512
+    chars; `context()` is non-null with no bridge; or the live span shows `appModeContextBytes` 0
+    or >8192. NAMED LIMITATION: the span carries bytes/digest only — the entries are asserted on
+    the seam leg (G-404).
 
 - [ ] **F-47 (R-1.3, ST-1, ST-2) [live]** — the next bound turn's app-mode context reflects the
   fresh state (the provider is invoked per installed-agent report, never cached).
@@ -1123,27 +1183,43 @@
   - FAIL IF: the handler answers `unchanged`/`performed` with the bridge absent, or the run settles
     as done. Control: the same request in the `running` state answers `unchanged` (F-49).
 
-- [ ] **F-51 (R-2.1, ST-2) [seam]** — the handler's closed outcome arms and one-shot respond.
+- [ ] **F-51 (R-2.1, ST-3a) [seam] — RE-CUT by Spec #3581 (Slice 2A)** — the handler's closed
+  outcome arms, one-shot respond, the four editing arms and the prompt/context constraints.
   Steps: `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs`
-  (first-green leg: `--selftest` → `SELFTEST=pass`, exit 0, before the first case). The harness
-  mounts `main.js` in the `consent_required` state (no editor import) and drives the shipped
-  `fredo-order-step` contract (`agent_seam.js:419-456`) with a stub bridge.
-  - EXPECTED: `tscircuit.design.read` with `files: []` → `{status:'failed', detail:'no-design'}`;
-    bridge absent → `{status:'refused', detail:'editor-unavailable'}`; `getState` throws →
-    `{status:'failed', detail:'handler-error'}`; `tscircuit.preview.run` with `runPreview` resolving
-    `{status:'rendered', error:''}` → `{status:'performed'}`; resolving `{status:'error',
-    error:'boom'}` → `{status:'failed', detail:'preview-error'}`; a `runPreview` that throws →
-    `{status:'failed', detail:'handler-error'}`; an undeclared id (`tscircuit.design.create`) →
-    `{status:'refused', detail:'action_not_declared'}`; each dispatch calls `respond` exactly once;
-    `window.__FREDO_APP_MODE__.prompt` is ≤4096 UTF-8 bytes, carries no `RULE:` line and neither
-    declared id; `context()` returns `null` with no bridge.
+  (first-green leg: `--selftest` → `SELFTEST=pass positive=true negative=true`, exit 0, before the
+  first case; equivalently `powershell -File .opencode/tests/tscircuit-editor-app/fixtures/run-order-harness.ps1 [-Selftest]`).
+  The harness mounts `main.js` in the `consent_required` state (no editor import) and drives the
+  shipped `fredo-order-step` contract (`agent_seam.js:419-456`) with a stub **v2** bridge
+  (`version: 2`, `getState` incl. `savedDesigns`, `runPreview`, `createDesign`, `editCode`,
+  `undoLastChange`, `saveDesign`, `loadDesign`).
+  - EXPECTED: 34 cases (`CASES=34 FAILED=0 EXITCODE=0`), `CASE <name> PASS` per case:
+    `app-mode-declared` (prompt ≤4096 UTF-8 bytes, no `RULE:` line, none of the six declared action
+    ids, mentions saved designs), `context-null-without-bridge`, `context-entries` (the eight keys
+    of F-46 with `design.saved=alpha,beta` and `design.savedCount=2`), `context-caps`,
+    `context-saved-caps` (a >512-char saved list omits `design.saved` while
+    `design.savedCount` stays the decimal count), `order-read-unchanged`,
+    `order-read-no-design`, `order-read-editor-unavailable`, `order-read-handler-error`,
+    `order-preview-performed`, `order-preview-error`, `order-preview-timeout`,
+    `order-preview-editor-unavailable`, `order-preview-handler-error`, `order-undeclared-id`
+    (`tscircuit.export.manufacture` → `{status:'refused', detail:'action_not_declared'}`),
+    `manifest-rows` (F-63), `manifest-handler-census` (F-65), `readme-matches-manifest` (F-66),
+    `order-create-performed`, `order-edit-performed`, `order-save-performed`,
+    `order-load-performed` (F-67), `order-create-invalid-name`, `order-create-invalid-code`,
+    `order-edit-missing-code`, `order-save-invalid-name`, `order-load-invalid-id`,
+    `order-create-editor-unavailable`, `order-edit-editor-unavailable`,
+    `order-save-editor-unavailable`, `order-load-editor-unavailable`, `order-edit-handler-error`,
+    `order-load-not-found`, `order-save-backend-unavailable` (F-68); each dispatch calls `respond`
+    exactly once; the bridge is not called on a validation refusal; `context()` returns `null` with
+    no bridge.
   - FAIL IF: any arm answers a different status/detail; `respond` is called 0 or 2+ times; the
-    prompt carries `RULE:` or an action id; or the handler listener is not installed at mount
+    prompt carries `RULE:` or an action id; the context key set/values differ; the undeclared-id
+    case uses a declared id; or the handler listener is not installed at mount
     (`SUBJECT=absent`). What the fixture supplies that production supplies (G-583 seam): the stub
-    DOM + the stub `window.__FREDO_TSCIRCUIT_EDITOR__` bridge (`getState`/`runPreview`). The
-    undeclared-id arm is unreachable via the host path (the gate refuses an undeclared id before
-    any step — F-55) and is bound to this seam only (G-626). `SELFTEST=fail` is an instrument
-    defect, reported distinctly from a subject FAIL (G-315).
+    DOM, the `window.__FREDO_INSTALLED__` object and the stub v2
+    `window.__FREDO_TSCIRCUIT_EDITOR__` bridge; the handler and the app-mode provider are the real
+    shipped code. The undeclared-id arm is unreachable via the host path (the gate refuses an
+    undeclared id before any step — F-55) and is bound to this seam only (G-626). `SELFTEST=fail`
+    is an instrument defect, reported distinctly from a subject FAIL (G-315).
 
 - [ ] **F-52 (R-2.2, ST-2, ST-5) [live] — RE-CUT by the round-2 Fix Plan (ST-5)** —
   `tscircuit.preview.run` runs granted, unconfirmed, rebuilds the editor's own preview, and
@@ -1211,20 +1287,25 @@
     failure; the settle is `step-timeout` for a healthy preview run; or the companion reports a
     design change.
 
-- [ ] **F-55 (R-3.1, ST-2) [live + structural]** — an undeclared or unknown id classifies `unknown`
-  and is refused before any handler runs.
-  Steps: companion bound → ask for something no declared action covers (e.g. "create a new design",
-  "edit the code") → read the refusal text on `main`, the run record, `backend-access.log`, and
-  confirm no `fredo-order-step` outcome reached the frame; structural: read the `order` skill offer
-  ids and the `unknown` fail-closed classifier (`orderClassification.ts`).
-  - EXPECTED: the id classifies `unknown`; the run is refused before any handler runs (no
-    `fredo-order-step` on the frame; no design change; `backend-access.log` no write line); the
-    companion says plainly the editor cannot do that and dispatches nothing; the refusal text names
-    the refusal.
-  - FAIL IF: the undeclared id reaches a handler or runs; the design changes; the companion claims
-    it did something; or no refusal is shown. Control: the two declared reads run (F-49/F-52). The
-    AC3 scenario (`tscircuit.design.load`/`create` are Slice-2 ids, absent from the manifest —
-    F-43).
+- [ ] **F-55 (R-3.2, R-5.3, ST-3a) [live + structural] — RE-CUT by Spec #3581 (Slice 2A)** — an
+  undeclared or unknown id (including the moved `tscircuit.export.manufacture`) classifies
+  `unknown` and is refused before any handler runs.
+  Steps: companion bound → ask for something no declared action covers (e.g. "export the fabrication
+  files for this board") and propose an undeclared id `tscircuit.export.manufacture` → read the
+  refusal text on `main`, the run record, `backend-access.log`, and confirm no `fredo-order-step`
+  outcome reached the frame; structural: read the `order` skill offer ids and the `unknown`
+  fail-closed classifier (`orderClassification.ts`) and the catalogue rule line
+  (`orderCatalogue.ts`).
+  - EXPECTED: the id is not in the six-row catalogue (F-43/F-44); it classifies `unknown`; the run
+    is refused before any handler runs (no `fredo-order-step` on the frame; no design change;
+    `backend-access.log` no write line); the companion says plainly the editor cannot do that and
+    dispatches nothing; the refusal text names the refusal. CONTROL: the SIX declared ids run through
+    the gate — the four editing actions show the dialog and, confirmed, perform (F-71); the two
+    reads run unconfirmed (F-49/F-52).
+  - FAIL IF: the undeclared/export id reaches a handler or runs; the design changes; the companion
+    claims it did something; no refusal is shown; or `tscircuit.export.manufacture` appears in the
+    manifest or catalogue. Defect world: this row still used "create a new design" / "edit the
+    code" as its undeclared examples — those ids are now declared (F-63).
 
 - [ ] **F-56 (R-3.1, R-3.2, ST-2) [structural]** — the shipped gate/offer/observe-only and the
   prompt's no-authority clauses are preserved.
@@ -1242,14 +1323,17 @@
     carries `RULE:` or an action id; or a risk class is widened/downgraded. Retained reddening
     controls: the shipped `order_offer` / observe-only pins keep their mutation legs.
 
-- [ ] **F-57 (R-4.1, ST-1, ST-2, ST-4, ST-5) [structural] — RE-CUT by the round-2 Fix Plan (ST-4,
-  ST-5)** — the third-party boundary is unchanged and the round's host change is the **deliberate,
-  named two-file set** (the plan's "zero host diff" claim is SUPERSEDED for this round, G-555).
-  Steps: `git diff origin/main HEAD --stat -- apps/tauri/**` (must be **exactly**
-  `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` and
-  `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` — no `capabilities/**`,
-  `tauri.conf.json`, command/permission/event file or CSP change); `git diff origin/main HEAD
-  --stat -- apps/ui/**` and `-- apps/opencode-plugin/**` (must be empty); Read `scheme.rs`
+- [ ] **F-57 (R-4.1, R-4.3, ST-5, ST-1a, ST-2a, ST-3a, ST-4a) [structural] — RE-CUT by the
+  round-2 Fix Plan, RE-CUT by Spec #3581 (Slice 2A)** — the third-party boundary holds: this slice
+  touches no host source, and under `apps/ui` only the two gate source files and their two
+  QA-owned suites change.
+  Steps: `git diff origin/main HEAD --stat -- apps/tauri/**` (must be EMPTY — the Slice 1
+  deliberate host change set is already on `origin/main`, so this slice adds none);
+  `git diff origin/main HEAD --stat -- apps/opencode-plugin/**` (EMPTY); `git diff origin/main
+  HEAD --stat -- apps/ui/**` (must be EXACTLY `apps/ui/src/shared/order/orderRun.ts`,
+  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
+  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
+  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx`); Read `scheme.rs`
   `INSTALLED_APP_CSP` and `capabilities/installed-app-commands.json`; run the installed-tier pins
   (`exactly_one_capability_reaches_the_installed_tier`,
   `every_other_capability_matches_no_installed_label`,
@@ -1258,149 +1342,189 @@
   `the_csp_is_the_baseline_plus_one_exact_port`,
   `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`); re-run the #3463
   acknowledgement gate (F-2) and the #3504 consent gate (F-25).
-  - EXPECTED: the `apps/tauri/**` diff is **exactly** the two deliberate files —
-    `applications/installed_apps/order_actions.rs` (ST-4: the order declaration read resolves the
-    ONE published declaration source) and `applications/installed_apps/beacon.rs` (ST-5: the
-    act-leg correlation window `BEACON_RUN_TIMEOUT_MS = 6_000` + the per-correlation nonce TTL) —
-    with **zero** changed paths under `capabilities/**`, `tauri.conf.json`, any
-    command/permission/event file, `scheme.rs` or the CSP; `apps/ui/**` and `apps/opencode-plugin/**`
-    are empty; `INSTALLED_APP_CSP` byte-identical (the 8-directive baseline);
-    `installed-app-commands.json` the ordered 8-entry named set; both CSPs carry only the one
-    appended `frame-src http://fredoapp.localhost fredoapp:`; `app.withGlobalTauri` false; the
-    named pins green with their reddening controls (the ACL audit's widening legs, the CSP audit's
-    widening legs, the `capability_guard` pins); the editor still opens only behind #3463's
-    acknowledgement and #3504's `high-risk.local-backend` consent; no new host command,
-    capability, `core:*` grant, CSP change, consent scope, transport or general file-write
-    surface.
-  - FAIL IF: a host path outside the two-file set changed (e.g. a capability entry, a
-    `tauri.conf.json` edit, a new command/permission/event, a `scheme.rs`/CSP change); any
-    `apps/ui` or `apps/opencode-plugin` path changed; a new command/capability/permission/CSP
-    directive appears; a pin is red, deleted or re-cut without a replacement assertion and a
-    reddening control; or the editor opens without the acknowledgement/consent. Retained
-    reddening controls: the ACL audit's mutation legs, the CSP audit's widening legs, the
-    acknowledgement/consent gate pins. **Base note (G-550):** the exact-set diff is read at the
-    tested commit against `origin/main`.
+  - EXPECTED: the `apps/tauri/**` diff is EMPTY (no `capabilities/**`, `tauri.conf.json`,
+    command/permission/event file, `scheme.rs` or CSP change); the `apps/opencode-plugin/**` diff
+    is EMPTY; the `apps/ui/**` diff is EXACTLY the four paths above (two `apps/ui/src` source files
+    + two QA-owned suites; no `credits.generated.ts`, no other `apps/ui` path); `INSTALLED_APP_CSP`
+    byte-identical (the 8-directive baseline); `installed-app-commands.json` the ordered 8-entry
+    named set; both CSPs carry only the one appended `frame-src http://fredoapp.localhost
+    fredoapp:`; `app.withGlobalTauri` false; the named pins green with their reddening controls
+    (the ACL audit's widening legs, the CSP audit's widening legs, the `capability_guard` pins);
+    the four editing rows are app-local (no `hostAction`; `mode: 'local'`); save/load write only
+    through the local backend under the #3504 consent inside the data dir; the editor still opens
+    only behind #3463's acknowledgement and #3504's `high-risk.local-backend` consent; no new host
+    command, capability, `core:*` grant, CSP change, consent scope, transport or general
+    file-write surface; no `/api/exports/*` route or `exports/` dir.
+  - FAIL IF: any `apps/tauri/**` or `apps/opencode-plugin/**` path changed; an `apps/ui/**` path
+    outside the four-file set changed (e.g. `credits.generated.ts` or another companion file); a
+    new command/capability/permission/CSP directive appears; a pin is red, deleted or re-cut
+    without a replacement assertion and a reddening control; an editing row carries `hostAction`;
+    or the editor opens without the acknowledgement/consent. **Base note (G-550):** the exact-set
+    diff is read at the tested commit against `origin/main`.
 
-- [ ] **F-58 (R-4.2, ST-1, ST-2) [structural + live]** — the read actions and app-mode need no
-  network.
-  Steps: LIVE — with the editor open and the companion bound, run the reads (F-49/F-52) and probe
+- [ ] **F-58 (R-4.2, ST-1a, ST-2a, ST-3a) [live + structural] — RE-CUT by Spec #3581 (Slice 2A)**
+  — the read actions AND the four editing actions need no network.
+  Steps: LIVE — with the editor open and the companion bound, run the reads (F-49/F-52) and the
+  confirmed create/edit/save/load flow (F-71/F-74); probe
   `-Action AccessLog -DataDir <env-root>/data/installed-apps-backend-data/tscircuit-editor`; read
-  the current-boot host log serve lines. STRUCTURAL — the absence scan
-  `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice1-absence-tokens.txt`;
-  read the served document `connect-src`.
+  the current-boot host log serve lines. STRUCTURAL — the two absence scans
+  `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice1-absence-tokens.txt`
+  and `... -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2a-absence-tokens.txt`; read
+  the served document `connect-src`.
   - EXPECTED: every `backend-access.log` line is a loopback `/api` request (`ACCESS_EXTERNAL=0`,
-    `ACCESS_NON_API=0`); every host serve line names `fredoapp://localhost/tscircuit-editor/...`;
-    the absence scan reports `HITS: 0`, `EXITCODE=0` with `SCANNED`/`EXCLUDED`; the document
-    `connect-src` names only `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:<P>`; the bridge
-    reads in-document state and the preview runs the bundled eval worker offline (structural: no
-    new external origin in `upstream.patch` / the regenerated bundle).
-  - FAIL IF: any access-log or serve line names an external host; the scan reports a hit; the policy
-    admits an external origin; or the read flow requires a hosted response. NAMED LIMITATION: the
-    OS-level network-disconnect toggle is not in the tester's sandbox (G-414) — the
-    machine-checkable half above is the receipt.
+    `ACCESS_NON_API=0`), with the confirmed save/list/load lines at status 200; every host serve
+    line names `fredoapp://localhost/tscircuit-editor/...`; both absence scans report `HITS: 0`,
+    `EXITCODE=0` with `SCANNED`/`EXCLUDED` counts; the document `connect-src` names only `ipc:`,
+    `http://ipc.localhost`, `http://127.0.0.1:<P>`; the bridge reads/updates in-document state and
+    the preview runs the bundled eval worker offline (structural: no new external origin in
+    `upstream.patch` / the regenerated bundle).
+  - FAIL IF: any access-log or serve line names an external host; either scan reports a hit or
+    lacks `SCANNED`; the policy admits an external origin; or an editing action requires a hosted
+    response. NAMED LIMITATION: the OS-level network-disconnect toggle is not in the tester's
+    sandbox (G-414) — the machine-checkable half above is the receipt.
 
-- [ ] **F-59 (R-4.3, ST-3) [structural] — RE-CUT by the round-2 Fix Plan (ST-3)** — the docs record
-  the third-party companion-control contract with the shipped resolution and the deliberate host
-  change set, and the retained statements stay accurate.
+- [ ] **F-59 (R-5.1, ST-4a, ST-3a) [structural] — RE-CUT by the round-2 Fix Plan, RE-CUT by
+  Spec #3581 (Slice 2A)** — the docs record the third-party companion-control contract (Slice 1
+  retained) and the Slice 2A re-cut (six actions, bridge v2, saved-design library, bounded `code`
+  disclosure); the Slice 2A docs diff is exactly `docs/ARCHITECTURE.md` + `docs/SECURITY.md`.
   Steps: Read `docs/ARCHITECTURE.md` (the third-party companion-control contract),
-  `docs/SECURITY.md` (`:65` app-mode-as-data; `:237,240,261` installed boundary),
+  `docs/SECURITY.md` (`:65` app-mode-as-data; the companion-orders section; the installed boundary),
   `docs/authoring-applications.md` §3.1/§3.1.4/§3.2; `git diff origin/main HEAD --stat -- docs/`.
-  - EXPECTED: `docs/ARCHITECTURE.md` records the editor's read surface, the app-mode declaration,
-    and the **re-cut contract sentences** (quote each): the host reads the declaration per call
-    through the ONE published-declaration reader (`addon_source::read_published_declaration` —
-    registry canonical manifest or addon-folder `fredo-app.json`, registry wins on a shared id,
-    the folder declaration pin verified), so both install routes carry the two rows on the
-    reply's `orders`; the act-leg wait (`BEACON_RUN_TIMEOUT_MS = 6_000`, nonce TTL = its own
-    correlation's window) vs the unchanged read leg (`BEACON_TIMEOUT_MS = 2_000`,
-    `BEACON_NONCE_TTL_MS = 2_000`), bounded below the frontend's
-    `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8_000`; the bridge error wiring (`onRunCompleted` →
-    `previewStatus`/`previewError`, `runPreview()` resolves error, never rejects); the exact
-    deliberate change set (`applications/installed_apps/order_actions.rs`,
-    `applications/installed_apps/beacon.rs` + their tests; `apps/ui/**` and
-    `apps/opencode-plugin/**` remain zero-diff); and the boundary sentence (no new host command,
-    capability, `core:*` grant, CSP change, consent scope, transport or general file-write
-    surface; the editor stays behind #3463's warning/acknowledgement gate and #3504's local-backend
-    consent). The superseded sentences ("catalogue visibility needs no host change"; the
-    `apps/tauri/**` zero-diff claim) are GONE (G-555); `docs/SECURITY.md` `:65` and `:237,240,261`
-    and `docs/authoring-applications.md` §3.1/§3.1.4/§3.2 remain accurate (retained sentences
-    unedited); the `docs/` diff is only `docs/ARCHITECTURE.md` (no `docs/THIRD_PARTY_NOTICES.md`,
-    no `docs/SECURITY.md` / `docs/authoring-applications.md` change, no `docs/FAQ.md` change).
-  - FAIL IF: the contract is absent from `docs/ARCHITECTURE.md`; a re-cut sentence is absent or
-    contradicts the shipped code; a superseded "no host change" / zero-diff sentence survives; a
-    retained sentence is removed or falsified; or an unexpected doc changed. Doc row tags: `[NEW]`
-    the ARCHITECTURE contract (re-cut); `[RETAINED]` the SECURITY/authoring statements.
+  - EXPECTED: `docs/ARCHITECTURE.md` keeps the Slice 1 contract sentences (retained, quote each):
+    the host reads the declaration per call through the ONE published-declaration reader
+    (`addon_source::read_published_declaration` — registry canonical manifest or addon-folder
+    `fredo-app.json`, registry wins on a shared id, the folder declaration pin verified); the
+    act-leg wait (`BEACON_RUN_TIMEOUT_MS = 6_000`, nonce TTL = its own correlation's window) vs
+    the unchanged read leg (`BEACON_TIMEOUT_MS = 2_000`, `BEACON_NONCE_TTL_MS = 2_000`), bounded
+    below the frontend's `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8_000`; the bridge error wiring
+    (`onRunCompleted` → `previewStatus`/`previewError`, `runPreview()` resolves error, never
+    rejects); the boundary sentence (no new host command, capability, `core:*` grant, CSP change,
+    consent scope, transport or general file-write surface; the editor stays behind #3463's
+    gate and #3504's consent); AND carries the Slice 2A re-cut sentences (F-DOC-2): six declared
+    actions (`orderActionCount: 6`), bridge v2 write/undo half, saved-design library, the bounded
+    `code` disclosure whole contract, only `orderRun.ts` + `OrderConfirmation.tsx` under `apps/ui`
+    source (+ the two QA-owned suites), no export action/method/route on this slice;
+    `docs/SECURITY.md` carries the Slice 2A companion-orders bullet (F-DOC-3) beside the retained
+    `:65` and installed-boundary sentences; the superseded Slice 1 sentences ("two order actions",
+    "the editor control bridge is read-only", "the deliberate host change set is exactly the two
+    files" stated as the present slice) are GONE (G-555); the `docs/` diff is EXACTLY
+    `docs/ARCHITECTURE.md` and `docs/SECURITY.md` (no `docs/THIRD_PARTY_NOTICES.md`, no
+    `docs/authoring-applications.md`, no `docs/FAQ.md`, no `docs/CLI_GUIDE.md`,
+    `docs/SETUP.md` change).
+  - FAIL IF: a retained Slice 1 sentence is removed or falsified; a superseded "two rows" /
+    "read-only bridge" sentence survives; the Slice 2A re-cut sentences are absent or contradict
+    the shipped code; `docs/authoring-applications.md` changed; or `docs/` names a path outside
+    the two docs. Doc row tags: `[NEW]` the Slice 2A re-cut sentences; `[RETAINED]` the Slice 1
+    contract and the SECURITY/authoring statements; `[GUARD]` the no-new-surface sentence.
 
-- [ ] **F-60 (R-5.1, ST-3) [structural] — RE-CUT by the round-2 Fix Plan (ST-3)** — the package
-  README records the declared surface, the app-mode prompt/context, the bridge contract and the
-  re-cut resolution/error sentences.
+- [ ] **F-60 (R-5.1, ST-3a) [structural] — RE-CUT by the round-2 Fix Plan (ST-3), RE-CUT by
+  Spec #3581 (Slice 2A)** — the package README records the SIX-row declared surface, the app-mode
+  prompt/context with saved designs, the bridge v2 contract, the saved-design routes and the
+  bounded `code` disclosure.
   Steps: Read `third-party-apps/tscircuit-editor/README.md`; compare against `fredo-app.json`
-  (F-43) and `main.js` (F-45/F-46).
-  - EXPECTED: the README records the declared action list (ids, labels, risk, args, undoable), the
-    app-mode prompt/context entries (the context keys and caps), and the editor control bridge
-    contract (`window.__FREDO_TSCIRCUIT_EDITOR__`: `getState()`, `runPreview()`); it **states that
-    the host resolves the declaration from either published source (addon folder or installed
-    package)** and **that `runPreview()` resolves `{status:'error', error}` when the editor's own
-    run reports an execution error (and `preview.status`/`preview.error` reflect it)**, retaining
-    the 15 000 ms timeout arm and the named limitation; it states only the two read rows (no
-    promise of the Slice-2 actions); the catalogue reflects exactly the manifest's two rows (F-44
-    live).
-  - FAIL IF: a declared action is undocumented; a Slice-2 action is promised; the prompt/context
-    or bridge contract is absent; the either-published-source resolution sentence or the
-    `runPreview()` error-resolution sentence is absent; or the README contradicts the manifest.
+  (F-63/F-43) and `main.js` (F-45/F-46/F-51/F-77); run the stale-claim scan `guard-universe.ps1
+  -Root third-party-apps/tscircuit-editor -Tokens
+  .opencode/tests/tscircuit-editor-app/fixtures/slice2a-stale-claims.txt`.
+  - EXPECTED: the README records the declared action list (the SIX ids, labels, risk, args,
+    undoable, consequences; the four editing rows app-local with no `hostAction`; no export action
+    declared), the app-mode prompt/context entries (the context keys and caps including
+    `design.saved` ≤512 chars omitted when longer and `design.savedCount`), the editor control
+    bridge contract (`window.__FREDO_TSCIRCUIT_EDITOR__`: `version: 2`, `getState()` incl.
+    `savedDesigns`, `runPreview()`, `createDesign`, `editCode`, `undoLastChange`, `saveDesign`,
+    `loadDesign`), the handler table with the four editing arms and the closed detail tokens, the
+    saved-design routes (`POST /api/designs/save`, `GET /api/designs/list`,
+    `POST /api/designs/load`, `designs/saved/<designId>.json`) and the bounded `code` disclosure
+    (16 384 UTF-8 bytes, verbatim never clipped in the ONE scroll region labelled `The circuit code
+    that will be applied`, over-bound refused before the gate, other args under 192 painted chars,
+    one payload-bearing step per run, `text` unchanged); it **states that the host resolves the
+    declaration from either published source (addon folder or installed package)** and **that
+    `runPreview()` resolves `{status:'error', error}` when the editor's own run reports an execution
+    error (and `preview.status`/`preview.error` reflect it)**, retaining the 15 000 ms timeout arm
+    and the named limitation; the stale-claim scan reports `HITS: 0` with `SCANNED`/`EXCLUDED`; the
+    catalogue reflects exactly the manifest's six rows (F-44 live).
+  - FAIL IF: a declared action or handler arm is undocumented; an export action/method is promised;
+    the prompt/context or bridge v2 contract is absent; the either-published-source resolution
+    sentence or the `runPreview()` error-resolution sentence is absent; a stale claim survives
+    (`exactly two` order actions, `the two read rows below`, `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1`,
+    `no write or undo method`, `read-only editor control bridge`, `Both declared actions are`,
+    `two rows at`); or the README contradicts the manifest.
 
-- [ ] **F-61 (R-5.2, ST-1, ST-3, ST-4, ST-5) [structural] — RE-CUT by the round-2 Fix Plan** —
-  provenance and notices are byte-identical, the catalogue stays honest, and the deliberate host
-  change set touches none of them.
+- [ ] **F-61 (R-5.2, R-4.1, ST-5, ST-3a) [structural] — RE-CUT by the round-2 Fix Plan, RE-CUT by
+  Spec #3581 (Slice 2A)** — provenance and notices are byte-identical, the catalogue stays honest,
+  and the `apps/ui` diff is exactly the two gate source files + two QA-owned suites.
   Steps: Read `third-party-apps/tscircuit-editor/provenance.json`, `NOTICE`,
   `docs/THIRD_PARTY_NOTICES.md` §8; `git diff origin/main HEAD --stat --
   third-party-apps/tscircuit-editor/provenance.json third-party-apps/tscircuit-editor/NOTICE
-  docs/THIRD_PARTY_NOTICES.md` (empty); `git diff origin/main HEAD --stat -- apps/ui/**` (empty —
-  the credits artifact unchanged); confirm the `apps/tauri/**` diff is exactly the two deliberate
-  files F-57 names (no notices/provenance/credits path); compare the 40-hex upstream commit across
-  the build script, `provenance.json`, `NOTICE`, §8; run `pnpm --filter @fredo/ui test:run` (the
-  credits staleness gate).
+  docs/THIRD_PARTY_NOTICES.md` (empty); `git diff origin/main HEAD --stat -- apps/ui` (must be
+  EXACTLY `apps/ui/src/shared/order/orderRun.ts`,
+  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`,
+  `apps/ui/src/shared/order/__tests__/orderRun.test.ts`,
+  `apps/ui/src/shared/components/companion/__tests__/OrderConfirmation.test.tsx` — no
+  `credits.generated.ts`); `git diff origin/main HEAD --stat -- apps/tauri/**` (empty — F-57);
+  compare the 40-hex upstream commit across the build script, `provenance.json`, `NOTICE`, §8;
+  run `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui
+  test:run"` (the credits staleness gate — quote its pass lines and exit code).
   - EXPECTED: `provenance.json`, `NOTICE` and `docs/THIRD_PARTY_NOTICES.md` §8 are byte-identical
-    (no new third-party dependency in Slice 1 — the ST-4/ST-5 host changes add none); the 40-hex
-    upstream commit is one value across the build script, `provenance.json`, `NOTICE` and §8; the
-    credits artifact unchanged and the credits gate green; when the editor declares no action
-    that fits a request the companion says so plainly and dispatches nothing (F-55).
+    (no new third-party dependency on Slice 2A — no converter bundling, no notices/credits
+    co-change, `pnpm credits:generate` NOT run); the 40-hex upstream commit is one value across
+    the build script, `provenance.json`, `NOTICE` and §8; the `apps/ui` diff is EXACTLY the four
+    paths above (credits artifact unchanged); the credits gate is green; when the editor declares
+    no action that fits a request the companion says so plainly and dispatches nothing (F-55).
   - FAIL IF: a notices/provenance file changed with no new dependency; the commit differs between
-    any two places; the credits gate is red; an `apps/ui` path changed; or the companion claims an
-    action the editor does not declare. No `apps/ui` diff (no credits artifact change) because
-    `docs/THIRD_PARTY_NOTICES.md` is untouched (the G-666 carve-out is not triggered).
+    any two places; the credits gate is red or was regenerated; an `apps/ui` path outside the
+    four-file set changed; or the companion claims an action the editor does not declare. No
+    carve-out is needed because `docs/THIRD_PARTY_NOTICES.md` is untouched (G-666 not triggered).
 
-- [ ] **F-62 (R-1.2, R-2.2, ST-1) [structural] — RE-CUT by the round-2 Fix Plan (ST-1): the bridge
-  contract is bound by STRUCTURAL PINS over the patch source + the regenerated bundle** — the
-  seam harness does NOT exercise the real bridge (it stubs `window.__FREDO_TSCIRCUIT_EDITOR__`;
-  method note, G-583).
+- [ ] **F-62 (R-2.1, R-2.5, R-3.5, ST-2a) [structural] — RE-CUT by the round-2 Fix Plan (ST-1),
+  RE-CUT by Spec #3581 (Slice 2A): the bridge is `version: 2` and its write/undo half is bound by
+  STRUCTURAL PINS over the patch source + the regenerated bundle** — the seam harness does NOT
+  exercise the real bridge (it stubs `window.__FREDO_TSCIRCUIT_EDITOR__`; method note, G-583).
   Steps: Read `scripts/tscircuit-app/upstream.patch` (the bridge source `src/fredo-editor-bridge.ts`
   + the `CodeAndPreview.tsx` wiring) and the regenerated
-  `third-party-apps/tscircuit-editor/editor/**`; read the posted `## Developer ST-1 — verification`
+  `third-party-apps/tscircuit-editor/editor/**`; read the posted `## Developer ST-2a — verification`
   comment (the executed build: exit status, toolchain, the checked-out commit equal to the pin,
   the bundle measurement, the absence scan). **Structural pins — execute each read and quote the
   evidence:**
   1. **constants:** `TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"`,
-     `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1`, `TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000` in
-     `upstream.patch` and carried into the regenerated bundle (`editor/chunks/CodeAndPreview-*.js`);
-  2. **bridge shape:** `createFredoTscircuitEditorBridge()` returns `{ version: 1, getState,
-     runPreview }` and nothing else — **read-only** (no write/undo/setState method on the bridge
-     object: zero hits);
+     `TSCIRCUIT_EDITOR_BRIDGE_VERSION = 2`, `TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000` in
+     `upstream.patch` and carried into the regenerated bundle (`editor/chunks/CodeAndPreview-*.js`
+     or the chunk carrying the bridge);
+  2. **bridge shape:** `createFredoTscircuitEditorBridge()` returns `{ version: 2, getState,
+     runPreview, createDesign, editCode, undoLastChange, saveDesign, loadDesign }` and nothing
+     else; the types `FredoTscircuitBridgeFailure` (`invalid-arguments`, `design-not-found`,
+     `backend-unavailable`, `handler-error`), `FredoTscircuitEditorSavedDesign {designId, name}`,
+     `FredoTscircuitEditorMutationResult` and `FredoTscircuitEditorBackendResult` exist; **zero
+     hits** for `exportManufacture`, `FredoTscircuitExportFormat`, `buildFabricationFiles` and
+     `fredo-fabrication` (the export half moved to child #3584);
   3. **`getState()` field set:** `{designName, files[{path, content}], mainFilePath, currentFile,
-     previewStatus, previewError, lastRunCode, hasCircuitJson}` and the getter is try/catch wrapped
-     (never throws);
-  4. **`runPreview()` settles and NEVER rejects:** the promise resolves `{status:'rendered',
+     previewStatus, previewError, lastRunCode, hasCircuitJson, savedDesigns}` — `savedDesigns` is
+     `{designId, name}[]` sorted by `designId`, refreshed on mount / after save / after load via
+     `GET /api/designs/list`; the getter is try/catch wrapped (never throws) and synchronous;
+  4. **`runPreview()` settles and NEVER rejects (preserved):** resolves `{status:'rendered',
      error:''}` on the success terminal, `{status:'error', error}` on an execution error,
      `{status:'error', error:'timeout'}` at `TSCIRCUIT_PREVIEW_TIMEOUT_MS`; a superseded pending
      resolves timeout; one-shot settle (`settlePendingPreview` clears the pending + the timer);
-  5. **`onRunCompleted` wiring — the reddening control:** the patched `CodeAndPreview.tsx` wires
-     `RunFrame`'s `onRunCompleted({ hasExecutionError, errors })` into the bridge, and the bridge
-     settles `previewStatus: 'error'` / `previewError` from `hasExecutionError` (the
-     `window.__TSCIRCUIT_LAST_EXECUTION_ERROR` global only as an error-message fallback);
-     `markEditorPreviewStarted` does NOT clear the execution-error global; **reverting to the
-     pre-round wiring (no `onRunCompleted`, error status derived only by reading the global at
-     `onRenderFinished`) must redden the live F-53 re-run (status stays `rendered`) and redden
-     this pin's quoted wiring**;
-  6. **install/re-mount + bundle identity:** installed on mount and replaced idempotently on a
+  5. **`onRunCompleted` wiring — the reddening control (preserved):** the patched
+     `CodeAndPreview.tsx` wires `RunFrame`'s `onRunCompleted({ hasExecutionError, errors })` into
+     the bridge, and the bridge settles `previewStatus: 'error'` / `previewError` from
+     `hasExecutionError` (the `window.__TSCIRCUIT_LAST_EXECUTION_ERROR` global only as an
+     error-message fallback); `markEditorPreviewStarted` does NOT clear the execution-error
+     global; **reverting to the pre-round wiring must redden the live F-53 re-run and this pin's
+     quoted wiring**;
+  6. **write/undo half (Slice 2A):** `createDesign` and `editCode` apply to the editor's live
+     in-memory workspace through the editor's own state and record at most ONE pending undo
+     snapshot (newest wins) with the change's post-state digest; `undoLastChange()` reverts only
+     when the current state still equals that digest, else clears the record and returns false;
+     `loadDesign` clears the pending snapshot; `saveDesign` leaves it valid; the editor's own Undo
+     calls `undoLastChange()` first with native fallback (F-72);
+  7. **backend methods resolve, never reject:** a missing/non-running backend
+     (`window.__FREDO_INSTALLED__.backend.state !== 'running'`) or failed loopback call resolves
+     `{status:'failed', detail:'backend-unavailable'}`; a 404 load resolves `{status:'failed',
+     detail:'design-not-found'}`; invalid arguments resolve `{status:'failed',
+     detail:'invalid-arguments'}`; `saveDesign`/`loadDesign` succeed with
+     `{status:'performed', designId?, name?}`; `createDesign`/`editCode` return the
+     `FredoTscircuitEditorMutationResult` synchronously;
+  8. **install/re-mount + bundle identity:** installed on mount and replaced idempotently on a
      re-mount (`installFredoTscircuitEditorBridge` / `uninstallFredoTscircuitEditorBridge` in the
      mount effect); the bundle is regenerated by `scripts/tscircuit-app/build-tscircuit-app.mjs` at
      the pinned upstream commit `95769bbb4c13abfa9eab68f0b088ca11d571aa67` with the absence scan
@@ -1410,13 +1534,439 @@
     `window.__FREDO_TSCIRCUIT_EDITOR__` and never imports or executes the real bridge (the bridge
     is TypeScript compiled into the content-hashed editor bundle, not a module the harness can
     import as-is) — the bridge contract is therefore bound by these structural pins, not by the
-    harness; the harness's `order-preview-*` cases cover the `main.js` handler arms only (F-51).
-    E-32 is re-cut to `UNVERIFIED-by-method` with these pins as its receipt.
-  - EXPECTED: all six pins quote their evidence; the build comment is present with exit 0 and the
-    checked-out commit equal to the pin.
-  - FAIL IF: the bridge global/version/shape differs; `runPreview()` rejects, has no timeout arm,
-    or is not one-shot; a write/undo method appears; `onRunCompleted` is not wired (or the error
-    status is derived only from the global); `markEditorPreviewStarted` clears the global; the
-    build script's pin changed; the ST-1 build comment is absent or records a non-zero exit; or
-    the scan/budgets fail. The bridge is read-only in Slice 1 (the write half is Slice 2, #3581 —
-    absent here); `runPreview()` never rejects.
+    harness; the harness's `order-preview-*` and `order-*-performed` cases cover the `main.js`
+    handler arms only (F-51/F-67). E-32 stays `UNVERIFIED-by-method` with these pins as its
+    receipt.
+  - EXPECTED: all eight pins quote their evidence; the ST-2a build comment is present with exit 0
+    and the checked-out commit equal to the pin.
+  - FAIL IF: the bridge global/version/shape differs (`version` still 1, a listed method absent);
+    `runPreview()` rejects, has no timeout arm, or is not one-shot; `onRunCompleted` is not wired
+    (or the error status is derived only from the global); `markEditorPreviewStarted` clears the
+    global; `getState()` throws or omits `savedDesigns`; a `savedDesigns` refresh path is absent;
+    an export method/type appears; an undo rule of F-72 is absent; a backend method rejects
+    instead of resolving a `{status:'failed', detail}`; the build script's pin changed; the ST-2a
+    build comment is absent or records a non-zero exit; or the scan/budgets fail. Mutation:
+    revert the bridge version to 1 or drop `createDesign` from the constructor → the pins redden.
+    `runPreview()` never rejects.
+
+---
+
+## Slice 2A (Spec #3581) — the four editing actions, bridge v2, the saved-design library and the bounded `code` disclosure
+
+> Every case below is the Slice 2A QA Plan as `- [ ]` cases (same ids, same order as the plan's
+> `## QA Expert` table): `F-63`, `F-65`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`,
+> `F-DOC-1`..`F-DOC-4`, then the three perceptual a11y rows. The re-cut Slice 1 rows (`F-5`,
+> `F-43`, `F-44`, `F-46`, `F-51`, `F-55`, `F-57`, `F-58`, `F-59`, `F-60`, `F-61`, `F-62`) keep their
+> own ids in the sections above and are listed again in the plan's QA table. **Row ids are
+> PROVISIONAL**, reserved at the tail read (`F-62`) at the tested tip
+> `76d8c3b118c6bd5ff3b8ba6c215c87a04e170520` (G-549).
+>
+> **Pre-state** (`README.md`): addon folder → `<repo>/third-party-apps`; **grant the
+> `high-risk.local-backend` consent AFTER the final manifest bytes** (a folder declaration pin is
+> recorded at consent grant; on a reused profile revoke then re-grant — the manifest changed in
+> this slice); `installed_app_open { appId: "tscircuit-editor", acknowledge: true }` → `"opened"`;
+> probe `-Action SelfTest` first-green; companion bound to `installed-tscircuit-editor`
+> (`addressee.source === 'binding'`). **Harness:** `node
+> .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs` (`--selftest`
+> first-green, 34 cases — F-51). **Probe:**
+> `.opencode/tests/tscircuit-editor-app/scripts/tscircuit-backend-probe.ps1` (extended:
+> `-Action DesignFile -Saved`, `-Action Http -Method POST -Body` for no-token 401 legs, a
+> `CORS_ORIGIN=` line). **Token files:** `fixtures/slice2a-absence-tokens.txt`,
+> `fixtures/slice2a-stale-claims.txt`. **Ownership:** ST-1a → F-74/F-75/F-78/F-79/F-58/F-57/F-70/
+> F-71; ST-2a → F-62/F-72/F-73/F-78/F-74/F-79/F-58/F-57/F-5/F-70/F-71; ST-3a → F-63/F-5/F-43/F-44/
+> F-65/F-66/F-67/F-68/F-79/F-69/F-70/F-71/F-73/F-55/F-77/F-46/F-51/F-57/F-58/F-60/F-61/F-CODE-1/
+> F-CODE-2/F-76/F-DOC-1/F-DOC-4; ST-4a → F-57/F-DOC-2/F-DOC-3/F-DOC-4/F-59; ST-5 → F-CODE-1b/
+> F-CODE-1/F-CODE-2/F-CODE-3/F-69/F-76/F-57/F-61/A11Y-FOCUS/A11Y-REDUCED-MOTION/A11Y-TARGET-SIZE.
+
+- [ ] **F-63 (R-1.1, ST-3a) [structural]** — the manifest declares the six-row set.
+  Steps: Read `third-party-apps/tscircuit-editor/fredo-app.json`; run the harness
+  `manifest-rows` case (`node .../tscircuit-order-handler.mjs`); quote both.
+  - EXPECTED: `manifestVersion: 4`; `capabilities.version: 1`;
+    `capabilities.localBackend.entry` `backend/tscircuit-backend.exe` unchanged;
+    `capabilities.orderActions` EXACTLY 6 rows in declaration order — `tscircuit.design.read`
+    (`Read the design`, `read`, undoable false, `args: []`), `tscircuit.preview.run` (`Run preview`,
+    `read`, undoable false, `args: []`), then `tscircuit.design.create` (`Create design`, `changing`,
+    undoable true, args `name` optional + `code` optional), `tscircuit.code.edit`
+    (`Edit circuit code`, `changing`, undoable true, args `code` required), `tscircuit.design.save`
+    (`Save design`, `changing`, undoable false, consequence `Replaces a previously saved copy of
+    this design.`, args `name` optional), `tscircuit.design.load` (`Load design`, `destructive`,
+    undoable false, consequence `Replaces the design currently open; unsaved changes are lost.`,
+    args `designId` required); every editing row app-local (no `hostAction`); no
+    `tscircuit.export.manufacture` row; the harness `manifest-rows` case reports `PASS`.
+  - FAIL IF: any field differs; a row is missing/extra; a `hostAction` appears; a read row drifts;
+    the export id appears; or the harness case is absent/red. Mutation: drop `design.load`'s
+    consequence or add `hostAction: "invoke"` → red.
+
+- [ ] **F-65 (R-1.2, ST-3a) [seam]** — coverage totality both directions.
+  Steps: harness cases `manifest-handler-census` (the six manifest ids dispatched through
+  `fredo-order-step` with a full stub v2 bridge; `tscircuit.export.manufacture` dispatched as the
+  undeclared control); run `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm
+  --filter @fredo/ui test:run orderClassification"`; read `orderClassification.ts:461-500`.
+  - EXPECTED: each of the six ids answers an outcome other than `{status:'refused',
+    detail:'action_not_declared'}`; `tscircuit.export.manufacture` answers exactly that token; the
+    orderClassification suite is green with a non-zero executed count; the tscircuit surface's six
+    descriptors are `mode: 'local'`.
+  - FAIL IF: a declared id answers `action_not_declared` (an action advertised with no mechanism);
+    the census returns zero; `assertOrderCoverageTotal` reports an orphan/unclassified row; or a
+    descriptor is missing. Defect world: a manifest row ships with no handler arm.
+
+- [ ] **F-66 (R-1.3, ST-3a) [seam]** — the manifest is the single declaration source.
+  Steps: harness case `readme-matches-manifest` (reads `fredo-app.json`, `main.js`, `README.md`).
+  - EXPECTED: the README table has the six ids in declaration order with each label, risk, args,
+    undoable value and editing-row consequence; `main.js` carries the six ids and the same
+    labels/risks; no disagreement between the three files.
+  - FAIL IF: an id/label/risk/undoable/consequence/arg differs; a row is undocumented; a stale
+    `exactly two` claim survives.
+
+- [ ] **F-67 (R-2.1, ST-3a) [seam]** — the four editing handler arms call the matching bridge v2
+  method with validated args and answer `performed` exactly once.
+  Steps: harness cases `order-create-performed`, `order-edit-performed`, `order-save-performed`,
+  `order-load-performed` (stub v2 bridge capturing calls).
+  - EXPECTED: `design.create {name, code}` calls `createDesign` once with the validated name+code
+    and answers `{status:'performed'}`; `code.edit {code}` calls `editCode` once with `{code}`;
+    `design.save {name}` calls `saveDesign` once with `{name}`; `design.load {designId}` calls
+    `loadDesign` once with `{designId}`; `respond` exactly once per dispatch; the read/preview
+    cases stay green.
+  - FAIL IF: the wrong/missing bridge method is called; an argument is dropped or altered;
+    `respond` is called 0 or 2+ times; or an existing case reddens.
+
+- [ ] **F-68 (R-2.7, ST-3a) [seam]** — the closed failure tokens, argument validation and one-shot
+  respond.
+  Steps: harness cases `order-create-invalid-name`, `order-create-invalid-code`,
+  `order-edit-missing-code`, `order-save-invalid-name`, `order-load-invalid-id`,
+  `order-create-editor-unavailable`, `order-edit-editor-unavailable`,
+  `order-save-editor-unavailable`, `order-load-editor-unavailable`, `order-edit-handler-error`,
+  `order-load-not-found`, `order-save-backend-unavailable`, `order-undeclared-id`.
+  - EXPECTED: blank or >128-char `name` on create/save → `failed/invalid-arguments`; non-string
+    `code` on create → `failed/invalid-arguments`; missing/empty/non-string `code` on edit →
+    `failed/invalid-arguments`; invalid `designId` (empty, uppercase, leading hyphen, >64 chars,
+    embedded slash) → `failed/invalid-arguments`; bridge/method absent → `refused/editor-unavailable`;
+    a thrown bridge → `failed/handler-error`; `loadDesign` resolving `{status:'failed',
+    detail:'design-not-found'}` → `failed/design-not-found`; `saveDesign` resolving
+    `{status:'failed', detail:'backend-unavailable'}` → `failed/backend-unavailable`;
+    `tscircuit.export.manufacture` → `refused/action_not_declared`; bridge not called on a
+    validation refusal; `respond` exactly once in every case.
+  - FAIL IF: any arm answers a different status/detail; a token outside the closed set appears;
+    the bridge is called on invalid args; `respond` is 0 or 2+; or `order-undeclared-id` uses a
+    declared id.
+
+- [ ] **F-79 (R-2.7, R-3.3, ST-3a, ST-2a, ST-1a) [live]** — a failed editing step halts the run and
+  records later steps `not-run`.
+  Steps: companion bound → ask to load a pattern-valid unknown `designId` (`no-such-design`) with a
+  second step selected (`tscircuit.design.read`) in the same turn → observe the dialog → Confirm →
+  read the settle text, `readOrderFlight()` record, `backend-access.log`, `designs/default.json`.
+  - EXPECTED: handler calls `loadDesign`, backend answers 404, handler answers `{status:'failed',
+    detail:'design-not-found'}`; the run halts; record has a `failed` entry with `design-not-found`
+    and a `not-run` entry for the second step; the settle is the shipped halt sentence naming the
+    action and app; the open design and `designs/default.json` are unchanged; access log carries
+    `POST /api/designs/load 404`.
+  - FAIL IF: the second step runs; the settle claims success; the design changes; the token is not
+    `design-not-found`; or the access log lacks the 404 line.
+
+- [ ] **F-69 (R-2.2, R-3.3, ST-3a, ST-5) [live]** — declining or cancelling a changing editing action
+  performs nothing.
+  Steps: for each of `design.create`, `code.edit`, `design.save` (args within bounds): companion
+  proposes → dialog shows label, `tscircuit Editor`, args, undoable notice → click Cancel (repeat
+  one run with Escape); also click the scrim once.
+  - EXPECTED: no `fredo-order-step` outcome reaches the frame; `readOrderGrants().length` stays 0
+    after the cancel; code/design and `designs/default.json` byte-identical before/after;
+    `backend-access.log` has no new `/api/designs/*` write line; the scrim click does nothing.
+  - FAIL IF: a cancel/decline calls a bridge method or writes; a grant is minted/consumed by a
+    cancelled run; Escape fails to cancel; the scrim confirms/dismisses; or the dialog omits the
+    label/app/args/undoable notice.
+
+- [ ] **F-70 (R-2.2, R-4.1, ST-3a, ST-2a, ST-1a) [live]** — the destructive-load scenario (moved
+  verbatim from #3507).
+  Steps: editor open with an unsaved design, companion bound → ask to load another saved design
+  (`blink`) → read the dialog; capture/UIA before and after opening the dialog; click Cancel (and
+  repeat the dialog with Escape); finally confirm once (F-71).
+  - EXPECTED: the dialog shows the destructive action `Load design`, target `tscircuit Editor`,
+    argument `designId: blink`, the consequence sentence `Replaces the design currently open;
+    unsaved changes are lost.` and the irreversible warning; the open design is unchanged until
+    Confirm; a decline/cancel writes nothing (`backend-access.log` no `/api/designs/load` line);
+    confirming loads the saved design.
+  - FAIL IF: the consequence or `designId` is omitted; the design changes before confirm; a decline
+    still loads/writes; or the action presents without its destructive risk.
+
+- [ ] **F-71 (R-2.1, R-2.6, ST-3a, ST-2a, ST-1a) [live]** — the four editing actions run end to end
+  through the shipped gate with the bound companion.
+  Steps: bound companion; drive (a) `tscircuit.design.create` (name + realistic code), (b)
+  `tscircuit.code.edit` (new code), (c) `tscircuit.design.save` (name), (d)
+  `tscircuit.design.load {designId}`; read the settle text on `main`, the reply outcomes, the record,
+  the access log, and the probe DesignFile (`-Saved`).
+  - EXPECTED: each action shows the confirm dialog, one confirm, outcome `performed`, the settle
+    `Done - <label> in tscircuit Editor`; the editor shows the created design/code and the loaded
+    design (UIA + capture); the access log carries `POST /api/designs/save 200` and
+    `POST /api/designs/load 200`; the record has one entry per attempted step; the app-mode
+    prompt/context is never altered by the run.
+  - FAIL IF: an action executes without confirmation; answers a non-`performed` token; leaves the
+    editor unchanged; the settle names another action/app; or a confirmed save/load has no route
+    line. Defect world: the handler never reaches the bridge or the bridge does not change the
+    editor's live state.
+
+- [ ] **F-72 (R-2.5, ST-2a) [structural]** — the bridge's single pending undo snapshot is
+  stale-safe; load clears it; save leaves it valid.
+  Steps: read `scripts/tscircuit-app/upstream.patch` (`src/fredo-editor-bridge.ts`) and the
+  regenerated bundle chunks carrying the bridge; quote each rule.
+  - EXPECTED: at most ONE pending snapshot (newest create/edit replaces the older); the snapshot
+    stores the change's post-state digest; `undoLastChange()` returns true and reverts ONLY when
+    the current state equals that digest, else clears and returns false; `loadDesign` clears the
+    snapshot; `saveDesign` leaves it valid; the editor's Undo calls `undoLastChange()` first with
+    native fallback; `createDesign`/`editCode` record a snapshot on success only.
+  - FAIL IF: a second snapshot is kept; no digest comparison; `loadDesign` does not clear;
+    `saveDesign` clears; the editor's Undo bypasses the bridge; or the bundle differs from the
+    patch. Mutation: delete the digest comparison or the load clear → the pin and F-73's stale
+    clause redden.
+
+- [ ] **F-73 (R-2.5, ST-3a, ST-2a) [live]** — the editor's own Undo reverts a confirmed create/edit;
+  a later state change makes the pending undo stale; save registers no undo and load clears the
+  snapshot.
+  Steps: bound companion; confirm a `code.edit` (A → B) → invoke the editor's Undo (SendInput key
+  from the UIA bounds) → capture/UIA; confirm a `design.create` (name) → invoke Undo; stale-safe:
+  confirm an edit, make a later edit in the editor, invoke Undo; confirm a save then Undo; confirm
+  a load then Undo.
+  - EXPECTED: Undo reverts the code to A and reverts the created design; the stale pending snapshot
+    does NOT re-apply the earlier bridge change (the bridge answered false; mechanism pinned by
+    F-72); a save leaves the preceding edit undoable; after a load the pending snapshot is cleared
+    and Undo does not resurrect the replaced design.
+  - FAIL IF: Undo does not revert a confirmed create/edit; a stale snapshot reverts a moved state;
+    save clears the pending undo; or a post-load undo brings the replaced design back.
+
+- [ ] **F-74 (R-2.6, ST-1a, ST-2a) [live]** — the saved-design library: save (overwrite), list
+  (ordered), load (replace), working design and `/api/files/*` unchanged.
+  Steps: with a working design named and non-empty files — confirmed `design.save {name: "Blink
+  Blaster"}`; read probe `-Action DesignFile -Saved` and `-Action DesignFile -Saved -DesignId <id>`;
+  save again with
+  changed files and the same name; save with `name` omitted; read `getState().savedDesigns` and
+  `GET /api/designs/list` through the bridge/access log; confirmed `design.load {designId}`; run
+  the existing editor save flow (F-28); list the data dir.
+  - EXPECTED: `designs/saved/<designId>.json` with `designId` matching `^[a-z0-9][a-z0-9-]*$`
+    (≤64) and stable per name; the file carries the working files, name, rfc3339 `updatedAt`; a
+    same-name save overwrites the same file (no second file); an omitted name uses the working
+    design's name; the list is ordered ascending by `design_id` with `name`/`updated_at`/
+    `file_count`; load replaces the working design's files+name, rewrites `designs/default.json`
+    and the editor displays the loaded design; the `/api/files/*` flow (F-28) still works and
+    `designs/default.json` keeps `{version, id, name, files, updatedAt}`; no `exports/` dir.
+  - FAIL IF: a write lands outside the data dir or without a slug; the saved file lacks the
+    files/name/updatedAt; a same-name save creates a second file or keeps stale files; the list is
+    unordered; load does not replace/display; `/api/files/*` regresses; or an `exports/` path
+    appears.
+
+- [ ] **F-75 (R-4.4, R-2.7, ST-1a) [live + structural]** — the three new backend routes apply the
+  existing loopback/auth/CORS/access-log/error contract.
+  Steps: LIVE — probe `-Action Http -Port <P> -Path /api/designs/list` (no token); probe
+  `-Action Http -Port <P> -Method POST -Body "{\"name\":\"x\"}" -Path /api/designs/save` (no
+  token); the same for `/api/designs/load`; read `-Action AccessLog`; `-Action Listeners`; drive
+  F-79's 404 line; STRUCTURAL — read `main.rs` route table/handlers and `store.rs`.
+  - EXPECTED: the three no-token probes answer `HTTP=401` with `{"error":{"error_code":
+    "unauthorized",…}}` and write NO file (auth precedes routing, `main.rs:425,434`); authorized
+    responses carry `Access-Control-Allow-Origin` = the shipped origin and `Vary: Origin`;
+    access-log lines are `<method> <path> <status>` with no token; `LISTENER local=127.0.0.1:<P>`;
+    invalid `design_id`/missing field → 400 `invalid_request`; unknown saved id → 404 `not_found`;
+    500 body → `internal_error`; structural: `designs_save`, `designs_list`, `designs_load` wired
+    as `POST /api/designs/save`, `GET /api/designs/list`, `POST /api/designs/load`; `store.rs` has
+    `save_design_copy`, `list_saved_designs`, `load_design_copy`, `design_slug`,
+    `SAVED_DESIGNS_SUBDIR = "saved"`, writes confined under `FREDO_LOCAL_BACKEND_DATA_DIR`, no
+    `/api/exports/write`; existing routes byte-unchanged.
+  - FAIL IF: a new route answers 200 without a token or writes on a no-token POST; CORS/`Vary`
+    missing; a log line carries the token or an external host; a write leaves the data dir; an
+    error code outside the vocabulary; an existing route changed; or `exports` appears.
+
+- [ ] **F-CODE-1b `[pin]` (R-2.3, ST-5) [live]** — the pinned direction `Code Payload Ledger` is
+  what the code payload group paints.
+  Steps: RENDERED leg on the real dialog for a confirmed-gate `tscircuit.code.edit { code }` with a
+  code longer than 192 chars: read the group's rendered props/styles on `main` and the capture;
+  structural corroboration: read `OrderConfirmation.tsx`.
+  - EXPECTED: the group box is the shipped `Box` — 8px (`p="2"`), `borderRadius="4px"`,
+    `gap="6px"`, 1px `border.subtle` on `bg.canvas`; the scroll region is mono 12px / line-height 1.6
+    with `tabSize` 4; the label and byte summary are 11px `fg.muted`; the three static states
+    (present, `(empty)`, `(missing)`) author NO transition/animation; exactly ONE `[role="group"]`
+    scroll region in the dialog.
+  - FAIL IF: a framework default replaces the named traits — a default radius (8px+), default 16px
+    spacing, the product sans font for the scroll region, a missing 1px `border.subtle` on
+    `bg.canvas`, or a second scroll region; or a state animates. Mutation: swap
+    `borderRadius="4px"` for `borderRadius="md"` or add a second `overflowY="auto"` container →
+    red.
+
+- [ ] **F-CODE-1 (R-2.3, ST-5, ST-3a) [live]** — the realistic-code edit is shown in full before it
+  runs; confirm applies it; decline is a no-op.
+  Steps: bound companion; editor open with a realistic design; ask to edit the code with a code
+  longer than 192 painted chars and ≤16 384 UTF-8 bytes → read the dialog DOM on `main`; then
+  Confirm → read outcome/editor/preview; CONTROL: repeat and Cancel (or Escape).
+  - EXPECTED: the dialog shows the step `1. Edit circuit code` (`changing`, undoable, action id in
+    mono, no `name: value` line); the payload group labelled `The circuit code that will be
+    applied`; the byte summary row; the undoable notice; footer Cancel / `Run Edit circuit code`;
+    `[data-order-payload]` = `JSON.stringify(code)`; `[data-order-payload-bytes]` = UTF-8 byte
+    length; the scroll region's textContent contains the FULL code (equal to
+    `renderPayloadGlyphs(code)`, including an end sentinel — never a clipped row or truncated
+    preview); `role="group"`, `aria-label` = the label, `tabIndex=0`; ZERO `[data-order-submit]`,
+    ZERO `[data-order-session]`, no `Then Enter` text anywhere; the editor's code unchanged until
+    Confirm; Confirm → outcome `performed`, editor shows the new code, preview re-renders;
+    CONTROL: Cancel/Escape leaves the code unchanged, no access-log write, no grant minted/consumed.
+  - FAIL IF: any part of the code is missing from the DOM; the scroll region is clipped or there is
+    a second scroll region; the attributes are absent or the bytes are char-counted; the label
+    differs; a submit/session/`Then Enter` claim appears; the editor changes before Confirm;
+    confirming does not apply the code; or the cancel path writes/changes anything.
+
+- [ ] **F-CODE-2 (R-2.3, ST-5, ST-3a) [live + seam]** — the `(empty)` and `(missing)` states and the
+  confirm outcome of an empty edit.
+  Steps: LIVE — (a) `tscircuit.code.edit { code: "" }` → read the dialog; Confirm; (b)
+  `tscircuit.design.create { name: "Blink" }` → read the dialog; Confirm. SEAM — the QA-owned
+  `OrderConfirmation.test.tsx` code cases (listed in the plan's `## QA Expert` section).
+  - EXPECTED: (a) the dialog shows `(empty)`, `data-order-payload` `""`,
+    `data-order-payload-bytes` `0`, the loud line `The circuit code is empty - nothing will be
+    applied.`, the byte summary `0 bytes - 1 line - no control characters`, no submit row, no
+    session line; Confirm → handler answers `failed/invalid-arguments`, run halts, code unchanged,
+    a later step records `not-run`; (b) the dialog shows the step's `name: Blink` line and the
+    group painting `(missing)`, the loud line `The circuit code did not arrive - there is nothing
+    to apply.`, `data-order-payload`/`data-order-payload-bytes` ABSENT, no byte summary, no submit
+    row, no session line, still confirmable → Confirm → `performed`; the unit cases assert the
+    glyphs/lines/attr absence and the declaration-driven payload kind (a payload-less action
+    renders no group; a declaration naming both `text` and `code` renders the TEXT branch).
+  - FAIL IF: a glyph/line is absent or borrows the terminal wording; an attribute is fabricated for
+    missing; a submit/session line renders; the empty Confirm does not halt; create-without-code
+    is unconfirmable; or the unit cases are absent/red.
+
+- [ ] **F-CODE-3 (R-2.4, R-3.1, ST-5) [live + seam]** — the 16 384-byte `code` bound, the 192-char
+  other-args bound, the one-payload rule across `text`/`code`, and the shipped `text` branch
+  unchanged.
+  Steps: LIVE — (a) `tscircuit.code.edit { code }` of 16 385 UTF-8 bytes → observe refusal before
+  the gate; (b) exactly 16 384 bytes → dialog shows it in full (F-CODE-1); (c)
+  `tscircuit.design.create { name: 200 chars, code: 600 chars }` → refusal; `name: 186 chars` plus
+  a ≤16 384-byte code → admitted; (d) two payload-bearing steps (`code`+`code`, or `text`+`code`)
+  → `second-payload`; `code.edit` + `design.read` → admitted; (e) second payload + over-bound →
+  `over-budget`. SEAM — QA-owned `orderRun.test.ts` and `OrderConfirmation.test.tsx` code cases
+  (listed in the plan's `## QA Expert` section); purity sweep
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File
+  .opencode/tests/order-classification/sweep-order-module-purity.ps1"`.
+  - EXPECTED: 16 385 bytes refuses with the shipped sentence `I can't show you exactly an argument
+    too long to show you in full would do in tscircuit Editor, so I did not run it.` — no dialog,
+    no handler/bridge call, design unchanged; 16 384 bytes admitted; the multi-byte boundary
+    (`é` × 8192 = 16 384 bytes admitted; `é` × 8192 + `a` = 16 385 refused) proves UTF-8 bytes;
+    non-string `code` refused; `code` excluded from the 192 lines while other args stay bounded;
+    one payload-bearing step across `text`/`code`, precedence `over-budget` before
+    `second-payload`; the `text` branch byte-identical (existing payload cases green with their
+    assertions unmodified — the one intended re-cut is the `_motionReduce` file-wide count); the
+    purity sweep reads three modules (incl. `orderRun.ts`), 0 forbidden imports, `RESULT: PASS`,
+    positive control fired.
+  - FAIL IF: 16 385 reaches the dialog or 16 384 refuses; chars/UTF-16 units are counted; a
+    non-string code is admitted; `code` is counted in the 192 lines or excluded from the payload
+    count; one `text` + one `code` step is admitted; precedence flips; a new cause/sentence
+    appears; an existing `text` assertion changed; or the purity sweep hits/fails its control.
+
+- [ ] **F-76 (R-3.1, R-3.3, ST-5, ST-3a) [structural]** — every other gate invariant is preserved;
+  the gate change is ONLY the bounded `code` disclosure.
+  Steps: `git diff origin/main HEAD --stat -- apps/ui/src/shared/order/orderReply.ts
+  apps/ui/src/shared/order/orderDispatch.ts apps/ui/src/shared/order/confirmGate.ts
+  apps/ui/src/shared/order/actionRisk.ts apps/ui/src/shared/order/orderFlight.ts`; Read
+  `orderRun.ts` constants and `orderReply.ts` sentence; Read
+  `apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`; run the shipped pins
+  (`pnpm --filter @fredo/ui test:run orderDispatch useOrderSkillDispatch orderScopeSeparation
+  confirmGate`; the shipped offer pins).
+  - EXPECTED: the five listed gate modules are UNCHANGED (empty diff); `ORDER_RUN_MAX_STEPS = 8`,
+    `ORDER_RUN_MAX_STEP_TEXT = 192`, `ORDER_RUN_PAYLOAD_ARG_NAME = 'text'`,
+    `OrderRunUnrenderableCause` (over-budget or second-payload) and `orderRunUnrenderableReply`
+    unchanged; `order_offer.rs` unchanged (offer exactly `action` + optional `arguments`, no
+    confirmation-shaped property); observe-only refuses every act while permitting
+    catalogue/observation reads; grants are user-minted and single-use
+    (`ORDER_GRANT_LIMIT = 20`); one gate decision per run; halt-on-first-failure with later
+    `not-run`; `unknown` fail-closed; closed risk vocabulary; the editor's `orderActionCount` is 6
+    and all four editing rows `mode: 'local'`.
+  - FAIL IF: a gate module outside the two ST-5 files changed; a gate constant or sentence changed;
+    a new cause/refusal code; a confirmation-shaped offer property; an observe-only act allowed; a
+    grant minted without the user's click; a later step runs after a failure; or a pin is
+    red/deleted without replacement.
+
+- [ ] **F-77 (R-3.4, R-5.1, ST-3a) [structural + seam]** — no second dispatch path or per-app
+  skill; app-mode prompt/context stay data, never authority.
+  Steps: Read `main.js` (app-mode declaration, prompt literal, context provider, the one
+  `fredo-order-step` listener); run harness cases `app-mode-declared`, `context-entries`,
+  `context-caps`, `context-saved-caps`.
+  - EXPECTED: no second listener, per-app skill file or invoke path; the prompt is ≤4096 UTF-8
+    bytes, carries no `RULE:` line and none of the six declared action ids, states the
+    prompt/context are information not permission, and mentions the saved designs context; the
+    context adds `design.saved` (comma-joined `savedDesigns[].designId` ascending, ≤512 chars,
+    omitted when longer) and `design.savedCount` (decimal count); `design.saved` is emitted after
+    `preview.error` and before `design.files`; the serialized context is ≤8192 bytes; the harness
+    cases pass.
+  - FAIL IF: a second dispatch path/per-app skill appears; the prompt exceeds 4096 bytes, carries
+    `RULE:`/an action id, or claims authority; a context key is missing/extra or exceeds its cap;
+    or a harness case is red.
+
+- [ ] **F-78 (R-4.3, ST-1a, ST-2a) [structural]** — rebuilds executed, artifacts staged and
+  identified, budgets and absence scans green, std-only backend.
+  Steps: read the posted `## Developer ST-1a — verification` and `## Developer ST-2a —
+  verification` comments; verify the `build-backend.ps1` EXE_SHA256 (built and staged), the package
+  entry/total/max measurements, an up-to-date second build control; `Cargo.toml` (no
+  `[dependencies]`); the `build-tscircuit-app.mjs` exit/toolchain/commit/bundle list/budgets/
+  absence hits; both `slice2a-absence-tokens.txt` scans over `scripts/tscircuit-app` and
+  `third-party-apps/tscircuit-editor`; Read `build-backend.ps1` and `build-tscircuit-app.mjs`
+  (unchanged).
+  - EXPECTED: both build comments present with exit 0; the staged exe's SHA-256 equals the built
+    output's (and the second build is up to date); the crate is std-only; the bundle is within
+    ≤4,096 entries / ≤256 MiB total / ≤64 MiB per file with numbers; both absence scans `HITS: 0`
+    with `SCANNED:`/`EXCLUDED:`; neither build script changed.
+  - FAIL IF: a comment is absent/non-zero-exit; the staged SHA differs; a dependency appears; the
+    bundle was hand-edited/over budget; a scan hits or lacks `SCANNED`; or a build script changed.
+
+- [ ] **F-DOC-1 (R-5.1, ST-3a) [structural]** — the package README re-cut (full sentence list in
+  the plan row; quote each sentence with `[NEW]`/`[RETAINED]` and its polarity/case mode; run
+  `guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens
+  .opencode/tests/tscircuit-editor-app/fixtures/slice2a-stale-claims.txt` → `HITS: 0`).
+
+- [ ] **F-DOC-2 (R-5.1, ST-4a) [structural]** — the `docs/ARCHITECTURE.md` tscircuit bullet re-cut
+  with the whole bounded `code` disclosure contract (quote each `[NEW]`/`[RETAINED]`/`[GUARD]`
+  sentence; `git diff origin/main HEAD --stat -- docs/` names only ARCHITECTURE + SECURITY).
+
+- [ ] **F-DOC-3 (R-5.1, ST-4a) [structural]** — the `docs/SECURITY.md` companion-orders bullet for
+  the bounded `code` disclosure (quote the bullet and the preserved protections; `[RETAINED]`
+  existing protections byte-identical).
+
+- [ ] **F-DOC-4 (R-5.2, ST-4a, ST-3a) [structural]** — preservation and scope controls:
+  `docs/authoring-applications.md` diff EMPTY; `NOTICE`, `docs/THIRD_PARTY_NOTICES.md` (incl. §8),
+  `credits.generated.ts`, `provenance.json` byte-identical; `pnpm --filter @fredo/ui test:run
+  creditsGenerator` green with its assertions quoted; the 40-hex upstream commit is one value;
+  both `slice2a-absence-tokens.txt` scans `HITS: 0`.
+
+- [ ] **A11Y-FOCUS (R-2.3, ST-5) [live]** — focus visibility on the code payload scroll region and
+  the dialog's two controls, in BOTH presets.
+  Steps: with the code dialog open on `main`: explicitly focus the `tabIndex=0` `role="group"`
+  region, then the Cancel control, then the `Run <label>` control (G-629); read
+  `getComputedStyle(el)` for each: `outlineStyle`, `outlineWidth`, `outlineOffset`, the computed
+  `outlineColor` normalised through a probe node, and the resolved `accent.focusRing` token value
+  normalised the same way; repeat in the dark preset.
+  - EXPECTED: each focused element shows a visible ring: `outline: 2px solid` with colour equal to
+    the resolved `accent.focusRing` in both presets (never the stock framework palette gray); the
+    ring is the element's own `_focusVisible` prop (`chakra.div` / `chakra.button` primitives — no
+    recipe layer decides it).
+  - FAIL IF: keyboard focus shows NO visible ring, or the ring colour is the framework default
+    gray rather than the resolved `accent.focusRing`, in either preset; or a static element paints
+    a focus ring. Mutation: drop `_focusVisible` from the scroll region or map it to the default
+    palette → red.
+
+- [ ] **A11Y-REDUCED-MOTION (R-2.3, ST-5) [live]** — both dialog slots suppress their recipe
+  animation under the reduce preference; the QA-owned unit pin binds both slots.
+  Steps: with the reduce preference in force (`matchMedia('(prefers-reduced-motion: reduce)')
+  .matches` true; the live flip is undrivable with the driver), read the loaded CSSOM/computed
+  style on the dialog's `Dialog.Content` AND `Dialog.Backdrop` slots in the code dialog; run the
+  QA-owned `OrderConfirmation.test.tsx` backdrop mirror pin; read `OrderConfirmation.tsx`.
+  - EXPECTED: both slots carry `_motionReduce={{ animation: 'none !important' }}` so neither the
+    content recipe's scale/fade nor the backdrop recipe's fade runs under reduce; the payload group
+    and its three states author no animation/transition; the unit pin asserts both anchored opening
+    tags carry the exact `REDUCE_FRAGMENT`, the file-wide fragment count is 3 (two slots → split
+    length 3), the content tag carries one `_motionReduce`, and the planted-defect controls
+    (removed fragment; weakened `animation: 'none'`) each defeat the pin.
+  - FAIL IF: either slot animates under reduce or lacks `_motionReduce`; the backdrop suppression
+    is missing; the unit pin or its controls are absent/vacuous; or a code payload state authors an
+    animation. Defect world: the backdrop still fades (`fade-in`, slow) under reduce (the G-663
+    reading at the installed recipe).
+
+- [ ] **A11Y-TARGET-SIZE (R-2.3, ST-5) [live]** — the dialog's interactive controls measure at least
+  24x24 CSS px.
+  Steps: with the code dialog open on `main`, read each interactive control's bounding box (Cancel
+  and `Run <label>`); record the scroll region (`tabIndex=0` static text region) as context only,
+  not scored; locate a decorative non-interactive element (the 16px `aria-hidden` warning icon).
+  - EXPECTED: Cancel and `Run <label>` each measure ≥24×24 CSS px on both dimensions; the
+    decorative icon is NOT scored and MUST NOT fail this row (AC5).
+  - FAIL IF: an interactive control measures below 24×24 CSS px on either dimension; or the row
+    fails on a decorative non-interactive element instead of a control.
