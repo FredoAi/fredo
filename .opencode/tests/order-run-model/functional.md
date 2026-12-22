@@ -18,7 +18,7 @@
 > `fingerprintOrder` / `canonicalOrderArgs` / `buildOrderInvocation` (`shared/order/orderActions.ts`),
 > `ORDER_RISK_CLASSES` / `classifyOrder` / `assertDeclarable` (`shared/order/actionRisk.ts`).
 >
-> **Row ids are PROVISIONAL** (`F-RM-1`..`F-RM-5`), reserved at the article's authoring tip
+> **Row ids are PROVISIONAL** (`F-RM-1`..`F-RM-6`; `F-RM-6` added by Spec #3581 Slice 2A), reserved at the article's authoring tip
 > `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`; first re-read before promotion (G-549).
 >
 > **Instrument** (repo root, through the exit-code wrapper so the exit is a reading):
@@ -70,25 +70,71 @@
   (digest MUST differ); the same steps with argument keys inserted in a different order (digest MUST
   be equal — `canonicalOrderArgs` sorts).
 
-## R-2g — renderability is TOTAL over four reasons and TWO declared bounds, and `unknown` is never renderable
+## R-2g — renderability is TOTAL over four reasons and THREE declared bounds, and `unknown` is never renderable
 
-- [ ] **F-RM-3 `[seam]` — `canRenderOrderRun` answers `{renderable:true}` or exactly one of the four reasons, with `unrenderable-args` carrying its CAUSE.**
+- [ ] **F-RM-3 `[seam]` — RE-CUT by Spec #3581 (Slice 2A): `canRenderOrderRun` answers `{renderable:true}` or exactly one of the four reasons, with `unrenderable-args` carrying its CAUSE.**
+  **The THREE declared bounds** (read from `apps/ui/src/shared/order/orderRun.ts`):
+  `ORDER_RUN_MAX_STEPS = 8`; `ORDER_RUN_MAX_STEP_TEXT = 192` painted chars over the step's rendered
+  argument lines — **re-cut:** `code` is excluded from `renderOrderRunStepArgs` / `renderedArgChars`
+  and therefore from the 192 budget (the other arguments, including `text`, stay inside it);
+  `ORDER_RUN_MAX_CODE_BYTES = 16_384` UTF-8 bytes of the raw `code` value (a present non-string
+  `code` is refused, never coerced).
   **Expected:** zero steps → `no-steps`; **9** steps → `step-count` (the bound is
   `ORDER_RUN_MAX_STEPS = 8`); a step whose action id has NO declaration in the registry →
-  `unresolved-step` (unit-only: it reaches NO sentence, ruling 3); a step whose rendered argument text
-  exceeds `ORDER_RUN_MAX_STEP_TEXT` (**192**) → `unrenderable-args` with
-  `cause: 'over-budget'`; a SECOND step declaring the payload argument → `unrenderable-args` with
-  `cause: 'second-payload'`; all steps resolved within both bounds → `{ renderable: true }`.
+  `unresolved-step` (unit-only: it reaches NO sentence, ruling 3); a step whose rendered (non-`code`)
+  argument text exceeds `ORDER_RUN_MAX_STEP_TEXT` (**192**) → `unrenderable-args` with
+  `cause: 'over-budget'`; a step whose present `code` is not a string OR exceeds
+  `ORDER_RUN_MAX_CODE_BYTES` (16 385 bytes or more) → `unrenderable-args` with
+  `cause: 'over-budget'` (the SAME cause — no new cause; exactly 16 384 UTF-8 bytes is admitted;
+  multi-byte characters count by UTF-8 bytes, not chars or UTF-16 units); a SECOND step
+  **payload-bearing** — **re-cut:** a payload-bearing step is one owning `text` OR `code` (two
+  `code` steps, two `text` steps, or one `text` + one `code` all refuse; one step owning BOTH counts
+  once) → `unrenderable-args` with `cause: 'second-payload'`; precedence unchanged: `over-budget`
+  is checked before `second-payload`; all steps resolved within the bounds →
+  `{ renderable: true }`.
   **FAILS IF:** a 9-step run reads renderable (the dialog would then show a subset — the narrowing
   R-2g forbids); an over-budget step reads renderable and the surface then CLIPS it (ruling 6 removed
-  the clip); the cause is absent or is one value for both bounds; an `unknown`-risk step reads
-  renderable; or two reasons can be returned at once (the type is a discriminated union, so a
-  tuple-shaped return is a compile error AND a red).
+  the clip); the cause is absent or is one value for both causes; an `unknown`-risk step reads
+  renderable; two reasons can be returned at once (the type is a discriminated union, so a
+  tuple-shaped return is a compile error AND a red); a 16 385-byte `code` (or a non-string `code`)
+  reads renderable; a 16 384-byte `code` refuses; `code` is counted inside the 192-painted-char
+  lines; one `text` step plus one `code` step reads renderable; or `second-payload` wins over
+  `over-budget`.
   **Edge:** exactly **8** steps (the boundary MUST be renderable); a step's rendered arguments at
-  exactly **192** chars (MUST be renderable — one char more refuses: the arithmetic control); ONE
-  payload-bearing step (renderable — only a SECOND refuses); a blank app id (`buildOrderRun` returns
-  `null`, so renderability is never asked — assert that, do not let a `null` run reach this
-  predicate); an irreversible step with its `consequence` present (still renderable).
+  exactly **192** chars (MUST be renderable — one char more refuses: the arithmetic control); a
+  step's `{ name: 186 chars, code: 1000 chars }` renderable while `{ name: 187 chars, code: 1000
+  chars }` is `over-budget`; ONE payload-bearing step (renderable — only a SECOND refuses); a
+  `code` of exactly 16 384 UTF-8 bytes (admitted) vs 16 385 (refused); `é` × 8192 = 16 384 bytes
+  admitted, `é` × 8192 + `a` = 16 385 refused; `{ code: 42 }` / `{ code: null }` / `{ code:
+  undefined }` (own property present) refused as `over-budget`; `{}` (no `code`) renderable; a
+  blank app id (`buildOrderRun` returns `null`, so renderability is never asked — assert that, do
+  not let a `null` run reach this predicate); an irreversible step with its `consequence` present
+  (still renderable). The unit legs are the QA-authored `orderRun.test.ts` case set at F-RM-6.
+
+## R-2h — the bounded `code` payload disclosure (Spec #3581, Slice 2A)
+
+- [ ] **F-RM-6 `[seam]` — the `code` bound and the `text`/`code` payload rule are pinned by the QA-authored `orderRun.test.ts` cases (authored in the plan's `## QA Expert` section; the ST-5 developer lands them verbatim).**
+  Instrument: `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui
+  test:run orderRun"` — the QA-owned `apps/ui/src/shared/order/__tests__/orderRun.test.ts`; the
+  filter is `orderRun` (a zero executed count is a FAILED DRIVE, G-586).
+  **Expected — the QA-authored `it()` set inside `describe('Spec #3581 ST-5 — bounded code payload
+  disclosure (F-CODE-3)')`, verbatim:** `declares the code bound as 16_384 UTF-8 bytes and the 'code'
+  payload-argument name mirror`; `code is excluded from the rendered argument lines and from the
+  192-painted-char budget`; `EXACTLY 16_384 UTF-8 bytes of code is admitted and 16_385 refuses as
+  unrenderable-args / over-budget`; `a present non-string code refuses as unrenderable-args /
+  over-budget`; `a payload-bearing step is one owning text OR code, and a SECOND payload-bearing
+  step refuses second-payload`; `PRECEDENCE: over-budget wins over second-payload, including a code
+  over-bound`; `the text payload bound and behaviour are unchanged`; `the row is FAILABLE: counting
+  code in the 192 budget or counting characters instead of bytes both read differently`.
+  **Expected (assertions):** `ORDER_RUN_MAX_CODE_BYTES` imported by value is `16_384` / `16 * 1024`;
+  the literal mirrors `const ORDER_RUN_CODE_PAYLOAD_ARG_NAME = 'code'` in `orderRun.ts` and
+  `export const ORDER_CODE_PAYLOAD_ARG_NAME = 'code'` in `OrderConfirmation.tsx` (regex-pinned);
+  `renderOrderRunStepArgs({ code: 'x'.repeat(1000) }) === ''`; `renderOrderRunStepArgs({ name:
+  'blink', code: 'x'.repeat(1000) }) === 'name: blink'`; the boundary facts of F-RM-3; the two
+  mutation controls computed beside the real readings.
+  **FAILS IF:** any of the eight cases is absent or red; the executed count is zero; `ORDER_RUN_MAX_CODE_BYTES`
+  is not exported / not 16 384; a literal mirror drifts from the component; or a mutant leg reads the
+  same as the real predicate. The existing `F-RM-3` `text`/192 assertions stay green unchanged.
 
 ## R-1c / R-3e — the run datum refuses structurally-empty input and carries ONE identity
 
@@ -130,9 +176,10 @@
 |---|---|---|---|
 | F-RM-1 | R-2f (max + `unknown` dominance), R-2e | ST-2 | seam |
 | F-RM-2 | R-3e (run identity, disjoint lane) | ST-2 | seam |
-| F-RM-3 | R-2g (total renderability) | ST-2 | seam |
+| F-RM-3 | R-2g (total renderability; re-cut by Spec #3581: three declared bounds — 8 steps / 192 non-`code` painted chars / 16 384 `code` UTF-8 bytes; payload step `text` OR `code`) | ST-2 (+ #3581 ST-5) | seam |
 | F-RM-4 | R-1c, R-3e (one identity in the datum) | ST-2 | seam |
 | F-RM-5 | NFR-1 (purity) | ST-2 | structural |
+| F-RM-6 | R-2h (Spec #3581 — the `code` bound + `text`/`code` payload rule, QA-authored `orderRun.test.ts` cases) | #3581 ST-5 | seam |
 
 ## What a FAIL looks like
 
