@@ -97,12 +97,13 @@ function Compare-Value {
   $ok = ([string]$Expected -eq [string]$Actual)
   if ($ok) {
     $script:CasePassed++
-    [Console]::Out.WriteLine('CASE ' + $Name + ' PASS')
+    $line = 'CASE ' + $Name + ' PASS'
   } else {
     $script:CaseFailed++
-    [Console]::Out.WriteLine('CASE ' + $Name + ' FAIL expected=[' + [string]$Expected + '] actual=[' + [string]$Actual + ']')
+    $line = 'CASE ' + $Name + ' FAIL expected=[' + [string]$Expected + '] actual=[' + [string]$Actual + ']'
   }
-  return $ok
+  [Console]::Out.WriteLine($line)
+  return $line
 }
 
 function Test-Contains {
