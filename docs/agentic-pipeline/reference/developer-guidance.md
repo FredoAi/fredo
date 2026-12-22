@@ -87,14 +87,20 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   nested heading. Keep the filename stem's ST spelling and the body heading's identical, or move the
   draft out of `.opencode/tmp/<N>/` after your `comment` call, so the `implementation → testing`
   flush cannot repost it (#3468; the machine-side consume-on-post / file-keyed dedupe is
-  M-DEVVERIFY-IDEMPOTENCE / M-DEVVERIFY-TITLE in the `#3468` machine batch note). **For a round-2
-  verification of the same sub-task, reuse the exact `dev-verify-<ST-id>.md` filename the earlier
-  round used** — the flush's idempotency key is the filename/id, so it reports the draft already
-  posted and skips it; a `-round2` suffix derives a different title and the flush re-posts the body
-  as a duplicate comment (#3471: `dev-verify-ST-2-round2.md` re-posted as
-  `## Developer ST-2-round2 — verification`; machine lever M-3471-D in the `#3471` batch note). Any
-  suffix — `-round2`, `-r2`, `-followup` — derives a different title and re-posts the body; #3487
-  re-posted three drafts this way (M-3487-C in the `#3487` batch note).
+  M-DEVVERIFY-IDEMPOTENCE / M-DEVVERIFY-TITLE in the `#3468` machine batch note). Any
+  suffix — `-round2`, `-r2`, `-followup` — derives a different title and, when posted through
+  `comment`, the flush re-posts the body as a duplicate comment; #3487 re-posted three drafts this
+  way (M-3487-C in the `#3487` batch note). **On a RETRY round do NOT reuse the round-1
+  `dev-verify-<ST-id>.md` filename**: the flush's idempotency matches a posted TITLE and is
+  round-blind, so a reused filename is skipped AND the draft is DELETED — round-2 verification
+  evidence can be silently lost (#3507 round 2: both `dev-verify-ST-1.md` and
+  `dev-verify-ST-3.md` were deleted because round-1 comments carried the same titles; recovered
+  only by reposting under `(rework, round 2)` headings). On a retry round write a
+  round-distinguished flush draft (e.g. `dev-verify-ST-1-round2.md` — the title differs from
+  round 1, so the flush posts it once) and let the `implementation → testing` flush publish it,
+  or write the body to a file name the flush does not claim (not `dev-verify-*.md`) and post it
+  through `comment`. The round-blind skip-and-delete machine lever is re-routed as
+  M-DEVVERIFY-CONSUME in the `#3507` batch note.
   **The move-aside is NOT executable by the developer role** — its sandbox denies the move and
   delete verbs — and matching the filename stem to the body heading is NOT enough: #3531's
   `dev-verify-ST-4-ST-5.md` and `dev-verify-ST-6-ST-7.md` were posted via `comment` and re-posted
@@ -297,3 +303,5 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   the same change. Distinct from G-512 (a shared literal), G-633 (an exported surface's
   import-bound dependents) and G-647 (a promise-returning callable inside async act): the
   covering test here may not import the changed function and may spell no changed value.
+- **G-671 (a declaration read resolves the ONE shipped published-source resolver, never the canonical store alone).** When you implement or re-point a consumer of a published app declaration, read it through the ONE shipped resolver that spans every published source (registry canonical copy and in-place addon folder, registry wins for a shared id, the folder declaration pin verified before parse) — fail-closed on an absent, malformed or refused declaration, with no cache. A consumer that reads the canonical registry copy alone silently drops the primary addon-folder route (the declaration is read in place there and has no canonical copy); #3507 round 1's bound turns read 0 rows on that route while a zip-installed control read 2. Commit replacement assertions per source route with an executed reddening control (reverting to the canonical-only read must redden the addon-folder test), and treat the re-point as the deliberate host change the boundary clause allows, recording it in the product docs.
+- **G-672 (per-leg wait constants and the producer's declared completion signal).** Size each wait/correlation leg from its own producer's real timing quoted from both sides — the consumer's own backstop, any sibling leg's pinned constant, and the producer's measured completion latency — and keep a leg with a different work class on its own constant (the nonce TTL follows the correlation that minted it); never reuse a faster leg's pinned constant for slower work and never raise a downstream backstop to accommodate a host wait. Observe the producer's DECLARED completion/error callback (the one the pinned dependency ships) rather than deriving status from shared global state written in an effect that can race the read; keep the prior success terminal for the success arm. Pin both the per-leg bound (a beacon inside the act window accepted, after the read window still expired, and a swapped-constant control that reddens) and the error arm through the declared signal (reverting the wiring reddens it). #3507 round 1: the read leg's 2 000 ms constant cut off a legitimate preview rebuild inside the frontend's 8 000 ms backstop, and the unwired run-completion signal left the error arm unobservable (status stayed rendered, resolved only at the 15 s timeout); round 2 sized the act leg at 6 000 ms with a per-correlation TTL and wired the declared completion signal.
