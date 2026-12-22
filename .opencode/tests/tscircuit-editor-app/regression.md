@@ -216,26 +216,48 @@
 
 ## Slice 1 (Spec #3507) — the "must not change" baseline
 
-> Slice 1 changes: `third-party-apps/tscircuit-editor/fredo-app.json` (the two read rows in
-> `capabilities.orderActions`), `main.js` (the app-mode declaration + the `fredo-order-step`
-> handler), `scripts/tscircuit-app/upstream.patch` + the regenerated
-> `third-party-apps/tscircuit-editor/editor/**` (the read-only editor control bridge),
-> `third-party-apps/tscircuit-editor/README.md` (create) and `docs/ARCHITECTURE.md`. Everything
-> else is the no-change baseline below. A regression case asserts the BEHAVIOUR; a byte comparison
-> is a control beside it, never the proof (G-585).
+> Slice 1 changes (round 2 — the **deliberate** host change set, re-cut by the Fix Plan round 2;
+> the plan's "zero host diff" claim is SUPERSEDED): `third-party-apps/tscircuit-editor/fredo-app.json`
+> (the two read rows in `capabilities.orderActions`), `main.js` (the app-mode declaration + the
+> `fredo-order-step` handler), `scripts/tscircuit-app/upstream.patch` + the regenerated
+> `third-party-apps/tscircuit-editor/editor/**` (the read-only editor control bridge, now wiring
+> `RunFrame`'s `onRunCompleted`), `third-party-apps/tscircuit-editor/README.md` (create),
+> `docs/ARCHITECTURE.md`, and the **two deliberate host files**
+> `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` (ST-4 — the order
+> declaration read resolves the ONE published declaration source) and
+> `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` (ST-5 — the act-leg correlation
+> window `BEACON_RUN_TIMEOUT_MS = 6_000` + the per-correlation nonce TTL) with their test modules.
+> `apps/ui/**` and `apps/opencode-plugin/**` remain zero-diff; `capabilities/**`,
+> `tauri.conf.json`, `scheme.rs` (the CSP), every command/permission/event file, the manifest
+> schema/validator, `main.js`, `fredo-app.json`, `docs/SECURITY.md`,
+> `docs/authoring-applications.md`, `docs/THIRD_PARTY_NOTICES.md`, `docs/FAQ.md`,
+> `provenance.json`, `NOTICE` and `credits.generated.ts` are unchanged. Everything else is the
+> no-change baseline below. A regression case asserts the BEHAVIOUR; a byte comparison is a
+> control beside it, never the proof (G-585).
 
-- [ ] **R-21 — zero host diff: `apps/tauri/**`, `apps/ui/**`, `apps/opencode-plugin/**` are
-  unchanged; notices/credits stay in step.** `git diff origin/main HEAD --stat -- apps/tauri apps/ui
-  apps/opencode-plugin` (empty); Read `docs/THIRD_PARTY_NOTICES.md`; `pnpm --filter @fredo/ui
-  test:run` (the credits staleness gate green).
-  - EXPECTED: zero changed paths under the three host trees; `docs/THIRD_PARTY_NOTICES.md` and the
-    credits artifact unchanged (Slice 1 adds no third-party dependency, so no notice/credits
-    co-change); the credits gate green; the only product docs changed are the Slice 1 paths
-    (`docs/ARCHITECTURE.md`).
-  - FAIL IF: any path under `apps/tauri`, `apps/ui` or `apps/opencode-plugin` changed; a notices or
-    credits path changed with no new dependency; or the credits gate is red.
+- [ ] **R-21 (ST-1, ST-2, ST-4, ST-5) — RE-CUT by the round-2 Fix Plan — the deliberate two-file
+  host change set; `apps/ui/**` and `apps/opencode-plugin/**` unchanged; notices/credits stay in
+  step.** `git diff origin/main HEAD --stat -- apps/tauri/**` must be **exactly**
+  `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` and
+  `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` (no `capabilities/**`,
+  `tauri.conf.json`, command/permission/event file, `scheme.rs` or CSP change);
+  `git diff origin/main HEAD --stat -- apps/ui apps/opencode-plugin` (empty); Read
+  `docs/THIRD_PARTY_NOTICES.md`; `pnpm --filter @fredo/ui test:run` (the credits staleness gate
+  green).
+  - EXPECTED: the `apps/tauri/**` diff is exactly the two deliberate files — `order_actions.rs`
+    (ST-4) and `beacon.rs` (ST-5) with their test modules; zero changed paths under `apps/ui` and
+    `apps/opencode-plugin`; `docs/THIRD_PARTY_NOTICES.md` and the credits artifact unchanged
+    (Slice 1 adds no third-party dependency, so no notice/credits co-change); the credits gate
+    green; the only product docs changed are the Slice 1 paths (`docs/ARCHITECTURE.md`).
+  - FAIL IF: a path under `apps/tauri` outside the two-file set changed (a capability entry, a
+    `tauri.conf.json` edit, a new command/permission/event, a `scheme.rs`/CSP change); any path
+    under `apps/ui` or `apps/opencode-plugin` changed; a notices or credits path changed with no
+    new dependency; or the credits gate is red. **Base note (G-550):** the exact-set diff is read
+    at the tested commit against `origin/main`; the round-1 "zero host diff" reading is superseded
+    (G-555).
 
-- [ ] **R-22 — ACL / CSP / consent unchanged; the editor stays behind #3463 and #3504.** Read
+- [ ] **R-22 (ST-1, ST-2, ST-4, ST-5) — RE-CUT by the round-2 Fix Plan — ACL / CSP / consent
+  unchanged despite the deliberate host change; the editor stays behind #3463 and #3504.** Read
   `apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs` `INSTALLED_APP_CSP`,
   `apps/tauri/src-tauri/capabilities/installed-app-commands.json`,
   `apps/tauri/src-tauri/tauri.conf.json`; run the installed-tier pins
@@ -243,16 +265,21 @@
   `every_other_capability_matches_no_installed_label`,
   `the_host_csp_frames_only_the_fredoapp_origin`,
   `the_local_backend_adds_no_command_no_capability_no_permission`,
-  `the_csp_is_the_baseline_plus_one_exact_port`, `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`);
-  re-run the #3463 acknowledgement gate (F-2) and the #3504 consent gate (F-25).
-  - EXPECTED: `INSTALLED_APP_CSP` byte-identical (the 8-directive baseline); the ordered 8-entry
-    named permission set; both CSPs carry only the one appended
-    `frame-src http://fredoapp.localhost fredoapp:`; `withGlobalTauri` false; the pins green; the
-    editor opens only behind the acknowledgement and the `high-risk.local-backend` consent; no new
-    command, capability, `core:*` grant, CSP change, transport or file-write surface.
+  `the_csp_is_the_baseline_plus_one_exact_port`,
+  `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`); re-run the #3463
+  acknowledgement gate (F-2) and the #3504 consent gate (F-25).
+  - EXPECTED: the two deliberate host files (`order_actions.rs`, `beacon.rs`) change no command,
+    capability, permission, event or CSP — `scheme.rs` is byte-identical, `INSTALLED_APP_CSP` is
+    byte-identical (the 8-directive baseline); the ordered 8-entry named permission set; both CSPs
+    carry only the one appended `frame-src http://fredoapp.localhost fredoapp:`; `withGlobalTauri`
+    false; the `capability_guard` pins green **with their reddening controls** (the ACL audit's
+    widening legs, the CSP audit's widening legs); the editor opens only behind the
+    acknowledgement and the `high-risk.local-backend` consent; no new command, capability, `core:*`
+    grant, CSP change, consent scope, transport or file-write surface.
   - FAIL IF: a permission outside the ordered set appears; a second capability matches an installed
-    label; a new command/capability/CSP directive appears; or a pin is red/deleted/re-cut without a
-    replacement assertion and a reddening control.
+    label; a new command/capability/CSP directive appears; a pin is red/deleted/re-cut without a
+    replacement assertion and a reddening control; or the editor opens without the
+    acknowledgement/consent.
 
 - [ ] **R-23 — the `order` offer schema, observe-only refusal, closed risk vocabulary and halt are
   unchanged.** Read `apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`; run the
@@ -284,14 +311,64 @@
     one-shot `respond`, the outcome halt and the `attemptedEntry` read-risk mapping stay green.
   - FAIL IF: a carrier row reddens on the Slice 1 tip, or a carrier behaviour changed.
 
-- [ ] **R-26 — the editor package's Slice A/B behaviour is unchanged beyond the declared additions.**
-  Re-run `.opencode/tests/tscircuit-editor-app/` rows F-1..F-42 (with the F-5 re-cut noted in
-  `functional.md`).
+- [ ] **R-26 — the editor package's Slice A/B behaviour is unchanged beyond the declared additions;
+  and the revoke-while-open reload reading is decided by the QA-2 discrimination control (Fix Plan
+  round 2).**
+  Part A — re-run `.opencode/tests/tscircuit-editor-app/` rows F-1..F-42 (with the F-5 re-cut noted
+  in `functional.md`).
   - EXPECTED: the honest states (F-4/F-20/F-25/F-33), the local backend lifecycle
     (F-21/F-28/F-29/F-31/F-32), the CSP allowance (F-35..F-40), the offline flow (F-26/F-34) and the
     provenance (F-42) stay green; F-5's re-cut clauses (the two `orderActions` rows, the app-mode /
     handler additions) read green; no other Slice A/B row reddens.
   - FAIL IF: any Slice A/B row reddens on the Slice 1 tip beyond the F-5 re-cut.
+
+  Part B — **the QA-2 discrimination control (R-26 / F-31 revoke-while-open; authored by the QA
+  Expert, executed LIVE by the Tester in the next `## Tests Runs`).** Round 1 observed: revoking
+  `high-risk.local-backend` while the editor is open stops the backend and the host logs
+  `reloaded the live installed-app window … label=installed-tscircuit-editor`, but the child kept
+  the mounted editor (no new `installed-app serve` lines; the capture showed the edited code + PCB).
+  The round-1 tested tree had a zero-diff host tree, so the reading was **unattributed** — it must
+  NOT be re-labelled PASS without this control. Execute the three legs on the tested tip in this
+  order and quote every reading:
+  1. **Fixture control on the tip (the known-green control):** with the `qa3504-backend` fixture
+     app open and its backend running (the shipped `local-backend` F-30/F-31 recipe: install
+     `qa3504-backend`, grant `high-risk.local-backend`, open with `acknowledge: true`; child mirror
+     via `window-a11y.ps1 -TitleLike "QA3504" -NamesOnly` reads `QA3504-MIRROR app=qa3504-backend
+     declares=true mount=<id>` + `QA3504-CONFIG state=running port=P token=present`), revoke
+     `high-risk.local-backend` while the window is open (`installed_app_consent_revoke { appId:
+     "qa3504-backend", capability: "high-risk.local-backend" }`). EXPECTED: the host window reloads
+     — a **new `mount=` id** (fresh `installed-app serve` lines for the re-created iframe) and the
+     child mirror reads `state=consent_required`; `qa3504-backend-probe.ps1 -Action Listeners
+     -ExeLike 'qa3504-backend\files\backend\server.exe'` → `LISTENERS=0`, `-Action Processes
+     -ExeLike 'qa3504-backend'` → `PROCESSES=0`.
+  2. **Editor revoke-while-open on the tip:** with `tscircuit-editor` open and its backend running
+     (F-21), revoke `high-risk.local-backend` (`installed_app_consent_revoke { appId:
+     "tscircuit-editor", capability: "high-risk.local-backend" }`). Read: the current-boot host log (`installed-app backend stopped` +
+     `reloaded the live installed-app window … label=installed-tscircuit-editor` + any NEW
+     `installed-app serve` lines for the re-created document), the probe (`-Action Listeners` →
+     `LISTENERS=0`; `-Action Processes` → `PROCESSES=0`), the child UIA + native capture (the
+     mounted editor or the `consent_required` shell), and the host-window state (new `mount=` id
+     or not).
+  3. **`origin/main` control for the same editor package (pre-Slice-1 host tree, same env recipe):**
+     check out `origin/main` in a throwaway worktree/env (the same `dev-env.ps1` recipe, the same
+     `<repo>/third-party-apps` addon folder — the package files are the pre-Slice-1 `main` ones),
+     open `tscircuit-editor`, grant `high-risk.local-backend`, revoke while open, and record the
+     SAME reading (host log serve lines / new `mount=` id / child state). Quote the tree SHA and
+     the package files it served.
+  - **DECISION RULE (written on the row — apply it mechanically, quote the three readings):**
+    - **fixture GREEN on the tip AND editor RED identically on the tip and `origin/main`** →
+      pre-existing host behaviour (the #3504 reload leg for the editor window), **not a Slice-1
+      regression**: R-26 reads **PASS on the preservation reading** with the control quoted and the
+      finding disclosed in the verdict (routed to the Orchestrator/PO as a pre-existing host defect
+      — no new backlog issue is created from within the spec).
+    - **editor GREEN on `origin/main` and RED on the tip** → **Slice-1 regression**: the round's
+      verdict records **FAIL** and the developer owns the package-side fix in the next step (no
+      product change is pre-authorized here on a guess).
+    - **fixture RED on the tip** → **host regression from ST-4/ST-5** must be fixed before testing.
+  - FAIL IF: R-26 is re-labelled PASS without all three readings quoted; a reading is taken on a
+    tree that is not the tested commit (`origin/main` leg excepted, with its SHA quoted); or the
+    decision rule is not applied to the readings taken. **Non-goals:** no speculative edit to
+    `commands_consent.rs` / host reload code unless the control proves a Slice-1 regression.
 
 - [ ] **R-27 — docs retention: the retained statements stay accurate.** Read `docs/SECURITY.md`
   (`:65` app-mode-as-data; `:237,240,261` installed boundary), `docs/authoring-applications.md`
@@ -301,10 +378,21 @@
     `docs/authoring-applications.md` are unchanged; `docs/FAQ.md` unmodified.
   - FAIL IF: a retained sentence was removed or falsified; or an unexpected doc changed.
 
-- [ ] **R-28 — the prior suites' overlapping rows stay green.** Run the suites named below (or their
-  named pins inside `cargo test --lib` and `pnpm --filter @fredo/ui test:run`).
+- [ ] **R-28 — the prior suites' overlapping rows stay green, with the round-2 re-cuts applied.**
+  Run the suites named below (or their named pins inside `cargo test --lib` and `pnpm --filter
+  @fredo/ui test:run`).
   - EXPECTED: `app-mode`, `installed-order`, `order-loop`, `order-run`, `order-run-model`,
     `order-confirmation`, `order-classification`, `local-backend`, `installed-apps-host`,
     `installed-apps-disclosure`, `installable-apps`, `companion-teleport-binding` regression rows
-    green on the Slice 1 tip.
-  - FAIL IF: any prior suite's row reddens on the Slice 1 tip.
+    green on the Slice 1 tip; and the round-2 QA re-cuts read green as re-cut:
+    `installed-apps-host` **F-46** (silent fixture settles `step-timeout` at the act-leg bound
+    `BEACON_RUN_TIMEOUT_MS = 6_000`, ingress `nonceAgeMs=6000`, still before the 8 000 ms
+    backstop), **F-48** (read-leg bounds `BEACON_TIMEOUT_MS`/`BEACON_NONCE_TTL_MS` = 2 000
+    unchanged; `BEACON_RUN_TIMEOUT_MS = 6_000` added), **R-16** (read/act timeout shapes:
+    read-leg timeout `nonceAgeMs=2000`; act-leg timeout `nonceAgeMs=6000`); `installed-order`
+    **F-18(c)** (read bound unchanged + the act-leg window + per-correlation nonce TTL);
+    `order-run` **F-RUN-15** (withheld run settles at the act-leg bound `BEACON_RUN_TIMEOUT_MS =
+    6_000`, `nonceAgeMs: 6000`); `app-intelligibility` read-leg fixtures unchanged and green (the
+    read leg's `BEACON_TIMEOUT_MS` = `BEACON_NONCE_TTL_MS` = 2 000 is not moved).
+  - FAIL IF: any prior suite's row reddens on the Slice 1 tip, or a prior-suite row still asserts
+    the superseded 2 000 ms act-leg bound / canonical-only order read.

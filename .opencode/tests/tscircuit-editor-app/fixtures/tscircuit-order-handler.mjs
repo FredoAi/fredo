@@ -19,6 +19,13 @@
 // DOM and the stub `window.__FREDO_TSCIRCUIT_EDITOR__` bridge (`getState` /
 // `runPreview`). The handler + the provider are the real shipped code.
 //
+// Scope (Fix Plan round 2): this harness exercises `main.js`'s app-mode
+// declaration + `fredo-order-step` handler ONLY. It does NOT import or execute
+// the real editor control bridge (`scripts/tscircuit-app/upstream.patch` ->
+// the content-hashed editor bundle), so no bridge-shape / `getState()` field /
+// `runPreview()` timeout case lives here — those are bound by the structural
+// pins in F-62 (and E-32 is UNVERIFIED-by-method).
+//
 // Usage:
 //   node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest
 //   node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs
@@ -441,6 +448,19 @@ async function runSubject() {
   await settle()
   results.push(
     case_('order-preview-error', respondIs(calls, { status: 'failed', detail: 'preview-error' }), callsText(calls)),
+  )
+
+  // preview, timeout arm (the bridge's 15 s timeout settles as status:'error',
+  // error:'timeout' — main.js must map it to failed/preview-error, not performed)
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = {
+    version: 1,
+    getState: () => baseState({ previewStatus: 'error', previewError: 'timeout' }),
+    runPreview: async () => ({ status: 'error', error: 'timeout' }),
+  }
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.preview.run' })
+  await settle()
+  results.push(
+    case_('order-preview-timeout', respondIs(calls, { status: 'failed', detail: 'preview-error' }), callsText(calls)),
   )
 
   // preview, bridge absent -> refused/editor-unavailable

@@ -407,7 +407,7 @@
 
 ## NFR — bounded, settling, buildable
 
-- [ ] **F-RUN-15 `[live]` — a HEALTHY installed document that WITHHOLDS its report: the run settles on the HOST's bound (2000 ms), exactly once.**
+- [ ] **F-RUN-15 `[live]` — a HEALTHY installed document that WITHHOLDS its report: the run settles on the HOST's act-leg bound (`BEACON_RUN_TIMEOUT_MS = 6000` ms; RE-CUT by Spec #3507 round 2 / ST-5), exactly once.**
   **DRIVE (exact, and the only drill this row accepts):** install the regenerated `qa3433-notes` (the
   archive carrying the withhold token — a stale install does NOT have the lever), open it, then drive ONE
   confirmed run of the app-local step
@@ -422,19 +422,23 @@
      **`QA3433-LOG steps=1 source=agent last=notes.focus outcome=held`** (read natively: the installed
      window is unreachable by `tauri_webview_*`) — the instruction arrived, the app is not broken, it is
      silent;
-  2. **the run settles on the host's bound:** `detail: 'step-timeout'`, **inside 4 s of submit**
-     (the host's `BEACON_TIMEOUT_MS = 2000`, `beacon.rs:148`, applied at `:1316`);
+  2. **the run settles on the host's act-leg bound:** `detail: 'step-timeout'`, **inside the act-leg
+     window plus margin (~7 s of submit — still below the 8000 ms backstop)**
+     (the host's `BEACON_RUN_TIMEOUT_MS = 6000` ms, `beacon.rs` — re-cut by Spec #3507 round 2 /
+     ST-5; the read leg's `BEACON_TIMEOUT_MS = 2000` ms is unchanged and is NOT this run's timer);
   3. **ONE settle sentence** (the unanswered family's, keyed by the token `step-timeout` — never a second);
   4. **ONE `llm-done`** for the turn;
   5. **the ingress span is the TIP reading, not the historical one:** `telemetry_spans` for
      `installed.beacon.ingress` on THIS drive reads **`reason: "timeout"`**, `accepted: false`,
-     **`payloadBytes: 0`**, and a **real nonce age `nonceAgeMs: 2000`** (a `-1` would be the `not-open`
+     **`payloadBytes: 0`**, and a **real nonce age `nonceAgeMs: 6000`** (the act-leg window's age —
+     a `2000` would be the read-leg bound, the wrong bound for a run; a `-1` would be the `not-open`
      branch, i.e. the wrong drive); the span's timestamp must be inside this drive's window;
   6. **the next turn starts clean:** `readOrderGrants().length` is **0** after the settle and a second
      identical turn paints a NEW confirmation (no carried grant).
   **THE TWO LAYERS, so no verdict reads a false failure:**
-  - **deciding timer: `BEACON_TIMEOUT_MS = 2000`** (`beacon.rs:148`, applied at `:1316`). The receipt that
-    proves it is the ingress span above.
+  - **deciding timer: `BEACON_RUN_TIMEOUT_MS = 6000`** (the act leg's own correlation window,
+    `beacon.rs` — re-cut by Spec #3507 round 2 / ST-5; the read leg's `BEACON_TIMEOUT_MS = 2000`
+    is unchanged and does not govern a run). The receipt that proves it is the ingress span above.
   - **backstop, NOT the deciding timer: `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`**
     (`shared/app-agent/index.ts:288`, documented at `:285-288`: *"BOTH legs, so the host always settles
     first with a typed reason and this await is never the deciding timer"*). It is a real await for a
@@ -442,8 +446,9 @@
     unexercised must NOT read that as a failure.
   **FAILS IF:** the app's mirror shows `outcome=held` **absent** (the lever did not reach the document — a
   stale archive, or the token misspelled), the mirror shows `steps=0` (nothing was dispatched), the run is
-  still unsettled 4 s after submit, the detail is not `step-timeout`, the ingress span reads `not-open` /
-  `nonceAgeMs:-1` (that is the wrong drive) or is missing, two settle sentences or two `llm-done` appear,
+  still unsettled ~7 s after submit, the detail is not `step-timeout`, the ingress span reads `not-open` /
+  `nonceAgeMs:-1` (that is the wrong drive) or is missing, a timeout ingress reads `nonceAgeMs: 2000`
+  (the old read-leg bound — the run settled on the wrong timer), two settle sentences or two `llm-done` appear,
   the outcome reads `performed`, a grant survives the settle, or `INSTALLED_ORDER_RUN_TIMEOUT_MS` is
   reported as the deciding timer.
   **Edge:** a healthy app that answers `ok:false` with a `reason` (settles early, still one sentence —

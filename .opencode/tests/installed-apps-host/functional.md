@@ -1065,17 +1065,20 @@ F-8/F-18 typed outcome).
   `telemetry_spans` (or a settle of 1 s or more after the composer is present), then take + emit.
   Round-2 drive-timing observation: a send-over to a window whose `companion-teleport` listener is not
   yet armed lands in `main` — re-drive after the window is loaded; not a product defect.
-  **Expected:** the run settles at the host's bound (`BEACON_TIMEOUT_MS` = 2000 ms; record token
-  `step-timeout`, host reason `timeout`) and NOT on the 8000 ms backstop; the frame's mirror reads
-  `QA3564-LOG steps=1 last=relay.mark source=agent` and `QA3564-MARK note=alpha` (the instruction
-  ARRIVED through the relay and the app accepted it — the timeout is the app's silence, not a relay
-  failure); the `telemetry_spans` ingress row (correlation-branch shape) reads
-  `session_id='qa3564-silent'`, `appId='qa3564-silent'`, `reason='timeout'`, `accepted=false`,
-  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'` (quote the count of timeout rows in the
-  drive window).
-  **FAIL IF:** the settle takes longer than ~4 s (the 8000 ms backstop), the ingress row reads
-  `not-open` or `accepted=true`, the frame mirror stays `steps=0` (the instruction never reached the
-  frame — the relay defect world), or a new refusal token appears.
+  **Expected:** the run settles at the host's ACT-LEG bound (`BEACON_RUN_TIMEOUT_MS` = 6000 ms —
+  re-cut by Spec #3507 round 2 / ST-5; record token `step-timeout`, host reason `timeout`) and NOT
+  on the 8000 ms backstop; the read leg's `BEACON_TIMEOUT_MS` = 2000 ms is unchanged and is NOT
+  this run's timer; the frame's mirror reads `QA3564-LOG steps=1 last=relay.mark source=agent` and
+  `QA3564-MARK note=alpha` (the instruction ARRIVED through the relay and the app accepted it — the
+  timeout is the app's silence, not a relay failure); the `telemetry_spans` ingress row
+  (correlation-branch shape) reads `session_id='qa3564-silent'`, `appId='qa3564-silent'`,
+  `reason='timeout'`, `accepted=false`, `payloadBytes=0`, **`nonceAgeMs=6000`** (the act-leg
+  window's age — a `2000` would be the read leg, the wrong bound for this leg),
+  `kind='agent-snapshot'` (quote the count of timeout rows in the drive window).
+  **FAIL IF:** the settle takes longer than the act-leg bound plus margin (~7 s — still below the
+  8000 ms backstop), or settles at the old 2 000 ms read-leg bound (a `nonceAgeMs=2000` timeout
+  row), the ingress row reads `not-open` or `accepted=true`, the frame mirror stays `steps=0` (the
+  instruction never reached the frame — the relay defect world), or a new refusal token appears.
   **Reading rule (ST-8/ST-9 — additive):** the mount's population read produces population-read
   ingress rows (an accepted row for `qa3564-silent`'s snapshot leg — raw-ingress shape — and
   `not-open` rows for closed installed apps — correlation-branch shape); these are expected at every
@@ -1123,13 +1126,17 @@ F-8/F-18 typed outcome).
   the confirm click (attribute it by time relative to the confirm and quote the count of oversize
   rows in the window).
 
-- [ ] **F-48 (QA-2.3d, R-2.3, ST-3) [structural]** — The refusal vocabulary and the bounds are unchanged
-  (committed pins), including the members not live-inducible this round.
+- [ ] **F-48 (QA-2.3d, R-2.3, ST-3) [structural] — RE-CUT by Spec #3507 round 2 (ST-5) — The refusal
+  vocabulary and the bounds: the read-leg bounds are unchanged, the act leg has its own window.**
   **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::beacon'`.
   **Expected:** the pins green: `every_outcome_maps_to_the_plans_reason_string` (the eight outcome reasons
   `accepted`/`oversize`/`missing-nonce`/`unknown-nonce`/`expired`/`malformed`/`chunk-incomplete` and the
   `BeaconFailure` reasons `timeout`/`not-open`/`eval-failed`/`invalid-report`/`invalid-app`); the bounds
-  `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000, `BEACON_NONCE_STORE_CAP` 64, `BEACON_MAX_BYTES`
+  `BEACON_TIMEOUT_MS` 2000 (read leg, unchanged), `BEACON_NONCE_TTL_MS` 2000 (read leg, unchanged),
+  **`BEACON_RUN_TIMEOUT_MS` 6000** (the act leg's own correlation window, below the frontend's
+  `INSTALLED_ORDER_RUN_TIMEOUT_MS` = 8000 — Spec #3507 round 2 / ST-5), the per-correlation nonce TTL
+  (a nonce minted for a 6 s act-leg window accepts a beacon at 2 500 ms and expires at 6 001 ms; a
+  read-leg nonce still expires at 2 001 ms), `BEACON_NONCE_STORE_CAP` 64, `BEACON_MAX_BYTES`
   16384, `BEACON_MAX_NODES` 120, `RUN_REPORT_MAX_NODES` 24; `the_ingress_span_names_itself_and_carries_the_typed_reason`;
   the `read_order_step_outcomes` refusal pins (an undeclared action id, an out-of-range index, a duplicate
   index, a non-array `outcomes` → typed `invalid-report`).
