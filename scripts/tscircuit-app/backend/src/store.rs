@@ -1,5 +1,6 @@
 //! `store.rs` - design / package / file persistence for the tscircuit Editor
-//! local backend (Spec #3568, ST-1).
+//! local backend (Spec #3568, ST-1; the saved-design library: Spec #3581,
+//! ST-1a).
 //!
 //! EVERY write this backend makes lands under `FREDO_LOCAL_BACKEND_DATA_DIR`
 //! (the host sets it, and makes it the process's `current_dir`) and nowhere
@@ -9,6 +10,12 @@
 //!   the plan's Binding Names Block pins:
 //!   `{"version":1,"id":"<designId>","name":"<name>","files":{"<path>":"<text>"},"updatedAt":"<rfc3339>"}`
 //!   This is the file the QA probe `-Action DesignFile` reads.
+//! - `designs/saved/<designId>.json` - the saved-design library (Spec #3581,
+//!   ST-1a): one saved copy per slugged design name, in the SAME shape as the
+//!   working design. `save_design_copy` writes it from the working design's
+//!   files; `list_saved_designs` lists the saved copies ordered by
+//!   `design_id` ascending; `load_design_copy` replaces the working design's
+//!   files + name from it and rewrites `designs/<designId>.json`.
 //! - `packages.json` - the local package / package-release / package-file
 //!   registry (the `/api/packages/*`, `/api/package_releases/*` and
 //!   `/api/package_files/*` families).
@@ -49,6 +56,14 @@ pub const DESIGN_NAME: &str = "default";
 const DESIGN_VERSION: u64 = 1;
 
 const DESIGNS_DIR: &str = "designs";
+
+/// The saved-design subdirectory under `designs/` (Spec #3581, ST-1a):
+/// saved copies live at `designs/saved/<designId>.json`.
+pub const SAVED_DESIGNS_SUBDIR: &str = "saved";
+
+/// The maximum length of a saved-design id (a slug, `^[a-z0-9][a-z0-9-]*$`).
+const MAX_DESIGN_ID_LEN: usize = 64;
+
 const PACKAGES_FILENAME: &str = "packages.json";
 const ACCESS_LOG_FILENAME: &str = "backend-access.log";
 
@@ -128,6 +143,27 @@ pub struct ReleaseUpdate<'a> {
     pub is_latest: Option<bool>,
     pub commit_sha: Option<&'a str>,
     pub ready_to_build: Option<bool>,
+}
+
+/// One saved design's summary (`POST /api/designs/save`,
+/// `GET /api/designs/list`; Spec #3581, ST-1a).
+#[derive(Debug, Clone)]
+pub struct SavedDesign {
+    pub design_id: String,
+    pub name: String,
+    pub updated_at: String,
+    pub file_count: usize,
+}
+
+/// The working design after a saved copy replaced its files + name
+/// (`POST /api/designs/load`; Spec #3581, ST-1a).
+#[derive(Debug, Clone)]
+pub struct DesignSnapshot {
+    pub version: u64,
+    pub id: String,
+    pub name: String,
+    pub updated_at: String,
+    pub files: BTreeMap<String, String>,
 }
 
 /// A store refusal mapped onto an HTTP answer by the caller.
@@ -264,6 +300,171 @@ impl Store {
                 .collect(),
             _ => self.events.iter().collect(),
         }
+    }
+
+    // -- saved-design library (Spec #3581, ST-1a) ----------------------------
+
+    /// Save a copy of the working design under `designs/saved/<design_id>.json`
+    /// (`POST /api/designs/save`). `name` omitted uses the working design's
+    /// current name; a blank name is `400 invalid_request`. The design id is
+    /// `design_slug(name)`; a same-id save overwrites the existing saved copy.
+    /// Saving does NOT touch the working design (`designs/default.json`).
+    pub fn save_design_copy(&self, name: Option<&str>) -> Result<SavedDesign, StoreError> {
+        let resolved_name = match name {
+            Some(value) => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    return Err(StoreError::Invalid(
+                        "name must not be blank.".to_string(),
+                    ));
+                }
+                trimmed.to_string()
+            }
+            None => self.design_name.clone(),
+        };
+        if resolved_name.trim().is_empty() {
+            return Err(StoreError::Invalid(
+                "name must not be blank.".to_string(),
+            ));
+        }
+        let design_id = design_slug(&resolved_name)?;
+        let saved_dir = self.saved_designs_dir();
+        fs::create_dir_all(&saved_dir).map_err(|error| {
+            StoreError::Io(format!(
+                "could not create {}: {error}",
+                saved_dir.display()
+            ))
+        })?;
+        let updated_at = now_rfc3339();
+        let content = design_file_json(&design_id, &resolved_name, &self.files, &updated_at);
+        fs::write(self.saved_design_path(&design_id), content.as_bytes())
+            .map_err(|error| StoreError::Io(format!("could not write the saved design: {error}")))?;
+        Ok(SavedDesign {
+            design_id,
+            name: resolved_name,
+            updated_at,
+            file_count: self.files.len(),
+        })
+    }
+
+    /// List the saved designs under `designs/saved/`, ordered by `design_id`
+    /// ascending (`GET /api/designs/list`). A missing directory is an empty
+    /// list; unreadable or unparseable entries are skipped.
+    pub fn list_saved_designs(&self) -> Result<Vec<SavedDesign>, StoreError> {
+        let dir = self.saved_designs_dir();
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(&dir).map_err(|error| {
+            StoreError::Io(format!("could not read {}: {error}", dir.display()))
+        })?;
+        let mut designs: Vec<SavedDesign> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(_) => continue,
+            };
+            let parsed = match json::parse(&text) {
+                Ok(parsed) => parsed,
+                Err(_) => continue,
+            };
+            let fallback_id = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("")
+                .to_string();
+            let design_id = match parsed.get("id").and_then(Json::as_str) {
+                Some(id) if !id.is_empty() => id.to_string(),
+                _ => fallback_id,
+            };
+            if design_id.is_empty() {
+                continue;
+            }
+            let name = parsed
+                .get("name")
+                .and_then(Json::as_str)
+                .unwrap_or(&design_id)
+                .to_string();
+            let updated_at = parsed
+                .get("updatedAt")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            let file_count = match parsed.get("files") {
+                Some(Json::Object(files)) => files.len(),
+                _ => 0,
+            };
+            designs.push(SavedDesign {
+                design_id,
+                name,
+                updated_at,
+                file_count,
+            });
+        }
+        designs.sort_by(|left, right| left.design_id.cmp(&right.design_id));
+        Ok(designs)
+    }
+
+    /// Replace the working design's files + name from
+    /// `designs/saved/<design_id>.json` (`POST /api/designs/load`), rewrite
+    /// `designs/<designId>.json` (`designs/default.json`), push a
+    /// `FILE_UPDATED` event per loaded path, and return the resulting working
+    /// design. An invalid id is `400 invalid_request`; a missing saved copy is
+    /// `404 not_found`.
+    pub fn load_design_copy(&mut self, design_id: &str) -> Result<DesignSnapshot, StoreError> {
+        validate_design_id(design_id)?;
+        let path = self.saved_design_path(design_id);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StoreError::NotFound(format!(
+                    "No saved design matches {design_id}."
+                )));
+            }
+            Err(error) => {
+                return Err(StoreError::Io(format!(
+                    "could not read the saved design: {error}"
+                )));
+            }
+        };
+        let parsed = json::parse(&text).map_err(|message| {
+            StoreError::Io(format!("the saved design is unreadable: {message}"))
+        })?;
+        let saved_name = match parsed.get("name").and_then(Json::as_str) {
+            Some(value) if !value.trim().is_empty() => value.to_string(),
+            _ => design_id.to_string(),
+        };
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(Json::Object(entries)) = parsed.get("files") {
+            for (file_path, value) in entries {
+                if let Some(content) = value.as_str() {
+                    files.insert(file_path.clone(), content.to_string());
+                }
+            }
+        }
+        let now = now_rfc3339();
+        self.design_name = saved_name;
+        self.files = files;
+        self.design_updated_at = now.clone();
+        let loaded_paths: Vec<String> = self.files.keys().cloned().collect();
+        for file_path in loaded_paths {
+            self.push_event("FILE_UPDATED", file_path, now.clone());
+        }
+        self.save_design().map_err(StoreError::Io)?;
+        Ok(DesignSnapshot {
+            version: DESIGN_VERSION,
+            id: self.design_id.clone(),
+            name: self.design_name.clone(),
+            updated_at: self.design_updated_at.clone(),
+            files: self.files.clone(),
+        })
     }
 
     // -- packages ------------------------------------------------------------
@@ -590,6 +791,16 @@ impl Store {
             .join(format!("{}.json", self.design_id))
     }
 
+    fn saved_designs_dir(&self) -> PathBuf {
+        self.data_dir
+            .join(DESIGNS_DIR)
+            .join(SAVED_DESIGNS_SUBDIR)
+    }
+
+    fn saved_design_path(&self, design_id: &str) -> PathBuf {
+        self.saved_designs_dir().join(format!("{design_id}.json"))
+    }
+
     fn load_design(&mut self) {
         let path = self.design_path();
         let text = match fs::read_to_string(&path) {
@@ -627,27 +838,12 @@ impl Store {
     }
 
     fn save_design(&self) -> Result<(), String> {
-        let mut out = String::new();
-        out.push_str("{\"version\":");
-        out.push_str(&DESIGN_VERSION.to_string());
-        out.push_str(",\"id\":\"");
-        json::escape_into(&self.design_id, &mut out);
-        out.push_str("\",\"name\":\"");
-        json::escape_into(&self.design_name, &mut out);
-        out.push_str("\",\"files\":{");
-        for (index, (file_path, text)) in self.files.iter().enumerate() {
-            if index > 0 {
-                out.push(',');
-            }
-            out.push('"');
-            json::escape_into(file_path, &mut out);
-            out.push_str("\":\"");
-            json::escape_into(text, &mut out);
-            out.push('"');
-        }
-        out.push_str("},\"updatedAt\":\"");
-        json::escape_into(&self.design_updated_at, &mut out);
-        out.push_str("\"}");
+        let out = design_file_json(
+            &self.design_id,
+            &self.design_name,
+            &self.files,
+            &self.design_updated_at,
+        );
         fs::write(self.design_path(), out.as_bytes())
             .map_err(|error| format!("could not write the design file: {error}"))
     }
@@ -913,6 +1109,98 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
         Some(text) if !text.is_empty() => Some(text),
         _ => None,
     }
+}
+
+/// A design file's JSON body, shared by the working design
+/// (`designs/<designId>.json`) and a saved copy
+/// (`designs/saved/<designId>.json`): the pinned shape
+/// `{"version":1,"id":"<designId>","name":"<name>","files":{"<path>":"<text>"},"updatedAt":"<rfc3339>"}`.
+fn design_file_json(
+    id: &str,
+    name: &str,
+    files: &BTreeMap<String, String>,
+    updated_at: &str,
+) -> String {
+    let mut out = String::new();
+    out.push_str("{\"version\":");
+    out.push_str(&DESIGN_VERSION.to_string());
+    out.push_str(",\"id\":\"");
+    json::escape_into(id, &mut out);
+    out.push_str("\",\"name\":\"");
+    json::escape_into(name, &mut out);
+    out.push_str("\",\"files\":{");
+    for (index, (file_path, text)) in files.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        json::escape_into(file_path, &mut out);
+        out.push_str("\":\"");
+        json::escape_into(text, &mut out);
+        out.push('"');
+    }
+    out.push_str("},\"updatedAt\":\"");
+    json::escape_into(updated_at, &mut out);
+    out.push_str("\"}");
+    out
+}
+
+/// Slug a saved design's display name into its `design_id`
+/// (`^[a-z0-9][a-z0-9-]*$`, max 64): lowercase ASCII letters and digits,
+/// every other run collapsed to one `-`, no leading/trailing `-`. Refuses a
+/// name with no ASCII letter or digit as `400 invalid_request`.
+pub fn design_slug(name: &str) -> Result<String, StoreError> {
+    let mut slug = String::new();
+    let mut pending_dash = false;
+    for ch in name.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            if pending_dash && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_dash = false;
+            slug.push(lower);
+        } else if !slug.is_empty() {
+            pending_dash = true;
+        }
+    }
+    if slug.len() > MAX_DESIGN_ID_LEN {
+        slug.truncate(MAX_DESIGN_ID_LEN);
+        while slug.ends_with('-') {
+            slug.pop();
+        }
+    }
+    if slug.is_empty() {
+        return Err(StoreError::Invalid(
+            "name must contain a letter or digit.".to_string(),
+        ));
+    }
+    Ok(slug)
+}
+
+/// A saved-design id must match `^[a-z0-9][a-z0-9-]*$` and be at most 64
+/// characters (also the path-traversal guard for `designs/saved/<id>.json`).
+fn validate_design_id(design_id: &str) -> Result<(), StoreError> {
+    if design_id.is_empty() {
+        return Err(StoreError::Invalid("design_id is required.".to_string()));
+    }
+    if design_id.len() > MAX_DESIGN_ID_LEN {
+        return Err(StoreError::Invalid(format!(
+            "design_id is longer than {MAX_DESIGN_ID_LEN} characters."
+        )));
+    }
+    let bytes = design_id.as_bytes();
+    let first = bytes[0];
+    let valid_first = first.is_ascii_lowercase() || first.is_ascii_digit();
+    let valid_rest = bytes
+        .iter()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-');
+    if !valid_first || !valid_rest {
+        return Err(StoreError::Invalid(
+            "design_id must match ^[a-z0-9][a-z0-9-]*$.".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn bool_text(value: bool) -> &'static str {

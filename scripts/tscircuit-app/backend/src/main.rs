@@ -12,7 +12,8 @@
 //!   (elsewhere), `Access-Control-Allow-Headers: authorization, content-type`,
 //!   `OPTIONS` -> `204`;
 //! - serves the `/api` routes the editor core calls (`/api/health`,
-//!   `/api/files/{upsert,get,list}`, `/api/events/{list,create}`,
+//!   `/api/files/{upsert,get,list}`, `/api/designs/{save,list,load}` (the
+//!   saved-design library, Spec #3581 ST-1a), `/api/events/{list,create}`,
 //!   `/api/packages/*`, `/api/package_releases/*`, `/api/package_files/*`);
 //! - an online-only family (orders, accounts, AI, github, datasheets, ...)
 //!   answers `503 {"error":{"error_code":"offline_unavailable","message":"This
@@ -21,7 +22,7 @@
 //! - logs one `<method> <path> <status>` line per request to
 //!   `$FREDO_LOCAL_BACKEND_DATA_DIR/backend-access.log` - never the token;
 //! - persists designs under `$FREDO_LOCAL_BACKEND_DATA_DIR/designs/<designId>.json`
-//!   (see `store.rs`).
+//!   and saved copies under `designs/saved/<designId>.json` (see `store.rs`).
 //!
 //! NON-GOALS / INVARIANTS: zero third-party crates (`std` only), no child
 //! process, no external network, no write outside `FREDO_LOCAL_BACKEND_DATA_DIR`,
@@ -41,7 +42,8 @@ use std::time::Duration;
 
 use json::Json;
 use store::{
-    Package, PackageRelease, ReleaseDraft, ReleaseUpdate, Store, StoreError, StoredFile,
+    DesignSnapshot, Package, PackageRelease, ReleaseDraft, ReleaseUpdate, SavedDesign, Store,
+    StoreError, StoredFile,
 };
 
 const PORT_ENV: &str = "FREDO_LOCAL_BACKEND_PORT";
@@ -541,6 +543,9 @@ fn route(request: &Request, shared: &Shared) -> HttpResponse {
         ("POST", "/api/files/upsert") => files_upsert(request, &mut store),
         ("GET", "/api/files/get") => files_get(request, &store),
         ("GET", "/api/files/list") => files_list(&store),
+        ("POST", "/api/designs/save") => designs_save(request, &store),
+        ("GET", "/api/designs/list") => designs_list(&store),
+        ("POST", "/api/designs/load") => designs_load(request, &mut store),
         ("GET", "/api/events/list") => events_list(request, &store),
         ("POST", "/api/events/create") => json_body(200, String::from("{\"ok\":true}")),
         ("POST", "/api/packages/create") => packages_create(request, &mut store),
@@ -684,6 +689,113 @@ fn events_list(request: &Request, store: &Store) -> HttpResponse {
     }
     body.push_str("]}");
     json_body(200, body)
+}
+
+// ---------------------------------------------------------------------------
+// Designs (the saved-design library; Spec #3581, ST-1a)
+// ---------------------------------------------------------------------------
+
+fn saved_design_json(design: &SavedDesign) -> String {
+    let mut out = String::from("{\"design_id\":\"");
+    json::escape_into(&design.design_id, &mut out);
+    out.push_str("\",\"name\":\"");
+    json::escape_into(&design.name, &mut out);
+    out.push_str("\",\"updated_at\":\"");
+    json::escape_into(&design.updated_at, &mut out);
+    out.push_str("\",\"file_count\":");
+    out.push_str(&design.file_count.to_string());
+    out.push('}');
+    out
+}
+
+fn design_snapshot_json(design: &DesignSnapshot) -> String {
+    let mut out = String::from("{\"version\":");
+    out.push_str(&design.version.to_string());
+    out.push_str(",\"id\":\"");
+    json::escape_into(&design.id, &mut out);
+    out.push_str("\",\"name\":\"");
+    json::escape_into(&design.name, &mut out);
+    out.push_str("\",\"files\":{");
+    for (index, (file_path, text)) in design.files.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        json::escape_into(file_path, &mut out);
+        out.push_str("\":\"");
+        json::escape_into(text, &mut out);
+        out.push('"');
+    }
+    out.push_str("},\"updatedAt\":\"");
+    json::escape_into(&design.updated_at, &mut out);
+    out.push_str("\"}");
+    out
+}
+
+/// `POST /api/designs/save` - `{ "name"?: string }`; saves a copy of the
+/// working design under `designs/saved/<design_id>.json`; 200
+/// `{ "design": { "design_id", "name", "updated_at", "file_count" } }`.
+fn designs_save(request: &Request, store: &Store) -> HttpResponse {
+    let body = match parse_body_object(request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let name = match body.get("name") {
+        Some(Json::String(value)) => Some(value.as_str()),
+        Some(Json::Null) | None => None,
+        _ => {
+            return error_response(400, "invalid_request", "name must be a string.");
+        }
+    };
+    match store.save_design_copy(name) {
+        Ok(saved) => json_body(
+            200,
+            format!("{{\"design\":{}}}", saved_design_json(&saved)),
+        ),
+        Err(error) => store_error(error),
+    }
+}
+
+/// `GET /api/designs/list` - `{ "designs": [ { "design_id", "name",
+/// "updated_at", "file_count" } ] }` ordered by `design_id` ascending.
+fn designs_list(store: &Store) -> HttpResponse {
+    let designs = match store.list_saved_designs() {
+        Ok(designs) => designs,
+        Err(error) => return store_error(error),
+    };
+    let mut body = String::from("{\"designs\":[");
+    for (index, design) in designs.iter().enumerate() {
+        if index > 0 {
+            body.push(',');
+        }
+        body.push_str(&saved_design_json(design));
+    }
+    body.push_str("]}");
+    json_body(200, body)
+}
+
+/// `POST /api/designs/load` - `{ "design_id": string }`; replaces the working
+/// design's files + name from the saved copy, rewrites `designs/default.json`,
+/// pushes `FILE_UPDATED` events for the loaded paths, and returns the working
+/// design `{ "design": { "version", "id", "name", "files", "updatedAt" } }`.
+fn designs_load(request: &Request, store: &mut Store) -> HttpResponse {
+    let body = match parse_body_object(request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let design_id = match body.get("design_id") {
+        Some(Json::String(value)) if !value.is_empty() => value.as_str(),
+        Some(Json::String(_)) | Some(Json::Null) | None => {
+            return error_response(400, "invalid_request", "design_id is required.");
+        }
+        _ => {
+            return error_response(400, "invalid_request", "design_id must be a string.");
+        }
+    };
+    match store.load_design_copy(design_id) {
+        Ok(design) => json_body(200, format!("{{\"design\":{}}}", design_snapshot_json(&design))),
+        Err(error) => store_error(error),
+    }
 }
 
 // ---------------------------------------------------------------------------

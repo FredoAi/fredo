@@ -1383,82 +1383,158 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   on mount and on any install/remove/disable, so a cold boot registers the surfaces without a manual
   re-read.
 
-- **The tscircuit editor's companion control — the first third-party app with a declared order surface and an app mode (Spec #3507, Slice 1).**
+- **The tscircuit editor's companion control — the first third-party app with a declared order surface and an app mode (Spec #3507, Slice 1: the read surface; Spec #3581: the editing surface and the bounded `code` disclosure).**
   The shipped tscircuit editor package (`third-party-apps/tscircuit-editor/`, appId
-  `tscircuit-editor`, `manifestVersion: 4`) declares exactly **two** order actions in its own
-  `capabilities.orderActions` — `tscircuit.design.read` (label `Read the design`) and
-  `tscircuit.preview.run` (label `Run preview`), both `risk: "read"`, `undoable: false`,
-  `args: []`, and **app-local** (neither row carries a `hostAction`, so
-  `installedOrderExecutorFor` derives `mode: "local"`), neither carrying a `consequence`; no other
-  action is declared. **Catalogue visibility reads the ONE published declaration source per call:**
-  the host validates the two rows against `applications/installed_apps/order_actions.rs` and
-  resolves the declaration per call through
+  `tscircuit-editor`, `manifestVersion: 4`) declares **six** order actions in its own
+  `capabilities.orderActions` — the two Slice 1 read rows and the four editing rows added by
+  Spec #3581, in that declaration order, every row **app-local** (none carries a `hostAction`, so
+  `installedOrderExecutorFor` derives `mode: "local"`): `tscircuit.design.read` (label
+  `Read the design`) and `tscircuit.preview.run` (label `Run preview`), both `risk: "read"`,
+  `undoable: false`, `args: []`, preserved unchanged; then `tscircuit.design.create` (label
+  `Create design`, `risk: "changing"`, `undoable: true`, args `name` optional and `code` optional),
+  `tscircuit.code.edit` (label `Edit circuit code`, `risk: "changing"`, `undoable: true`, args
+  `code` required), `tscircuit.design.save` (label `Save design`, `risk: "changing"`, `undoable:
+  false`, args `name` optional, consequence `Replaces a previously saved copy of this design.`)
+  and `tscircuit.design.load` (label `Load design`, `risk: "destructive"`, `undoable: false`, args
+  `designId` required, consequence `Replaces the design currently open; unsaved changes are
+  lost.`). No other action is declared — `tscircuit.export.manufacture` is **not** declared on
+  this slice (it moved to the follow-up export slice #3584), and this slice ships no export
+  bridge method, export backend route or bundled converter; a non-`read` action declares a
+  `consequence` iff it is not undoable. **Catalogue visibility reads the ONE published declaration
+  source per call:** the host validates the six rows against
+  `applications/installed_apps/order_actions.rs` and resolves the declaration per call through
   `addon_source::read_published_declaration` — a registry package's canonical `manifest.json` or an
   addon-folder app's own `<folder>/fredo-app.json`, with the registry winning a shared id and the
   folder declaration pin verified before the declaration is parsed, fail-closed to zero actions on
-  any refusal — so **both** install routes carry the two rows on the installed-agent reply's `orders`
-  key. The installed host window (`InstalledAppHost.tsx`, identity `installed-tscircuit-editor`)
-  mounts the shipped population
+  any refusal — so **both** install routes carry the six rows on the installed-agent reply's
+  `orders` key. The installed host window (`InstalledAppHost.tsx`, identity
+  `installed-tscircuit-editor`) mounts the shipped population
   hook `useInstalledOrderPopulation()`, which registers the declarations through
   `registerInstalledOrderSurface` — so the companion's
   `agentBridgeFor('tscircuit-editor').query({ kind: 'catalogue' })` reads them at `host` scope
-  (`orderActionCount: 2`, `orderSurfaceScope: 'host'`) in the same webview. **The app mode is the
+  (`orderActionCount: 6`, `orderSurfaceScope: 'host'`) in the same webview. **The app mode is the
   shipped third-party declaration:** the wrapper (`main.js`) sets
   `window.__FREDO_APP_MODE__ = { prompt: TSCIRCUIT_APP_MODE_PROMPT, context: tscircuitAppModeContext }`
   in its framed `fredoapp` document — read fresh by the host-authored reporter on every
   installed-agent report, never cached — and `tscircuitAppModeContext()` builds
-  `{ version: 1, appId: 'tscircuit-editor', entries }` from the read-only editor control bridge's
-  live state (`design.name` ≤ 128 chars, `design.mainFile` ≤ 256 chars, `design.fileCount`,
+  `{ version: 1, appId: 'tscircuit-editor', entries }` from the editor control bridge's live
+  state (`design.name` ≤ 128 chars, `design.mainFile` ≤ 256 chars, `design.fileCount`,
   `design.files` ≤ 512 chars and omitted when longer, `design.code` ≤ 4096 UTF-8 bytes on a
   code-point boundary, `design.codeTruncated: 'true'` iff it was cut, `preview.status` in
-  `idle | running | rendered | error`, and `preview.error` ≤ 512 bytes only when the status is
-  `error`), returning `null` when the bridge is absent (prompt-only); the prompt is the exact
-  literal within 4096 bytes and the serialized context stays within 8192 bytes, and the context
-  reaches the bound turn through the shipped
-  `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` slot order. **The editor
-  control bridge is read-only** (`window.__FREDO_TSCIRCUIT_EDITOR__` = `{ version: 1, getState(),
-  runPreview() }`, added to `scripts/tscircuit-app/upstream.patch` and the regenerated bundle):
+  `idle | running | rendered | error`, `preview.error` ≤ 512 bytes only when the status is
+  `error`, and — added by Spec #3581 — `design.saved` ≤ 512 chars, the comma-joined saved
+  designs' ids in ascending order, present as the empty string when the saved list is empty and
+  omitted when longer, and `design.savedCount`, the decimal saved-design count), returning `null`
+  when the bridge is absent (prompt-only); the prompt is the exact literal within 4096 bytes and
+  the serialized context stays within 8192 bytes, and the context reaches the bound turn through
+  the shipped `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` slot order.
+  **The editor control bridge is `version: 2` and carries the write/undo half**
+  (`window.__FREDO_TSCIRCUIT_EDITOR__`, added to `scripts/tscircuit-app/upstream.patch` and the
+  regenerated bundle):
   `getState()` returns the editor's in-memory `designName`, `files[{path, content}]`,
   `mainFilePath`, `currentFile`, `previewStatus`, `previewError`, `lastRunCode` and
-  `hasCircuitJson` and never throws; `runPreview()` triggers the editor's own Run and resolves
+  `hasCircuitJson` plus Spec #3581's `savedDesigns[{designId, name}]` sorted by `designId`
+  (refreshed on mount and after save/load through `GET /api/designs/list`), and never throws;
+  `runPreview()` triggers the editor's own Run and resolves
   `{ status: 'rendered' | 'error', error }`, bounded by `TSCIRCUIT_PREVIEW_TIMEOUT_MS` = 15000 ms
-  (`{ status: 'error', error: 'timeout' }`), and never rejects — no write or undo method, no
-  network request. **The bridge observes the editor's own run completion:** RunFrame's
+  (`{ status: 'error', error: 'timeout' }`), and never rejects — no network request.
+  `createDesign({ name?, code? })` and `editCode({ code })` apply to the editor's live in-memory
+  workspace through the editor's own state and record at most **one** pending undo snapshot (the
+  newest bridge change); `undoLastChange()` reverts that change only while the current editor
+  state still equals its post-state (a canonical snapshot digest — stale-safe), else clears the
+  record and returns `false`, and the editor's own Undo calls `undoLastChange()` first before
+  falling back to its native undo; `loadDesign` clears the pending snapshot and `saveDesign`
+  leaves it valid, and neither registers an undo record. The backend-backed methods resolve,
+  never reject: a missing/non-running backend (`window.__FREDO_INSTALLED__.backend.state !==
+  'running'`) or a failed loopback call resolves `{ status: 'failed', detail:
+  'backend-unavailable' }`, and a 404 load resolves `{ status: 'failed', detail:
+  'design-not-found' }`. **The bridge observes the editor's own run completion:** RunFrame's
   `onRunCompleted({ hasExecutionError, errors })` is wired into the bridge, so an execution error
   records `previewStatus: 'error'` and `previewError` (the first error's message, capped at 512
   UTF-8 bytes) with `hasCircuitJson: false` and settles the pending preview
   `{ status: 'error', error }`; `onRenderFinished` remains the success terminal (`rendered`) and
   `onError` an additional error signal. `runPreview()` therefore resolves `{ status: 'error',
   error }` when the editor's own run reports an execution error, and never rejects. **The handler
-  is the wrapper's own `fredo-order-step` listener:** it answers
-  `tscircuit.design.read` with `{ status: 'unchanged' }` (files present), `{ status: 'failed',
-  detail: 'no-design' }` (no files) or `{ status: 'refused', detail: 'editor-unavailable' }` (no
-  bridge); `tscircuit.preview.run` with `{ status: 'performed' }` (rendered),
-  `{ status: 'failed', detail: 'preview-error' }` (execution error) or `{ status: 'refused',
-  detail: 'editor-unavailable' }`; and any undeclared id with `{ status: 'refused', detail:
-  'action_not_declared' }` (a throwing handler answers `{ status: 'failed', detail:
-  'handler-error' }`). **Reads run unconfirmed and change nothing:** the shipped gate grants a
-  `read` with no confirmation dialog and no grant minted or consumed, and neither action writes a
-  design file or persisted state — while the app-mode prompt and context are information, not
-  authority (they add no action, change no risk class and mint no confirmation; the prompt carries
-  no `RULE:` line and no declared action id; the catalogue remains the sole declared-action
-  list). **Named limitation:** the installed carrier's per-step outcome carries only `status` and
-  `detail`, and `applyInstalledOutcomes` drops `detail` for a performed/unchanged step, so a
-  read's content does not travel in the settle sentence (`Done - <label> in tscircuit Editor`) —
-  it reaches the companion on the **next bound turn** through the fresh app-mode context (the
-  provider is invoked per installed-agent report). **The host's act leg has its own correlation
+  is the wrapper's own `fredo-order-step` listener:** every arm answers exactly once. The two
+  read arms are unchanged — `tscircuit.design.read` answers `{ status: 'unchanged' }` (files
+  present), `{ status: 'failed', detail: 'no-design' }` (no files) or `{ status: 'refused',
+  detail: 'editor-unavailable' }` (no bridge); `tscircuit.preview.run` answers `{ status:
+  'performed' }` (rendered), `{ status: 'failed', detail: 'preview-error' }` (execution error) or
+  `{ status: 'refused', detail: 'editor-unavailable' }` — and Spec #3581 adds the four editing
+  arms, each validating its declared arguments and calling the matching bridge v2 method:
+  `tscircuit.design.create` → `createDesign({ name?, code? })`, `tscircuit.code.edit` →
+  `editCode({ code })`, `tscircuit.design.save` → `saveDesign({ name? })`, `tscircuit.design.load`
+  → `loadDesign({ designId })`. The closed detail-token set is `no-design`, `preview-error`,
+  `invalid-arguments`, `design-not-found`, `backend-unavailable`, `editor-unavailable`,
+  `handler-error` and `action_not_declared`; invalid arguments answer `{ status: 'failed', detail:
+  'invalid-arguments' }` without calling the bridge, a missing bridge or method answers `{ status:
+  'refused', detail: 'editor-unavailable' }`, a thrown call answers `{ status: 'failed', detail:
+  'handler-error' }`, and any undeclared id (including the moved `tscircuit.export.manufacture`)
+  answers `{ status: 'refused', detail: 'action_not_declared' }`. **Reads run unconfirmed and
+  change nothing:** the shipped gate grants a `read` with no confirmation dialog and no grant
+  minted or consumed, and neither read action writes a design file or persisted state — while the
+  app-mode prompt and context are information, not authority (they add no action, change no risk
+  class and mint no confirmation; the prompt carries no `RULE:` line and no declared action id;
+  the catalogue remains the sole declared-action list). **Named limitation:** the installed
+  carrier's per-step outcome carries only `status` and `detail`, and `applyInstalledOutcomes`
+  drops `detail` for a performed/unchanged step, so a read's content does not travel in the
+  settle sentence (`Done - <label> in tscircuit Editor`) — it reaches the companion on the
+  **next bound turn** through the fresh app-mode context (the provider is invoked per
+  installed-agent report). **The saved-design library is the local backend's (Spec #3581,
+  `scripts/tscircuit-app/backend`, `std` only, rebuilt and staged as
+  `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe`):** beside the existing
+  routes — under the same loopback bind, bearer-token auth, CORS origin, access-log line and
+  `$FREDO_LOCAL_BACKEND_DATA_DIR` write confinement — it serves `POST /api/designs/save`
+  (`{ name? }`; omitted uses the working design's current name; a blank name is `400
+  invalid_request`; writes the working design's files to `designs/saved/<design_id>.json` where
+  `design_id = design_slug(name)` matches `^[a-z0-9][a-z0-9-]*$` and is at most 64 chars,
+  overwriting a same-id saved copy; answers `{ design: { design_id, name, updated_at,
+  file_count } }`), `GET /api/designs/list` (`{ designs: [{ design_id, name, updated_at,
+  file_count }] }` ordered by `design_id` ascending) and `POST /api/designs/load` (`{ design_id
+  }`; replaces the working design's files + name from the saved copy, rewrites
+  `designs/default.json`, pushes a `FILE_UPDATED` event for every loaded path and returns the
+  working design `{ version: 1, id, name, files, updatedAt }`; `400 invalid_request` on a
+  missing/invalid id, `404 not_found` when no saved copy exists). A saved copy uses the working
+  design's own `designs/default.json` shape, the existing `/api/files/*` flow and the working
+  file shape are unchanged, and save/load write only through this local backend under the
+  editor's #3504 local-backend consent. **The bounded `code` payload-style disclosure is the one
+  deliberate gate amendment (Spec #3581, PO Option A):** the shipped run renderability bounds
+  every step's rendered arguments at `ORDER_RUN_MAX_STEP_TEXT` = 192 painted chars
+  (`apps/ui/src/shared/order/orderRun.ts`); a declared `code` argument is instead admitted as a
+  payload-style disclosure mirroring the shipped `text` payload group. `code` is excluded from
+  the rendered `name: value` argument lines and from the 192-painted-char budget (the step's
+  OTHER rendered arguments stay under 192 painted chars), a step is payload-bearing when its
+  args own `text` OR `code`, and at most ONE payload-bearing step per run is admitted
+  (`second-payload` unchanged). A `code` value up to **16 384 UTF-8 bytes**
+  (`ORDER_RUN_MAX_CODE_BYTES`) is shown **verbatim and never clipped** in the confirmation's ONE
+  scroll region (the shipped payload group, `maxHeight` 132px, `overflowY: auto`, labelled `The
+  circuit code that will be applied`) with its byte summary, and carries no terminal submit row
+  (`[data-order-submit]`) and no session attribution (`[data-order-session]`); a `code` payload
+  over the bound (or a non-string `code`) refuses the run as `unrenderable-args` / `over-budget`
+  **before the gate** with the shipped refusal sentence and nothing executed (no confirmation,
+  no handler). The shipped `text` payload branch and its bound are unchanged; the closed
+  `OrderRunUnrenderableCause` union (`over-budget` | `second-payload`) and the refusal reply
+  wording are unchanged, and every other gate invariant is preserved (closed risk vocabulary,
+  user-minted single-use confirmation, the `order` offer schema of exactly `action` plus
+  optional `arguments`, observe-only refusal of every act, halt-on-first-failure with later
+  steps `not-run`, app-local rows). The disclosure adds no host command, capability grant,
+  `core:*` permission, CSP change, consent surface or general file-write surface. **The host's act leg has its own correlation
   window:** the installed-agent listener waits `BEACON_RUN_TIMEOUT_MS = 6_000` ms for the run leg
   (`steps` present, `run_installed_order_steps`) — bounded below the frontend's
   `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8_000` so the host settles first with a typed reason — while
   the read leg's shipped `BEACON_TIMEOUT_MS = 2_000` ms and `BEACON_NONCE_TTL_MS = 2_000` ms are
   unchanged; each nonce's TTL follows the correlation that minted it (the act leg's 6 000 ms
-  window or the read leg's 2 000 ms). No new transport, host command, capability grant (`core:*`
-  included), CSP change, consent scope or general file-write surface is added; the deliberate host
-  change set is exactly
-  `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` and
+  window or the read leg's 2 000 ms). Spec #3581 adds **no** host source change:
+  `apps/tauri/**` and `apps/opencode-plugin/**` are zero-diff, and the only `apps/ui` source
+  diffs on this slice are `apps/ui/src/shared/order/orderRun.ts` and
+  `apps/ui/src/shared/components/companion/OrderConfirmation.tsx` (plus their QA-owned suites);
+  the bounded `code` disclosure adds no host command, capability grant (`core:*` included), CSP
+  change, consent surface or general file-write surface. Slice 1's deliberate host change set was
+  exactly `apps/tauri/src-tauri/src/applications/installed_apps/order_actions.rs` and
   `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` (and their test modules), while
-  `apps/ui/**` and `apps/opencode-plugin/**` remain zero-diff; the editor stays behind
-  #3463's warning/acknowledgement gate and #3504's local-backend consent.
+  `apps/ui/**` and `apps/opencode-plugin/**` remained zero-diff; no transport, host command,
+  capability grant, consent scope or general file-write surface is added by either slice, and the
+  editor stays behind #3463's warning/acknowledgement gate and #3504's local-backend consent.
 
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (toggle + behaviour settings, voice input, the Teleport tip, and the engine group under the **Advanced** disclosure) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard — inside the collapsed **Advanced** disclosure — whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.
