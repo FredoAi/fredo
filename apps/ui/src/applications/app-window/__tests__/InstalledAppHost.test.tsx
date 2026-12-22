@@ -15,12 +15,14 @@
  *     full-viewport `<iframe data-testid="installed-app-frame">` at the document
  *     URL, titled with the app's display name (raw id while the installed-apps
  *     list is unresolved or the app is not listed), with NO `sandbox` attribute;
- *   - Spec #3502 ST-2-FIX-2 (F-1): mounting the host route refreshes the
- *     installed-apps registry ONCE (the list is a per-webview mirror, so a cold
- *     host window's store is empty and the frame title would stay the raw id);
- *     the title resolves the displayName once the list is populated; the raw-id
- *     fallback stays while the list is unresolved or the app is unlisted; no
- *     polling/timer and no module-load refresh;
+ *   - Spec #3502 ST-2-FIX-2 (F-1) + Spec #3564 ST-8: mounting the host route
+ *     hydrates the installed-apps registry ONCE (the list is a per-webview
+ *     mirror, so a cold host window's store is empty and the frame title would
+ *     stay the raw id) AND registers the installed-order population through the
+ *     ONE population hook (`useInstalledOrderPopulation()` — one refresh then one
+ *     population read, no polling/timer and no module-load read); the title
+ *     resolves the displayName once the list is populated; the raw-id fallback
+ *     stays while the list is unresolved or the app is unlisted;
  *   - an invalid/absent id renders the static `installed-app-host-unknown` card
  *     INSTEAD of the frame — no iframe, no button, no focusable control — with
  *     the two exact copy sentences;
@@ -50,6 +52,11 @@ vi.mock('@/shared/installed-apps/useInstalledApps', () => ({
 
 vi.mock('@/shared/installed-apps/store', () => ({
   refreshInstalledApps: () => storeMock.refresh(),
+  // Spec #3564 ST-8 — `useInstalledOrderPopulation` subscribes to the store
+  // (the second trigger, beside the mount hydration). The real hook runs here,
+  // so the mock carries the subscription it imports; a no-op unsubscribe is
+  // enough for the mount-refresh pins.
+  subscribeInstalledApps: () => () => {},
 }));
 
 import {
@@ -264,16 +271,39 @@ describe('InstalledAppHost — mount refresh (Spec #3502 ST-2-FIX-2 / F-1)', () 
     expect(storeMock.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('source pin: one mount refresh, no timer/polling, no module-load refresh', () => {
+  it('source pin: one useInstalledOrderPopulation() call in the component body, no timer/polling, no refreshInstalledApps call in the route', () => {
     const source = readFileSync(HOST_SOURCE, 'utf8');
-    // One call site of refreshInstalledApps, inside a `[]` mount effect.
-    expect(source.match(/refreshInstalledApps\(\)/g)).toHaveLength(1);
-    expect(source).toMatch(/useEffect\(\(\) => \{\s*void refreshInstalledApps\(\);\s*\}, \[\]\)/);
-    // No polling/timer drives the refresh.
+    // Exactly ONE population hook CALL STATEMENT — the ONE population wire (no
+    // direct declaration read and no second read path in the route). The
+    // statement form excludes prose mentions in comments.
+    const callStatements = source.match(/^\s*useInstalledOrderPopulation\(\);$/gm) ?? [];
+    expect(callStatements).toHaveLength(1);
+    // The call is a TOP-LEVEL statement of the component body (two-space
+    // indent), never nested inside an effect — the hook owns its own mount
+    // effect, and a hook called conditionally would break the rules of hooks.
+    const bodyCall = /^ {2}useInstalledOrderPopulation\(\);$/m.exec(source);
+    expect(bodyCall, 'useInstalledOrderPopulation() is a component-body statement').not.toBeNull();
+    // The route no longer refreshes the store itself: the hook's mount hydrates
+    // the store then reads the settled population (one refresh per mount).
+    expect(source).not.toMatch(/\brefreshInstalledApps\b/);
+    // No polling/timer drives the population read.
     expect(source).not.toMatch(/\bsetInterval\b/);
     expect(source).not.toMatch(/\bsetTimeout\b/);
-    // Non-vacuity: the detector matches a planted timer.
+    // Non-vacuity: the detector matches a planted timer, a planted route-level
+    // refresh call, an in-effect call as a statement but NOT as a body call, a
+    // prose mention as neither, and a body call as both.
     expect('setInterval(() => {}, 1000)').toMatch(/\bsetInterval\b/);
+    expect('const x = () => { refreshInstalledApps(); };').toMatch(/\brefreshInstalledApps\b/);
+    expect('  useEffect(() => {\n    useInstalledOrderPopulation();\n  }, []);').toMatch(
+      /^\s*useInstalledOrderPopulation\(\);$/m,
+    );
+    expect('  useEffect(() => {\n    useInstalledOrderPopulation();\n  }, []);').not.toMatch(
+      /^ {2}useInstalledOrderPopulation\(\);$/m,
+    );
+    expect(' * calls useInstalledOrderPopulation();').not.toMatch(
+      /^\s*useInstalledOrderPopulation\(\);$/m,
+    );
+    expect('  useInstalledOrderPopulation();').toMatch(/^ {2}useInstalledOrderPopulation\(\);$/m);
   });
 });
 
