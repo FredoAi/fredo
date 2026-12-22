@@ -145,8 +145,44 @@
   sentence `I can't show you exactly an argument too long to show you in full would do in tscircuit
   Editor, so I did not run it.`, design unchanged. A dialog or an applied change is a smoke FAIL
   (F-CODE-3).
-- [ ] **S-25: the Slice 2A scans are clean** — run the two `guard-universe.ps1` commands of
-  `fixtures/README.md` (`slice2a-absence-tokens.txt` over `third-party-apps/tscircuit-editor` and
-  `scripts/tscircuit-app`; `slice2a-stale-claims.txt` over `docs` and
-  `third-party-apps/tscircuit-editor`) through `run-exitcode.ps1`: each prints `HITS: 0`,
-  `EXITCODE=0` with `SCANNED:`/`EXCLUDED:`. Any hit is a smoke FAIL (F-58/F-78/F-DOC-1/F-DOC-4).
+- [ ] **S-25: the absence scans are clean (RE-CUT by Spec #3584, Slice 2B-1)** — run the
+  `guard-universe.ps1` commands of `fixtures/README.md` through `run-exitcode.ps1`:
+  `slice1-absence-tokens.txt` over `third-party-apps/tscircuit-editor`; `slice2b1-absence-tokens.txt`
+  over `third-party-apps/tscircuit-editor`; `slice2a-stale-claims.txt` over `docs` and
+  `third-party-apps/tscircuit-editor`. Each prints `HITS: 0`, `EXITCODE=0` with
+  `SCANNED:`/`EXCLUDED:`. Any hit is a smoke FAIL (F-58/F-78/F-DOC-1/F-DOC-4/F-91/F-93).
+
+## Slice 2B-1 (Spec #3584) — the offline export substrate quick paths
+
+> Pre-state: the Slice 2A pre-state (addon folder → `<repo>/third-party-apps`; consent granted
+> AFTER the final manifest bytes; open with `acknowledge: true`); the new QA harness first-green
+> leg `tscircuit-export-probe.ps1 -Action SelfTest` → `SELFTEST=pass positive=true negative=true`,
+> `EXITCODE=0`.
+
+- [ ] **S-26: the export route harness first-green leg is good** — `powershell -File
+  .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action SelfTest"`
+  → `SELFTEST=pass positive=true negative=true pid=<n>` and `EXITCODE=0`. A `SELFTEST=fail` or
+  exit 2 is an instrument defect (reported distinctly, G-315), not a product reading.
+
+- [ ] **S-27: the staged backend serves the export route (harness matrix)** — `powershell -File
+  .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action ExportMatrix"`
+  → `EXE_EXISTS=true`, `EXE=` ends with `third-party-apps\tscircuit-editor\backend\tscircuit-backend.exe`,
+  `write-valid-status PASS`, `write-no-token-status PASS`, `refusals-no-new-entry PASS`,
+  `RESULT=pass PASSED=<n> FAILED=0`, `EXITCODE=0`; quote `DATA_DIR=` and `ACCESS_LINES=` /
+  `TOKEN_HITS=0`. Any FAIL (e.g. `write-valid-status FAIL expected=[200] actual=[404]`) is a smoke
+  FAIL; `RESULT=blocked EXE_EXISTS=false` is a named blocker (F-80/F-85).
+
+- [ ] **S-28: the editor's Fabrication Files export flow makes no converter `/api/.../+esm`
+  request** — with the editor open on a rendered design, click the editor's Download menu →
+  `Fabrication Files` (SendInput at UIA bounds), read the UIA toast + `-Action AccessLog`:
+  `Preparing fabrication files...` shown, no `Error Downloading Fabrication Files`, ZERO lines for
+  `/api/circuit-json-to-*` or `+esm`. A converter `/api/.../+esm` 404 line or the error toast is a
+  smoke FAIL (F-91).
+
+- [ ] **S-29: the converter notices + credits gate are green** — run `powershell -File
+  .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run -- src/applications/settings-app/credits"`
+  → exit 0 with the `is byte-identical to a fresh generation` / `pins its header hash to the doc
+  content` pass lines; Read `NOTICE` + `docs/THIRD_PARTY_NOTICES.md` §8 count sentences and the
+  listed converter entries (`circuit-json-to-gerber`, `circuit-json-to-bom-csv`,
+  `circuit-json-to-pnp-csv`). A red test, a stale count sentence or a missing converter entry is a
+  smoke FAIL (F-97/F-98).
