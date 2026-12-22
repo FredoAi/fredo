@@ -518,6 +518,59 @@ step, relay the refusal's own **code** in `detail` — one of the six codes in s
 absent key, never `null`. The host writes one record entry per attempted action; an unattempted step (the
 run halted before it) has no entry.
 
+#### 3.1.4 App mode — the companion's control prompt and live context
+
+<!-- claim:C-72 -->
+
+When Fredo's companion is bound to your application, its bound turns can carry your application's
+**app-mode** control prompt and a live context provider — the same seam a built-in Fredo application
+uses. Your application declares it on one app-exposed global, `window.__FREDO_APP_MODE__`:
+
+```js
+window.__FREDO_APP_MODE__ = {
+  prompt: 'Use this application only through its declared actions.',
+  context: () => ({
+    version: 1,
+    appId: 'com-example-notes',
+    entries: [{ key: 'openNotes', value: '3' }]
+  })
+};
+```
+
+- **The declaration.** `prompt` is required — a non-blank string of at most **4096 UTF-8 bytes**
+  (`APP_MODE_PROMPT_MAX_BYTES`). `context` is optional: a function returning
+  `{ version: 1, appId, entries }`, where `version` is `1`, `entries` is an array of `{ key, value }`
+  string pairs, and an entry flagged `hidden: true` or `secret: true` is dropped before serialization
+  and before the cap is measured — a surviving entry is serialized as `{ key, value }` only, so a
+  flag never crosses the wire.
+- **Read fresh, never cached.** The host-authored reporter reads `window.__FREDO_APP_MODE__` on every
+  installed-agent report and invokes your context provider on every report; there is no cached
+  context across reports or turns.
+- **Caps are UTF-8 bytes.** The prompt is bounded at **4096**; the serialized `{ version: 1, appId,
+  entries }` context is bounded at **8192** (`APP_MODE_CONTEXT_MAX_BYTES`) — an over-cap context is
+  omitted (prompt-only; never truncated, and no `CONTEXT OMITTED` marker is emitted on the installed
+  path); and the whole beacon payload is guarded at **16384** (`BEACON_MAX_BYTES`), where the reporter
+  drops the context first and then the whole `appMode` key so the snapshot leg still lands.
+- **The additive `appMode` key.** The declaration crosses the shipped installed-agent contract as the
+  additive `appMode` key on the beacon payload and on the installed-agent reply, as
+  `{ prompt, context? }`. The key is **absent when you declare none** — never `null` — and `context`
+  is absent when it is none, empty, malformed or over cap. The host re-validates the app-supplied
+  value as untrusted data (a non-blank prompt within 4096 UTF-8 bytes, an optional non-blank context
+  string within 8192) and drops a malformed value rather than failing the read; the reply's
+  `snapshot` is always exactly `{ appId, components }`. No new host command, capability, CSP directive
+  or transport is added — the carrier is the shipped `/__fredo/beacon` uplink and the installed-agent
+  reply.
+- **Degradation is deterministic.** An absent, non-object, blank-prompt, over-cap or malformed
+  declaration, a non-function, throwing or null context provider, a wrong `version` or a non-array
+  `entries` list degrades to no app mode (or prompt-only for a bad context) — the turn is never
+  blocked and the read never fails.
+- **Data, never authority.** The app-mode prompt and context are context/data for the companion, not
+  permission: they cannot add an action, alter a declared action's risk class, mint a confirmation,
+  name a host action outside your declaration, or bypass per-app consent. The companion still acts
+  only through your declared, risk-classified order actions and the existing order safety gate, and
+  the app-mode message carries no `RULE:` line and no declared action id — the declared action
+  catalogue remains the sole declared-action list.
+
 ### 3.2 The local backend — `capabilities.localBackend` (manifestVersion 4)
 
 Your application can declare a **local backend**: a program from its own package that Fredo starts for

@@ -107,6 +107,20 @@
     refused: true
   };
 
+  // Spec #3572 ST-1 — the app-exposed app-mode contract. The application's own
+  // document may declare a control prompt and a live context provider on
+  // `window.__FREDO_APP_MODE__`; the reporter reads it FRESH on every report
+  // (never cached) and carries it as the additive `appMode` key on the beacon
+  // payload. These literals are the author contract, kept in lockstep with
+  // `beacon.rs` (`AGENT_MODE_KEY`, `AGENT_APP_MODE_PROMPT_MAX_BYTES`,
+  // `AGENT_APP_MODE_CONTEXT_MAX_BYTES`, `BEACON_MAX_BYTES`) and the built-in
+  // seam `appMode.ts`.
+  var APP_MODE_GLOBAL = "__FREDO_APP_MODE__";
+  var APP_MODE_VERSION = 1;
+  var APP_MODE_PROMPT_MAX_BYTES = 4096;
+  var APP_MODE_CONTEXT_MAX_BYTES = 8192;
+  var BEACON_MAX_BYTES = 16384;
+
   // UTF-8-safe base64 (the same technique the outline reporter uses: encode to
   // bytes, then btoa over the latin1 binary string).
   function base64Utf8(value) {
@@ -200,6 +214,96 @@
     };
   }
 
+  // The UTF-8 byte length of a string — the unit every app-mode and beacon cap
+  // is expressed in (never `.length`, which counts UTF-16 code units: a
+  // multi-byte prompt must be measured by its encoded bytes).
+  function utf8ByteLength(value) {
+    return new TextEncoder().encode(value).length;
+  }
+
+  // Read the application's live context provider, filtered and bounded. Mirrors
+  // `appMode.ts`'s `resolveContext`: a non-function / throwing / null provider,
+  // a wrong `version`, a non-array `entries`, a non-object entry or a
+  // non-string key/value degrades to null (prompt-only); `hidden === true` or
+  // `secret === true` entries are dropped BEFORE serialization and BEFORE the
+  // cap; surviving entries serialize as `{ key, value }` only; a serialized
+  // context over the cap is omitted (never truncated).
+  function readAppModeContext(provider) {
+    if (typeof provider !== "function") {
+      return null;
+    }
+    var raw;
+    try {
+      raw = provider();
+    } catch (error) {
+      return null;
+    }
+    if (raw === null || typeof raw !== "object") {
+      return null;
+    }
+    if (raw.version !== APP_MODE_VERSION) {
+      return null;
+    }
+    if (Object.prototype.toString.call(raw.entries) !== "[object Array]") {
+      return null;
+    }
+    var filtered = [];
+    for (var index = 0; index < raw.entries.length; index += 1) {
+      var entry = raw.entries[index];
+      if (entry === null || typeof entry !== "object") {
+        return null;
+      }
+      if (entry.hidden === true || entry.secret === true) {
+        continue;
+      }
+      if (typeof entry.key !== "string" || typeof entry.value !== "string") {
+        return null;
+      }
+      filtered.push({ key: entry.key, value: entry.value });
+    }
+    if (filtered.length === 0) {
+      return null;
+    }
+    var serialized = JSON.stringify({
+      version: APP_MODE_VERSION,
+      appId: currentAppId(),
+      entries: filtered
+    });
+    if (utf8ByteLength(serialized) > APP_MODE_CONTEXT_MAX_BYTES) {
+      return null;
+    }
+    return serialized;
+  }
+
+  // Read `window.__FREDO_APP_MODE__` FRESH and return the appMode payload value
+  // (`{ prompt, context? }`), or null when the global is absent/non-object, the
+  // prompt is blank or over cap, or the context degrades. `context` is an ABSENT
+  // key when none (G-413) — never `null`.
+  function readAppMode() {
+    var declared;
+    try {
+      declared = window[APP_MODE_GLOBAL];
+    } catch (error) {
+      return null;
+    }
+    if (declared === null || typeof declared !== "object") {
+      return null;
+    }
+    var prompt = typeof declared.prompt === "string" ? declared.prompt : "";
+    if (prompt.trim() === "") {
+      return null;
+    }
+    if (utf8ByteLength(prompt) > APP_MODE_PROMPT_MAX_BYTES) {
+      return null;
+    }
+    var value = { prompt: prompt };
+    var context = readAppModeContext(declared.context);
+    if (context !== null) {
+      value.context = context;
+    }
+    return value;
+  }
+
   window.__FREDO_REPORT_AGENT__ = function (nonce, maxNodes, outcomes) {
     try {
       nonce = decodeNonce(nonce);
@@ -226,6 +330,24 @@
       // `null` and never `[]` — so the shipped read wire is unchanged.
       if (Object.prototype.toString.call(outcomes) === "[object Array]") {
         payload.outcomes = outcomes;
+      }
+      // Spec #3572 ST-1: the additive `appMode` key, read FRESH per report. An
+      // absent / malformed / over-cap declaration omits the key entirely (never
+      // `null`).
+      var appMode = readAppMode();
+      if (appMode !== null) {
+        payload.appMode = appMode;
+      }
+      // The beacon ingress cap guard: when the whole payload would exceed
+      // `BEACON_MAX_BYTES`, drop the context first and re-measure, then drop the
+      // whole `appMode` key — so the snapshot leg still lands within the cap.
+      if (utf8ByteLength(JSON.stringify(payload)) > BEACON_MAX_BYTES) {
+        if (payload.appMode && payload.appMode.context !== undefined) {
+          delete payload.appMode.context;
+        }
+        if (utf8ByteLength(JSON.stringify(payload)) > BEACON_MAX_BYTES) {
+          delete payload.appMode;
+        }
       }
       var encoded = encodeURIComponent(base64Utf8(JSON.stringify(payload)));
       var image = new Image();

@@ -52,10 +52,29 @@
  * document and its per-step results come back over the beacon the read leg already
  * uses. It adds NO event, NO command and NO capability; the `steps` key's presence
  * is what selects the host's run branch, so the read leg's wire is untouched.
+ *
+ * # Spec #3572 ST-2 — the installed APP-MODE read rides the SAME pair
+ *
+ * The module also carries the installed tier's app-mode read: `readInstalledAppMode`
+ * reads the reply's additive `appMode` key (`{ prompt, context? }`) and REGISTERS it
+ * through the ONE #3508 seam (`registerAppMode` / `readAppModeTurnData`, imported from
+ * `./appMode`) so the existing bound-turn `query({ kind: 'app-mode' })` resolves a
+ * third-party app's declaration, fresh per read. It is a CALLER of that seam, never a
+ * second registry: the caps, the hidden/secret filter and the per-turn serialization
+ * stay in `appMode.ts` unchanged. No new event, command, capability or transport.
  */
 import type { AgentComponent as BridgeAgentComponent } from '@ui-sdk/react/agent';
 import { adapterBridge } from '../utils/adapterBridge';
 import { listInstalledApps } from '../installed-apps/client';
+import {
+  APP_MODE_CONTEXT_MAX_BYTES,
+  APP_MODE_PROMPT_MAX_BYTES,
+  APP_MODE_VERSION,
+  readAppModeTurnData,
+  registerAppMode,
+} from './appMode';
+import type { AppModeContext, AppModeContextEntry, AppModeTurnData } from './appMode';
+import { utf8ByteLength } from '../app-intelligibility/screenOutline';
 import {
   readOrderCoverage,
   recordInstalledOrderPopulation,
@@ -218,6 +237,23 @@ export const INSTALLED_SNAPSHOT_REPLY_EVENT = 'fredo:installed-agent:reply';
 /** How long this seam waits for the host's reply before giving up (ms). */
 export const INSTALLED_SNAPSHOT_TIMEOUT_MS = 4000;
 
+/**
+ * The installed app's app-mode declaration as it crosses the reply wire
+ * (Spec #3572 ST-1's additive `appMode` key — mirrors `beacon::InstalledAppMode`).
+ *
+ * App-supplied data, re-validated on the host and again here: `prompt` is a
+ * non-blank string of at most `APP_MODE_PROMPT_MAX_BYTES` (4096) UTF-8 bytes; the
+ * optional `context` is the serialized `{ version: 1, appId, entries }` payload of
+ * at most `APP_MODE_CONTEXT_MAX_BYTES` (8192) UTF-8 bytes and is an **ABSENT KEY**
+ * when the app declares none, when it is malformed, or when it is over cap (G-413)
+ * — never `null`, never truncated.
+ */
+export interface InstalledAppMode {
+  readonly prompt: string;
+  /** ABSENT when none / malformed / over-cap (G-413). */
+  readonly context?: string;
+}
+
 /** The host's correlated reply shape (mirrors `beacon::AgentReply`). */
 export interface InstalledSnapshotReply {
   readonly requestId: string;
@@ -252,6 +288,13 @@ export interface InstalledSnapshotReply {
    * snapshot is the projector's own unlimited one.
    */
   readonly snapshotBound?: number;
+  /**
+   * Spec #3572 ST-1 — the installed app's app-mode declaration, read leg only.
+   *
+   * An **ABSENT KEY** when the app declares none, when the host dropped a malformed
+   * or over-cap value, on a failed leg and on the run leg (G-413) — never `null`.
+   */
+  readonly appMode?: InstalledAppMode;
 }
 
 /**
@@ -741,4 +784,268 @@ export async function readInstalledOrderPopulation(): Promise<OrderCoverageRepor
 
   recordInstalledOrderPopulation({ complete, observed, failures });
   return readOrderCoverage();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3572 ST-2 — the installed APP-MODE read, over the SAME pair           */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * An installed app-mode read that could not settle (Spec #3572 ST-2 / R-5a).
+ *
+ * A typed token rather than a silent zero: "the host could not answer" and "the app
+ * declares no app mode" are different facts, and the bound turn's receipt must be
+ * able to say which one it holds.
+ */
+export const INSTALLED_APP_MODE_UNAVAILABLE = 'app-mode-unavailable';
+
+/**
+ * What one installed app-mode read answered (Spec #3572 ST-2).
+ *
+ * `appMode` is the FRESH `AppModeTurnData` the registered declaration resolves to, or
+ * `null` when the app declares none (or the read could not settle). `failure` is `''`
+ * when a reply settled (a declaration, or an honest absent), and
+ * {@link INSTALLED_APP_MODE_UNAVAILABLE} when the host refused, timed out or could
+ * not be listened to; `reason` carries the host's own reason verbatim on `ok: false`.
+ */
+export interface InstalledAppModeRead {
+  readonly appId: string;
+  readonly appMode: AppModeTurnData | null;
+  readonly failure: string;
+  readonly reason: string;
+}
+
+/**
+ * The installed registrations' disposers, keyed by app id (Spec #3572 ST-2).
+ *
+ * Module-scoped per webview, never persisted: ONE entry per `appId`, replaced on every
+ * settled read so the previous installed declaration is disposed BEFORE the new one is
+ * registered (`registerAppMode`'s disposer is identity-guarded, so disposing a stale
+ * entry can never remove a newer registration).
+ */
+const installedAppModeDisposers = new Map<string, () => void>();
+
+/** Dispose the installed registration for `key`, if this module holds one. */
+function disposeInstalledAppMode(key: string): void {
+  const dispose = installedAppModeDisposers.get(key);
+  if (dispose === undefined) return;
+  installedAppModeDisposers.delete(key);
+  dispose();
+}
+
+/** Test-only: dispose and drop every installed app-mode registration. */
+export function resetInstalledAppModeForTests(): void {
+  for (const dispose of installedAppModeDisposers.values()) {
+    dispose();
+  }
+  installedAppModeDisposers.clear();
+}
+
+/**
+ * The wire's `appMode.context` parsed back into the shipped `AppModeContext` shape,
+ * or `null` when it is absent, malformed or over cap (G-413).
+ *
+ * Mirrors `appMode.ts`'s `resolveContext` rules exactly — hidden/secret entries are
+ * excluded before serialization, a malformed payload degrades the whole context, and
+ * the re-serialized filtered context is bounded by `APP_MODE_CONTEXT_MAX_BYTES` — so
+ * the provider below hands `resolveContext` a payload it re-validates and re-serializes
+ * IDEMPOTENTLY (the turn data is prompt-only whenever this returns `null`, never a
+ * truncated context and never the built-in over-cap marker on the installed path).
+ */
+function parseInstalledAppModeContext(key: string, value: unknown): AppModeContext | null {
+  if (typeof value !== 'string') return null;
+  if (value.trim() === '') return null;
+  if (utf8ByteLength(value) > APP_MODE_CONTEXT_MAX_BYTES) return null;
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (raw === null || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<AppModeContext>;
+  if (candidate.version !== APP_MODE_VERSION) return null;
+  if (!Array.isArray(candidate.entries)) return null;
+
+  const entries: AppModeContextEntry[] = [];
+  for (const item of candidate.entries as readonly unknown[]) {
+    if (item === null || typeof item !== 'object') return null;
+    const entry = item as Partial<AppModeContextEntry>;
+    if (entry.hidden === true || entry.secret === true) continue;
+    if (typeof entry.key !== 'string' || typeof entry.value !== 'string') return null;
+    // Only `{ key, value }` survives: no `hidden`/`secret` key is carried.
+    entries.push({ key: entry.key, value: entry.value });
+  }
+  if (entries.length === 0) return null;
+
+  const serialized = JSON.stringify({ version: APP_MODE_VERSION, appId: key, entries });
+  if (utf8ByteLength(serialized) > APP_MODE_CONTEXT_MAX_BYTES) return null;
+  return { version: APP_MODE_VERSION, appId: key, entries };
+}
+
+/** A validated, normalised `appMode` declaration from the reply wire. */
+interface InstalledAppModeDeclaration {
+  readonly prompt: string;
+  readonly context: AppModeContext | null;
+}
+
+/**
+ * Validate the reply's app-supplied `appMode` (untrusted data — re-validated here as
+ * the consumer-side belt to the host's own validation).
+ *
+ * `null` for anything that is not a valid declaration: an absent or `null` key, a
+ * non-object, a missing/blank prompt, a prompt over `APP_MODE_PROMPT_MAX_BYTES` UTF-8
+ * bytes. An absent, `null`, non-string, malformed or over-cap `context` keeps the
+ * prompt and degrades to prompt-only (never a throw).
+ */
+function normalizeInstalledAppMode(
+  key: string,
+  value: unknown,
+): InstalledAppModeDeclaration | null {
+  if (value === null || typeof value !== 'object') return null;
+  const declared = value as Partial<InstalledAppMode>;
+  const prompt = typeof declared.prompt === 'string' ? declared.prompt : '';
+  if (prompt.trim() === '') return null;
+  if (utf8ByteLength(prompt) > APP_MODE_PROMPT_MAX_BYTES) return null;
+  return { prompt, context: parseInstalledAppModeContext(key, declared.context) };
+}
+
+/**
+ * Read ONE installed application's app-mode declaration through the host, and
+ * REGISTER it through the ONE #3508 app-mode seam (Spec #3572 ST-2).
+ *
+ * The declaration lives in the app document and reaches the host over the shipped
+ * installed-agent carrier (`appMode` on the SAME reply the snapshot leg already uses),
+ * so no new event, command, capability or transport is added. This module is a CALLER
+ * of `registerAppMode` / `readAppModeTurnData` — never a second registry — so the
+ * existing bound-turn `query({ kind: 'app-mode' })` resolves it and the shipped caps,
+ * exclusions and per-turn serialization are unchanged.
+ *
+ * Fresh per read: the previous installed registration for `appId` is disposed BEFORE
+ * the new declaration is registered, and a reply with no (or an invalid) `appMode`
+ * disposes it and registers nothing (no stale app mode across turns).
+ *
+ * Never throws — the promise always resolves. A blank id answers the caller-error
+ * token with NO request emitted; `ok: false`, a timeout past
+ * {@link INSTALLED_SNAPSHOT_TIMEOUT_MS} and a listen failure each answer
+ * {@link INSTALLED_APP_MODE_UNAVAILABLE} with `appMode: null` (the host's own reason
+ * verbatim on `ok: false`), and a late reply after the settle is ignored.
+ */
+export async function readInstalledAppMode(appId: string): Promise<InstalledAppModeRead> {
+  // Normalise WITHOUT an application-id equality comparison: this read path carries
+  // no per-app enablement branch (`censusPerAppBranches`, conformance.ts).
+  const key = `${appId ?? ''}`.trim();
+  if (key === '') {
+    // The sibling installed reads' own caller-error token shape (nothing was emitted,
+    // so no host token can describe it).
+    return {
+      appId: '',
+      appMode: null,
+      failure: 'installed-app-mode-needs-an-app-id',
+      reason: '',
+    };
+  }
+  const requestId = crypto.randomUUID();
+
+  return new Promise<InstalledAppModeRead>((resolve) => {
+    let settled = false;
+    let unlisten: (() => void) | undefined;
+
+    const finish = (appMode: AppModeTurnData | null, failure: string, reason: string): void => {
+      if (settled) return;
+      settled = true;
+      if (unlisten) {
+        unlisten();
+      }
+      clearTimeout(timer);
+      resolve({ appId: key, appMode, failure, reason });
+    };
+
+    const timer = setTimeout(() => {
+      // A read that never settled clears the previous installed declaration too: a
+      // stale app mode from an earlier turn must not survive it (R-2e).
+      disposeInstalledAppMode(key);
+      finish(null, INSTALLED_APP_MODE_UNAVAILABLE, '');
+    }, INSTALLED_SNAPSHOT_TIMEOUT_MS);
+
+    void adapterBridge
+      .listen<InstalledSnapshotReply>(INSTALLED_SNAPSHOT_REPLY_EVENT, (payload) => {
+        if (!payload || payload.requestId !== requestId) return;
+        // A late reply after the settle is IGNORED: it must not register, dispose or
+        // resolve anything (the backstop already answered).
+        if (settled) return;
+        if (!payload.ok) {
+          disposeInstalledAppMode(key);
+          finish(
+            null,
+            INSTALLED_APP_MODE_UNAVAILABLE,
+            typeof payload.reason === 'string' ? payload.reason : '',
+          );
+          return;
+        }
+        // The reply's declaration is re-read FRESH: dispose the previous installed
+        // registration BEFORE registering the new one, so no stale prompt/context
+        // survives a turn (R-2e).
+        const declared = normalizeInstalledAppMode(key, payload.appMode);
+        disposeInstalledAppMode(key);
+        if (declared === null) {
+          finish(null, '', '');
+          return;
+        }
+        const parsedContext = declared.context;
+        let dispose: (() => void) | undefined;
+        try {
+          dispose = registerAppMode(key, {
+            prompt: declared.prompt,
+            // The provider returns the parsed `{ version, appId, entries }` so
+            // `resolveContext` re-validates and re-serializes it idempotently; an
+            // absent/invalid context registers a prompt-only declaration.
+            ...(parsedContext !== null
+              ? {
+                  context: () => ({
+                    version: APP_MODE_VERSION,
+                    appId: key,
+                    entries: parsedContext.entries,
+                  }),
+                }
+              : {}),
+          });
+        } catch {
+          // Unreachable through the validation above; if the seam refuses anyway the
+          // read still settles honestly as "no app mode" (never a throw).
+          dispose = undefined;
+        }
+        if (dispose === undefined) {
+          finish(null, '', '');
+          return;
+        }
+        installedAppModeDisposers.set(key, dispose);
+        finish(readAppModeTurnData(key), '', '');
+      })
+      .then((stop) => {
+        unlisten = stop;
+        // ARM BEFORE ASK (the shipped pattern above — Fix Plan round 6, ST-R6-1).
+        // `listen` returns a promise, so this handler is not registered with the
+        // bridge until the microtask after `listen()` was called; an ask issued on the
+        // next statement leaves before the handler exists, and a host reply faster
+        // than that registration is dropped — leaving only the backstop, which reads
+        // exactly like a slow app. The `settled` guard keeps a stop after the backstop
+        // already fired from asking into a closed read.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // typed failure (`INSTALLED_APP_MODE_UNAVAILABLE`) rather than letting the
+        // backstop name a timeout nothing was addressed to. A settle already reached
+        // (the backstop) is left untouched.
+        if (settled) return;
+        disposeInstalledAppMode(key);
+        finish(null, INSTALLED_APP_MODE_UNAVAILABLE, '');
+      });
+  });
 }

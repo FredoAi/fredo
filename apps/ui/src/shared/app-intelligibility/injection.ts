@@ -67,8 +67,11 @@
  * The declared surface is read HERE, inside the builder (`readOrderSurface`), for
  * the same reason `placementId` is: a call site that had to remember to pass it
  * forgot, and the production receipt carried `orderActionCount: 0` for an app
- * that declares four actions. The scope is derived from the app's ORIGIN
- * (`locateAppDescriptionSource`), never inferred from the count it qualifies.
+ * that declares four actions. Spec #3572 ST-4: the scope is derived from REGISTRY
+ * PRESENCE through the shared `orderSurfaceScopeFor` predicate — origin only as
+ * the unregistered fallback — never inferred from the count it qualifies, and
+ * never from origin alone (a registered installed surface reads `host` with its
+ * declared count; an unregistered installed-origin app reads `otherWebview`).
  *
  * Pure by construction: no React, no DOM, no IPC, no side effects. The only state
  * it reads is the run's own module-scoped state — the placement store and the
@@ -94,7 +97,7 @@
 
 import { readPlacement } from '../placement/placementStore';
 import { readOrderSurface } from '../order/actionRisk';
-import { locateAppDescriptionSource } from './description';
+import { orderSurfaceScopeFor } from '../order/orderCatalogue';
 import type { AppModeTurnData } from '../app-agent/appMode';
 import type { RegionScope } from './regionSelection';
 import { contentDigest, utf8ByteLength } from './screenOutline';
@@ -345,9 +348,13 @@ export interface CompanionInjectionInput {
  *   - the placement identity (`readPlacement`, AC-4's receipt) — the placement
  *     the turn actually ran under rather than a value passed in stale; and
  *   - the declared order surface (`readOrderSurface`), with `orderSurfaceScope`
- *     derived from the app's ORIGIN — an installed app renders in its own webview
- *     where the host cannot see the declaration, so its `0` is a "not visible
- *     from here" reading and never a "declares none" one.
+ *     derived through the shared `orderSurfaceScopeFor` predicate — registry
+ *     presence first, origin only as the unregistered fallback — so the receipt
+ *     agrees with the catalogue: a registered installed surface reads `host`
+ *     with its declared count/digest; an unregistered installed-origin app reads
+ *     `otherWebview` (its `0` is a "not visible from here" reading, never a
+ *     "declares none" one); a built-in or unknown app with no registration reads
+ *     `host` with `0` / the empty-table digest.
  *
  * Spec #3290 ST-2 — the four `simplifiedHtml*` fields are gone. The leg's identity,
  * size, digest and truncation are derived from the ONE serialization the message
@@ -362,12 +369,11 @@ export function buildCompanionInjectionFacts(
   const legJson = serializeStructuredLeg(leg);
   const placement = readPlacement();
 
-  // R-2.4 — the scope is a property of where the app RENDERS (its origin), never
-  // of the count it qualifies: an installed app's declarations are invisible from
-  // this webview whatever the count says.
-  const source = locateAppDescriptionSource(input.appId);
-  const orderSurfaceScope: OrderSurfaceScope =
-    source?.origin === 'installed' ? 'otherWebview' : 'host';
+  // R-2.4 — Spec #3572 ST-4: the scope derives from REGISTRY PRESENCE through the
+  // ONE shared predicate (origin only as the unregistered fallback), so the
+  // receipt agrees with `buildOrderCatalogue` for the same registry state and is
+  // never inferred from the count it qualifies.
+  const orderSurfaceScope: OrderSurfaceScope = orderSurfaceScopeFor(input.appId);
   const orderSurface =
     orderSurfaceScope === 'host' ? readOrderSurface(input.appId) : null;
   const regionRect = input.regionRect;
