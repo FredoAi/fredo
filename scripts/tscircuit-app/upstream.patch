@@ -449,10 +449,10 @@ index ed6312a..97553b7 100644
      </Suspense>
    )
 diff --git a/src/components/package-port/CodeAndPreview.tsx b/src/components/package-port/CodeAndPreview.tsx
-index 71c3d63..89b63c6 100644
+index 71c3d63..15a02cf 100644
 --- a/src/components/package-port/CodeAndPreview.tsx
 +++ b/src/components/package-port/CodeAndPreview.tsx
-@@ -28,6 +28,15 @@ import {
+@@ -28,6 +28,19 @@ import {
    ResizablePanelGroup,
  } from "@/components/ui/resizable"
  import type { ImperativePanelHandle } from "react-resizable-panels"
@@ -463,22 +463,44 @@ index 71c3d63..89b63c6 100644
 +  markEditorPreviewRunCompleted,
 +  markEditorPreviewStarted,
 +  publishEditorBridgeContent,
++  registerFredoTscircuitEditorController,
++  type FredoTscircuitEditorDesignState,
++  undoLastChange,
 +  uninstallFredoTscircuitEditorBridge,
++  unregisterFredoTscircuitEditorController,
 +} from "@/fredo-editor-bridge"
  
  const MIN_PANE_WIDTH = 280
  const MOBILE_SPLIT_WIDTH = 768
-@@ -128,6 +137,33 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -128,6 +141,106 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
      releaseId: releaseIdForVersion,
    })
  
-+  // Fredo: publish the read-only editor control bridge state and install
-+  // `window.__FREDO_TSCIRCUIT_EDITOR__` (Slice 1 of #3507). The bridge exposes
-+  // the editor's own in-memory state and its own Run control; it is installed
-+  // on mount and replaced idempotently on a re-mount.
++  // Fredo: publish the editor's live state and install
++  // `window.__FREDO_TSCIRCUIT_EDITOR__` (Slice 1 read half + Slice 2A
++  // write/undo half of #3507/#3581). The bridge exposes the editor's own
++  // in-memory state, its own Run control, and applies create/edit/save/load
++  // changes through the editor's own state hooks; it is installed on mount and
++  // replaced idempotently on a re-mount.
++  const [designNameOverride, setDesignNameOverride] = useState<string | null>(
++    null,
++  )
++  const designName = designNameOverride ?? pkg?.name ?? "default"
++  const designStateRef = useRef<FredoTscircuitEditorDesignState>({
++    designName,
++    files: [],
++  })
++  designStateRef.current = {
++    designName,
++    files: localFiles.map((file) => ({
++      path: file.path,
++      content: file.content ?? "",
++    })),
++  }
++
 +  const bridgeContent = useMemo(
 +    () => ({
-+      designName: pkg?.name ?? "default",
++      designName,
 +      files: localFiles.map((file) => ({
 +        path: file.path,
 +        content: file.content ?? "",
@@ -487,7 +509,7 @@ index 71c3d63..89b63c6 100644
 +      currentFile: currentFile ?? "",
 +      lastRunCode: state.lastRunCode,
 +    }),
-+    [pkg?.name, localFiles, mainComponentPath, currentFile, state.lastRunCode],
++    [designName, localFiles, mainComponentPath, currentFile, state.lastRunCode],
 +  )
 +
 +  useEffect(() => {
@@ -499,10 +521,65 @@ index 71c3d63..89b63c6 100644
 +    return () => uninstallFredoTscircuitEditorBridge(bridge)
 +  }, [])
 +
++  // Fredo: the editor's own live design state hooks — createDesign, editCode,
++  // loadDesign and undoLastChange write through the editor's own `setLocalFiles`
++  // state setter and design-name state, never around them.
++  useEffect(() => {
++    const controller = {
++      readDesignState: () => designStateRef.current,
++      applyDesignState: (next: FredoTscircuitEditorDesignState) => {
++        designStateRef.current = {
++          designName: next.designName,
++          files: next.files.map((file) => ({
++            path: file.path,
++            content: file.content,
++          })),
++        }
++        setDesignNameOverride(next.designName)
++        setLocalFiles(
++          next.files.map((file) => ({
++            path: file.path,
++            content: file.content,
++          })),
++        )
++        setState((prev) => ({ ...prev, circuitJson: null, lastRunCode: "" }))
++      },
++    }
++    registerFredoTscircuitEditorController(controller)
++    return () => unregisterFredoTscircuitEditorController(controller)
++  }, [setLocalFiles])
++
++  // Fredo: the editor's own Undo keybinding calls the bridge's
++  // `undoLastChange()` first and falls back to the editor's native undo when
++  // it returns false (a stale pending change is never re-applied).
++  useEffect(() => {
++    const handleUndoKeyDown = (event: KeyboardEvent) => {
++      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
++        return
++      }
++      if (typeof event.key !== "string" || event.key.toLowerCase() !== "z") {
++        return
++      }
++      const target = event.target
++      if (
++        !(target instanceof Element) ||
++        !target.closest(".workspace-editor-shell")
++      ) {
++        return
++      }
++      if (undoLastChange()) {
++        event.preventDefault()
++        event.stopPropagation()
++      }
++    }
++    window.addEventListener("keydown", handleUndoKeyDown, true)
++    return () => window.removeEventListener("keydown", handleUndoKeyDown, true)
++  }, [])
++
    const hasUnsavedChanges = useMemo(
      () =>
        (!isSaving &&
-@@ -471,6 +507,7 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -471,6 +584,7 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
                      ...prev,
                      lastRunCode: currentFileCode,
                    }))
@@ -510,7 +587,7 @@ index 71c3d63..89b63c6 100644
                  }}
                  onRenderFinished={({ circuitJson }) => {
                    const authToast = getEasyEdaProxyAuthToast({
-@@ -481,6 +518,13 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
+@@ -481,6 +595,13 @@ export function CodeAndPreview({ pkg, projectUrl, isPackageFetched }: Props) {
  
                    setState((prev) => ({ ...prev, circuitJson }))
                    toastManualEditConflicts(circuitJson, toast)
@@ -526,28 +603,54 @@ index 71c3d63..89b63c6 100644
                  onEditEvent={(event) => {
 diff --git a/src/fredo-editor-bridge.ts b/src/fredo-editor-bridge.ts
 new file mode 100644
-index 0000000..e35866b
+index 0000000..37ae768
 --- /dev/null
 +++ b/src/fredo-editor-bridge.ts
-@@ -0,0 +1,330 @@
-+// Fredo: read-only editor control bridge (Slice 1 of #3507). The host frames
-+// this bundle as a third-party Fredo app and reads the editor's in-document
-+// state (and triggers the editor's own Run control) through
-+// `window.__FREDO_TSCIRCUIT_EDITOR__`. Read-only: no write/undo methods, no
-+// new dependency, no network request.
+@@ -0,0 +1,866 @@
++// Fredo: editor control bridge (Slice 1 + Slice 2A of #3507/#3581). The host
++// frames this bundle as a third-party Fredo app and reads the editor's
++// in-document state, triggers the editor's own Run control, and applies
++// create/edit/save/load changes to the editor's live in-memory workspace
++// through `window.__FREDO_TSCIRCUIT_EDITOR__`. Bridge v2 adds the write/undo
++// half; there is no export method, no fabrication module, no new dependency and
++// no external network request (save/load/list talk only to the local backend's
++// same-origin `/api/designs/*` routes, which the package wrapper bridges to the
++// loopback backend with its bearer token).
++import { DEFAULT_CODE } from "@/lib/utils/package-utils"
++
 +export const TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = "__FREDO_TSCIRCUIT_EDITOR__"
-+export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1
++export const TSCIRCUIT_EDITOR_BRIDGE_VERSION = 2
 +export const TSCIRCUIT_PREVIEW_TIMEOUT_MS = 15000
 +// Fredo: the preview error exposed in the app-mode context is capped at 512
 +// UTF-8 bytes on a code-point boundary (the wrapper's
 +// `TSCIRCUIT_APP_MODE_ERROR_MAX_BYTES`).
 +export const TSCIRCUIT_PREVIEW_ERROR_MAX_BYTES = 512
 +
++const DESIGNS_LIST_PATH = "/api/designs/list"
++const DESIGNS_SAVE_PATH = "/api/designs/save"
++const DESIGNS_LOAD_PATH = "/api/designs/load"
++const DESIGN_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
++const DESIGN_ID_MAX_CHARS = 64
++const DESIGN_NAME_MAX_CHARS = 128
++const DEFAULT_MAIN_FILE_PATH = "index.tsx"
++const NEW_DESIGN_DEFAULT_NAME = "default"
++
 +export type TscircuitPreviewStatus = "idle" | "running" | "rendered" | "error"
++
++export type FredoTscircuitBridgeFailure =
++  | "invalid-arguments"
++  | "design-not-found"
++  | "backend-unavailable"
++  | "handler-error"
 +
 +export interface FredoTscircuitEditorFile {
 +  path: string
 +  content: string
++}
++
++export interface FredoTscircuitEditorSavedDesign {
++  designId: string
++  name: string
 +}
 +
 +export interface FredoTscircuitEditorState {
@@ -559,6 +662,9 @@ index 0000000..e35866b
 +  previewError: string
 +  lastRunCode: string
 +  hasCircuitJson: boolean
++  // Fredo: the saved-design copies the local backend lists for this design
++  // workspace, sorted by `designId` (Slice 2A).
++  savedDesigns: FredoTscircuitEditorSavedDesign[]
 +}
 +
 +export interface FredoTscircuitPreviewResult {
@@ -566,10 +672,28 @@ index 0000000..e35866b
 +  error: string
 +}
 +
++export type FredoTscircuitEditorMutationResult =
++  | { status: "performed" }
++  | { status: "failed"; detail: FredoTscircuitBridgeFailure }
++
++export type FredoTscircuitEditorBackendResult =
++  | { status: "performed"; designId?: string; name?: string }
++  | { status: "failed"; detail: FredoTscircuitBridgeFailure }
++
 +export interface FredoTscircuitEditorBridge {
-+  version: 1
++  version: 2
 +  getState(): FredoTscircuitEditorState
 +  runPreview(): Promise<FredoTscircuitPreviewResult>
++  createDesign(args?: {
++    name?: string
++    code?: string
++  }): FredoTscircuitEditorMutationResult
++  editCode(args: { code: string }): FredoTscircuitEditorMutationResult
++  undoLastChange(): boolean
++  saveDesign(args?: { name?: string }): Promise<FredoTscircuitEditorBackendResult>
++  loadDesign(args: {
++    designId: string
++  }): Promise<FredoTscircuitEditorBackendResult>
 +}
 +
 +export interface FredoTscircuitEditorContent {
@@ -578,6 +702,20 @@ index 0000000..e35866b
 +  mainFilePath: string
 +  currentFile: string
 +  lastRunCode: string
++}
++
++// Fredo: the editor's own live design state — the design name and its files.
++// `CodeAndPreview` registers the editor's own state hooks (its `setLocalFiles`
++// state setter and design-name state); the bridge never keeps a second copy of
++// the editor workspace.
++export interface FredoTscircuitEditorDesignState {
++  designName: string
++  files: FredoTscircuitEditorFile[]
++}
++
++export interface FredoTscircuitEditorController {
++  readDesignState(): FredoTscircuitEditorDesignState
++  applyDesignState(state: FredoTscircuitEditorDesignState): void
 +}
 +
 +// RunFrame's `onRunCompleted({ hasExecutionError, errors })` payload shape.
@@ -589,6 +727,9 @@ index 0000000..e35866b
 +type FredoBridgeWindow = Window & {
 +  __FREDO_TSCIRCUIT_EDITOR__?: FredoTscircuitEditorBridge
 +  __TSCIRCUIT_LAST_EXECUTION_ERROR?: string
++  __FREDO_INSTALLED__?: {
++    backend?: { state?: string }
++  }
 +}
 +
 +const EMPTY_EDITOR_STATE: FredoTscircuitEditorState = {
@@ -600,6 +741,7 @@ index 0000000..e35866b
 +  previewError: "",
 +  lastRunCode: "",
 +  hasCircuitJson: false,
++  savedDesigns: [],
 +}
 +
 +interface PendingPreview {
@@ -607,12 +749,39 @@ index 0000000..e35866b
 +  timer: ReturnType<typeof setTimeout>
 +}
 +
++// The single pending undo snapshot: the newest bridge change (create/edit)
++// keeps at most one record — its pre-change design state and the digest of the
++// post-change editor state it produced.
++interface PendingUndoSnapshot {
++  previous: FredoTscircuitEditorDesignState
++  postStateDigest: string
++}
++
 +let editorState: FredoTscircuitEditorState = EMPTY_EDITOR_STATE
 +let pendingPreview: PendingPreview | null = null
++let editorController: FredoTscircuitEditorController | null = null
++let savedDesigns: FredoTscircuitEditorSavedDesign[] = []
++let pendingUndo: PendingUndoSnapshot | null = null
 +
 +function getBridgeWindow(): FredoBridgeWindow | null {
 +  if (typeof window === "undefined") return null
 +  return window as FredoBridgeWindow
++}
++
++function cloneFiles(
++  files: FredoTscircuitEditorFile[],
++): FredoTscircuitEditorFile[] {
++  return files.map((file) => ({ path: file.path, content: file.content }))
++}
++
++function sortSavedDesigns(
++  list: FredoTscircuitEditorSavedDesign[],
++): FredoTscircuitEditorSavedDesign[] {
++  return list
++    .map((entry) => ({ designId: entry.designId, name: entry.name }))
++    .sort((a, b) =>
++      a.designId < b.designId ? -1 : a.designId > b.designId ? 1 : 0,
++    )
 +}
 +
 +function cloneEditorState(
@@ -620,17 +789,46 @@ index 0000000..e35866b
 +): FredoTscircuitEditorState {
 +  return {
 +    designName: state.designName,
-+    files: state.files.map((file) => ({
-+      path: file.path,
-+      content: file.content,
-+    })),
++    files: cloneFiles(state.files),
 +    mainFilePath: state.mainFilePath,
 +    currentFile: state.currentFile,
 +    previewStatus: state.previewStatus,
 +    previewError: state.previewError,
 +    lastRunCode: state.lastRunCode,
 +    hasCircuitJson: state.hasCircuitJson,
++    savedDesigns: sortSavedDesigns(savedDesigns),
 +  }
++}
++
++function cloneDesignState(
++  state: FredoTscircuitEditorDesignState,
++): FredoTscircuitEditorDesignState {
++  return { designName: state.designName, files: cloneFiles(state.files) }
++}
++
++// Canonical serialization of a design state (design name + files in
++// path-sorted order), and a deterministic digest over it. Two editor states
++// with the same digest serialize byte-identically.
++function canonicalDesignState(
++  state: FredoTscircuitEditorDesignState,
++): string {
++  const files = state.files
++    .map((file) => ({ path: file.path, content: file.content }))
++    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
++  return JSON.stringify({ designName: state.designName, files })
++}
++
++function digestDesignState(state: FredoTscircuitEditorDesignState): string {
++  const text = canonicalDesignState(state)
++  let high = 0x811c9dc5
++  let low = 0x01000193
++  for (let index = 0; index < text.length; index++) {
++    const code = text.charCodeAt(index)
++    high ^= code
++    high = Math.imul(high, 0x01000193) >>> 0
++    low = (Math.imul(low ^ code, 0x85ebca6b) + index) >>> 0
++  }
++  return `${high.toString(16).padStart(8, "0")}${low.toString(16).padStart(8, "0")}`
 +}
 +
 +function settlePendingPreview(result: FredoTscircuitPreviewResult): void {
@@ -835,11 +1033,425 @@ index 0000000..e35866b
 +  })
 +}
 +
++// ---------------------------------------------------------------------------
++// Slice 2A — write/undo half: createDesign, editCode, undoLastChange,
++// saveDesign, loadDesign.
++// ---------------------------------------------------------------------------
++
++/** Registers the editor's own live-state hooks (called by CodeAndPreview). */
++export function registerFredoTscircuitEditorController(
++  controller: FredoTscircuitEditorController,
++): void {
++  editorController = controller
++}
++
++/** Clears the registered controller when it is still the active one. */
++export function unregisterFredoTscircuitEditorController(
++  controller?: FredoTscircuitEditorController | null,
++): void {
++  if (!controller || editorController === controller) {
++    editorController = null
++  }
++}
++
++function normalizeDesignName(
++  value: unknown,
++): { ok: true; name?: string } | { ok: false } {
++  if (value === undefined) return { ok: true }
++  if (typeof value !== "string") return { ok: false }
++  const trimmed = value.trim()
++  if (trimmed.length === 0 || trimmed.length > DESIGN_NAME_MAX_CHARS) {
++    return { ok: false }
++  }
++  return { ok: true, name: trimmed }
++}
++
++function asArgumentRecord(value: unknown): Record<string, unknown> | null {
++  if (value === undefined) return {}
++  if (value === null || typeof value !== "object" || Array.isArray(value)) {
++    return null
++  }
++  return value as Record<string, unknown>
++}
++
++function readLiveDesignState(): FredoTscircuitEditorDesignState {
++  const controller = editorController
++  if (controller) {
++    try {
++      const state = controller.readDesignState()
++      if (state && Array.isArray(state.files)) {
++        return {
++          designName:
++            typeof state.designName === "string"
++              ? state.designName
++              : editorState.designName,
++          files: state.files.map((file) => ({
++            path: String(file.path),
++            content: typeof file.content === "string" ? file.content : "",
++          })),
++        }
++      }
++    } catch {
++      // fall through to the published bridge state
++    }
++  }
++  return {
++    designName: editorState.designName,
++    files: cloneFiles(editorState.files),
++  }
++}
++
++function resolveMainFilePath(
++  files: FredoTscircuitEditorFile[],
++  preferred: string,
++): string {
++  if (preferred && files.some((file) => file.path === preferred)) {
++    return preferred
++  }
++  const findPath = (predicate: (file: FredoTscircuitEditorFile) => boolean) =>
++    files.find(predicate)?.path
++  return (
++    findPath(
++      (file) => file.path === "index.tsx" || file.path === "index.ts",
++    ) ||
++    findPath(
++      (file) => file.path === "main.tsx" || file.path === "main.ts",
++    ) ||
++    findPath((file) => file.path.endsWith(".circuit.tsx")) ||
++    findPath((file) => file.path.endsWith(".tsx")) ||
++    findPath((file) => file.path.endsWith(".ts")) ||
++    files[0]?.path ||
++    ""
++  )
++}
++
++// Applies a design state through the editor's own state hooks and mirrors it
++// into the bridge's published state synchronously, so a following getState()
++// reads the change before React's next render publishes it.
++function applyLiveDesignState(next: FredoTscircuitEditorDesignState): void {
++  const normalized = cloneDesignState(next)
++  const controller = editorController
++  if (controller) {
++    controller.applyDesignState(cloneDesignState(normalized))
++  }
++  const mainFilePath = resolveMainFilePath(
++    normalized.files,
++    editorState.mainFilePath,
++  )
++  const currentFile = normalized.files.some(
++    (file) => file.path === editorState.currentFile,
++  )
++    ? editorState.currentFile
++    : mainFilePath
++  editorState = {
++    ...editorState,
++    designName: normalized.designName,
++    files: cloneFiles(normalized.files),
++    mainFilePath,
++    currentFile,
++    previewStatus: "idle",
++    previewError: "",
++    lastRunCode: "",
++    hasCircuitJson: false,
++  }
++}
++
++function recordPendingUndo(
++  previous: FredoTscircuitEditorDesignState,
++  next: FredoTscircuitEditorDesignState,
++): void {
++  // At most ONE pending undo snapshot: a newer create/edit replaces the older.
++  pendingUndo = {
++    previous: cloneDesignState(previous),
++    postStateDigest: digestDesignState(next),
++  }
++}
++
++function createEditorDesign(args?: {
++  name?: string
++  code?: string
++}): FredoTscircuitEditorMutationResult {
++  try {
++    const record = asArgumentRecord(args)
++    if (!record) return { status: "failed", detail: "invalid-arguments" }
++    const name = normalizeDesignName(record.name)
++    if (!name.ok) return { status: "failed", detail: "invalid-arguments" }
++    const code = record.code
++    if (code !== undefined && typeof code !== "string") {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    const previous = readLiveDesignState()
++    const next: FredoTscircuitEditorDesignState = {
++      designName: name.name ?? NEW_DESIGN_DEFAULT_NAME,
++      files: [
++        {
++          path: DEFAULT_MAIN_FILE_PATH,
++          content: typeof code === "string" ? code : DEFAULT_CODE,
++        },
++      ],
++    }
++    applyLiveDesignState(next)
++    recordPendingUndo(previous, next)
++    return { status: "performed" }
++  } catch {
++    return { status: "failed", detail: "handler-error" }
++  }
++}
++
++function editEditorCode(args: {
++  code: string
++}): FredoTscircuitEditorMutationResult {
++  try {
++    const record = asArgumentRecord(args)
++    if (!record || typeof record.code !== "string" || record.code.length === 0) {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    const code = record.code
++    const previous = readLiveDesignState()
++    const targetPath = resolveMainFilePath(
++      previous.files,
++      editorState.mainFilePath,
++    )
++    const hasTarget = previous.files.some((file) => file.path === targetPath)
++    const files = hasTarget
++      ? previous.files.map((file) =>
++          file.path === targetPath
++            ? { path: file.path, content: code }
++            : { path: file.path, content: file.content },
++        )
++      : [
++          ...cloneFiles(previous.files),
++          { path: targetPath || DEFAULT_MAIN_FILE_PATH, content: code },
++        ]
++    const next: FredoTscircuitEditorDesignState = {
++      designName: previous.designName,
++      files,
++    }
++    applyLiveDesignState(next)
++    recordPendingUndo(previous, next)
++    return { status: "performed" }
++  } catch {
++    return { status: "failed", detail: "handler-error" }
++  }
++}
++
++// Reverts the single pending bridge change only while the editor's live design
++// state still equals the change's post-state digest; otherwise the record is
++// cleared, the editor state is left untouched and false is returned (so the
++// editor's own undo falls back to its native undo).
++export function undoLastChange(): boolean {
++  try {
++    const snapshot = pendingUndo
++    if (!snapshot) return false
++    const current = readLiveDesignState()
++    if (digestDesignState(current) !== snapshot.postStateDigest) {
++      pendingUndo = null
++      return false
++    }
++    pendingUndo = null
++    applyLiveDesignState(snapshot.previous)
++    return true
++  } catch {
++    pendingUndo = null
++    return false
++  }
++}
++
++function backendIsRunning(): boolean {
++  const host = getBridgeWindow()
++  const installed = host?.__FREDO_INSTALLED__
++  return Boolean(
++    installed && installed.backend && installed.backend.state === "running",
++  )
++}
++
++function normalizeSavedDesign(
++  raw: unknown,
++): FredoTscircuitEditorSavedDesign | null {
++  if (!raw || typeof raw !== "object") return null
++  const record = raw as Record<string, unknown>
++  const designId =
++    typeof record.design_id === "string"
++      ? record.design_id
++      : typeof record.designId === "string"
++        ? record.designId
++        : ""
++  if (!designId) return null
++  const name = typeof record.name === "string" ? record.name : designId
++  return { designId, name }
++}
++
++/** Refreshes `getState().savedDesigns` through `GET /api/designs/list`. */
++export async function refreshFredoTscircuitEditorSavedDesigns(): Promise<
++  FredoTscircuitEditorSavedDesign[]
++> {
++  const host = getBridgeWindow()
++  if (!host || !backendIsRunning()) return savedDesigns
++  try {
++    const response = await host.fetch(DESIGNS_LIST_PATH, { method: "GET" })
++    if (!response || !response.ok) return savedDesigns
++    const body: unknown = await response.json()
++    const rows =
++      body && typeof body === "object" && Array.isArray(
++        (body as { designs?: unknown }).designs,
++      )
++        ? ((body as { designs?: unknown[] }).designs ?? [])
++        : []
++    const next: FredoTscircuitEditorSavedDesign[] = []
++    for (const row of rows) {
++      const entry = normalizeSavedDesign(row)
++      if (entry) next.push(entry)
++    }
++    savedDesigns = sortSavedDesigns(next)
++    editorState = { ...editorState, savedDesigns: sortSavedDesigns(savedDesigns) }
++  } catch {
++    // A refresh failure leaves the previously known saved list in place.
++  }
++  return savedDesigns
++}
++
++async function saveEditorDesign(args?: {
++  name?: string
++}): Promise<FredoTscircuitEditorBackendResult> {
++  try {
++    const record = asArgumentRecord(args)
++    if (!record) return { status: "failed", detail: "invalid-arguments" }
++    const name = normalizeDesignName(record.name)
++    if (!name.ok) return { status: "failed", detail: "invalid-arguments" }
++    const host = getBridgeWindow()
++    if (!host || !backendIsRunning()) {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    const payload = name.name !== undefined ? { name: name.name } : {}
++    const response = await host.fetch(DESIGNS_SAVE_PATH, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify(payload),
++    })
++    if (response.status === 400) {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    if (!response.ok) {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    let body: unknown = null
++    try {
++      body = await response.json()
++    } catch {
++      body = null
++    }
++    const design =
++      body && typeof body === "object"
++        ? (body as { design?: unknown }).design
++        : null
++    const designRecord =
++      design && typeof design === "object"
++        ? (design as Record<string, unknown>)
++        : null
++    const result: { status: "performed"; designId?: string; name?: string } = {
++      status: "performed",
++    }
++    if (designRecord && typeof designRecord.design_id === "string") {
++      result.designId = designRecord.design_id
++    }
++    if (designRecord && typeof designRecord.name === "string") {
++      result.name = designRecord.name
++    }
++    // saveDesign leaves any pending undo snapshot valid.
++    await refreshFredoTscircuitEditorSavedDesigns()
++    return result
++  } catch {
++    return { status: "failed", detail: "backend-unavailable" }
++  }
++}
++
++async function loadEditorDesign(args: {
++  designId: string
++}): Promise<FredoTscircuitEditorBackendResult> {
++  try {
++    const record = asArgumentRecord(args)
++    if (!record || typeof record.designId !== "string") {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    const designId = record.designId
++    if (
++      designId.length === 0 ||
++      designId.length > DESIGN_ID_MAX_CHARS ||
++      !DESIGN_ID_PATTERN.test(designId)
++    ) {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    const host = getBridgeWindow()
++    if (!host || !backendIsRunning()) {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    const response = await host.fetch(DESIGNS_LOAD_PATH, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ design_id: designId }),
++    })
++    if (response.status === 404) {
++      return { status: "failed", detail: "design-not-found" }
++    }
++    if (response.status === 400) {
++      return { status: "failed", detail: "invalid-arguments" }
++    }
++    if (!response.ok) {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    let body: unknown = null
++    try {
++      body = await response.json()
++    } catch {
++      body = null
++    }
++    const design =
++      body && typeof body === "object"
++        ? (body as { design?: unknown }).design
++        : null
++    if (!design || typeof design !== "object") {
++      return { status: "failed", detail: "backend-unavailable" }
++    }
++    const designRecord = design as Record<string, unknown>
++    const loadedName =
++      typeof designRecord.name === "string" &&
++      designRecord.name.trim() !== ""
++        ? designRecord.name
++        : designId
++    const filesRecord =
++      designRecord.files &&
++      typeof designRecord.files === "object" &&
++      !Array.isArray(designRecord.files)
++        ? (designRecord.files as Record<string, unknown>)
++        : {}
++    const files: FredoTscircuitEditorFile[] = []
++    for (const [filePath, content] of Object.entries(filesRecord)) {
++      if (typeof content === "string") {
++        files.push({ path: filePath, content })
++      }
++    }
++    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
++    applyLiveDesignState({ designName: loadedName, files })
++    // loadDesign clears any pending undo snapshot (the replaced design is not
++    // resurrected by the editor's undo).
++    pendingUndo = null
++    await refreshFredoTscircuitEditorSavedDesigns()
++    return { status: "performed", designId, name: loadedName }
++  } catch {
++    return { status: "failed", detail: "backend-unavailable" }
++  }
++}
++
 +export function createFredoTscircuitEditorBridge(): FredoTscircuitEditorBridge {
 +  return {
 +    version: TSCIRCUIT_EDITOR_BRIDGE_VERSION,
 +    getState: getEditorBridgeState,
 +    runPreview: runEditorPreview,
++    createDesign: createEditorDesign,
++    editCode: editEditorCode,
++    undoLastChange,
++    saveDesign: saveEditorDesign,
++    loadDesign: loadEditorDesign,
 +  }
 +}
 +
@@ -848,6 +1460,7 @@ index 0000000..e35866b
 +  if (!host) return null
 +  const bridge = createFredoTscircuitEditorBridge()
 +  host[TSCIRCUIT_EDITOR_BRIDGE_GLOBAL] = bridge
++  void refreshFredoTscircuitEditorSavedDesigns()
 +  return bridge
 +}
 +
