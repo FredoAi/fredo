@@ -8,7 +8,8 @@
  * key in BOTH polarities, that the ABSENT KEY really is absent (never `null`,
  * never `0`), and that the facts DERIVE from the run — the placement store's live
  * identity, the app's declared action table read from the registry, and the app's
- * ORIGIN — never from a constant or a call-site argument.
+ * REGISTRY PRESENCE (origin only as the unregistered fallback, Spec #3572 ST-4) —
+ * never from a constant or a call-site argument.
  *
  * The consuming side of the boundary lives in the Rust module's own tests
  * (`applications/llm_server/injection.rs`): the real wire shape is fed to the
@@ -47,6 +48,7 @@ import {
   resetOrderSurfacesForTests,
 } from '../../order/actionRisk';
 import { registerWireframeOrderSurface } from '../../order/wireframeOrderSurface';
+import { buildOrderCatalogue } from '../../order/orderCatalogue';
 import type { FredoOrderAction, FredoOrderSurface } from '../../order/orderActions';
 import {
   registerApplication,
@@ -551,19 +553,84 @@ describe('#3245-1 — orderSurfaceScope qualifies the count (R-2.4)', () => {
     }
   });
 
-  it('the scope is a fact of the app ORIGIN, never a function of the count', () => {
-    // An installed app that — hypothetically — had a host-visible registration
-    // still reads `otherWebview`: the declarations of a separate webview are not
-    // visible from here, whatever the registry says.
+  it('the scope derives from REGISTRY PRESENCE with origin only as the unregistered fallback', () => {
+    // Installed-origin, NO registered surface in this webview → otherWebview with
+    // 0 actions and the empty-table digest (the declarations live in its own window).
     replaceInstalledApp(
       installedEntry('qa3246-installed', 'Installed Fixture', 'Runs in its own window.'),
     );
+    const unregistered = factsFor({ appId: 'qa3246-installed' });
+    expect(unregistered.orderSurfaceScope).toBe('otherWebview');
+    expect(unregistered.orderActionCount).toBe(0);
+    expect(unregistered.orderSurfaceDigest).toBe(EMPTY_ORDER_SURFACE_DIGEST);
+
+    // The SAME installed-origin app once its surface is registered in THIS webview:
+    // host scope with the declared count and the digest of that table (R-3a).
     registerOrderSurface('qa3246-installed', { actions: [action()] });
-    const facts = factsFor({ appId: 'qa3246-installed' });
-    expect(facts.orderSurfaceScope).toBe('otherWebview');
-    // ... and the count is NOT borrowed from that host-side table.
-    expect(facts.orderActionCount).toBe(0);
-    expect(facts.orderSurfaceDigest).toBe(EMPTY_ORDER_SURFACE_DIGEST);
+    const registered = factsFor({ appId: 'qa3246-installed' });
+    expect(registered.orderSurfaceScope).toBe('host');
+    expect(registered.orderActionCount).toBe(1);
+    expect(registered.orderSurfaceDigest).toBe(
+      contentDigest(canonical({ actions: [action()] })),
+    );
+    expect(registered.orderSurfaceDigest).not.toBe(EMPTY_ORDER_SURFACE_DIGEST);
+  });
+
+  it('the receipt scope/count/digest AGREE with buildOrderCatalogue for the same registry state (Q-18)', () => {
+    replaceInstalledApp(
+      installedEntry('qa3564-relay', 'Relay Fixture', 'Runs in its own window.'),
+    );
+    registerApplication(
+      new StubFeature('mission-monitor', 'Mission Monitor', 'Watch running agents.'),
+    );
+
+    const agree = (appId: string, appName: string) => {
+      const facts = factsFor({ appId });
+      const catalogue = buildOrderCatalogue(appId, appName);
+      expect(facts.orderSurfaceScope).toBe(catalogue.scope);
+      expect(facts.orderActionCount).toBe(catalogue.actions.length);
+      const expectedDigest =
+        catalogue.actions.length === 0
+          ? EMPTY_ORDER_SURFACE_DIGEST
+          : contentDigest(
+              JSON.stringify(
+                catalogue.actions.map((entry) => [entry.id, entry.risk, entry.undoable]),
+              ),
+            );
+      expect(facts.orderSurfaceDigest).toBe(expectedDigest);
+      return facts;
+    };
+
+    // Unregistered installed-origin: both read otherWebview, 0, empty digest.
+    const unregistered = agree('qa3564-relay', 'Relay Fixture');
+    expect(unregistered.orderSurfaceScope).toBe('otherWebview');
+    expect(unregistered.orderActionCount).toBe(0);
+
+    // Built-in zero-actions control (mission-monitor) and an unknown id: both read
+    // host, 0, empty digest — the origin fallback keeps the zero-actions control (D-3).
+    const builtInZero = agree('mission-monitor', 'Mission Monitor');
+    expect(builtInZero.orderSurfaceScope).toBe('host');
+    expect(builtInZero.orderActionCount).toBe(0);
+    const unknown = agree('no-such-app', 'No Such App');
+    expect(unknown.orderSurfaceScope).toBe('host');
+    expect(unknown.orderActionCount).toBe(0);
+
+    // Registered installed surface: both read host with the declared count/digest.
+    registerOrderSurface('qa3564-relay', { actions: [action({ id: 'relay.mark' })] });
+    const registered = agree('qa3564-relay', 'Relay Fixture');
+    expect(registered.orderSurfaceScope).toBe('host');
+    expect(registered.orderActionCount).toBe(1);
+    expect(registered.orderSurfaceDigest).not.toBe(EMPTY_ORDER_SURFACE_DIGEST);
+
+    // Registered built-in surface (Wireframe's fourteen declarations): both agree too.
+    const dispose = registerWireframeOrderSurface();
+    try {
+      const wireframe = agree('wireframe', 'Wireframe');
+      expect(wireframe.orderSurfaceScope).toBe('host');
+      expect(wireframe.orderActionCount).toBe(14);
+    } finally {
+      dispose();
+    }
   });
 
   it('a built-in app with fourteen actions reads host with the declared count (the wiring leg)', () => {

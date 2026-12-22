@@ -199,6 +199,10 @@ export type { OrderUndoOutcome, OrderUndoRecord } from './orderUndo';
  * Spec #3466 ST-1 — the CATALOGUE projection: the bound app's declared action
  * surface as the model (and the agent-bridge facade) sees it. Pure projection:
  * the catalogue reads the in-memory registry and never mutates it.
+ *
+ * Spec #3572 ST-4 adds the ONE scope predicate (`orderSurfaceScopeFor`) beside
+ * the projection — registry presence first, origin only as the unregistered
+ * fallback — so the catalogue and the injection receipt share it.
  */
 export {
   ORDER_CATALOGUE_EMPTY_MARKER,
@@ -209,6 +213,7 @@ export {
   buildOrderCatalogue,
   buildOrderCatalogueContext,
   orderCatalogueToolDefinitions,
+  orderSurfaceScopeFor,
 } from './orderCatalogue';
 export type {
   AgentOrderActionParameters,

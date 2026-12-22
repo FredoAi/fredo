@@ -4,7 +4,8 @@
  * Covers the binding-names block rows owned by ST-1:
  *   - exact marker constants and the 8192-byte bound boundary;
  *   - the `OrderCatalogue` / `OrderCatalogueEntry` model, declaration order,
- *     derived parameter schema, and the origin-derived scope;
+ *     derived parameter schema, and the registry-presence scope with origin as
+ *     the unregistered fallback (Spec #3572 ST-4 — `orderSurfaceScopeFor`);
  *   - `orderCatalogueToolDefinitions` (one definition per action, `name === id`);
  *   - the rendered catalogue message: header, per-action lines in declaration
  *     order, RULE line, zero-actions and other-webview markers (never conflated),
@@ -25,6 +26,7 @@ import {
   buildOrderCatalogue,
   buildOrderCatalogueContext,
   orderCatalogueToolDefinitions,
+  orderSurfaceScopeFor,
 } from '../orderCatalogue';
 import type {
   AgentOrderActionParameters,
@@ -41,6 +43,7 @@ import {
   buildOrderCatalogue as barrelBuildOrderCatalogue,
   buildOrderCatalogueContext as barrelBuildOrderCatalogueContext,
   orderCatalogueToolDefinitions as barrelToolDefinitions,
+  orderSurfaceScopeFor as barrelOrderSurfaceScopeFor,
 } from '../index';
 import type { OrderCatalogue as BarrelOrderCatalogue } from '../index';
 import { registerOrderSurface, resetOrderSurfacesForTests } from '../actionRisk';
@@ -165,6 +168,8 @@ describe('ST-1 — exact catalogue constants (binding names)', () => {
     expect(barrelBuildOrderCatalogue).toBe(buildOrderCatalogue);
     expect(barrelBuildOrderCatalogueContext).toBe(buildOrderCatalogueContext);
     expect(barrelToolDefinitions).toBe(orderCatalogueToolDefinitions);
+    expect(barrelOrderSurfaceScopeFor).toBe(orderSurfaceScopeFor);
+    expect(barrelOrderSurfaceScopeFor('wireframe')).toBe('host');
 
     // The TYPE exports resolve through the barrel too (compile-time proof).
     const viaBarrel: BarrelOrderCatalogue = barrelBuildOrderCatalogue('wireframe', 'Wireframe');
@@ -304,24 +309,48 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
     });
   });
 
-  it('an installed-origin app gives scope otherWebview with NO actions (never borrows a host table)', () => {
+  it('a REGISTERED installed surface gives host scope WITH its declared actions (never otherWebview)', () => {
     replaceInstalledApp(
-      installedEntry('fixture-installed', 'Installed Fixture', 'Runs in its own window.'),
+      installedEntry('qa3564-relay', 'Relay Fixture', 'Runs in its own window.'),
     );
-
-    // Even a hypothetically host-visible registration is NOT borrowed.
-    registerOrderSurface('fixture-installed', {
+    registerOrderSurface('qa3564-relay', {
       actions: [
         {
-          id: 'fixture.installed.action',
-          label: 'Installed action',
-          description: 'A host-side registration that must not leak.',
+          id: 'relay.mark',
+          label: 'Mark the document',
+          description: 'Mark the document.',
           risk: 'changing',
           undoable: true,
           args: [],
         },
       ],
     });
+
+    expect(orderSurfaceScopeFor('qa3564-relay')).toBe('host');
+
+    const catalogue = buildOrderCatalogue('qa3564-relay', 'Relay Fixture');
+    expect(catalogue.scope).toBe('host');
+    expect(catalogue.actions.map((entry) => entry.id)).toEqual(['relay.mark']);
+    expect(catalogue.actions[0]?.risk).toBe('changing');
+
+    // The rendered message carries the declared action line + RULE and NEVER
+    // the other-webview marker (R-3a).
+    const text = buildOrderCatalogueContext(catalogue);
+    expect(text).toContain('APP ACTION CATALOGUE (Relay Fixture / qa3564-relay):');
+    expect(text).toContain('- relay.mark |');
+    expect(text).toContain('RULE: Select ONLY an action id listed above in the order skill.');
+    expect(text).not.toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
+    expect(text).not.toContain(ORDER_CATALOGUE_EMPTY_MARKER);
+  });
+
+  it('an UNREGISTERED installed-origin app gives scope otherWebview with NO actions (never borrows a table)', () => {
+    replaceInstalledApp(
+      installedEntry('fixture-installed', 'Installed Fixture', 'Runs in its own window.'),
+    );
+
+    // No registration for this app in this webview: the declarations live in its
+    // own window, so the honest reading is `otherWebview` with zero actions.
+    expect(orderSurfaceScopeFor('fixture-installed')).toBe('otherWebview');
 
     const catalogue = buildOrderCatalogue('fixture-installed', 'Installed Fixture');
     expect(catalogue.scope).toBe('otherWebview');
@@ -332,10 +361,12 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
     const unknown = buildOrderCatalogue('no-such-app', 'No Such App');
     expect(unknown.scope).toBe('host');
     expect(unknown.actions).toEqual([]);
+    expect(orderSurfaceScopeFor('no-such-app')).toBe('host');
 
     const zero = buildOrderCatalogue('mission-monitor', 'Mission Monitor');
     expect(zero.scope).toBe('host');
     expect(zero.actions).toEqual([]);
+    expect(orderSurfaceScopeFor('mission-monitor')).toBe('host');
   });
 });
 
@@ -360,7 +391,7 @@ describe('ST-1 — orderCatalogueToolDefinitions (Q-11)', () => {
     }
   });
 
-  it('returns 2 terminal definitions and none for zero-actions / otherWebview', () => {
+  it('returns 2 terminal definitions, none for zero-actions / an UNREGISTERED installed app, and one for a REGISTERED installed surface', () => {
     expect(orderCatalogueToolDefinitions(buildOrderCatalogue('terminal', 'Terminal'))).toHaveLength(
       2,
     );
@@ -368,6 +399,7 @@ describe('ST-1 — orderCatalogueToolDefinitions (Q-11)', () => {
       orderCatalogueToolDefinitions(buildOrderCatalogue('mission-monitor', 'Mission Monitor')),
     ).toHaveLength(0);
 
+    // Installed-origin, NO registered surface in this webview → otherWebview, 0 definitions.
     replaceInstalledApp(
       installedEntry('fixture-installed', 'Installed Fixture', 'Runs in its own window.'),
     );
@@ -376,6 +408,26 @@ describe('ST-1 — orderCatalogueToolDefinitions (Q-11)', () => {
         buildOrderCatalogue('fixture-installed', 'Installed Fixture'),
       ),
     ).toHaveLength(0);
+
+    // The SAME installed-origin app after its surface is registered here → host
+    // scope, one tool definition (R-3a).
+    registerOrderSurface('fixture-installed', {
+      actions: [
+        {
+          id: 'fixture.installed.action',
+          label: 'Installed action',
+          description: 'A declaration registered in this webview.',
+          risk: 'changing',
+          undoable: true,
+          args: [],
+        },
+      ],
+    });
+    const registered = buildOrderCatalogue('fixture-installed', 'Installed Fixture');
+    expect(registered.scope).toBe('host');
+    expect(orderCatalogueToolDefinitions(registered).map((definition) => definition.name)).toEqual([
+      'fixture.installed.action',
+    ]);
   });
 });
 
@@ -482,12 +534,23 @@ describe('ST-1 — zero-actions and otherWebview markers, never conflated (Q-34)
     ]);
     expect(text).not.toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
     expect(text).not.toContain(ORDER_CATALOGUE_TRUNCATED_PREFIX);
+
+    // An UNKNOWN unregistered id is also a host reading with the zero-actions
+    // marker — never the other-webview one (R-3b, Q-17).
+    expect(orderSurfaceScopeFor('no-such-app')).toBe('host');
+    const unknown = buildOrderCatalogueContext(
+      buildOrderCatalogue('no-such-app', 'No Such App'),
+    );
+    expect(unknown.split('\n')[0]).toBe('APP ACTION CATALOGUE (No Such App / no-such-app):');
+    expect(unknown.split('\n')[1]).toBe(ORDER_CATALOGUE_EMPTY_MARKER);
+    expect(unknown).not.toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
   });
 
-  it('an installed-origin app renders the other-webview marker and NEVER the zero-actions marker', () => {
+  it('an UNREGISTERED installed-origin app renders the other-webview marker and NEVER the zero-actions marker', () => {
     replaceInstalledApp(
       installedEntry('fixture-installed', 'Installed Fixture', 'Runs in its own window.'),
     );
+    expect(orderSurfaceScopeFor('fixture-installed')).toBe('otherWebview');
     const text = buildOrderCatalogueContext(
       buildOrderCatalogue('fixture-installed', 'Installed Fixture'),
     );
@@ -499,6 +562,35 @@ describe('ST-1 — zero-actions and otherWebview markers, never conflated (Q-34)
     expect(text).toContain('must not claim');
     expect(text).not.toContain(ORDER_CATALOGUE_EMPTY_MARKER);
     expect(text).not.toContain('declares no actions');
+  });
+
+  it('a REGISTERED installed surface renders its action lines and RULE, and NEVER the other-webview marker', () => {
+    replaceInstalledApp(
+      installedEntry('qa3564-relay', 'Relay Fixture', 'Runs in its own window.'),
+    );
+    registerOrderSurface('qa3564-relay', {
+      actions: [
+        {
+          id: 'relay.mark',
+          label: 'Mark the document',
+          description: 'Mark the document.',
+          risk: 'changing',
+          undoable: true,
+          args: [],
+        },
+      ],
+    });
+    expect(orderSurfaceScopeFor('qa3564-relay')).toBe('host');
+    const text = buildOrderCatalogueContext(
+      buildOrderCatalogue('qa3564-relay', 'Relay Fixture'),
+    );
+    const lines = text.split('\n');
+
+    expect(lines[0]).toBe('APP ACTION CATALOGUE (Relay Fixture / qa3564-relay):');
+    expect(lines[1]).toContain('- relay.mark |');
+    expect(lines[lines.length - 1]).toContain('RULE: Select ONLY an action id listed above');
+    expect(text).not.toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
+    expect(text).not.toContain(ORDER_CATALOGUE_EMPTY_MARKER);
   });
 
   it('a synthetic otherWebview catalogue with non-empty actions still renders the marker, not action lines', () => {

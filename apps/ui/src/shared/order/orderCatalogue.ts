@@ -77,10 +77,11 @@ export interface AgentOrderToolDefinition {
 }
 
 /**
- * The catalogue of a bound application: its identity, the ORIGIN-derived scope
- * (`host` = this webview can see its declarations; `otherWebview` = installed
- * app whose declarations live elsewhere) and its declared actions in declaration
- * order (empty when it declares none, or for an other-webview app).
+ * The catalogue of a bound application: its identity, the registry-derived
+ * scope (`host` = this webview holds the app's declared surface, or the app is
+ * not an installed-origin one; `otherWebview` = an installed-origin app whose
+ * declarations are NOT registered in this webview) and its declared actions in
+ * declaration order (empty when it declares none).
  */
 export interface OrderCatalogue {
   readonly appId: string;
@@ -101,18 +102,47 @@ function deriveParameters(args: readonly FredoOrderActionArgument[]): AgentOrder
 }
 
 /**
- * Build the catalogue for `appId`. Reads the declared surface from the
- * in-memory registry and the app's ORIGIN from the description source:
+ * The ONE scope predicate for the target app (Spec #3572 ST-4 — R-3a/R-3b): can
+ * THIS webview see the app's declared order surface?
  *
- *   - installed origin → `scope: 'otherWebview'` with `actions: []` (the
- *     declarations are never borrowed from a host-side table);
- *   - otherwise (built-in or unknown id) → `scope: 'host'` with one entry per
- *     declared action, in declaration order, classified by `classifyOrderAction`.
+ * Registry presence first — a registered surface (including an installed app's
+ * declaration registered in its own host window) is visible HERE, so the scope
+ * is `host` and the catalogue renders its declared actions. Origin is only the
+ * UNREGISTERED fallback: an installed-origin app holding no registered surface
+ * reads `otherWebview` (its declarations live in another webview — honest "not
+ * visible from here"), while a built-in or unknown app holding no registered
+ * surface reads `host` (its zero actions are a real "declares none" reading, not
+ * an invisibility one). The fallback is required (D-3): a registry-presence-only
+ * rule would flip every built-in app that declares no order surface into
+ * `otherWebview` and conflate the two honesty markers.
+ *
+ * The catalogue (`buildOrderCatalogue`) and the injection receipt
+ * (`buildCompanionInjectionFacts`) both call THIS predicate, so the receipt's
+ * `orderSurfaceScope` agrees with the catalogue for the same registry state.
+ */
+export function orderSurfaceScopeFor(appId: string): OrderSurfaceScope {
+  if (readOrderSurface(appId) !== null) return 'host';
+  return locateAppDescriptionSource(appId)?.origin === 'installed' ? 'otherWebview' : 'host';
+}
+
+/**
+ * Build the catalogue for `appId`. Reads the declared surface from the
+ * in-memory registry and derives the scope through the shared
+ * `orderSurfaceScopeFor` predicate (registry presence first, origin only as the
+ * unregistered fallback):
+ *
+ *   - a registered surface (built-in OR installed-origin) → `scope: 'host'` with
+ *     one entry per declared action, in declaration order, classified by
+ *     `classifyOrderAction`;
+ *   - an installed-origin app with NO registered surface → `scope: 'otherWebview'`
+ *     with `actions: []` (the declarations are never borrowed from another
+ *     webview's table);
+ *   - any other unregistered app (built-in or unknown id) → `scope: 'host'` with
+ *     `actions: []` (`DECLARED ACTIONS: none`).
  */
 export function buildOrderCatalogue(appId: string, appName: string): OrderCatalogue {
-  const source = locateAppDescriptionSource(appId);
-  const scope: OrderSurfaceScope = source?.origin === 'installed' ? 'otherWebview' : 'host';
-  const surface = scope === 'host' ? readOrderSurface(appId) : null;
+  const surface = readOrderSurface(appId);
+  const scope: OrderSurfaceScope = orderSurfaceScopeFor(appId);
   const actions: OrderCatalogueEntry[] =
     surface === null
       ? []
