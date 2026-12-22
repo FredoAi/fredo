@@ -1,6 +1,6 @@
 //! `store.rs` - design / package / file persistence for the tscircuit Editor
 //! local backend (Spec #3568, ST-1; the saved-design library: Spec #3581,
-//! ST-1a).
+//! ST-1a; local fabrication export writes: Spec #3584, ST-1).
 //!
 //! EVERY write this backend makes lands under `FREDO_LOCAL_BACKEND_DATA_DIR`
 //! (the host sets it, and makes it the process's `current_dir`) and nowhere
@@ -21,6 +21,11 @@
 //!   `/api/package_files/*` families).
 //! - `backend-access.log` - one `<method> <path> <status>` line per request,
 //!   never the bearer token (the D5 probe receipt).
+//! - `exports/<designId>/<exportId>/<path>` - fabrication files written by
+//!   `POST /api/exports/write` (Spec #3584, ST-1). `designId` is derived
+//!   server-side from the working design's name (`design_slug`, fallback
+//!   `DESIGN_ID`); every requested path is containment-validated and ALL
+//!   validation precedes any directory creation or file write.
 //!
 //! THE DESIGN WORKSPACE IS THE EDITOR'S FILE SERVER. The editor core's
 //! run-frame store persists a design as a set of text files through
@@ -63,6 +68,18 @@ pub const SAVED_DESIGNS_SUBDIR: &str = "saved";
 
 /// The maximum length of a saved-design id (a slug, `^[a-z0-9][a-z0-9-]*$`).
 const MAX_DESIGN_ID_LEN: usize = 64;
+
+/// The per-export subdirectory under the data dir (Spec #3584, ST-1):
+/// exports live at `exports/<designId>/<exportId>/<path>`.
+pub const EXPORTS_DIR: &str = "exports";
+
+/// The maximum number of files one export request may write: a `files` array
+/// longer than this is refused as `400 invalid_request`.
+const MAX_EXPORT_FILES: usize = 64;
+
+/// The maximum length of an export id (a slug, `^[a-z0-9][a-z0-9-]*$`, the
+/// same bound as `MAX_DESIGN_ID_LEN`).
+const MAX_EXPORT_ID_LEN: usize = 64;
 
 const PACKAGES_FILENAME: &str = "packages.json";
 const ACCESS_LOG_FILENAME: &str = "backend-access.log";
@@ -164,6 +181,17 @@ pub struct DesignSnapshot {
     pub name: String,
     pub updated_at: String,
     pub files: BTreeMap<String, String>,
+}
+
+/// One export write's result (`POST /api/exports/write`; Spec #3584, ST-1):
+/// the server-derived `design_id`, the validated `export_id`, the stored
+/// relative paths in request order, and their count.
+#[derive(Debug, Clone)]
+pub struct ExportWriteResult {
+    pub design_id: String,
+    pub export_id: String,
+    pub files: Vec<String>,
+    pub file_count: usize,
 }
 
 /// A store refusal mapped onto an HTTP answer by the caller.
@@ -464,6 +492,88 @@ impl Store {
             name: self.design_name.clone(),
             updated_at: self.design_updated_at.clone(),
             files: self.files.clone(),
+        })
+    }
+
+    // -- fabrication exports (Spec #3584, ST-1) ------------------------------
+
+    /// Write one export's fabrication files under
+    /// `exports/<designId>/<exportId>/<path>` (`POST /api/exports/write`).
+    /// `designId` is derived server-side from the working design's current
+    /// name (`design_slug`, falling back to `DESIGN_ID`) and is never taken
+    /// from the request. `export_id` must match `^[a-z0-9][a-z0-9-]*$`
+    /// (1..64 chars), `files` must be non-empty (at most `MAX_EXPORT_FILES`
+    /// entries), every path must pass `validate_export_file_path` and appear
+    /// once. ALL validation precedes any directory creation or write: a
+    /// refused request creates no directory and writes no file. Each file is
+    /// then written in request order, creating parent subdirectories; a
+    /// filesystem failure is `500 internal_error` (earlier files of the same
+    /// request may remain).
+    pub fn write_export(
+        &self,
+        export_id: &str,
+        files: &[(String, String)],
+    ) -> Result<ExportWriteResult, StoreError> {
+        validate_export_id(export_id)?;
+        if files.is_empty() {
+            return Err(StoreError::Invalid(
+                "files must not be empty.".to_string(),
+            ));
+        }
+        if files.len() > MAX_EXPORT_FILES {
+            return Err(StoreError::Invalid(format!(
+                "files must contain at most {MAX_EXPORT_FILES} entries."
+            )));
+        }
+        let mut paths: Vec<String> = Vec::with_capacity(files.len());
+        for (path, _content) in files {
+            let validated = validate_export_file_path(path)?;
+            if paths.contains(&validated) {
+                return Err(StoreError::Invalid(format!(
+                    "files path {validated} appears more than once."
+                )));
+            }
+            paths.push(validated);
+        }
+        let design_id = design_slug(&self.design_name)
+            .unwrap_or_else(|_| DESIGN_ID.to_string());
+        let export_dir = self
+            .data_dir
+            .join(EXPORTS_DIR)
+            .join(&design_id)
+            .join(export_id);
+        fs::create_dir_all(&export_dir).map_err(|error| {
+            StoreError::Io(format!(
+                "could not create {}: {error}",
+                export_dir.display()
+            ))
+        })?;
+        for ((_path, content), stored_path) in files.iter().zip(paths.iter()) {
+            let mut target = export_dir.clone();
+            for segment in stored_path.split('/') {
+                target.push(segment);
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    StoreError::Io(format!(
+                        "could not create {}: {error}",
+                        parent.display()
+                    ))
+                })?;
+            }
+            fs::write(&target, content.as_bytes()).map_err(|error| {
+                StoreError::Io(format!(
+                    "could not write {}: {error}",
+                    target.display()
+                ))
+            })?;
+        }
+        let file_count = paths.len();
+        Ok(ExportWriteResult {
+            design_id,
+            export_id: export_id.to_string(),
+            files: paths,
+            file_count,
         })
     }
 
@@ -1285,6 +1395,68 @@ fn validate_file_path(file_path: &str) -> Result<String, StoreError> {
         if segment == ".." {
             return Err(StoreError::Invalid(
                 "file_path must not contain a '..' segment.".to_string(),
+            ));
+        }
+    }
+    Ok(file_path.to_string())
+}
+
+/// An export id must match `^[a-z0-9][a-z0-9-]*$` and be at most 64
+/// characters (also the path-traversal guard for `exports/<designId>/<id>/`).
+fn validate_export_id(export_id: &str) -> Result<(), StoreError> {
+    if export_id.is_empty() {
+        return Err(StoreError::Invalid("export_id is required.".to_string()));
+    }
+    if export_id.len() > MAX_EXPORT_ID_LEN {
+        return Err(StoreError::Invalid(format!(
+            "export_id is longer than {MAX_EXPORT_ID_LEN} characters."
+        )));
+    }
+    let bytes = export_id.as_bytes();
+    let first = bytes[0];
+    let valid_first = first.is_ascii_lowercase() || first.is_ascii_digit();
+    let valid_rest = bytes
+        .iter()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-');
+    if !valid_first || !valid_rest {
+        return Err(StoreError::Invalid(
+            "export_id must match ^[a-z0-9][a-z0-9-]*$.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// The export containment predicate (Spec #3584, ST-1): a requested export
+/// file path must be a relative POSIX path inside the per-export directory -
+/// non-empty, at most 512 characters, no character below U+0020 (so no NUL),
+/// no backslash, no colon, no leading or trailing slash, and every
+/// `/`-separated segment non-empty and neither `.` nor `..`.
+fn validate_export_file_path(file_path: &str) -> Result<String, StoreError> {
+    if file_path.is_empty() {
+        return Err(StoreError::Invalid("files path is required.".to_string()));
+    }
+    if file_path.chars().count() > MAX_FILE_PATH_LEN {
+        return Err(StoreError::Invalid(format!(
+            "files path is longer than {MAX_FILE_PATH_LEN} characters."
+        )));
+    }
+    if file_path
+        .chars()
+        .any(|ch| ch < '\u{20}' || ch == '\\' || ch == ':')
+    {
+        return Err(StoreError::Invalid(
+            "files path must not contain control characters, backslashes or colons.".to_string(),
+        ));
+    }
+    if file_path.starts_with('/') || file_path.ends_with('/') {
+        return Err(StoreError::Invalid(
+            "files path must not start or end with '/'.".to_string(),
+        ));
+    }
+    for segment in file_path.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(StoreError::Invalid(
+                "files path must not contain empty, '.' or '..' segments.".to_string(),
             ));
         }
     }
