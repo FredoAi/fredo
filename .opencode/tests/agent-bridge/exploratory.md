@@ -13,8 +13,13 @@
 
 - Bind the companion to a zero-actions built-in (`mission-monitor`) and read the rendered catalogue string
   via `buildOrderCatalogueContext`. Does it carry `DECLARED ACTIONS: none` and the plain no-actions
-  sentence, and is the otherWebview marker absent? Then construct an installed-origin catalogue — does it
-  carry `DECLARED ACTIONS: not visible from this webview` with NO `DECLARED ACTIONS: none` substring?
+  sentence, and is the otherWebview marker absent? Then construct an installed-origin catalogue with NO
+  registered surface — does it carry `DECLARED ACTIONS: not visible from this webview` with NO
+  `DECLARED ACTIONS: none` substring? Then register that installed app's surface in this webview
+  (`registerOrderSurface`) and rebuild — does the catalogue read `scope: 'host'` with the declared action
+  lines and the `RULE:` line, and are BOTH markers absent? (Re-cut #3572: the prior probe assumed an
+  installed-origin catalogue ALWAYS carries the marker; the rule is now registry presence with origin as
+  the unregistered fallback — `orderSurfaceScopeFor`; the unregistered arm stays the control.)
 
 - Build a synthetic catalogue whose rendered body sits at 8192 UTF-8 bytes exactly, and one byte over,
   with a multi-byte description. Does the truncation drop whole lines (no mid-line cut), keep the header,
