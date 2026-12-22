@@ -199,6 +199,13 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > elements, plus the committed pin, as the owning capsule's deliverable in its Work bullet — the QA edge
 > case asserting the rendered behaviour must trace to that bullet, not only to a QA row (G-409, G-273).
 
+> **A reused compound control's slot recipe may animate more than one slot (G-673).** Enumerate every
+> animated slot from the recipe source — a dialog recipe animates both its content slot and its backdrop
+> slot unconditionally — and state the reduced-motion suppression on EACH slot plus a committed pin per
+> slot (its own planted-defect control, and any file-wide count of the suppression fragment re-cut in
+> the same pass), in the owning capsule's Work bullet. Suppressing the slot the component already
+> suppressed says nothing about its sibling slots.
+
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
      a block that opens with the reason reads as a PINNED section with no valid direction. Every

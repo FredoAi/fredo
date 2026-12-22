@@ -802,6 +802,15 @@ plan defect returned at convergence. The committed pin asserts the suppression o
 controls (#3504 round 1: the consent row's Allow/Revoke button carried no suppression on either element and no pin;
 round 2 set both and added the pin, and the live row passed).
 
+**Reduced-motion rows on a compound control whose slot recipe animates sibling slots (G-673).** When the slice
+reuses or extends a dialog, overlay or other compound control whose framework slot recipe animates more than one
+slot, the A11Y-REDUCED-MOTION row and the committed pin name EVERY animated slot the recipe source animates (for
+example a dialog's content slot AND its backdrop slot), not only the slot the component previously suppressed.
+The committed pin anchors each slot with its own planted-defect control and re-cuts any file-wide suppression
+count in the same commit; the design record must not claim a reused control authors no motion until the
+recipe's slot map is read (#3581: the dialog recipe animates content and backdrop; the backdrop slot carried no
+suppression until the planning cross-review folded it in).
+
 **Fixture text extraction and mirror placement.** A row expecting a sentence text beside a named child element states
 which node's text it reads — an element's whole text content includes its child elements' text, so read the sentence
 node, not the element's whole text (#3504: a fixture's note-text helper included the mono code child while the row

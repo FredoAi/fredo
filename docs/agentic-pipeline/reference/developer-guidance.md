@@ -258,6 +258,13 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   the control's name. #3504 round 1: the consent row's Allow/Revoke button rendered the stock transition
   and spinner animation under the reduce rule with no pin; round 2 suppressed both and passed live
   (M-MOTION-PLAN-CENSUS in the `#3504` machine-batch note).
+- **G-673 (a reused slot recipe animates sibling slots beyond the suppressed one).** Worked case: the
+  framework's dialog slot recipe animates both the content slot and the backdrop slot unconditionally;
+  the shipped component carried the reduce suppression on the content slot only, so the backdrop slot
+  still faded under the reduce preference. The UI/UX cross-review read the installed recipe at planning
+  and folded the backdrop suppression plus a mirror pin (its own planted-defect controls) and the one
+  re-cut file-wide count into the capsule. Read the recipe's slot map before claiming a reused control
+  authors no unhandled motion, and suppress every animated slot it lists (#3581).
 - **G-664 (a cross-window geometric payload is clamped in the destination's viewport).** When you
   wire a payload carrying geometry (a landing point, a position, a size) from one window into another,
   clamp it in the DESTINATION window's coordinate space before use — at the one arrival boundary,
