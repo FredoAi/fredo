@@ -417,11 +417,17 @@ image token only on a line that also carries an `https://` URL; descriptive link
 inline-code filename is not exempt: to point at a frame, the draft carries a markdown image
 reference under its own directory (the attach route), never a filename in prose or code.
 
-**Developer verification drafts (G-405).** A round-2 verification of the same sub-task reuses the
-exact `dev-verify-<ST-id>.md` filename the earlier round used (the flush keys its idempotency on the
-filename/id); a `-round2` suffix derives a different title and the `implementation → testing` flush
-re-posts the body as a duplicate comment under it (#3471). Carry the filename rule in the developer
-brief; the machine-side consume-on-post is M-3471-D in the `#3471` batch note.
+**Developer verification drafts (G-405).** On a RETRY round do NOT carry the "#3471 reuse the
+round-1 filename" rule: the flush's idempotency matches a posted TITLE and is round-blind, so a
+round-2 draft reusing the round-1 `dev-verify-<ST-id>.md` filename is SKIPPED and DELETED (round 1's
+comment already carries the title) — round-2 verification evidence is silently lost (#3507 round 2:
+`dev-verify-ST-1.md` and `dev-verify-ST-3.md` were deleted; recovered only by reposting via
+`comment` under `(rework, round 2)` headings). Carry the round-distinguished form in the developer
+brief instead: a round-suffixed flush draft the `implementation → testing` flush posts once, or a
+non-flush-claimed body file posted through `comment` (never both channels). Also check the round's
+`dev-verify` evidence actually reached the timeline before evaluating the exit; the machine lever
+(round-aware idempotency, consume-on-`comment`, never delete a skipped draft) is M-DEVVERIFY-CONSUME
+in the `#3507` batch note (still unlanded).
 
 **Evidence ordering and channel (G-357, G-569, G-572, G-180).** Take the span receipt BEFORE the
 screenshots — a session that dies between the two leaves unusable images and none of the gate's
