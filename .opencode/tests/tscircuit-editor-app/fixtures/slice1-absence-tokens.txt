@@ -1,0 +1,16 @@
+googletagmanager.com
+client.crisp.chat
+crisp.chat
+fonts.googleapis.com
+fonts.gstatic.com
+jscdn.tscircuit.com
+cdn.jsdelivr.net
+unpkg.com
+api.tscircuit.com
+ingest.sentry.io
+sentry.io
+app.posthog.com
+posthog.com
+gtag(
+posthog.init
+Sentry.init
