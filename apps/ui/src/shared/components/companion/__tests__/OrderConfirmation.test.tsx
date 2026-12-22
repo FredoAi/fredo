@@ -20,6 +20,10 @@ import { resolve } from 'node:path';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 import {
+  ORDER_CODE_PAYLOAD_ARG_NAME,
+  ORDER_CODE_PAYLOAD_EMPTY_LINE,
+  ORDER_CODE_PAYLOAD_LABEL,
+  ORDER_CODE_PAYLOAD_MISSING_LINE,
   ORDER_CONFIRMATION_CANCEL_LABEL,
   ORDER_CONFIRMATION_CANCEL_TESTID,
   ORDER_CONFIRMATION_CONFIRM_TESTID,
@@ -32,6 +36,7 @@ import {
   ORDER_PAYLOAD_LABEL,
   ORDER_PAYLOAD_MISSING_GLYPH,
   ORDER_PAYLOAD_MISSING_LINE,
+  ORDER_RUN_STEP_TESTID,
   ORDER_SUBMIT_SEQUENCE_HEX,
   OrderConfirmation,
   describePayloadBytes,
@@ -43,7 +48,13 @@ import { buildOrderInvocation } from '../../../order/orderActions';
 import {
   registerOrderSurface,
   resetOrderSurfacesForTests,
+  type FredoOrderSurface,
 } from '../../../order/actionRisk';
+import {
+  clearOrderConfirmationRequest,
+  requestOrderConfirmation,
+} from '../../../order/orderFlight';
+import { buildOrderRun, type OrderRunStep } from '../../../order/orderRun';
 import {
   TERMINAL_ORDER_SURFACE,
   TERMINAL_RUN_COMMAND_ACTION,
@@ -575,14 +586,17 @@ describe('OrderConfirmation — NO motion under reduced motion (Spec #3295 R4-A 
     // qualifier that makes it win from the declaration alone.
     expect(tag).toContain(REDUCE_FRAGMENT);
 
-    // One declaration on the tag, one in the file: no second copy can satisfy the
-    // anchored match, and no second declaration can shadow this one.
+    // One declaration on the tag, two in the file (the Content slot and the
+    // Backdrop slot): no second copy can satisfy the anchored match, and no
+    // second declaration can shadow this one.
     expect(tag.split('_motionReduce')).toHaveLength(2);
-    expect(source.split(REDUCE_FRAGMENT)).toHaveLength(2);
+    expect(source.split(REDUCE_FRAGMENT)).toHaveLength(3);
 
     // MUTATION CONTROL A — the DEFECT (round 3's measured world: no reduce
-    // condition at all). Removing the fragment must defeat the pin.
-    const defectWorld = source.replace(REDUCE_FRAGMENT, '');
+    // condition at all). Removing the fragment from the content tag must defeat
+    // the pin (scoped to the tag: the backdrop slot carries the same fragment).
+    const contentTag = contentOpeningTag(source);
+    const defectWorld = source.replace(contentTag, contentTag.replace(REDUCE_FRAGMENT, ''));
     expect(contentOpeningTag(defectWorld)).not.toContain(REDUCE_FRAGMENT);
 
     // MUTATION CONTROL B — the measured-INERT shape. The recipe's `_open` rule is
@@ -591,7 +605,277 @@ describe('OrderConfirmation — NO motion under reduced motion (Spec #3295 R4-A 
     // it survives only while Chakra emits props unlayered (`disableLayers` — the
     // shape every UI test renders under — inverts it). Dropping the qualifier must
     // defeat the pin, or the pin is not testing precedence at all.
-    const inertWorld = source.replace(REDUCE_FRAGMENT, "_motionReduce={{ animation: 'none' }}");
+    const inertWorld = source.replace(
+      contentTag,
+      contentTag.replace(REDUCE_FRAGMENT, "_motionReduce={{ animation: 'none' }}"),
+    );
     expect(contentOpeningTag(inertWorld)).not.toContain(REDUCE_FRAGMENT);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3581 ST-5 — the code payload disclosure                             */
+/* ------------------------------------------------------------------------- */
+
+const CODE_PROBE_APP = 'code-probe';
+
+/**
+ * The synthetic surface the code payload cases are driven by: two `code`-arg
+ * actions (`probe.code.edit` required `code`, `probe.design.create` optional
+ * `name` + optional `code`) plus one action declaring BOTH `text` and `code`
+ * (the text-precedence probe).
+ */
+const CODE_PROBE_SURFACE: FredoOrderSurface = {
+  actions: [
+    {
+      id: 'probe.code.edit',
+      label: 'Edit circuit code',
+      description: 'Replace the circuit code of the current design.',
+      risk: 'changing',
+      undoable: true,
+      args: [{ name: 'code', type: 'string', required: true }],
+    },
+    {
+      id: 'probe.design.create',
+      label: 'Create design',
+      description: 'Create a new design, optionally with a name and starting circuit code.',
+      risk: 'changing',
+      undoable: true,
+      args: [
+        { name: 'name', type: 'string', required: false },
+        { name: 'code', type: 'string', required: false },
+      ],
+    },
+    {
+      id: 'probe.both.payloads',
+      label: 'Both payloads',
+      description: 'A probe action declaring both the text and the code argument.',
+      risk: 'changing',
+      undoable: true,
+      args: [
+        { name: 'text', type: 'string', required: false },
+        { name: 'code', type: 'string', required: false },
+      ],
+    },
+  ],
+};
+
+describe('OrderConfirmation — the code payload disclosure (Spec #3581 ST-5)', () => {
+  let disposeCodeProbe: (() => void) | null = null;
+
+  beforeEach(() => {
+    disposeCodeProbe = registerOrderSurface(CODE_PROBE_APP, CODE_PROBE_SURFACE);
+  });
+
+  afterEach(() => {
+    clearOrderConfirmationRequest();
+    disposeCodeProbe?.();
+    disposeCodeProbe = null;
+    resetOrderSurfacesForTests();
+  });
+
+  function codeInvocation(actionId: string, args: Record<string, string>): OrderInvocation {
+    const built = buildOrderInvocation(CODE_PROBE_APP, actionId, args);
+    if (built === null) throw new Error('the code-probe invocation could not be built');
+    return built;
+  }
+
+  function renderCode(
+    target: OrderInvocation,
+    handlers: { onConfirm?: () => void; onCancel?: () => void } = {},
+  ) {
+    return renderWithChakra(
+      <OrderConfirmation
+        invocation={target}
+        appName="tscircuit Editor"
+        label="Edit circuit code"
+        onConfirm={handlers.onConfirm ?? (() => {})}
+        onCancel={handlers.onCancel ?? (() => {})}
+      />,
+    );
+  }
+
+  const REALISTIC_CODE = [
+    'export default () => (',
+    '  <board width="10mm" height="10mm">',
+    '    <resistor name="R1" resistance="1k" />',
+    '  </board>',
+    ')',
+    `// ${'filler '.repeat(30)}`,
+  ].join('\n');
+
+  it('renders the code payload group: label, verbatim block, byte summary, and NO submit row and NO session line', async () => {
+    expect(REALISTIC_CODE.length).toBeGreaterThan(192);
+    const { baseElement: container } = renderCode(
+      codeInvocation('probe.code.edit', { code: REALISTIC_CODE }),
+    );
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[data-order-payload]');
+    expect(block).not.toBeNull();
+    expect(block?.getAttribute('data-order-payload')).toBe(JSON.stringify(REALISTIC_CODE));
+    expect(block?.getAttribute('data-order-payload-bytes')).toBe(
+      String(new TextEncoder().encode(REALISTIC_CODE).length),
+    );
+    expect(block?.textContent).toBe(renderPayloadGlyphs(REALISTIC_CODE));
+    expect(block).toHaveAttribute('tabindex', '0');
+    expect(block).toHaveAttribute('role', 'group');
+    expect(block?.getAttribute('aria-label')).toBe(ORDER_CODE_PAYLOAD_LABEL);
+    expect(container.textContent).toContain(ORDER_CODE_PAYLOAD_LABEL);
+    expect(container.textContent).toContain(describePayloadBytes(REALISTIC_CODE));
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    expect(container.querySelector('[data-order-session]')).toBeNull();
+    expect(container.textContent).not.toContain('Then Enter');
+    expect(container.querySelectorAll('[aria-live]')).toHaveLength(0);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
+  });
+
+  it('the FULL code text is in the DOM and the payload group is the only scroll region', async () => {
+    const endSentinel = '// END-SENTINEL-3581';
+    const code = `${REALISTIC_CODE}\n${endSentinel}`;
+    expect(code.length).toBeGreaterThan(192);
+    const { baseElement: container } = renderCode(codeInvocation('probe.code.edit', { code }));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[role="group"]');
+    expect(block?.textContent).toBe(renderPayloadGlyphs(code));
+    expect(block?.textContent).toContain(endSentinel);
+    expect(block?.textContent?.endsWith(endSentinel)).toBe(true);
+    expect(block?.textContent).not.toContain('…');
+    expect(container.querySelectorAll('[role="group"]')).toHaveLength(1);
+  });
+
+  it('an EMPTY code renders (empty), the code empty line, zero payload bytes and no submit row or session line', async () => {
+    const { baseElement: container } = renderCode(codeInvocation('probe.code.edit', { code: '' }));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[data-order-payload]');
+    expect(block?.textContent).toBe(ORDER_PAYLOAD_EMPTY_GLYPH);
+    expect(block?.getAttribute('data-order-payload')).toBe(JSON.stringify(''));
+    expect(block?.getAttribute('data-order-payload-bytes')).toBe('0');
+    expect(container.textContent).toContain(ORDER_CODE_PAYLOAD_EMPTY_LINE);
+    expect(container.textContent).toContain(describePayloadBytes(''));
+    expect(container.textContent).not.toContain(ORDER_PAYLOAD_EMPTY_LINE);
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    expect(container.querySelector('[data-order-session]')).toBeNull();
+  });
+
+  it('a MISSING code renders (missing), the code missing line and NO payload hooks, and stays confirmable', async () => {
+    const onConfirm = vi.fn();
+    const { baseElement: container } = renderCode(
+      codeInvocation('probe.design.create', { name: 'Blink' }),
+      { onConfirm },
+    );
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[role="group"]');
+    expect(block?.textContent).toBe(ORDER_PAYLOAD_MISSING_GLYPH);
+    expect(block?.getAttribute('data-order-payload')).toBeNull();
+    expect(block?.getAttribute('data-order-payload-bytes')).toBeNull();
+    expect(container.textContent).toContain(ORDER_CODE_PAYLOAD_MISSING_LINE);
+    expect(container.textContent).not.toContain('bytes - ');
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    expect(container.querySelector('[data-order-session]')).toBeNull();
+
+    fireEvent.click(screen.getByTestId(ORDER_CONFIRMATION_CONFIRM_TESTID));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('the payload kind is declaration-driven: a declaration naming BOTH text and code renders the TEXT branch (text precedence) and a payload-less action renders no group', async () => {
+    const both = renderCode(
+      codeInvocation('probe.both.payloads', { text: 'hi', code: 'x' }),
+    );
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+    const bothContainer = both.baseElement;
+    expect(bothContainer.textContent).toContain(ORDER_PAYLOAD_LABEL);
+    expect(bothContainer.querySelector('[data-order-submit]')).not.toBeNull();
+    expect(bothContainer.querySelector('[data-order-session]')).not.toBeNull();
+    expect(bothContainer.textContent).not.toContain(ORDER_CODE_PAYLOAD_LABEL);
+    both.unmount();
+
+    const { baseElement: payloadless } = renderConfirmation();
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+    expect(payloadless.querySelector('[data-order-payload]')).toBeNull();
+    expect(payloadless.querySelectorAll('[role="group"]')).toHaveLength(0);
+  });
+
+  it('a run whose single payload-bearing step owns code renders the code group and no step-row Then Enter claim', async () => {
+    const code = REALISTIC_CODE;
+    const step: OrderRunStep = {
+      index: 0,
+      actionId: 'probe.code.edit',
+      label: 'Edit circuit code',
+      risk: 'changing',
+      undoable: true,
+      consequence: null,
+      args: { code },
+      hostAction: null,
+    };
+    const run = buildOrderRun({
+      appId: CODE_PROBE_APP,
+      appName: 'tscircuit Editor',
+      hostingId: 'main',
+      steps: [step],
+    });
+    if (run === null) throw new Error('the code-probe run could not be built');
+    requestOrderConfirmation({
+      invocation: run.gateInvocation,
+      label: 'Edit circuit code',
+      appName: 'tscircuit Editor',
+      run,
+    });
+
+    const { baseElement: container } = renderWithChakra(
+      <OrderConfirmation
+        invocation={run.gateInvocation}
+        appName="tscircuit Editor"
+        label="Edit circuit code"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const group = container.querySelector<HTMLElement>('[role="group"]');
+    expect(group?.getAttribute('aria-label')).toBe(ORDER_CODE_PAYLOAD_LABEL);
+    expect(group?.textContent).toBe(renderPayloadGlyphs(code));
+    expect(container.querySelectorAll(`[data-testid="${ORDER_RUN_STEP_TESTID}"]`)).toHaveLength(1);
+    const stepRowPayload = container.querySelector<HTMLElement>(
+      `[data-testid="${ORDER_RUN_STEP_TESTID}"] [data-order-payload]`,
+    );
+    expect(stepRowPayload?.getAttribute('data-order-payload')).toBe(JSON.stringify(code));
+    expect(stepRowPayload?.textContent).toBe(renderPayloadGlyphs(code));
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    expect(container.querySelector('[data-order-session]')).toBeNull();
+    expect(container.textContent).not.toContain('Then Enter');
+    clearOrderConfirmationRequest();
+  });
+
+  it('the DIALOG BACKDROP slot carries the same important reduce condition as the content slot (mirror pin with planted-defect control)', () => {
+    const source = readConfirmationSource();
+    const backdropOpeningTag = (text: string) =>
+      /<Dialog\.Backdrop\b[\s\S]*?\/>/.exec(text)?.[0] ?? '';
+    const backdropTag = backdropOpeningTag(source);
+
+    // NON-VACUITY: the capture is really the backdrop element's opening tag.
+    expect(backdropTag).toContain('bg="overlay.scrim"');
+    expect(backdropTag).toContain(REDUCE_FRAGMENT);
+    expect(source.match(/<Dialog\.Backdrop\b/g)).toHaveLength(1);
+    expect(backdropTag.split('_motionReduce')).toHaveLength(2);
+    expect(source.split(REDUCE_FRAGMENT)).toHaveLength(3);
+
+    // MUTATION CONTROL A — the backdrop loses its reduce condition.
+    const removed = source.replace(
+      backdropTag,
+      backdropTag.replace(REDUCE_FRAGMENT, ''),
+    );
+    expect(backdropOpeningTag(removed)).not.toContain(REDUCE_FRAGMENT);
+
+    // MUTATION CONTROL B — the backdrop condition is weakened (no `!important`).
+    const weakened = source.replace(
+      backdropTag,
+      backdropTag.replace(REDUCE_FRAGMENT, "_motionReduce={{ animation: 'none' }}"),
+    );
+    expect(backdropOpeningTag(weakened)).not.toContain(REDUCE_FRAGMENT);
   });
 });
