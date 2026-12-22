@@ -1,8 +1,8 @@
-# tscircuit-editor-app — Slice 1 (Spec #3507) and Slice 2A (Spec #3581) fixtures
+# tscircuit-editor-app — Slice 1 (Spec #3507), Slice 2A (Spec #3581) and Slice 2B-1 (Spec #3584) fixtures
 
 QA-authored (no ST ships them). These are the instruments named by the QA Plan rows
-`F-43`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4` and the
-three perceptual a11y rows.
+`F-43`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4`, the
+three perceptual a11y rows, and the Slice 2B-1 rows `F-80`..`F-99`.
 
 ## `tscircuit-order-handler.mjs` — the seam harness
 
@@ -12,13 +12,16 @@ installed-agent seam contract (`agent_seam.js:419-456`), with the DOM + `window.
 + a **stub v2 `window.__FREDO_TSCIRCUIT_EDITOR__` bridge** that production supplies (G-583 seam).
 It mounts `main.js` in the `consent_required` honest state so the editor bundle is never imported.
 
+(RE-CUT by Spec #3584, Slice 2B-1)
+
 **Scope:** the harness stubs the editor bridge — it does **not** import or execute the real editor
 control bridge (the bridge is TypeScript compiled into the content-hashed editor bundle). The
-bridge contract (constants, `version: 2`, `getState()` fields incl. `savedDesigns`, `runPreview()`
+bridge contract (constants, `version: 3`, `getState()` fields incl. `savedDesigns`, `runPreview()`
 settles / never rejects / the 15 000 ms timeout arm, the `onRunCompleted` wiring, the write/undo
-half and its stale-safe predicate, no export) is bound by the **structural pins in F-62 and
-F-72**; E-32 stays `UNVERIFIED-by-method`. The harness's `order-*` cases cover the `main.js`
-handler arms, the manifest/README agreement and the app-mode provider only.
+half and its stale-safe predicate, and the v3 `exportManufacture` + resolver seam) is bound by the
+**structural pins in F-62, F-72 and F-86..F-92**; E-32 stays `UNVERIFIED-by-method`. The harness's
+`order-*` cases cover the `main.js` handler arms, the manifest/README agreement and the app-mode
+provider only.
 
 **Slice 2A (Spec #3581) extension:** the stub bridge is now `version: 2` with `createDesign`,
 `editCode`, `undoLastChange`, `saveDesign` and `loadDesign` and call capture; `baseState` carries
@@ -82,23 +85,59 @@ powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProf
 
 Expect `HITS: 0`, `EXITCODE=0`, with `SCANNED:` / `EXCLUDED:`.
 
-## `slice2a-absence-tokens.txt` — the Slice 2A no-export absence token list (F-58, F-78, F-DOC-4)
+## `slice2a-absence-tokens.txt` — RETIRED (slice 2A no-export token list; superseded by `slice2b1-absence-tokens.txt`)
 
-Tokens: `tscircuit.export.manufacture`, `exportManufacture`, `fredo-fabrication`,
+Status: **RETIRED by Spec #3584 (Slice 2B-1)** — its tokens `exportManufacture` and
+`/api/exports/write` are now shipped by Slice 2B-1, so scanning the package with this list would
+redden on the feature itself. Kept for history only; no row scans it.
+
+Historical content: `tscircuit.export.manufacture`, `exportManufacture`, `fredo-fabrication`,
 `/api/exports/write`, `unsupportedFormat`, `noCircuitJson`.
 
+## `slice2b1-absence-tokens.txt` — the Slice 2B-1 absence token list (F-58, F-78, F-91, F-93, F-DOC-4)
+
+Tokens: `tscircuit.export.manufacture`, `unsupportedFormat`, `noCircuitJson`.
+
+The declared export action id (`tscircuit.export.manufacture`) and the `main.js` handler arm are
+child #3587's (2B-2): this slice ships the bridge method `exportManufacture` and the backend route
+`POST /api/exports/write`, but declares NO export action row, NO handler arm and NO detail-token
+extension. The package (`third-party-apps/tscircuit-editor`) therefore must still record no
+`tscircuit.export.manufacture` id (the manifest's six rows are unchanged; README is unchanged;
+`main.js` is unchanged); `unsupportedFormat` / `noCircuitJson` are retired internal spellings the
+bridge contract does NOT use (`unsupported-format` / `no-circuit` are the tokens — F-89/F-90).
+
 ```powershell
-powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2a-absence-tokens.txt"
-powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1 -Root scripts/tscircuit-app -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2a-absence-tokens.txt"
+powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1 -Root third-party-apps/tscircuit-editor -Tokens .opencode/tests/tscircuit-editor-app/fixtures/slice2b1-absence-tokens.txt"
 ```
 
-Expect `HITS: 0`, `EXITCODE=0` on both roots, with `SCANNED:` / `EXCLUDED:`. Authored search at the
-base (grep tool over both roots): zero matches. The converter package names
-(`circuit-json-to-gerber`, `circuit-json-to-bom-csv`, `circuit-json-to-pnp-csv`) are deliberately
-NOT in the list: the upstream Fabrication Files view references them inside the shipped editor
-bundle at the base (a scan hit would not mean this slice added export work); the slice-2B absence
-proof is the manifest/README/main.js/backend token set above. The scan roots exclude this suite's
-own token files (G-431 allowlist).
+Expect `HITS: 0`, `EXITCODE=0` with `SCANNED:` / `EXCLUDED:`. The scan root excludes `.opencode/tests/`
+(this suite's own token file spells the tokens — G-431 allowlist), and the regenerated editor bundle
+does not carry the Fredo action id (it is an upstream build; `exportManufacture` appears there by
+design and is deliberately NOT in this list). Authored search at the base (grep over the package
+root): `tscircuit.export.manufacture` 0 hits; `unsupportedFormat` 0 hits; `noCircuitJson` 0 hits.
+
+## `scripts/tscircuit-export-probe.ps1` — the Slice 2B-1 live route harness (D-SA-3)
+
+QA-authored (no ST ships it). The existing read-only probe allows `-Method POST` only WITHOUT a
+token (a 401 leg), so the authenticated `POST /api/exports/write` drive uses this harness:
+it launches the staged `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` with its
+own fresh loopback port / bearer token / per-run data dir (`.opencode/tmp/3584/export-probe/<run>/`),
+drives the route matrix and stops only its own child process.
+
+```powershell
+# first-green leg (before the first live route row)
+powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action SelfTest"
+# the live route matrix (rows F-80..F-85 / F-94)
+powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/tscircuit-editor-app/scripts/tscircuit-export-probe.ps1 -Action ExportMatrix"
+```
+
+Expect `SELFTEST=pass positive=true negative=true pid=<n>` (exit 0) then
+`RESULT=pass PASSED=<n> FAILED=0` with `CASE <name> PASS` lines and `EXITCODE=0`; exit 1 = a
+subject FAIL (`RESULT=fail ...`), exit 2 = instrument failure (`SELFTEST=fail` / `HARNESS_ERROR`);
+`RESULT=blocked EXE_EXISTS=false` = the staged binary is absent (a named blocker, never PASS).
+Options: `-Exe <path>` (default the staged package binary), `-DataDirRoot <path>`,
+`-RunLabel <text>`. **Authoring disclosure:** not executed at authoring (planning dispatch holds
+no shell run grant, G-314/G-566); the `-Action SelfTest` leg runs first in the testing round.
 
 ## `slice2a-stale-claims.txt` — the retired Slice 1 claims token list (F-DOC-1, F-DOC-2, F-59, F-60)
 
