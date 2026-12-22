@@ -21,7 +21,12 @@ glyph identity and the implementation was shown to redden on a revert of that gl
 **Runnability (G-476).** Derive every literal and every precondition from the tree that will actually
 be driven: the real window label, the real test id, the real constant, the route the round's verbs
 can reach. A route that closes a window by a label the app never renders is a silent no-op; a
-precondition the round's own quit verb destroys can only block or be improvised.
+precondition the round's own quit verb destroys can only block or be improvised. A record-shape
+literal is read from the shipped emitter's branch for THAT outcome: an accepted row and a refusal
+row can carry different fields, so a literal copied from one branch onto the other is a plan defect
+(#3564 round 1: the accepted ingress row was pinned with the app id the refusal branch carries,
+while the shipped accepted shape leaves the session id empty and omits the app-id key; the oversize
+variant carries neither field).
 
 **Origin of the premise (G-652 — and the machine table's shape).** A row's expected value is a claim
 about whatever produces the reading. The row contract is the machine's FOUR columns —
@@ -223,7 +228,10 @@ row expects a live effect — is a plan defect. Read the mapped requirement's ow
 accepted dispositions it names; a row whose expected value contradicts the requirement it cites is
 re-cut to the requirement's real mechanism before staffing (#3502 round 1: a row expected the host
 canvas to re-tint live while the plan's accepted degradation said the live theme push is a no-op
-while framed; the QA Expert re-cut it in round 2).
+while framed; the QA Expert re-cut it in round 2). A clause about an existing surface's behaviour is
+read from that surface's shipped mechanism at the tip — the spec's intent that it stay unchanged is
+not the mechanism (#3564 round 1: a built-in-window row asserted a live re-tint on theme change; the
+shipped window reads the theme only at mount, so the clause was re-cut).
 
 ## Drivability
 
@@ -251,7 +259,14 @@ instruments on that window class (the same shipped route rendered in the main wi
 tests, native accessibility/capture, the host log) and record the channel boundary as a named
 limitation; never widen the capability set to let the bridge in, because a named-set boundary is
 what the AC's isolation clause protects (#3502 round 1: four rows named the child-window bridge and
-came back UNVERIFIED; round 2 re-cut them).
+came back UNVERIFIED; round 2 re-cut them). The same read covers the row's SUBJECT, not only the
+channel that receipts it: every command the expected behaviour's call chain invokes must sit in the
+executing window's named set. Where the plan's own acceptance clause forbids widening that set, a
+step outside it is a typed refusal the row will settle on (#3564 round 1: a host-window bound turn
+read its snapshot, then the product's screen-context code called two capture commands that only the
+main and built-in window permission sets grant — the turn ended on the unavailable sentence, and the
+rows were re-cut). Walk the chain against the set before the row binds and state the observable that
+window's set actually admits.
 
 **Count it at a seam that exists (G-613).** A row asserting an INVOCATION COUNT — "nothing was read",
 "no command ran", "exactly one call" — is an observation row, so its instrument is named like any
@@ -313,7 +328,11 @@ non-empty establishes it more strongly than a second live world the one-root lea
 placing one over the other; two surfaces in different webview contexts can never be composited. When
 the product refuses a tier, the observable is the refusal — the typed refusal with its copy plus the
 classifier's verdict for that origin — which is drivable everywhere and is exactly what the scope
-boundary claims.
+boundary claims. A drive SHAPE is a precondition like any literal: read which window and route the
+shipped address or mint path resolves before writing the row's entry point (#3564 round 1: an
+installed app lives in its own window while the placement mint resolved only composer-target
+geometry, so an act-leg row addressed from the main window could not be reached; the rows were
+re-cut to the hosted installed window).
 
 **Two producers (G-546).** When the ground is that a product path and a committed writer emit the
 same artifact, both operands must come from their own producer on the same input. A second operand
