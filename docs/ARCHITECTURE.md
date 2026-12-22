@@ -1383,6 +1383,62 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   on mount and on any install/remove/disable, so a cold boot registers the surfaces without a manual
   re-read.
 
+- **The tscircuit editor's companion control — the first third-party app with a declared order surface and an app mode (Spec #3507, Slice 1).**
+  The shipped tscircuit editor package (`third-party-apps/tscircuit-editor/`, appId
+  `tscircuit-editor`, `manifestVersion: 4`) declares exactly **two** order actions in its own
+  `capabilities.orderActions` — `tscircuit.design.read` (label `Read the design`) and
+  `tscircuit.preview.run` (label `Run preview`), both `risk: "read"`, `undoable: false`,
+  `args: []`, and **app-local** (neither row carries a `hostAction`, so
+  `installedOrderExecutorFor` derives `mode: "local"`), neither carrying a `consequence`; no other
+  action is declared. **Catalogue visibility needs no host change:** the host validates the two
+  rows against `applications/installed_apps/order_actions.rs`, reads the manifest per call and
+  carries it on the installed-agent reply's `orders` key, and the installed host window
+  (`InstalledAppHost.tsx`, identity `installed-tscircuit-editor`) mounts the shipped population
+  hook `useInstalledOrderPopulation()`, which registers the declarations through
+  `registerInstalledOrderSurface` — so the companion's
+  `agentBridgeFor('tscircuit-editor').query({ kind: 'catalogue' })` reads them at `host` scope
+  (`orderActionCount: 2`, `orderSurfaceScope: 'host'`) in the same webview. **The app mode is the
+  shipped third-party declaration:** the wrapper (`main.js`) sets
+  `window.__FREDO_APP_MODE__ = { prompt: TSCIRCUIT_APP_MODE_PROMPT, context: tscircuitAppModeContext }`
+  in its framed `fredoapp` document — read fresh by the host-authored reporter on every
+  installed-agent report, never cached — and `tscircuitAppModeContext()` builds
+  `{ version: 1, appId: 'tscircuit-editor', entries }` from the read-only editor control bridge's
+  live state (`design.name` ≤ 128 chars, `design.mainFile` ≤ 256 chars, `design.fileCount`,
+  `design.files` ≤ 512 chars and omitted when longer, `design.code` ≤ 4096 UTF-8 bytes on a
+  code-point boundary, `design.codeTruncated: 'true'` iff it was cut, `preview.status` in
+  `idle | running | rendered | error`, and `preview.error` ≤ 512 bytes only when the status is
+  `error`), returning `null` when the bridge is absent (prompt-only); the prompt is the exact
+  literal within 4096 bytes and the serialized context stays within 8192 bytes, and the context
+  reaches the bound turn through the shipped
+  `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` slot order. **The editor
+  control bridge is read-only** (`window.__FREDO_TSCIRCUIT_EDITOR__` = `{ version: 1, getState(),
+  runPreview() }`, added to `scripts/tscircuit-app/upstream.patch` and the regenerated bundle):
+  `getState()` returns the editor's in-memory `designName`, `files[{path, content}]`,
+  `mainFilePath`, `currentFile`, `previewStatus`, `previewError`, `lastRunCode` and
+  `hasCircuitJson` and never throws; `runPreview()` triggers the editor's own Run and resolves
+  `{ status: 'rendered' | 'error', error }`, bounded by `TSCIRCUIT_PREVIEW_TIMEOUT_MS` = 15000 ms
+  (`{ status: 'error', error: 'timeout' }`), and never rejects — no write or undo method, no
+  network request. **The handler is the wrapper's own `fredo-order-step` listener:** it answers
+  `tscircuit.design.read` with `{ status: 'unchanged' }` (files present), `{ status: 'failed',
+  detail: 'no-design' }` (no files) or `{ status: 'refused', detail: 'editor-unavailable' }` (no
+  bridge); `tscircuit.preview.run` with `{ status: 'performed' }` (rendered),
+  `{ status: 'failed', detail: 'preview-error' }` (execution error) or `{ status: 'refused',
+  detail: 'editor-unavailable' }`; and any undeclared id with `{ status: 'refused', detail:
+  'action_not_declared' }` (a throwing handler answers `{ status: 'failed', detail:
+  'handler-error' }`). **Reads run unconfirmed and change nothing:** the shipped gate grants a
+  `read` with no confirmation dialog and no grant minted or consumed, and neither action writes a
+  design file or persisted state — while the app-mode prompt and context are information, not
+  authority (they add no action, change no risk class and mint no confirmation; the prompt carries
+  no `RULE:` line and no declared action id; the catalogue remains the sole declared-action
+  list). **Named limitation:** the installed carrier's per-step outcome carries only `status` and
+  `detail`, and `applyInstalledOutcomes` drops `detail` for a performed/unchanged step, so a
+  read's content does not travel in the settle sentence (`Done - <label> in tscircuit Editor`) —
+  it reaches the companion on the **next bound turn** through the fresh app-mode context (the
+  provider is invoked per installed-agent report). No new transport, host command, capability
+  grant (`core:*` included), CSP change or general file-write surface is added
+  (`apps/tauri/**`, `apps/ui/**`, `apps/opencode-plugin/**` zero-diff); the editor stays behind
+  #3463's warning/acknowledgement gate and #3504's local-backend consent.
+
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (toggle + behaviour settings, voice input, the Teleport tip, and the engine group under the **Advanced** disclosure) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard — inside the collapsed **Advanced** disclosure — whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.
 - **Home seat + one Fredo (#2853, re-modelled in #2870)**: the launcher's centre slot is Fredo's **home seat**, rendered unconditionally as a 160 × 160 (1:1, `AVATAR_SEAT.home`) slot plus its `mb="4"` margin (the 80 × 80 (1:1) `AVATAR_SM`/`AVATAR_SEAT.overlay` box is now the away/floating overlay, #3284/#3465) — the command bar never shifts (the old `!companionPresent` gate that unmounted the slot is removed). `isAway` (a transient, never-persisted `CompanionContext` flag, synced over the existing `companion-presence` broadcast with an `away` field) records whether Fredo is home; the seat renders the shared interactive `CompanionEntity` when the companion is ON and home, the decorative `FredoAvatar` when OFF, and the token-native `EmptySeat` placeholder when away. **Turning the companion ON activates the role in place — it never relocates Fredo, and no bottom-right/corner position state exists.** The interactive body (`CompanionEntity.tsx`) is shared by the seat and the fixed away overlay; **teleport (Ctrl+right-click) is the only relocation mechanism, and it targets only another application window — a request naming the home window/seat is refused (Spec #3465), so Fredo stays home; returning home is never a teleport** (the idle auto-return and bound-window loss paths above still bring him back), and every relocation (TELEPORT/`markAway`) clears any stale auto-hide state so the relocated Fredo is present at its new location. The welcome greeting fires **exactly once per profile** — on the **first-ever visible session** (a fresh launch, where the companion is now visible by default, or a manual OFF→ON while the persisted `Fredo_companion_welcome_seen` flag is absent), never on every OFF→ON turn-on: it presents `showMessage(WELCOME_TEXT, 4000)` — the `SpeechBubble` welcome bubble, fade-only under `prefers-reduced-motion` — and then persists `Fredo_companion_welcome_seen`, so later launches never re-present it. After an idle period with no interaction Fredo auto-returns home — default **60 s**, configurable in **Settings → Companion** (key `Fredo_companion_idle_timeout`, integer seconds, range 5–3600 via `usePersistedSetting`; invalid/cleared/≤0 values fall back to 60, out-of-range values clamp). Any interaction (click/joke, double-click/game, Ctrl+right-click teleport) resets the timer, and an open Tic-Tac-Toe, an active joke stream, or a reply being read (pointer over it or keyboard focus inside it, #2883) *suppresses* the return while in use (continuous-interaction gate). Auto-return is transient — it never rewrites the persisted visibility preference. The idle timer is **host-owned** (`isHosting = away && isInThisWindow`; only the window currently displaying the companion arms it) and transient presence is synced across webview windows via the global `companion-presence` broadcast, so the main-window seat shows the empty placeholder while the companion is hosted in the terminal window and is re-occupied on the host's idle-settle.
