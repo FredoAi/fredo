@@ -966,6 +966,17 @@ F-8/F-18 typed outcome).
   bounds (the host-window JS channel is unreachable by `tauri_webview_*`); wait for the settle
   (host-window ticker + frame mirror). Then drive an identical second run and activate
   `[data-testid="fredo-order-confirmation-cancel"]` the same way.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree (`window-a11y.ps1 -TitleLike "QA3564"`), allow the host-window
+  installed-order population read to settle BEFORE emitting the lever selection — it mounts with the
+  window (`InstalledAppHost` → `useInstalledOrderPopulation`: `installed_apps_list` refresh +
+  enumeration listing + one `fredo:installed-agent:request` per installed app; the drive window's
+  snapshot leg produces an accepted `installed.beacon.ingress` row; closed installed apps produce
+  `not-open` rows; the reply's `orders` register the surface). Wait for the drive window's accepted
+  ingress row in `telemetry_spans` (or a settle of 1 s or more after the composer is present), then
+  take + emit. Round-2 drive-timing observation: a send-over to a window whose `companion-teleport`
+  listener is not yet armed lands in `main` — re-drive after the window is loaded; not a product
+  defect.
   **Expected:** unarmed take reads `armed:false`, `selection:null`; before confirm the host-window
   dialog renders (step list carries `relay.mark`, risk `changing`) and the frame mirror reads
   `QA3564-MARK note=none`, `QA3564-LOG steps=0 last=none source=none` (zero steps before the gate);
@@ -989,6 +1000,20 @@ F-8/F-18 typed outcome).
   **NAMED LIMITATION:** `readOrderFlight()` / the placement store are host-window JS and unreachable
   by `tauri_webview_execute_js` — the settle receipt is the host-window ticker (a11y/capture) + the
   frame mirror + the ingress row (not a flight-record read).
+  **Reading rule (ST-8/ST-9 — additive):** each installed host window mount produces population-read
+  ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape: `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, real `nonceAgeMs`) and **not-open** for closed installed apps (correlation-branch
+  shape: `appId` + `session_id`=appId, `reason='not-open'`, `accepted=false`, `payloadBytes=0`,
+  `nonceAgeMs=-1`, NO `kind`). These are expected at every installed host window mount and are NOT
+  act-leg evidence — the act-leg row is the accepted row produced AFTER the confirm click (same
+  raw-ingress shape); attribute it by time relative to the confirm and quote the population count of
+  accepted rows in the window (the mount's own accepted row predates the emit).
+  **Optional note — `outcomes`/`snapshotBound` (ST-9):** the `fredo:installed-agent:reply` event is
+  broadcast to every window (`beacon.rs:1439`), so a listener attached in `main` (reachable by
+  `tauri_webview_execute_js`) before the confirm can capture the reply's `outcomes`/`snapshotBound`;
+  if the tester's `main` JS channel cannot attach one, record the row's existing named limitation
+  (settle receipt = host-window a11y/capture + frame mirror + ingress row).
 
 - [ ] **F-45 (QA-2.3a, R-2.3, ST-3) [structural]** — An absent/closed host window preserves the typed
   `not-open` refusal — proven by the unchanged code + committed pins + the observed `not-open` ingress
@@ -1030,6 +1055,16 @@ F-8/F-18 typed outcome).
   `[data-testid="fredo-order-confirmation-confirm"]` via
   `overlay-evidence.ps1 -Action Click -X x -Y y` at its `window-a11y.ps1 -TitleLike "QA3564"` bounds;
   time the settle and read the host-window ticker (a11y/capture) + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree, allow the host-window installed-order population read to
+  settle BEFORE emitting the lever selection — it mounts with the window (`InstalledAppHost` →
+  `useInstalledOrderPopulation`: `installed_apps_list` refresh + enumeration listing + one
+  `fredo:installed-agent:request` per installed app; the drive window's snapshot leg produces an
+  accepted `installed.beacon.ingress` row; closed installed apps produce `not-open` rows; the reply's
+  `orders` register the surface). Wait for the drive window's accepted ingress row in
+  `telemetry_spans` (or a settle of 1 s or more after the composer is present), then take + emit.
+  Round-2 drive-timing observation: a send-over to a window whose `companion-teleport` listener is not
+  yet armed lands in `main` — re-drive after the window is loaded; not a product defect.
   **Expected:** the run settles at the host's bound (`BEACON_TIMEOUT_MS` = 2000 ms; record token
   `step-timeout`, host reason `timeout`) and NOT on the 8000 ms backstop; the frame's mirror reads
   `QA3564-LOG steps=1 last=relay.mark source=agent` and `QA3564-MARK note=alpha` (the instruction
@@ -1041,6 +1076,13 @@ F-8/F-18 typed outcome).
   **FAIL IF:** the settle takes longer than ~4 s (the 8000 ms backstop), the ingress row reads
   `not-open` or `accepted=true`, the frame mirror stays `steps=0` (the instruction never reached the
   frame — the relay defect world), or a new refusal token appears.
+  **Reading rule (ST-8/ST-9 — additive):** the mount's population read produces population-read
+  ingress rows (an accepted row for `qa3564-silent`'s snapshot leg — raw-ingress shape — and
+  `not-open` rows for closed installed apps — correlation-branch shape); these are expected at every
+  installed host window mount and are NOT the drive's evidence. The `qa3564-silent` fixture answers
+  the snapshot read normally, so the population read produces NO `timeout` row; the drive's `timeout`
+  row is the one produced AFTER the confirm click (attribute it by time relative to the confirm and
+  quote the count of timeout rows in the window).
 
 - [ ] **F-47 (QA-2.3c, R-2.3, ST-3, ST-6) [live]** — An over-cap report settles as the typed `oversize`
   refusal ahead of the timeout.
@@ -1052,6 +1094,16 @@ F-8/F-18 typed outcome).
   the host window; activate `[data-testid="fredo-order-confirmation-confirm"]` via
   `overlay-evidence.ps1 -Action Click -X x -Y y` at its a11y bounds; wait for the settle and read
   the host-window ticker + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree, allow the host-window installed-order population read to
+  settle BEFORE emitting the lever selection — it mounts with the window (`InstalledAppHost` →
+  `useInstalledOrderPopulation`: `installed_apps_list` refresh + enumeration listing + one
+  `fredo:installed-agent:request` per installed app; the drive window's snapshot leg produces an
+  accepted `installed.beacon.ingress` row; closed installed apps produce `not-open` rows; the reply's
+  `orders` register the surface). Wait for the drive window's accepted ingress row in
+  `telemetry_spans` (or a settle of 1 s or more after the composer is present), then take + emit.
+  Round-2 drive-timing observation: a send-over to a window whose `companion-teleport` listener is not
+  yet armed lands in `main` — re-drive after the window is loaded; not a product defect.
   **Expected:** the run settles with record token `report-oversize`, host reason prefix `oversize`;
   the frame's mirror reads `steps=1 last=relay.mark source=agent`; the `telemetry_spans` ingress row
   (raw ingress / `serve_beacon` path, the shipped oversize shape) reads `session_id=''`, NO `appId`
@@ -1062,6 +1114,14 @@ F-8/F-18 typed outcome).
   not surfaced ahead of the timeout), the ingress row reads `timeout` or `accepted=true`, the row
   carries an `appId` key or a non-empty `session_id` or a `kind` key (the wrong shape), or
   `payloadBytes` is not above 16384.
+  **Reading rule (ST-8/ST-9 — additive):** the mount's population read produces population-read
+  ingress rows (an accepted row for `qa3564-oversize`'s snapshot leg — raw-ingress shape — and
+  `not-open` rows for closed installed apps — correlation-branch shape); these are expected at every
+  installed host window mount and are NOT the drive's evidence. The `qa3564-oversize` fixture answers
+  the snapshot read normally (the 20,000-character `detail` is on the ACT step's `respond`), so the
+  population read produces NO `oversize` row; the drive's `oversize` row is the one produced AFTER
+  the confirm click (attribute it by time relative to the confirm and quote the count of oversize
+  rows in the window).
 
 - [ ] **F-48 (QA-2.3d, R-2.3, ST-3) [structural]** — The refusal vocabulary and the bounds are unchanged
   (committed pins), including the members not live-inducible this round.
@@ -1102,6 +1162,17 @@ F-8/F-18 typed outcome).
   window, arm the lever with `qa3564-order-undeclared-lever.json` (`relay.nope`, which the manifest
   does not declare), take + emit the selection on `llm-skill-call` + `llm-done` from `main`; wait
   for the outcome and read the host-window ticker/a11y tree + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree (`window-a11y.ps1 -TitleLike "QA3564"`), allow the host-window
+  installed-order population read to settle BEFORE emitting the lever selection — it mounts with the
+  window (`InstalledAppHost` → `useInstalledOrderPopulation`: `installed_apps_list` refresh +
+  enumeration listing + one `fredo:installed-agent:request` per installed app; the drive window's
+  snapshot leg produces an accepted `installed.beacon.ingress` row; closed installed apps produce
+  `not-open` rows; the reply's `orders` register the surface). Wait for the drive window's accepted
+  ingress row in `telemetry_spans` (or a settle of 1 s or more after the composer is present), then
+  take + emit. Round-2 drive-timing observation: a send-over to a window whose `companion-teleport`
+  listener is not yet armed lands in `main` — re-drive after the window is loaded; not a product
+  defect.
   **Expected (b):** the run is classified `unknown` / refused-unknown (or the shipped ASK for a
   one-step run), no enabled confirm control for the multi-step arm, zero `fredo-order-step`
   dispatched in the frame (the frame mirror stays `steps=0`), zero accepted
@@ -1113,6 +1184,23 @@ F-8/F-18 typed outcome).
   **FAIL IF:** a step executes before the confirm, the undeclared action executes or produces an
   accepted ingress row, an enabled confirm control appears for the refused-unknown arm, or a step
   runs in the frame without the user's confirm.
+  **Reading rule (ST-8/ST-9 — additive):** each installed host window mount produces population-read
+  ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape: `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, real `nonceAgeMs`) and **not-open** for closed installed apps
+  (correlation-branch shape: `appId` + `session_id`=appId, `reason='not-open'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind`). These are expected at every installed host window
+  mount and are NOT act-leg evidence. For QA-2.5(b): the mount's accepted row for `qa3564-relay`
+  PREDATES the emit; after the emit there must be **zero new** accepted `installed.beacon.ingress`
+  rows — the row's "zero accepted `installed.beacon.ingress` row for that drive" clause is read as
+  zero NEW rows after the emit (attribute by time relative to the emit and quote the counts before
+  and after).
+  **Expectation note — the shipped one-step ASK (ST-9, additive):** with the registry populated the
+  undeclared `relay.nope` run yields the shipped one-step ASK (`orderDecision.ts:128-139`;
+  `I'm not sure which action you mean in QA3564 Relay. Did you mean: Mark the document?` — the
+  fixture manifest's `relay.mark` label, `build-relay-fixture.mjs`) — the row already allows "or the
+  shipped ASK for a one-step run"; the ASK renders on the host-window reply surface (a11y read);
+  zero dialog, zero step, zero new accepted ingress row.
 
 ---
 

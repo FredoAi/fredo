@@ -226,6 +226,19 @@ zero warnings. No regression recorded.
   `fredo:installed-agent:reply` event pair unchanged. FAIL if a bound changes, a token is
   renamed/added, the span/route/reply shape differs, or an accepted/oversize row carries an `appId`
   or a non-empty `session_id` (or the refusal rows lose their `appId`).
+  **Reading note (ST-8/ST-9 — additive):** each installed host window mount now produces
+  population-read ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape:
+  `session_id=''`, NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`,
+  `payloadBytes` greater than 0, real `nonceAgeMs`) and **not-open** for closed installed apps
+  (correlation-branch shape: `appId` + `session_id`=appId, `reason='not-open'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind`). These are expected at every installed host window
+  mount (the host route's `useInstalledOrderPopulation` read) and are NOT act-leg evidence —
+  attribute act-leg rows by time relative to the confirm/emit: after the undeclared-action emit
+  there must be zero NEW accepted rows (the mount's accepted row predates the emit); the silent /
+  oversize fixtures answer the snapshot read normally (no `timeout`/`oversize` row from the
+  population read — the drive's row is the one produced after the confirm click). FAIL if a mount's
+  population-read rows carry a shape other than the two above, or an act-leg row is attributed to the
+  mount read instead of to the confirm/emit.
 
 - [ ] **R-17 — The frame-side seam globals and the served document markup are unchanged.** The served
   `fredoapp` document's markup gains NO script tag and NO config key (`render_document` byte-identity pin
