@@ -144,7 +144,7 @@
 
 ## E. Spec #3572 (Part 2) — the must-not-change baseline for the third-party carrier, the installed bound-turn read and the scope re-cut
 
-- [ ] **R-13 (built-in app-mode seam untouched).** `pnpm --filter @fredo/ui test:run
+- [x] **R-13 (built-in app-mode seam untouched).** `pnpm --filter @fredo/ui test:run
   src/shared/app-agent/__tests__/appMode.test.ts src/shared/app-agent/__tests__/agentBridge.test.ts`
   — the built-in `registerAppMode` / `readAppModeTurnData` / caps 4096/8192/16384 /
   hidden-secret-exclusion / fresh-per-read pins stay green; `snapshot()` is still exactly
@@ -152,7 +152,7 @@
   'app-mode' })` answers `readAppModeTurnData(appId)`. **FAIL if:** any built-in pin fails or
   `snapshot()` gains `appMode`.
 
-- [ ] **R-14 (turn composition, persona, safety gate, risk vocabulary and offer schema untouched).**
+- [x] **R-14 (turn composition, persona, safety gate, risk vocabulary and offer schema untouched).**
   `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/companionDispatch.test.ts
   src/shared/order/__tests__/confirmGate.test.ts src/shared/order/__tests__/orderDecision.test.ts
   src/shared/order/__tests__/orderClassification.test.ts src/shared/order/__tests__/orderRun.test.ts
@@ -169,7 +169,7 @@
   orphans=0`; the offer schema exactly `action` + `arguments` with no confirmation-shaped property.
   **FAIL if:** any of these pins fails or the named diff is non-empty.
 
-- [ ] **R-15 (built-in over-cap marker control — D-4).** `pnpm --filter @fredo/ui test:run
+- [x] **R-15 (built-in over-cap marker control — D-4).** `pnpm --filter @fredo/ui test:run
   src/shared/app-agent/__tests__/appMode.test.ts
   src/shared/components/companion/__tests__/companionDispatch.test.ts
   src/shared/app-intelligibility/__tests__/injection.test.ts` — the built-in over-cap provider
@@ -178,7 +178,7 @@
   **FAIL if:** the built-in marker is dropped or the built-in over-cap context is rendered/truncated.
   (The installed path is prompt-only with NO marker — functional F-55.)
 
-- [ ] **R-16 (installed tier boundary — the additive key is the only new declaration).**
+- [x] **R-16 (installed tier boundary — the additive key is the only new declaration).**
   `git diff --name-only origin/main -- apps/tauri/src-tauri` names exactly `beacon.rs` and
   `agent_seam.js`; `git diff origin/main -- apps/tauri/src-tauri/capabilities
   apps/tauri/src-tauri/src/runtime apps/tauri/src-tauri/src/lib.rs
@@ -190,7 +190,7 @@
   **FAIL if:** a second Rust path appears, the preservation diff is non-empty, or a capability/CSP/
   manifest-schema pin moves.
 
-- [ ] **R-17 (the built-in zero-actions control and the other-webview marker control — D-3).**
+- [x] **R-17 (the built-in zero-actions control and the other-webview marker control — D-3).**
   `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderCatalogue.test.ts
   src/shared/app-intelligibility/__tests__/injection.test.ts` — `mission-monitor` (built-in, no
   registered surface) stays `scope: 'host'` + `DECLARED ACTIONS: none`; an UNREGISTERED
@@ -199,7 +199,7 @@
   is still `['host', 'otherWebview']`. **FAIL if:** a built-in zero-actions app flips to
   `otherWebview`, or the two markers are conflated/swapped.
 
-- [ ] **R-18 (origin classification outside the catalogue scope is untouched).** Read
+- [x] **R-18 (origin classification outside the catalogue scope is untouched).** Read
   `apps/ui/src/shared/order/orderRun.ts:435` (`orderRunTargetTier`), `orderDispatch.ts:400`
   (`addressedHostingId`), `screenContext.ts:250` (`captureSkippedInInstalledHostWindow`),
   `regionSelection.ts:220`, `captureTarget.ts:200`, `CompanionEntity.tsx:2392`; run
@@ -210,7 +210,7 @@
   capture capability, region) — NOT by catalogue scope; the pins stay green. **FAIL if:** any of
   these origin checks is changed to registry presence or a pin fails.
 
-- [ ] **R-19 (no persisted app mode; per-webview module state refreshed per read).** Read
+- [x] **R-19 (no persisted app mode; per-webview module state refreshed per read).** Read
   `apps/ui/src/shared/app-agent/appMode.ts` and `apps/ui/src/shared/app-agent/index.ts`: no
   `localStorage`, no settings key, no backend/IPC write for the app-mode registration; the
   installed-disposer map is module-scoped; `resetInstalledAppModeForTests()` is the test-only
@@ -218,14 +218,14 @@
   shipped contract. **FAIL if:** any storage/persistence call appears or a reload keeps the old
   registration alive.
 
-- [ ] **R-20 (build, dependency, SDK pin and platform chords).** `pnpm --filter @fredo/ui build`;
+- [x] **R-20 (build, dependency, SDK pin and platform chords).** `pnpm --filter @fredo/ui build`;
   `pnpm --filter @fredo/ui typecheck`; `git diff origin/main -- apps/ui/package.json
   pnpm-lock.yaml`; read `platformChords.ts`. **Expected:** build + typecheck exit 0; `sdk-pin-guard`
   reports one importer of `@ui-sdk/*` (`shared/app-agent/index.ts`); the dependency diff is empty;
   `platformChords.ts` unchanged (three chords). **FAIL if:** the build/typecheck fails, a dependency
   or chord moves, or the SDK importer count changes.
 
-- [ ] **R-21 (documented contracts kept; the control sentences stay byte-identical).** Read
+- [x] **R-21 (documented contracts kept; the control sentences stay byte-identical).** Read
   `docs/ARCHITECTURE.md:805` / `:1151` (the catalogue-message sentences) and `docs/SECURITY.md:306`
   (the relay paragraph) and the rest of the App-intelligibility / Companion-orders / Installed-
   applications sections: the pre-existing documented contracts (grounding, description,
@@ -235,7 +235,7 @@
   `git diff` over the two docs names no other changed sentence region. **FAIL if:** an existing
   contract sentence is removed/contradicted or a doc region outside the four sentences is edited.
 
-- [ ] **R-22 (prior suites to re-run on the spec tip — their surviving intent).**
+- [x] **R-22 (prior suites to re-run on the spec tip — their surviving intent).**
   `.opencode/tests/installed-apps-host/` (the host→frame relay the live rows ride; its fixture
   generator is unchanged — the #3572 fixture is a separate generator), `.opencode/tests/installed-order/`
   (the installed declaration/crossing), `.opencode/tests/order-run/` (the seam-run harness —
@@ -269,5 +269,25 @@ All 12 regression rows PASS on the served spec tip (`fad8aeecbc1bd13cb948faafd40
 | R-10 | PASS | `apps/ui/package.json` + `pnpm-lock.yaml` diff empty; `platformChords.ts` unchanged; `pnpm --filter @fredo/ui build` exit 0, `sdk-pin-guard: 1 importer(s) of @ui-sdk/*`. |
 | R-11 | PASS | `appMode.ts` read: module-scoped `Map`, no `localStorage`/settings/IPC/persistence (import pin Q-12); the registry is dropped with the webview and the `WireframeEditor` mount effect re-registers it — the lever-armed boot 2 (fresh app process, fresh `app-wireframe` window) produced a bound turn span `a86647a4-…` with `appModePromptBytes=363`, `appModeContextBytes=345` (F-1 re-run after the fresh mount). |
 | R-12 | PASS | `docs/ARCHITECTURE.md` App intelligibility + `docs/SECURITY.md` Companion orders read: pre-existing contracts (grounding, description, screen-context pair, catalogue turn context, order gate/risk vocabulary) remain present and uncontradicted; `docs/authoring-applications.md` unchanged (preservation diff empty). |
+
+## Tester run — round 1 (2026-12-22, tested commit 474e54f5f5d21aa880fdcc8ab7dcdd587047fda5, env spec3572)
+
+All 10 Spec #3572 regression rows (R-13..R-22) PASS on the spec-branch tip at the tested commit
+(clean tree; base `origin/main` = `89e22e1`). Live receipts for the round are in the posted
+`## Tests Runs (round 1)` comment (the suite commit precedes the round's last branch-writing action,
+the live capture — G-357).
+
+| Row | Result | Evidence |
+|---|---|---|
+| R-13 | PASS | `appMode.test.ts` 35 + `agentBridge.test.ts` 21 passed: caps 4096/8192/16384, hidden/secret exclusion, fresh per read, `snapshot()` exactly `{appId, components, catalogue, observeOnly}` (no `appMode`), `query({kind:'app-mode'})` returns `readAppModeTurnData(appId)`. |
+| R-14 | PASS | `companionDispatch.test.ts` 91, `confirmGate.test.ts` 34, `orderDecision.test.ts` 16, `orderClassification.test.ts` 32, `orderRun.test.ts` 47, `orderUndo.test.ts` 15, `orderUndoWireframe.test.ts` 6 passed (153 in the order batch; census `apps=wireframe,terminal declared=16 classified=16 unclassified=0 orphans=0`; `confirmOrder call sites: 1 over 398 scanned`); `--lib order_offer` 4, `--lib with_order_support` 2 passed; `git diff origin/main -- order_offer.rs skills.rs order_lever.rs` empty. |
+| R-15 | PASS | `appMode.test.ts` 35 + `companionDispatch.test.ts` 91 + `injection.test.ts` 38 passed — built-in over-cap provider (8193 bytes) still yields `contextOmitted: true` / `CONTEXT OMITTED: over cap` / facts 0 / `''` / true; installed path is prompt-only (F-43/F-55). |
+| R-16 | PASS | `git diff --name-only origin/main -- apps/tauri/src-tauri` → exactly `agent_seam.js` + `beacon.rs`; preservation diff (capabilities, runtime, lib.rs, scheme.rs, mod.rs, manifest.rs, package.json, pnpm-lock.yaml) empty; `--lib capability_guard` 23 passed; `INSTALLED_APP_CSP` and `capabilities/installed-app-commands.json` byte-identical. |
+| R-17 | PASS | `orderCatalogue.test.ts` 21 + `injection.test.ts` 38 passed: `mission-monitor` stays `host` + `DECLARED ACTIONS: none`; unregistered installed-origin stays `otherWebview` + `DECLARED ACTIONS: not visible from this webview`; markers never conflated; `ORDER_SURFACE_SCOPES = ['host','otherWebview']`. |
+| R-18 | PASS | Read: `orderRun.ts:435` (`orderRunTargetTier`), `orderDispatch.ts:400` (`addressedHostingId`), `screenContext.ts:250` (`captureSkippedInInstalledHostWindow`), `CompanionEntity.tsx:2392-2395` (`classifyRegionCapture` origin) — all still classify by origin (`locateAppDescriptionSource(appId)?.origin === 'installed'`); `regionSelection.ts:220` / `captureTarget.ts:200` untouched (not in the slice diff); `orderRun.test.ts` 47, `orderDispatchPaths.test.ts` (full UI suite), `screenContext.snapshot.test.ts` 4 passed. |
+| R-19 | PASS | `appMode.ts` 35 pins (imports only `../app-intelligibility/description`; no React/DOM/Tauri/IPC/storage) and `installedAppMode.test.ts` 27: no `localStorage`/settings/IPC write for app-mode registration; installed-disposer map module-scoped; `resetInstalledAppModeForTests()` test-only; a stale disposer never removes a newer registration; the registry is dropped with the webview and re-read through the shipped contract. |
+| R-20 | PASS | `pnpm --filter @fredo/ui build` exit 0; `pnpm --filter @fredo/ui typecheck` exit 0; `sdk-pin-guard: 1 importer(s) of @ui-sdk/* (seam: 1, other: 0)`; `git diff origin/main -- apps/ui/package.json pnpm-lock.yaml` empty; `platformChords.ts` diff empty. |
+| R-21 | PASS | `git diff origin/main -- docs/ARCHITECTURE.md docs/SECURITY.md` touches only the four AC5 sentence regions (plus the one-line heading/paragraph re-cut they live in): `:813-817` region, `:826-862`, `:1186-1190`, `docs/SECURITY.md:65`; controls `docs/ARCHITECTURE.md:805`/`:1151` and `docs/SECURITY.md:306` unchanged; pre-existing documented contracts remain present and uncontradicted. |
+| R-22 | PASS | Whole UI suite `pnpm --filter @fredo/ui test:run` → `373 files / 5907 tests passed`; fixture generators and harness executed (app-mode fixture build `prompt bytes: 219`, `--verify` OK; relay fixture 3 archives; harness 148 checks PASS); agent-bridge rows re-read (F-11/F-34/F-19/F-37/exploratory). Live third-party receipts are in the posted `## Tests Runs (round 1)` comment. |
 
 *Authored by Tester (round 1)*
