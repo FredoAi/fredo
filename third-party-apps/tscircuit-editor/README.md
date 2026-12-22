@@ -69,8 +69,11 @@ neither declares a `consequence` (only a non-`read` action must).
 }
 ```
 
-The host reads the declaration per call from the manifest and carries it on the installed-agent
-reply's `orders` key; the installed host window registers it through the shipped
+The host resolves the declaration per call from **either published source** — the addon folder
+(this package's own `fredo-app.json`) or an installed package's canonical `manifest.json`, with the
+registry winning a shared id and the folder declaration pin verified — and carries it on the
+installed-agent reply's `orders` key; an unresolvable or refused declaration is fail-closed (no
+`orders` key). The installed host window registers it through the shipped
 `registerInstalledOrderSurface` path, so the companion's catalogue reflects **exactly** these
 two rows at `host` scope. When a request needs something these two actions do not cover, the
 companion says plainly that the tscircuit editor cannot do that here and dispatches nothing.
@@ -178,7 +181,9 @@ interface FredoTscircuitEditorBridge {
   last known snapshot if the editor is mid-render).
 - `runPreview()` triggers the editor's own Run control, resolves
   `{ status: 'rendered', error: '' }` on the next render finish when no execution error is set,
-  resolves `{ status: 'error', error }` when the editor reported an execution error, and
+  resolves `{ status: 'error', error }` when the editor's own run reports an execution error
+  (RunFrame's `onRunCompleted({ hasExecutionError, errors })` is wired into the bridge, and
+  `getState().previewStatus` / `previewError` reflect it), and
   resolves `{ status: 'error', error: 'timeout' }` at `TSCIRCUIT_PREVIEW_TIMEOUT_MS` = 15000 ms.
   It **never rejects**.
 
