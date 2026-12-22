@@ -30,13 +30,14 @@
  * The route authors no motion: the framed document paints in place over
  * `bg.canvas` and the unknown-id fallback is a static resting state.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Box, Heading, Icon, Text } from '@chakra-ui/react';
 import { LuTriangleAlert } from 'react-icons/lu';
 
-import { refreshInstalledApps } from '../../shared/installed-apps/store';
+import { useInstalledOrderPopulation } from '../../shared/app-agent/useInstalledOrderPopulation';
 import { useInstalledApps } from '../../shared/installed-apps/useInstalledApps';
 import { tint } from '../../shared/utils/colorTint';
+import { installInstalledAppHostRelay } from './installedAppRelay';
 
 /** The `?view=` token the installed-app host route carries (mirror of Rust `INSTALLED_APP_HOST_VIEW`). */
 export const INSTALLED_APP_HOST_VIEW = 'installed-app';
@@ -155,8 +156,19 @@ InstalledAppHostUnknown.displayName = 'InstalledAppHostUnknown';
  * Spec #3502 ST-2-FIX-2 (F-1) — the installed-apps registry is a per-webview
  * mirror, so a cold host window has an EMPTY store and the frame title would be
  * the raw id. This route is a user-opened window (never startup work — R-5.5), so
- * it refreshes the list ONCE on mount (the launcher's shipped pattern); the store
+ * its mount hydrates the list ONCE (the launcher's shipped pattern); the store
  * notifies `useInstalledApps()` and the title resolves the displayName.
+ *
+ * Spec #3564 ST-8 — the mount ALSO registers the installed-order population:
+ * `useInstalledOrderPopulation()` hydrates the installed store and then runs ONE
+ * `readInstalledOrderPopulation()` over the ONE population wire, so this
+ * window's per-webview order-classification registry carries every installed
+ * application's declared order surface. This window is the ACTIVE order host
+ * while Fredo is hosted in an installed app (the companion's active-host gate
+ * mounts the order filter here), so an installed-target run classifies its
+ * declared risk (`changing` → the needs-confirmation dialog) instead of the
+ * fail-closed `unknown`. One refresh and one population read per mount; no
+ * polling, no timer, no module-load read.
  *
  * Invalid/absent id → the static `installed-app-host-unknown` card INSTEAD of
  * the frame.
@@ -164,13 +176,24 @@ InstalledAppHostUnknown.displayName = 'InstalledAppHostUnknown';
 export const InstalledAppHost: React.FC = () => {
   const id = readInstalledAppHostId();
   const entries = useInstalledApps();
+  // Spec #3564 ST-8 — called unconditionally (before the unknown-id early
+  // return), beside `useInstalledApps()`. The hook's own mount hydrates the
+  // installed store ONCE, then reads the settled population ONCE; it also
+  // re-reads on store changes (its second trigger). One refresh per mount, no
+  // polling and no timer — the #3502 ST-2-FIX-2 (F-1) property holds through
+  // the hook's mount, so the route calls no store refresh itself.
+  useInstalledOrderPopulation();
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
 
-  // Spec #3502 ST-2-FIX-2 (F-1) — one refresh per mount, no polling/timer. The
-  // list read is the user's open action (R-5.5); `refreshInstalledApps` never
-  // throws (the store records a failure and keeps the previous entries).
+  // Spec #3564 ST-2 — install the host-to-frame relay global the backend eval
+  // statements call (`theme_push.rs`, `beacon.rs`), keyed on the app id. The
+  // returned cleanup deletes the global and clears the pending queue on unmount
+  // (the host window reload re-creates the iframe and re-installs the relay). On
+  // the unknown-id fallback there is no frame: the relay is installed with a
+  // null iframe, so an eval is a harmless `false` and never throws.
   useEffect(() => {
-    void refreshInstalledApps();
-  }, []);
+    return installInstalledAppHostRelay(frameRef.current, installedAppOrigin());
+  }, [id]);
 
   if (!id) {
     return <InstalledAppHostUnknown />;
@@ -187,6 +210,7 @@ export const InstalledAppHost: React.FC = () => {
       style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}
     >
       <iframe
+        ref={frameRef}
         data-testid={INSTALLED_APP_FRAME_TESTID}
         src={installedAppDocumentUrl(id)}
         title={displayName}

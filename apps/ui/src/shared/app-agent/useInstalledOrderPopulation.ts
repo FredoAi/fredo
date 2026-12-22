@@ -67,10 +67,29 @@
  *
  * # Not a startup reader (R-5.5)
  *
- * This is a mount-time read by a SURFACE (`Home`), never a module-load read: the
- * dashboard is the tree that installs the order filter and the only tree that
- * dispatches a turn in `main`, so it is also the tree where an installed run's
- * declaration must be registered by the time the model selects one.
+ * This is a mount-time read by a SURFACE, never a module-load read. There are
+ * TWO production callers, and both are the tree that can dispatch an order turn
+ * in its own webview — the declaration must be registered by the time the model
+ * selects one:
+ *
+ *   1. `Home` (`applications/home/components/Home.tsx`) — the dashboard that
+ *      installs the order filter and the only tree that dispatches a turn in
+ *      `main` (Spec #3433).
+ *   2. `InstalledAppHost` (`applications/app-window/InstalledAppHost.tsx`) — the
+ *      installed host route (`?view=installed-app&id=<id>`, host identity
+ *      `installed-<id>`) (Spec #3564 ST-8). Since #3465 ST-4 the order filter
+ *      (`useOrderSkillDispatch`) mounts in the ACTIVE companion host, which is
+ *      the installed host window while Fredo is hosted there — so that window
+ *      is also a tree that dispatches a turn and must mount the same population
+ *      read. The order-classification registry is per-webview module state, so
+ *      `main`'s populated registry is invisible here.
+ *
+ * The ONE wire is unchanged (`hydrateStoreThenRead` → `refreshInstalledApps` →
+ * `readInstalledOrderPopulation` → `registerInstalledOrderSurface`), and so is
+ * the coalescing/fail-closed contract above: a mount burst costs one read, a
+ * later burst at most two, and a failed read is recorded as a failed
+ * observation — never a fabricated `observed`. One refresh per mount, no
+ * polling and no timer.
  */
 import { useEffect } from 'react';
 

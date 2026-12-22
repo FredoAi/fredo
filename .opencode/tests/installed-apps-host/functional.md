@@ -305,57 +305,63 @@
   - FAIL IF: any named #3504 pin fails or was edited, `INSTALLED_APP_CSP` changed, or the per-document
     port policy widened beyond one exact port.
 
-- [x] **F-17 (R-1.8, ST-2) [live]** — Live theme push is a no-op while the app is framed; the framed
-  document keeps its served theme; the built-in canvas re-tints live. *(RE-CUT by Fix Plan round 2 —
-  reconciled to R-1.8's accepted interim degradation #3564; the "host canvas re-tints" clause is
-  dropped — the host canvas sits behind the full-viewport frame and is not the push's target.)*
-  Steps: (1) static/route: read `typeof window.__FREDO_APPLY_THEME__` in the same shipped route rendered
-  in `main` and grep `apps/ui/src` for `__FREDO_APPLY_THEME__` (zero hits; `bootstrap.js` is the only
-  definer); (2) capture the `installed-qa3147-valid` host window natively before and after a live theme
-  change in `main` (`overlay-evidence.ps1 -Action Capture`; change light/dark and the accent in
-  `main`); (3) read `main`'s canvas computed background before/after and read `main`'s console.
-  - EXPECTED: `typeof window.__FREDO_APPLY_THEME__ === "undefined"` in the host bundle document (the
-    same shipped route rendered in `main` reads undefined; `bootstrap.js` is the only definer — the
-    eval target is absent in the host document, so the push is a no-op); the framed document keeps the
-    theme it was served with (the host-window native capture before/after the theme change is
-    byte-identical — the framed `fredoapp` document is not re-themed); no uncaught console error on the
-    theme change where a console is reachable (`main` console clean, no `__FREDO_APPLY_THEME__`
-    exception); BUILT-IN CONTROL: `main`'s own canvas re-tints live (computed `--body-bg` changes with
-    the preset — the push mechanism itself still works for the bundle windows).
-  - FAIL IF: the host document defines or applies `__FREDO_APPLY_THEME__` as if it were the app
-    document, an uncaught error appears on the theme change, the framed document's capture changes
-    (the frame re-themed — the accepted degradation is a no-op for the frame), or `main`'s canvas does
-    not re-tint (the built-in control).
+- [x] **F-17 (R-1.8, ST-2, ST-4) [live]** — Live theme push reaches the framed third-party document
+  through the host→frame relay; the framed document re-themes without reloading; the built-in control
+  still re-tints. *(RE-CUT by the #3564 ST-7 QA landing — #3564 supersedes #3502's accepted interim
+  degradation; the relay world is the shipped expectation now, G-555.)*
+  Steps: with `qa3564-relay` open in `installed-qa3564-relay` (F-43/QA-2.1's fixture; the mirror
+  carries the in-frame theme observable), read the framed document's a11y mirror
+  (`window-a11y.ps1 -TitleLike "QA3564" -NamesOnly`) before/after a live theme change in `main`
+  (light/dark + accent; F-38/QA-1.1's drive); read the host log's `fredoapp` serve lines; read
+  `typeof window.__FREDO_HOST_RELAY__` and `typeof window.__FREDO_APPLY_THEME__` in the same shipped
+  host route rendered in `main` (`index.html?view=installed-app&id=qa3564-relay`; the host-window JS
+  channel is unreachable — named limitation); read `main`'s canvas computed background and console.
+  - EXPECTED: the framed `fredoapp` document re-themes LIVE on the theme change — its theme mirror's
+    `--body-bg`/`colorScheme` take the pushed values and the `fredo-theme-change` count increments
+    (`events=1`, then `events=2` on a second change), with NO new `fredoapp` serve line (no
+    reload/reopen); the host bundle document defines `__FREDO_HOST_RELAY__` (the relay global) and
+    still defines NO `__FREDO_APPLY_THEME__` (the frame global stays the framed document's); `main`
+    console clean (no uncaught `__FREDO_APPLY_THEME__` exception); BUILT-IN CONTROL: `main`'s own
+    canvas re-tints live (computed `--body-bg` changes with the preset).
+  - FAIL IF: the framed document keeps its served theme (`events=0` — the pre-relay no-op world), or a
+    new `fredoapp` serve line shows the theme reached it by reload/reopen, or an uncaught error
+    appears on the theme change, or the host document defines `__FREDO_APPLY_THEME__`, or `main`'s
+    canvas does not re-tint (the built-in control).
   - NAMED LIMITATION (child-window JS channel / console boundary): the host-window JS reads
     (`typeof window.__FREDO_APPLY_THEME__`, computed background) and the host-window console are
-    unreachable (`execute_js` / `read_logs` time out on `installed-*`); the row's DOM/static clause is
-    taken on the same shipped route rendered in `main` plus the `apps/ui/src` grep and `bootstrap.js`,
-    and the host-window leg is the native before/after capture.
+    unreachable (`execute_js` / `read_logs` time out on `installed-*`); the static clauses are taken
+    on the same shipped host route rendered in `main`, and the frame-side leg is the a11y mirror +
+    a native capture.
 
-- [x] **F-18 (R-1.8, ST-2, ST-4) [live]** — The beacon read/act leg settles as its typed timeout and
-  the consent-revoke reload still reloads the app. *(RE-CUT by Fix Plan round 2 — the beacon leg is
-  re-driven after ST-2-FIX-1; the console clause is re-cut to the typed timeout outcome + the host log.)*
-  Steps: with the companion hosted in the host window (F-6, after ST-2-FIX-1 — the composer on-screen),
-  trigger the agent snapshot read / order-run act (a turn whose read/act leg runs the beacon reporter,
-  via the host-window composer with native input); read the host-window a11y tree
-  (`window-a11y.ps1 -TitleLike "QA3147"`) and a native capture for the settled reply, and the host log
-  for the current boot. Then with `qa3504-backend` open (F-15), revoke its `high-risk.local-backend`
-  consent; read the host log serve lines, the a11y mirror, and the backend probe `-Action Listeners`.
-  - EXPECTED (beacon leg): the read/act leg settles with the existing **typed timeout outcome** (quote
-    the exact timeout sentence or typed timeout token the run produces in the reply surface) — never a
-    hang and never a capability refusal; the reporter runs in the host bundle document and posts
-    `/__fredo/beacon` on the host origin, so no beacon reaches the `fredoapp` handler and the nonce wait
-    (`beacon.rs` `request_via_seam`) settles as its timeout — R-1.8's accepted interim degradation
-    (#3564). EXPECTED (consent-revoke leg, unchanged — passed round 1): revoking the consent reloads
-    the host window (a fresh current-boot `fredoapp` serve line appears in the host log, i.e. the
-    iframe is re-created) and the backend stops (`LISTENERS=0`); the a11y mirror reads
-    `state=consent_required` with the consent note.
-  - FAIL IF: the read/act leg hangs or returns a capability refusal instead of its typed timeout, or the
-    consent-revoke reload does not reload the host window / leaves the backend running.
+- [x] **F-18 (R-1.8, ST-2, ST-3, ST-4) [live]** — The companion's beacon read/act leg reaches the
+  framed third-party document through the relay (accepted ingress; the reply settles), and the
+  consent-revoke reload still reloads the host window. *(RE-CUT by the #3564 ST-7 QA landing — #3564
+  supersedes #3502's accepted typed-timeout interim degradation; the relay world is the shipped
+  expectation now, G-555.)*
+  Steps: with the companion hosted in the host window over `qa3564-relay` (F-43/QA-2.1), send a real
+  bound turn from the host-window composer (native input); read the host-window a11y reply surface +
+  native capture; query `telemetry_spans` (`installed.beacon.ingress`, `companion.injection`). Then
+  with `qa3504-backend` open (F-15), revoke its `high-risk.local-backend` consent; read the host log
+  serve lines, the a11y mirror and the backend probe `-Action Listeners`.
+  - EXPECTED (beacon leg): the read leg reaches the framed document through the relay — the reply
+    surface settles with a model reply (not the typed `beaconUnavailable`/`captureUnavailable` copy);
+    `telemetry_spans` carries an accepted `installed.beacon.ingress` row for the drive (`session_id=''`,
+    NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+    greater than 0, `nonceAgeMs` at least 0) and a `companion.injection` row with
+    `structuredLegSource='snapshot'`, `snapshotComponentCount=5`, `snapshotBytes` greater than 0,
+    `snapshotDigest` non-empty, `fellBackForAppId=''`, `screenshotBytes=0`; never a hang and never a
+    capability refusal. EXPECTED (consent-revoke leg, unchanged): revoking the consent reloads the
+    host window (a fresh current-boot `fredoapp` serve line appears in the host log, i.e. the iframe
+    is re-created) and the backend stops (`LISTENERS=0`); the a11y mirror reads `state=consent_required`
+    with the consent note.
+  - FAIL IF: the read/act leg settles on the typed unavailable sentence or a capability refusal instead
+    of reaching the frame, no accepted `installed.beacon.ingress` row exists for the drive, the
+    `companion.injection` span is absent or reads a different snapshot leg/count, or the consent-revoke
+    reload does not reload the host window / leaves the backend running.
   - NAMED LIMITATION (child-window console boundary): the host-window console is unreachable
-    (`tauri_read_logs(source="console")` times out on `installed-*`), so the round-1 "console shows no
-    capability refusal" clause is re-cut to the typed timeout outcome in the reply surface + the host
-    log (no refusal line) — a console-based claim is asserted only where a console is reachable (`main`).
+    (`tauri_read_logs(source="console")` times out on `installed-*`), so the no-refusal clause is
+    asserted on `main` + the host log (no refusal line) — a console-based claim is asserted only where
+    a console is reachable (`main`).
 
 - [x] **F-19 (R-1.8, ST-2, ST-3) [structural]** — The eval seams are unchanged and no frame-relay or
   widening reaches the framed document.
@@ -910,99 +916,212 @@ F-8/F-18 typed outcome).
 
 ## AC2 / R-2 — the companion's read/act leg works in the framed third-party document
 
-- [ ] **F-43 (QA-2.1, R-2.1, ST-3 + ST-2 + ST-1) [live]** — The agent snapshot read projects the framed
-  document's DOM, not the host bundle's.
+- [ ] **F-43 (QA-2.1, R-2.1, ST-3 + ST-2 + ST-1, ST-5) [live]** — The agent snapshot read projects the
+  framed document's DOM, not the host bundle's.
   **Drive:** `qa3564-relay` installed and OPEN in `installed-qa3564-relay`; companion engine healthy;
   teleport the companion into the host window (`[data-testid="launcher-installed-app-send-over"][data-app-id="qa3564-relay"]`
-  in `main`, binding `{appId:"qa3564-relay", hostingId:"installed-qa3564-relay"}`); deliver a REAL turn in
-  the host-window composer (native input via `overlay-evidence.ps1 -Action Turn`, or native typing +
-  activate); wait for the reply surface to settle (host-window a11y tree + capture). Then query
+  in `main`, binding `{appId:"qa3564-relay", hostingId:"installed-qa3564-relay"}`); deliver a REAL turn
+  in the host-window composer (native input via `overlay-evidence.ps1 -Action Turn`, or native typing
+  + activate); wait for the reply surface to settle (host-window a11y tree + capture). Then query
   `telemetry_spans` for the drive window.
-  **Expected:** (a) the reply surface settles with a model reply and NOT the typed `beaconUnavailable`
-  sentence; (b) `telemetry_spans` row `span_name='installed.beacon.ingress'`, `session_id='qa3564-relay'`,
-  `attributes_json` → `reason='accepted'`, `accepted=true`, `kind='agent-snapshot'`, `payloadBytes>0`
-  (population: the rows for `session_id='qa3564-relay'` in the drive window — quote the count); (c)
-  `telemetry_spans` row `span_name='companion.injection'` with `attributes_json` →
-  `structuredLegSource='snapshot'`, `snapshotComponentCount=5` (the derived count above: served root +
-  four named leaf children), `snapshotBytes>0`, `snapshotDigest` non-empty, `fellBackForAppId=''`.
-  **FAIL IF:** the beacon ingress for this drive reads `reason='timeout'` or `not-open` (the defect world:
-  the reporter runs in the host bundle document and posts to the host origin, so no beacon reaches the
-  `fredoapp` handler) or no `installed.beacon.ingress` row exists for the drive; or `companion.injection`
-  is absent or reads `snapshotComponentCount` different from 5 or `fellBackForAppId='qa3564-relay'`; or the
-  reply surface carries the `beaconUnavailable` sentence.
+  **Expected:** (a) the reply surface settles with a model reply and NOT the typed
+  `beaconUnavailable`/`captureUnavailable` sentence (ST-5: the installed-origin snapshot is the
+  structured leg without the capture commands); (b) `telemetry_spans` row
+  `span_name='installed.beacon.ingress'` with `attributes_json` → `reason='accepted'`,
+  `accepted=true`, `kind='agent-snapshot'`, `payloadBytes` greater than 0, `nonceAgeMs` at least 0,
+  `session_id=''` and NO `appId` key (the raw accepted-ingress shape — `outcome_facts` sets
+  `app_id: None`; attribute the row by the drive window + `kind` + the frame mirror, and quote the
+  population count of accepted rows in the window); (c) `telemetry_spans` row
+  `span_name='companion.injection'` with `attributes_json` → `structuredLegSource='snapshot'`,
+  `snapshotComponentCount=5` (the derived count above: served root + four named leaf children),
+  `snapshotBytes` greater than 0, `snapshotDigest` non-empty, `fellBackForAppId=''`,
+  `screenshotBytes=0` (the host-window turn carries no screenshot — no image part; the structured
+  snapshot is the read leg).
+  **FAIL IF:** the beacon ingress for this drive reads `reason='timeout'` or `not-open` (the defect
+  world: the reporter runs in the host bundle document and posts to the host origin, so no beacon
+  reaches the `fredoapp` handler) or no accepted `installed.beacon.ingress` row exists for the drive;
+  or `companion.injection` is absent or reads `snapshotComponentCount` different from 5 or
+  `fellBackForAppId='qa3564-relay'` or `structuredLegSource` not `snapshot`; or the reply surface
+  carries the `beaconUnavailable`/`captureUnavailable` sentence.
   **NAMED LIMITATION (G-514):** the snapshot's component LABELS are not persisted in any span — the
   machine receipts are the accepted ingress (a route only the `fredoapp` handler serves), the derived
   component count, the non-empty digest and the empty `fellBackForAppId`; a lever / direct
-  `llm-skill-call` drive produces NO `companion.injection` span, so this row requires a real bound turn.
+  `llm-skill-call` drive produces NO `companion.injection` span, so this row requires a real bound
+  turn.
 
-- [ ] **F-44 (QA-2.2, R-2.2, ST-3 + ST-2 + ST-1) [live]** — An order-run act executes in the framed
+- [ ] **F-44 (QA-2.2, R-2.2, ST-3 + ST-2 + ST-1, ST-6) [live]** — An order-run act executes in the framed
   document under the existing safety gate, and the outcome returns.
-  **Drive:** `qa3564-relay` installed and OPEN in its host window; companion seated in `main`; **unarmed
-  control first** (lever unset → `order_skill_lever_take` reads `armed:false`, `selection:null`, nothing
-  emitted); then boot with the lever armed (`qa3564-order-lever.json`); take the selection and emit it on
-  `llm-skill-call` + `llm-done`; wait for `[data-testid="fredo-order-confirmation"]` in `main` (the
-  confirmation control renders in built-in windows only — `CompanionEntity.tsx:3036` suppresses it in an
-  `installed-*` window); read the dialog and the frame's a11y mirror BEFORE confirm; activate
-  `[data-testid="fredo-order-confirmation-confirm"]`; wait for the settle reply. Then drive an identical
-  second run and activate `[data-testid="fredo-order-confirmation-cancel"]`.
-  **Expected:** before confirm the dialog renders (step list carries `relay.mark`, risk `changing`) and the
-  frame's mirror reads `QA3564-MARK note=none`, `QA3564-LOG steps=0 last=none source=none` (zero steps
-  before the gate); after confirm the frame's a11y Text nodes read `QA3564-MARK note=alpha` and
-  `QA3564-LOG steps=1 last=relay.mark source=agent`; the reply carries `outcomes` = one entry
-  `{index:0, actionId:'relay.mark', status:'performed'}` and `snapshotBound=24`; `readOrderFlight()` settles
-  with one `performed` entry and `gateDecision:'granted'`; `telemetry_spans` shows the run's
-  `installed.beacon.ingress` row `session_id='qa3564-relay'`, `reason='accepted'`, `kind='agent-snapshot'`,
-  `payloadBytes>0` (population: rows in the drive window — quote the count); the cancelled arm leaves the
-  frame mirror byte-identical (`steps=1`, `note=alpha`) and executes nothing.
-  **FAIL IF:** any step executes before the confirm, the frame mirror does not change after confirm (the
-  defect world: `run_order_statement` evals into the host bundle, no relay → no `fredo-order-step` in the
-  framed document; the run settles `step-timeout` with zero outcomes), the reply carries
-  `step-timeout`/`report-unavailable`/`not-open`, the status is not `performed`, `snapshotBound` differs
-  from 24, or the cancelled arm changes the document.
+  **Drive:** `qa3564-relay` installed and OPEN in `installed-qa3564-relay`; teleport the companion
+  into the host window (`[data-testid="launcher-installed-app-send-over"][data-app-id="qa3564-relay"]`
+  in `main` — the host window's composer opens on arrival and the placement is minted from the
+  window's own installed app id, ST-6); **unarmed control first** (lever unset →
+  `order_skill_lever_take` reads `armed:false`, `selection:null`, nothing emitted); then boot with the
+  lever armed (`qa3564-order-lever.json`); take the selection and emit it on `llm-skill-call` +
+  `llm-done` **from `main`** (global events reach the active order host — the host window); wait for
+  `[data-testid="fredo-order-confirmation"]` in the **host window** (the installed-target run renders
+  the dialog there — ST-6); read the dialog, the host-window ticker and the frame mirror via
+  `window-a11y.ps1 -TitleLike "QA3564" -NamesOnly` + `overlay-evidence.ps1 -Action Capture`; activate
+  `[data-testid="fredo-order-confirmation-confirm"]` via
+  `overlay-evidence.ps1 -Action Click -X x -Y y` at the button's `window-a11y.ps1 -TitleLike "QA3564"`
+  bounds (the host-window JS channel is unreachable by `tauri_webview_*`); wait for the settle
+  (host-window ticker + frame mirror). Then drive an identical second run and activate
+  `[data-testid="fredo-order-confirmation-cancel"]` the same way.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree (`window-a11y.ps1 -TitleLike "QA3564"`), allow the host-window
+  installed-order population read to settle BEFORE emitting the lever selection — it mounts with the
+  window (`InstalledAppHost` → `useInstalledOrderPopulation`: `installed_apps_list` refresh +
+  enumeration listing + one `fredo:installed-agent:request` per installed app; the drive window's
+  snapshot leg produces an accepted `installed.beacon.ingress` row; closed installed apps produce
+  `not-open` rows; the reply's `orders` register the surface). Wait for the drive window's accepted
+  ingress row in `telemetry_spans` (or a settle of 1 s or more after the composer is present), then
+  take + emit. Round-2 drive-timing observation: a send-over to a window whose `companion-teleport`
+  listener is not yet armed lands in `main` — re-drive after the window is loaded; not a product
+  defect.
+  **Expected:** unarmed take reads `armed:false`, `selection:null`; before confirm the host-window
+  dialog renders (step list carries `relay.mark`, risk `changing`) and the frame mirror reads
+  `QA3564-MARK note=none`, `QA3564-LOG steps=0 last=none source=none` (zero steps before the gate);
+  after confirm the frame's a11y Text nodes read `QA3564-MARK note=alpha` and
+  `QA3564-LOG steps=1 last=relay.mark source=agent`; the host-window ticker settles on the Done
+  sentence naming the action and `QA3564 Relay` (never a refusal / the no-app sentence); the reply
+  carries `outcomes` = one entry `{index:0, actionId:'relay.mark', status:'performed'}` and
+  `snapshotBound=24`; the `installed.beacon.ingress` row for the drive window reads `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, `nonceAgeMs` at least 0 (attribute by the drive window + `kind` + the frame mirror;
+  quote the population count of accepted rows in the window); the cancelled arm leaves the frame
+  mirror byte-identical (`steps=1`, `note=alpha`) and executes nothing.
+  **FAIL IF:** no dialog renders in the host window for the installed-target run, or the ticker
+  settles `I can't carry out that order` (no placement minted); any step executes before the confirm;
+  the frame mirror does not change after confirm (the defect world: `run_order_statement` evals into
+  the host bundle, no relay → no `fredo-order-step` in the framed document; the run settles
+  `step-timeout` with zero outcomes); the reply carries `step-timeout`/`report-unavailable`/`not-open`;
+  the status is not `performed`; `snapshotBound` differs from 24; or the cancelled arm changes the
+  document.
   **Edge:** a second run of the same action increments `steps` to 2; the undeclared-action arm (F-50).
+  **NAMED LIMITATION:** `readOrderFlight()` / the placement store are host-window JS and unreachable
+  by `tauri_webview_execute_js` — the settle receipt is the host-window ticker (a11y/capture) + the
+  frame mirror + the ingress row (not a flight-record read).
+  **Reading rule (ST-8/ST-9 — additive):** each installed host window mount produces population-read
+  ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape: `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, real `nonceAgeMs`) and **not-open** for closed installed apps (correlation-branch
+  shape: `appId` + `session_id`=appId, `reason='not-open'`, `accepted=false`, `payloadBytes=0`,
+  `nonceAgeMs=-1`, NO `kind`). These are expected at every installed host window mount and are NOT
+  act-leg evidence — the act-leg row is the accepted row produced AFTER the confirm click (same
+  raw-ingress shape); attribute it by time relative to the confirm and quote the population count of
+  accepted rows in the window (the mount's own accepted row predates the emit).
+  **Optional note — `outcomes`/`snapshotBound` (ST-9):** the `fredo:installed-agent:reply` event is
+  broadcast to every window (`beacon.rs:1439`), so a listener attached in `main` (reachable by
+  `tauri_webview_execute_js`) before the confirm can capture the reply's `outcomes`/`snapshotBound`;
+  if the tester's `main` JS channel cannot attach one, record the row's existing named limitation
+  (settle receipt = host-window a11y/capture + frame mirror + ingress row).
 
-- [ ] **F-45 (QA-2.3a, R-2.3, ST-3) [live]** — An absent/closed host window preserves the typed `not-open`
-  refusal.
-  **Drive:** with `qa3564-relay` CLOSED (never opened, or closed with `installed_app_close`), arm the order
-  lever (`qa3564-order-lever.json` targets `qa3564-relay`), take + emit the selection on `llm-skill-call` +
-  `llm-done`, confirm `fredo-order-confirmation-confirm` in `main`, wait for the settle.
-  **Expected:** the run settles with `detail` carrying the host's `not-open` verbatim (record token
-  `report-unavailable`, reason `not-open`), one `failed` entry per step, zero steps executed; the
-  `telemetry_spans` `installed.beacon.ingress` row for the drive reads `session_id='qa3564-relay'`,
-  `reason='not-open'`, `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`, `appId='qa3564-relay'`, no
-  `kind` key.
-  **FAIL IF:** the reply carries `step-timeout` instead of `not-open` (the liveness check was skipped), the
-  ingress row is absent or reads a different reason, or a step is attempted.
+- [ ] **F-45 (QA-2.3a, R-2.3, ST-3) [structural]** — An absent/closed host window preserves the typed
+  `not-open` refusal — proven by the unchanged code + committed pins + the observed `not-open` ingress
+  rows; the live run-level drive is a NAMED LIMITATION.
+  **NAMED LIMITATION (G-583 / G-499 — not inducible live):** the run-level `not-open` drive is not
+  inducible — every path to `runInstalledOrderSteps` needs a placement, and after ST-6 the only
+  placement for an installed app is minted in that app's own `installed-<id>` host window, which must
+  exist to dispatch; a closed window has no placement anywhere (the binding is cleared on close,
+  `companion-binding:lost` / `companionBindingStore.ts`), and placement stores are per-webview and
+  cleared when the composer closes. Recorded by row id; the AC2 clause is NOT narrowed — the shipped
+  code that produces the refusal is unchanged and its ingress is observed.
+  **Instrument:** `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1,applications::installed_apps::beacon'`
+  + `telemetry-query.ps1` on the env's `telemetry_spans` for the observed population.
+  **Expected:** the committed pins green: `a_not_open_refusal_records_a_typed_ingress` (the
+  `not_open_facts` shape: `reason='not-open'`, `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`,
+  `appId` present, `session_id`=appId, NO `kind` key), `every_outcome_maps_to_the_plans_reason_string`
+  (the `not-open` token in the failure vocabulary), the `read_order_step_outcomes` pins; the unchanged
+  `request_via_seam` / `window_is_live` code (`beacon.rs`) still checks liveness before minting a
+  nonce; and the observed population: the env's `telemetry_spans` carries `installed.beacon.ingress`
+  rows with `reason='not-open'` matching the `not_open_facts` shape — `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=-1`, `appId` = the closed app's id, `session_id` = the same id, no
+  `kind` key — quote the row count (round 1 observed 37 such rows across closed apps' population
+  reads). The run-level reply
+  path shares the same `request_via_seam` / `window_is_live` code, so the typed `not-open` refusal is
+  preserved without a new token.
+  **FAIL IF:** a named pin is red or absent, a new refusal token appears, the observed `not-open` rows
+  carry a `kind` key or a non-zero `payloadBytes` or a `nonceAgeMs` other than -1, or
+  `window_is_live` / `request_via_seam` changed.
 
-- [ ] **F-46 (QA-2.3b, R-2.3, ST-3) [live]** — A healthy but silent framed document settles as the typed
-  `timeout` at the host bound.
+- [ ] **F-46 (QA-2.3b, R-2.3, ST-3, ST-6) [live]** — A healthy but silent framed document settles as the
+  typed `timeout` at the host bound.
   **Drive:** install `qa3564-silent` (the fixture accepts `relay.mark`, updates its log and NEVER calls
-  `respond`), open it in `installed-qa3564-silent`; arm the lever with a script entry targeting
-  `qa3564-silent` (`{appId:"qa3564-silent", action:"relay.mark", arguments:{note:"alpha"}}` — write the
-  script under `.opencode/tmp/3564/` or copy the committed one and edit the id); take + emit + `llm-done`;
-  confirm the run; time the settle.
+  `respond`), open it in `installed-qa3564-silent`, teleport the companion into the host window (the
+  composer opens on arrival; the placement is minted from the window's own installed app id, ST-6);
+  arm the lever with a script entry targeting `qa3564-silent` (`{appId:"qa3564-silent",
+  action:"relay.mark", arguments:{note:"alpha"}}` — write the script under `.opencode/tmp/3564/` or
+  copy the committed one and edit the id); take + emit the selection on `llm-skill-call` + `llm-done`
+  from `main`; wait for `[data-testid="fredo-order-confirmation"]` in the host window; activate
+  `[data-testid="fredo-order-confirmation-confirm"]` via
+  `overlay-evidence.ps1 -Action Click -X x -Y y` at its `window-a11y.ps1 -TitleLike "QA3564"` bounds;
+  time the settle and read the host-window ticker (a11y/capture) + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree, allow the host-window installed-order population read to
+  settle BEFORE emitting the lever selection — it mounts with the window (`InstalledAppHost` →
+  `useInstalledOrderPopulation`: `installed_apps_list` refresh + enumeration listing + one
+  `fredo:installed-agent:request` per installed app; the drive window's snapshot leg produces an
+  accepted `installed.beacon.ingress` row; closed installed apps produce `not-open` rows; the reply's
+  `orders` register the surface). Wait for the drive window's accepted ingress row in
+  `telemetry_spans` (or a settle of 1 s or more after the composer is present), then take + emit.
+  Round-2 drive-timing observation: a send-over to a window whose `companion-teleport` listener is not
+  yet armed lands in `main` — re-drive after the window is loaded; not a product defect.
   **Expected:** the run settles at the host's bound (`BEACON_TIMEOUT_MS` = 2000 ms; record token
   `step-timeout`, host reason `timeout`) and NOT on the 8000 ms backstop; the frame's mirror reads
-  `QA3564-LOG steps=1 last=relay.mark source=agent` and `QA3564-MARK note=alpha` (the instruction ARRIVED
-  through the relay and the app accepted it — the timeout is the app's silence, not a relay failure); the
-  `telemetry_spans` ingress row reads `session_id='qa3564-silent'`, `reason='timeout'`, `accepted=false`,
-  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'`.
-  **FAIL IF:** the settle takes longer than ~4 s (the 8000 ms backstop), the ingress row reads `not-open`
-  or `accepted=true`, the frame mirror stays `steps=0` (the instruction never reached the frame — the relay
-  defect world), or a new refusal token appears.
+  `QA3564-LOG steps=1 last=relay.mark source=agent` and `QA3564-MARK note=alpha` (the instruction
+  ARRIVED through the relay and the app accepted it — the timeout is the app's silence, not a relay
+  failure); the `telemetry_spans` ingress row (correlation-branch shape) reads
+  `session_id='qa3564-silent'`, `appId='qa3564-silent'`, `reason='timeout'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'` (quote the count of timeout rows in the
+  drive window).
+  **FAIL IF:** the settle takes longer than ~4 s (the 8000 ms backstop), the ingress row reads
+  `not-open` or `accepted=true`, the frame mirror stays `steps=0` (the instruction never reached the
+  frame — the relay defect world), or a new refusal token appears.
+  **Reading rule (ST-8/ST-9 — additive):** the mount's population read produces population-read
+  ingress rows (an accepted row for `qa3564-silent`'s snapshot leg — raw-ingress shape — and
+  `not-open` rows for closed installed apps — correlation-branch shape); these are expected at every
+  installed host window mount and are NOT the drive's evidence. The `qa3564-silent` fixture answers
+  the snapshot read normally, so the population read produces NO `timeout` row; the drive's `timeout`
+  row is the one produced AFTER the confirm click (attribute it by time relative to the confirm and
+  quote the count of timeout rows in the window).
 
-- [ ] **F-47 (QA-2.3c, R-2.3, ST-3) [live]** — An over-cap report settles as the typed `oversize` refusal
-  ahead of the timeout.
-  **Drive:** install `qa3564-oversize`, open it in `installed-qa3564-oversize`; lever entry targeting
-  `qa3564-oversize` for `relay.mark` (the handler responds with a 20,000-character `detail`); confirm the
-  run; wait for the settle.
-  **Expected:** the run settles with record token `report-oversize`, host reason prefix `oversize`; the
-  frame's mirror reads `steps=1 last=relay.mark source=agent`; the `telemetry_spans` ingress row reads
-  `session_id='qa3564-oversize'`, `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384
-  (`BEACON_MAX_BYTES`), a real `nonceAgeMs` (not `-1`).
-  **FAIL IF:** the run settles `step-timeout` instead of `report-oversize` (the oversize refusal was not
-  surfaced ahead of the timeout), the ingress row reads `timeout`/`accepted=true`, or `payloadBytes` is not
-  above 16384.
+- [ ] **F-47 (QA-2.3c, R-2.3, ST-3, ST-6) [live]** — An over-cap report settles as the typed `oversize`
+  refusal ahead of the timeout.
+  **Drive:** install `qa3564-oversize`, open it in `installed-qa3564-oversize`, teleport the
+  companion into the host window (composer opens on arrival; placement minted from the window's own
+  installed app id, ST-6); arm the lever with an entry targeting `qa3564-oversize` for `relay.mark`
+  (the handler responds with a 20,000-character `detail`); take + emit the selection on
+  `llm-skill-call` + `llm-done` from `main`; wait for `[data-testid="fredo-order-confirmation"]` in
+  the host window; activate `[data-testid="fredo-order-confirmation-confirm"]` via
+  `overlay-evidence.ps1 -Action Click -X x -Y y` at its a11y bounds; wait for the settle and read
+  the host-window ticker + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree, allow the host-window installed-order population read to
+  settle BEFORE emitting the lever selection — it mounts with the window (`InstalledAppHost` →
+  `useInstalledOrderPopulation`: `installed_apps_list` refresh + enumeration listing + one
+  `fredo:installed-agent:request` per installed app; the drive window's snapshot leg produces an
+  accepted `installed.beacon.ingress` row; closed installed apps produce `not-open` rows; the reply's
+  `orders` register the surface). Wait for the drive window's accepted ingress row in
+  `telemetry_spans` (or a settle of 1 s or more after the composer is present), then take + emit.
+  Round-2 drive-timing observation: a send-over to a window whose `companion-teleport` listener is not
+  yet armed lands in `main` — re-drive after the window is loaded; not a product defect.
+  **Expected:** the run settles with record token `report-oversize`, host reason prefix `oversize`;
+  the frame's mirror reads `steps=1 last=relay.mark source=agent`; the `telemetry_spans` ingress row
+  (raw ingress / `serve_beacon` path, the shipped oversize shape) reads `session_id=''`, NO `appId`
+  key, NO `kind` key, `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384
+  (`BEACON_MAX_BYTES`), a real `nonceAgeMs` (not -1) — attribute the row by the drive window + the
+  frame mirror and quote the population count of oversize rows in the window.
+  **FAIL IF:** the run settles `step-timeout` instead of `report-oversize` (the oversize refusal was
+  not surfaced ahead of the timeout), the ingress row reads `timeout` or `accepted=true`, the row
+  carries an `appId` key or a non-empty `session_id` or a `kind` key (the wrong shape), or
+  `payloadBytes` is not above 16384.
+  **Reading rule (ST-8/ST-9 — additive):** the mount's population read produces population-read
+  ingress rows (an accepted row for `qa3564-oversize`'s snapshot leg — raw-ingress shape — and
+  `not-open` rows for closed installed apps — correlation-branch shape); these are expected at every
+  installed host window mount and are NOT the drive's evidence. The `qa3564-oversize` fixture answers
+  the snapshot read normally (the 20,000-character `detail` is on the ACT step's `respond`), so the
+  population read produces NO `oversize` row; the drive's `oversize` row is the one produced AFTER
+  the confirm click (attribute it by time relative to the confirm and quote the count of oversize
+  rows in the window).
 
 - [ ] **F-48 (QA-2.3d, R-2.3, ST-3) [structural]** — The refusal vocabulary and the bounds are unchanged
   (committed pins), including the members not live-inducible this round.
@@ -1036,21 +1155,52 @@ F-8/F-18 typed outcome).
   **FAIL IF:** a statement still evals `window.__FREDO_REPORT_AGENT__` / `window.__FREDO_RUN_ORDER__`
   directly, a literal does not round-trip, or a harness arm fails.
 
-- [ ] **F-50 (QA-2.5, R-2.4, ST-3) [live]** — The safety gate holds: no step runs before the user's
-  confirm, and an undeclared action executes nothing.
-  **Drive:** (a) the pre-confirm arm is F-44's: while the confirmation dialog is open the frame mirror is
-  unchanged; (b) with `qa3564-relay` open, arm the lever with `qa3564-order-undeclared-lever.json`
-  (`relay.nope`, which the manifest does not declare), take + emit + `llm-done`; wait for the outcome.
-  **Expected (b):** the run is classified `unknown` / refused-unknown (or the shipped ASK for a one-step
-  run), no enabled confirm control for the multi-step arm, zero `fredo-order-step` dispatched in the frame
-  (the frame mirror stays `steps=0`), zero `installed.beacon.ingress` accepted row for that drive, the
-  document unchanged; the confirmation control renders only in a built-in window (zero
-  `fredo-order-confirmation` nodes in the host-window a11y tree); the committed
-  `order_step_instructions` pin still refuses an undeclared step by name (`invalid-report`); the capability
-  boundary is F-51's.
-  **FAIL IF:** a step executes before the confirm, the undeclared action executes or produces an accepted
-  ingress row, an enabled confirm control appears for the refused-unknown arm, or a step runs in the frame
-  without the user's confirm.
+- [ ] **F-50 (QA-2.5, R-2.4, ST-3, ST-6) [live]** — The safety gate holds: no step runs before the
+  user's confirm, and an undeclared action executes nothing.
+  **Drive:** (a) the pre-confirm arm is F-44's: while the host-window confirmation dialog is open the
+  frame mirror is unchanged; (b) with `qa3564-relay` open and the companion hosted in the host
+  window, arm the lever with `qa3564-order-undeclared-lever.json` (`relay.nope`, which the manifest
+  does not declare), take + emit the selection on `llm-skill-call` + `llm-done` from `main`; wait
+  for the outcome and read the host-window ticker/a11y tree + the frame mirror.
+  **Drive settle step (ST-8/ST-9 — additive):** after the host window has loaded and the composer is
+  present in the host-window a11y tree (`window-a11y.ps1 -TitleLike "QA3564"`), allow the host-window
+  installed-order population read to settle BEFORE emitting the lever selection — it mounts with the
+  window (`InstalledAppHost` → `useInstalledOrderPopulation`: `installed_apps_list` refresh +
+  enumeration listing + one `fredo:installed-agent:request` per installed app; the drive window's
+  snapshot leg produces an accepted `installed.beacon.ingress` row; closed installed apps produce
+  `not-open` rows; the reply's `orders` register the surface). Wait for the drive window's accepted
+  ingress row in `telemetry_spans` (or a settle of 1 s or more after the composer is present), then
+  take + emit. Round-2 drive-timing observation: a send-over to a window whose `companion-teleport`
+  listener is not yet armed lands in `main` — re-drive after the window is loaded; not a product
+  defect.
+  **Expected (b):** the run is classified `unknown` / refused-unknown (or the shipped ASK for a
+  one-step run), no enabled confirm control for the multi-step arm, zero `fredo-order-step`
+  dispatched in the frame (the frame mirror stays `steps=0`), zero accepted
+  `installed.beacon.ingress` row for that drive, the document unchanged; the confirmation control in
+  the host window renders ONLY for an installed-target pending run (zero `fredo-order-confirmation`
+  nodes here — a built-in-target request renders null, QA-3.4's control); the committed
+  `order_step_instructions` pin still refuses an undeclared step by name (`invalid-report`); the
+  capability boundary is F-51's.
+  **FAIL IF:** a step executes before the confirm, the undeclared action executes or produces an
+  accepted ingress row, an enabled confirm control appears for the refused-unknown arm, or a step
+  runs in the frame without the user's confirm.
+  **Reading rule (ST-8/ST-9 — additive):** each installed host window mount produces population-read
+  ingress rows — **accepted** for the hosted app's snapshot leg (raw-ingress shape: `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, real `nonceAgeMs`) and **not-open** for closed installed apps
+  (correlation-branch shape: `appId` + `session_id`=appId, `reason='not-open'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind`). These are expected at every installed host window
+  mount and are NOT act-leg evidence. For QA-2.5(b): the mount's accepted row for `qa3564-relay`
+  PREDATES the emit; after the emit there must be **zero new** accepted `installed.beacon.ingress`
+  rows — the row's "zero accepted `installed.beacon.ingress` row for that drive" clause is read as
+  zero NEW rows after the emit (attribute by time relative to the emit and quote the counts before
+  and after).
+  **Expectation note — the shipped one-step ASK (ST-9, additive):** with the registry populated the
+  undeclared `relay.nope` run yields the shipped one-step ASK (`orderDecision.ts:128-139`;
+  `I'm not sure which action you mean in QA3564 Relay. Did you mean: Mark the document?` — the
+  fixture manifest's `relay.mark` label, `build-relay-fixture.mjs`) — the row already allows "or the
+  shipped ASK for a one-step run"; the ASK renders on the host-window reply surface (a11y read);
+  zero dialog, zero step, zero new accepted ingress row.
 
 ---
 
@@ -1098,32 +1248,49 @@ F-8/F-18 typed outcome).
 
 - [ ] **F-53 (QA-3.3, R-3.3) [live]** — Built-in apps and their companion experience are unchanged.
   **Drive:** open a built-in app in its own window (`open_app_window { appId: "wireframe" }`, route
-  `?view=app&id=wireframe`); change the theme in `main`; read the built-in window's own canvas (its
-  `--body-bg` changes); teleport the companion to `app-wireframe` and to `terminal`; send a turn in the
+  `?view=app&id=wireframe`); change the theme in `main` and read the built-in window's own painted
+  `--body-bg`; close and reopen the built-in window (`close_app_window` then `open_app_window`) and
+  read it again; teleport the companion to `app-wireframe` and to `terminal`; send a turn in the
   built-in window; read `main`'s DOM (away state), `tauri_manage_window action="list"`.
-  **Expected:** the `app-wireframe` window still loads `index.html?view=app&id=wireframe` and its own
-  canvas re-tints live on the theme change (its own in-window path, not the installed relay); the companion
-  mounts there with `.fredo-companion-avatar`, `[data-testid="fredo-companion-surface"]` and the composer
-  and answers a turn; `broadcast_theme` enumerates ONLY `installed-*` windows (the `theme_push.rs` pin
-  `the_module_owns_exactly_one_command_and_one_apply_function` + `installed_app_windows` stay green); no
-  `installed-app-host` root and no iframe in a built-in window.
-  **FAIL IF:** a built-in app window gains the installed-app host route, its theme path changes, the
-  built-in companion path refuses/redesigns, or `broadcast_theme` reaches a non-`installed-*` window.
+  **Expected:** the `app-wireframe` window still loads `index.html?view=app&id=wireframe`; its theme
+  is mount-time/persisted (no cross-window theme subscription — `ThemeProvider.tsx` untouched by
+  #3564): its painted `--body-bg` stays at its mount-time value while the theme changes in `main`,
+  and after close/reopen it reads the persisted theme (the new preset's value); the companion mounts
+  there with `.fredo-companion-avatar`, `[data-testid="fredo-companion-surface"]` and the composer
+  and answers a turn; `broadcast_theme` enumerates ONLY `installed-*` windows (the `theme_push.rs`
+  pin `the_module_owns_exactly_one_command_and_one_apply_function` + `installed_app_windows` stay
+  green); no `installed-app-host` root and no iframe in a built-in window.
+  **FAIL IF:** a built-in app window gains the installed-app host route, its theme path changes from
+  the persisted/mount-time behaviour (it re-tints live across windows without a reopen, or a reopen
+  does not read the persisted theme), the built-in companion path refuses or redesigns, or
+  `broadcast_theme` reaches a non-`installed-*` window.
 
-- [ ] **F-54 (QA-3.4, R-3.3, ST-2 + ST-1) [live]** — The #3502 host-window companion experience is
-  unchanged and the relay adds no DOM chrome.
-  **Drive:** with `qa3564-relay` open in `installed-qa3564-relay` and the companion teleported in, read
-  `companion_binding_get` from `main`, `tauri_manage_window action="list"`, the host-window a11y tree and a
-  native capture; with voice enabled, confirm the gates; send a turn in the host window.
+- [ ] **F-54 (QA-3.4, R-3.3, ST-2 + ST-1, ST-5, ST-6) [live]** — The #3502 host-window companion experience
+  is unchanged, the relay adds no DOM chrome, and the host-window turn answers (ST-5).
+  **Drive:** with `qa3564-relay` open in `installed-qa3564-relay` and the companion teleported in,
+  read `companion_binding_get` from `main`, `tauri_manage_window action="list"`, the host-window
+  a11y tree and a native capture; with voice enabled, confirm the voice gate; read the
+  `fredo-order-confirmation` node count in the host-window a11y tree with NO installed-target run
+  pending (and quote the committed built-in-target suppression pin — a wireframe-target confirmation
+  request renders null in the host window); send a REAL bound turn in the host-window composer
+  (native input) and read the reply surface + `telemetry_spans`.
   **Expected:** `companion_binding_get` returns `{appId:"qa3564-relay", hostingId:"installed-qa3564-relay"}`;
   the window list has no `companion-overlay` label; the host route renders root
   `[data-testid="installed-app-host"][data-app-id="qa3564-relay"]` + exactly ONE full-viewport
-  `[data-testid="installed-app-frame"]`, and the a11y tree gains NO new non-fixture / non-companion node
-  from the relay (no chrome, no new control); one companion mounts in the host window and none in `main`;
-  the host-window gates hold (no `Hold Space to speak` promise, no `fredo-order-confirmation` control in
-  the host window); the turn answers there.
-  **FAIL IF:** the relay adds a visible element/control/chrome to the host route, the companion mounts
-  twice or in `main`, an overlay window is created, or a host-window gate flips.
+  `[data-testid="installed-app-frame"]`, and the a11y tree gains NO new non-fixture / non-companion
+  node from the relay (no chrome, no new control); one companion mounts in the host window and none
+  in `main`; the voice gate stays suppressed (no `Hold Space to speak` promise); the host window
+  shows ZERO `fredo-order-confirmation` nodes when no installed-target run is pending, and the
+  built-in-target suppression control still holds (the committed
+  `CompanionEntity.installedAppHostGate.test.tsx` pin: a wireframe-target confirmation request
+  renders null in the host window) — an installed-target pending run's dialog in the host window is
+  the AC2 act leg's safety gate (F-44 / QA-2.2, ST-6); the host-window turn ANSWERS with a model
+  reply (not the `beaconUnavailable`/`captureUnavailable` copy) and `companion.injection` reads
+  `structuredLegSource='snapshot'`, `snapshotComponentCount=5`, `fellBackForAppId=''` (ST-5).
+  **FAIL IF:** the relay adds a visible element/control/chrome to the host route, the companion
+  mounts twice or in `main`, an overlay window is created, the voice gate flips, a built-in-target
+  confirmation renders in the host window, or the host-window turn settles with the unavailable
+  copy (no model reply / no `companion.injection` snapshot leg).
 
 - [ ] **F-55 (QA-3.5, R-3.4, ST-1 + ST-2) [structural]** — Host CSP, `INSTALLED_APP_CSP` and the
   command/permission/capability census are unchanged; no new Tauri command, event, permission, capability

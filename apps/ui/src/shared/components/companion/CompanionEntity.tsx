@@ -157,7 +157,12 @@ type ReplySurfaceProtectionProps = {
  * live injection receipt.
  */
 type ScreenTurnExtras = {
-  readonly imageBase64: string;
+  /**
+   * Spec #3564 ST-5 — the turn's screenshot leg, ABSENT when the turn carries no
+   * screenshot (the installed host window's snapshot-only turn). Never an empty
+   * image part (`''` is the pair's no-capture sentinel, not an attachment).
+   */
+  readonly imageBase64?: string;
   readonly injection: CompanionInjectionFacts;
 };
 
@@ -402,9 +407,28 @@ export async function recordTeleportBinding(
 }
 
 // ── #3120 (rework) ST-2 — composer target inputs ─────────────────────────────
-/** This webview's standalone app id (`?view=app&id=<appId>`), else `null`. */
+/**
+ * This webview's OWN app id: the installed third-party app's `<id>` for an
+ * installed host window (`installed-<id>`), or a standalone built-in window's
+ * app id (`?view=app&id=<appId>`); else `null`.
+ *
+ * Spec #3564 ST-6 — the installed host window is a hosted window whose route is
+ * `?view=installed-app&id=<id>`, so its identity (`readHostingWebviewId()` →
+ * `installed-<id>`) is the installed app's id segment. The host window's own
+ * target is what the order placement mint (`resolveBaseTargetApp` → `placeFredo`)
+ * resolves, so an order dispatch from the hosted window addresses the installed
+ * app (`targetTier: 'installed'`, `hostingId: 'installed-<id>'`) instead of the
+ * ungrounded composer. The `?view=app&id=` branch for standalone built-in
+ * windows is unchanged.
+ */
 function readWindowAppId(): string | null {
   if (typeof window === 'undefined') return null;
+  if (isInstalledAppHostWindow()) {
+    // The label's id segment IS the app-id charset: `labelFromSearch` maps
+    // `?view=installed-app&id=<id>` to `installed-<id>` (windowIdentity.ts).
+    const id = readHostingWebviewId().slice('installed-'.length).trim();
+    return id ? id : null;
+  }
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') !== 'app') return null;
   const id = params.get('id')?.trim();
@@ -439,7 +463,11 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
   if (screen === undefined) return undefined;
   const description = options?.description;
   return {
-    imageBase64: screen.screenshotPngBase64,
+    // Spec #3564 ST-5 — the ABSENT-key rule (G-413): the installed host window's
+    // snapshot-only turn carries `screenshotPngBase64: ''` (no capture available in
+    // that window), and an empty image part must never be sent — the key is
+    // omitted, never `''`.
+    ...(screen.screenshotPngBase64 === '' ? {} : { imageBase64: screen.screenshotPngBase64 }),
     injection: buildCompanionInjectionFacts({
       appId: description?.appId ?? options?.context?.appId ?? '',
       ...(description !== undefined ? { description: description.description } : {}),
@@ -1827,7 +1855,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         : screenTurn !== undefined
           ? {
               offerSkills: withSkills,
-              imageBase64: screenTurn.imageBase64,
+              // Spec #3564 ST-5 — the screenshot attachment is ABSENT when the turn
+              // has none (the installed host window's snapshot-only turn), never an
+              // empty image part (G-413).
+              ...(screenTurn.imageBase64 !== undefined
+                ? { imageBase64: screenTurn.imageBase64 }
+                : {}),
               injection: screenTurn.injection,
             }
           : { offerSkills: withSkills };
@@ -3031,9 +3064,17 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             Spec #3383 ST-4 — SUPPRESSED in the companion overlay: it holds no
             order-action grant there, so an order can never be confirmed from that
             surface (the control would only refuse). Spec #3502 ST-2 — SUPPRESSED
-            in the installed-app HOST window for the same fail-closed reason (its
-            named capability set grants no order-action command). */}
-        {isCompanionOverlayWindow() || isInstalledAppHostWindow() ? null : (
+            in the installed-app HOST window for a BUILT-IN-target run (its named
+            capability set grants no order-action command). Spec #3564 ST-6 — an
+            INSTALLED-target pending run renders the dialog in the host window:
+            its act leg rides the relay + beacon + `allow-installed-app-invoke`,
+            all in the named 8-entry set, so no order-action command is needed;
+            the suppression therefore holds only when the pending run's target is
+            NOT an installed app (or there is no pending run). */}
+        {isCompanionOverlayWindow() ||
+        (isInstalledAppHostWindow() &&
+          (pendingConfirmation === null ||
+            locateAppDescriptionSource(pendingConfirmation.appId)?.origin !== 'installed')) ? null : (
           <OrderConfirmation
             invocation={pendingConfirmation}
             // ST-FP3 — the decision's OWN app name, never a read off the flight.

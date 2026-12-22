@@ -111,9 +111,11 @@
   window's `__FREDO_HOST_RELAY__` cleanup leave anything behind that posts to a detached frame?
 
 - [ ] **E-17 — Close the host window mid-read / mid-run.** Start a turn (read leg) or a confirmed run (act
-  leg) against `qa3564-relay` and close the host window before the settle. Does the leg settle on the typed
-  `not-open` (liveness checked before the nonce mint) or `timeout` — never a hang, never a new token? What
-  does the ingress span record?
+  leg, driven from the hosted installed window — F-44's drive) against `qa3564-relay` and close the host
+  window before the settle. Does the leg settle on the typed `not-open` (liveness checked before the nonce
+  mint) or `timeout` — never a hang, never a new token? What does the ingress span record? (NOTE: the
+  run-level `not-open` drive is not inducible — QA-2.3a records it as a named limitation; the read-leg turn
+  and the observed ingress rows are the reachable probes.)
 
 - [ ] **E-18 — Rapid close / reopen with the companion hosted.** With the companion in the host window,
   close and immediately reopen the app: does the fresh host bundle mount re-install the relay, is the frame
@@ -135,6 +137,7 @@
   error)? (Complements F-52, which does not host the companion.)
 
 - [ ] **E-22 — An order step whose app handler throws or answers a non-performed status.** With
-  `qa3564-relay` open, drive a run whose handler throws (a scratch variant) or responds
-  `{status:'failed'}`: does the seam map it to a `failed` outcome and halt the run (later steps `not-run`),
-  and does the reply still carry the `outcomes`? (Establishes the halt is unchanged through the relay.)
+  `qa3564-relay` open and the companion hosted in the host window (F-44's drive), drive a run whose
+  handler throws (a scratch variant) or responds `{status:'failed'}`: does the seam map it to a `failed`
+  outcome and halt the run (later steps `not-run`), and does the reply still carry the `outcomes`?
+  (Establishes the halt is unchanged through the relay.)

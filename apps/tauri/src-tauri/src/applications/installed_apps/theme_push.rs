@@ -20,9 +20,13 @@
 //!    projection of the host's live CSS custom properties and is re-pushed after
 //!    every launch.
 //! 3. **Broadcast live** into every already-open installed window: one
-//!    `webview.eval("window.__FREDO_APPLY_THEME__(<json>)")` per window, which is
-//!    the apply path ST-3's bootstrap already defines. That is R-1.5 — a change
-//!    follows into an open document **without reloading it**.
+//!    `webview.eval("window.__FREDO_HOST_RELAY__ && window.__FREDO_HOST_RELAY__.applyTheme(<json>)")`
+//!    per window (Spec #3564). The eval lands in the host-bundle document
+//!    (`InstalledAppHost` route), whose relay (`installedAppRelay.ts`) posts the
+//!    payload to the framed `fredoapp` document at its exact origin; the
+//!    frame-side `relay.js` listener dispatches it to the frame's own
+//!    `__FREDO_APPLY_THEME__` (the bootstrap's apply path, ST-3). That is R-1.5 —
+//!    a change follows into an open document **without reloading it**.
 //!
 //! # Why the eval payload is built the way it is
 //!
@@ -48,8 +52,21 @@ use super::theme_state::{InstalledThemeState, ThemePayload, ThemeToken};
 use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
 use super::INSTALLED_APP_WINDOW_LABEL_PREFIX;
 
-/// The bootstrap's theme-apply function (`bootstrap.js`), the ONE apply path.
+/// The frame's theme-apply function (`bootstrap.js`) — the ONE apply path INSIDE
+/// the framed `fredoapp` document. The host relay's frame-side listener
+/// (`relay.js`) dispatches the theme envelope to it (Spec #3564); the eval
+/// statement reaches it through [`HOST_RELAY_GLOBAL`].
 pub const APPLY_THEME_FUNCTION: &str = "__FREDO_APPLY_THEME__";
+
+/// The host-bundle document's relay global (Spec #3564) — the global the eval
+/// statements call. The `InstalledAppHost` route installs it
+/// (`installedAppRelay.ts`); `beacon.rs` imports this constant for its report /
+/// run statements, so the name has ONE owner.
+pub const HOST_RELAY_GLOBAL: &str = "__FREDO_HOST_RELAY__";
+
+/// The host relay's theme method (Spec #3564) — `installedAppRelay.ts`'s
+/// `HOST_RELAY_APPLY_THEME`. The theme statement calls it exactly once, guarded.
+pub const HOST_RELAY_APPLY_THEME: &str = "applyTheme";
 
 /// The bounded token count a single push may carry.
 ///
@@ -74,11 +91,18 @@ pub fn is_theme_token_name(name: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
-/// One `__FREDO_APPLY_THEME__(<json>)` statement for a payload.
+/// One host-relay `applyTheme(<json>)` statement for a payload (Spec #3564).
+///
+/// The eval lands in the host-bundle document (`InstalledAppHost` route), which
+/// owns `window.__FREDO_HOST_RELAY__`; the relay posts the payload to the framed
+/// `fredoapp` document at its exact origin and the frame-side listener
+/// dispatches it to the frame's own apply function. The call is GUARDED
+/// (`window.__FREDO_HOST_RELAY__ && ...`), so an absent relay is a no-op — the
+/// mirror write still covers the next serve and the theme change never fails.
 ///
 /// The JSON is serialized first and embedded as a single-quoted JS string
 /// literal with `\` and `'` escaped, so the payload is DATA at every position —
-/// never source. The bootstrap accepts either a string or an object and parses a
+/// never source. The frame's apply function accepts a string and parses a
 /// string with `JSON.parse`, which is why the transport is a string literal.
 pub fn apply_theme_statement(payload: &ThemePayload) -> Result<String, InstalledAppError> {
     let json = serde_json::to_string(payload).map_err(|error| {
@@ -98,7 +122,7 @@ pub fn apply_theme_statement(payload: &ThemePayload) -> Result<String, Installed
     }
     literal.push('\'');
     Ok(format!(
-        "window.{APPLY_THEME_FUNCTION}({literal})"
+        "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_APPLY_THEME}({literal})"
     ))
 }
 
@@ -470,19 +494,40 @@ mod tests {
     // ── 3. The eval statement ──────────────────────────────────────────────
 
     #[test]
-    fn the_eval_statement_calls_the_bootstraps_apply_function_with_a_json_literal() {
+    fn the_eval_statement_calls_the_host_relays_apply_theme_with_a_json_literal() {
         let statement = apply_theme_statement(&sample_payload()).expect("statement");
-        assert!(statement.starts_with("window.__FREDO_APPLY_THEME__("));
+        let guard = format!("window.{HOST_RELAY_GLOBAL} && ");
+        let call = format!("window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_APPLY_THEME}(");
+        let prefix = format!("{guard}{call}");
+        assert!(
+            statement.starts_with(&prefix),
+            "the statement is the guarded host-relay applyTheme call: {statement}"
+        );
         assert!(statement.ends_with(')'));
         assert_eq!(
-            statement.matches("window.__FREDO_APPLY_THEME__(").count(),
+            statement.matches(&call).count(),
             1,
-            "exactly ONE call, never a second apply path"
+            "exactly ONE relay call, never a second apply path: {statement}"
+        );
+        // The guard reads the SAME global the call does — an absent relay is a
+        // no-op, never a TypeError (R-1.3).
+        assert_eq!(
+            statement
+                .matches(&format!("window.{HOST_RELAY_GLOBAL}"))
+                .count(),
+            2,
+            "the guard and the call read the one relay global: {statement}"
+        );
+        // The statement no longer calls the frame's apply global directly — the
+        // frame-side listener owns that dispatch (inverted pin, G-526).
+        assert!(
+            !statement.contains(&format!("window.{APPLY_THEME_FUNCTION}(")),
+            "the eval must reach the frame through the host relay, never directly: {statement}"
         );
 
-        // The argument is a single-quoted JavaSCRIPT STRING holding the JSON, so
-        // the bootstrap's `typeof payload === "string"` branch parses it.
-        let open = statement.find('(').expect("open paren") + 1;
+        // The argument is a single-quoted JavaScript STRING holding the JSON, so
+        // the frame's `typeof payload === "string"` branch parses it.
+        let open = prefix.len();
         assert_eq!(statement.as_bytes()[open], b'\'');
         assert_eq!(
             statement.as_bytes()[statement.len() - 2],
@@ -512,11 +557,21 @@ mod tests {
         };
         let statement = apply_theme_statement(&payload).expect("statement");
 
+        // Anchor on the guarded host-relay call: the hostile value carries
+        // parentheses of its own, so the literal is read off the KNOWN prefix.
+        let prefix = format!(
+            "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_APPLY_THEME}("
+        );
+        assert!(
+            statement.starts_with(&prefix),
+            "the hostile statement keeps the host-relay call shape: {statement}"
+        );
+
         // The literal's body: every single quote in it must be preceded by a
         // backslash, so the payload can never close the string early and land in
         // a source position. (A substring check cannot see the difference —
         // `\');` still CONTAINS `');` — so the check is a walk.)
-        let open = statement.find('(').expect("open paren") + 1;
+        let open = prefix.len();
         let inner = &statement[open + 1..statement.len() - 2];
         let characters: Vec<char> = inner.chars().collect();
         for (index, character) in characters.iter().enumerate() {
@@ -558,23 +613,46 @@ mod tests {
         assert!(product.contains("pub async fn installed_apps_push_theme("));
         assert_eq!(
             APPLY_THEME_FUNCTION, "__FREDO_APPLY_THEME__",
-            "the eval target is the bootstrap's own apply function"
+            "the frame's apply global is unchanged (bootstrap.js defines it)"
         );
-        assert!(
-            product.contains("window.{APPLY_THEME_FUNCTION}"),
-            "the broadcast builds its statement from the single constant"
+        assert_eq!(
+            HOST_RELAY_GLOBAL, "__FREDO_HOST_RELAY__",
+            "the host relay global is the Binding Names Block value"
+        );
+        assert_eq!(
+            HOST_RELAY_APPLY_THEME, "applyTheme",
+            "the relay method name is the Binding Names Block value"
         );
 
         // The broadcast enumerates through ST-4's owner of the label rule and
         // filters on the SAME prefix — never a second label derivation.
         assert!(product.contains("super::window::installed_app_windows(app)"));
         assert!(product.contains("INSTALLED_APP_WINDOW_LABEL_PREFIX"));
-        // The apply path is the ONLY one: the statement is built from the
-        // constant in ONE `format!`, never a second hand-written call site.
+        // The apply path is the ONLY one: the guarded host-relay statement is
+        // built from the constants in ONE `format!`, never a second hand-written
+        // call site.
+        assert!(
+            product.contains(
+                "window.{HOST_RELAY_GLOBAL} && window.{HOST_RELAY_GLOBAL}.{HOST_RELAY_APPLY_THEME}({literal})"
+            ),
+            "the broadcast builds the guarded host-relay statement from the constants"
+        );
         assert_eq!(
-            product.matches("{APPLY_THEME_FUNCTION}(").count(),
+            product.matches("{HOST_RELAY_APPLY_THEME}(").count(),
             1,
-            "the call site is built from the constant exactly once"
+            "the host-relay call site is built from the constant exactly once"
+        );
+        // Inverted over the new shape (G-526): the product never calls the
+        // FRAME's apply global directly — that dispatch belongs to relay.js.
+        let calls_frame_directly =
+            |candidate: &str| candidate.contains("window.{APPLY_THEME_FUNCTION}(");
+        assert!(
+            !calls_frame_directly(product),
+            "the eval statement must call the host relay, never the frame's apply global"
+        );
+        assert!(
+            calls_frame_directly("window.{APPLY_THEME_FUNCTION}(payload)"),
+            "the detector reports the superseded direct-call shape (non-vacuity)"
         );
 
         // No persistence: neither the database nor a file appears in the product.
