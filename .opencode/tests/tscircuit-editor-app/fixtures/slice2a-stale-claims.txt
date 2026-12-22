@@ -1,0 +1,9 @@
+**exactly two** order actions
+declares exactly **two** order actions
+orderActionCount: 2
+no write or undo method
+read-only editor control bridge
+TSCIRCUIT_EDITOR_BRIDGE_VERSION = 1
+the two read rows below
+Both declared actions are
+two rows at
