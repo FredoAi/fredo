@@ -813,8 +813,9 @@ enablement work in Fredo**.
   may be selected in the `order` skill and that when no listed action fits the companion says plainly
   that `<appName>` cannot do that and calls the `order` skill for nothing. The two unavailable cases
   are explicit and never conflated: a host app declaring zero actions carries the zero-actions marker
-  `DECLARED ACTIONS: none`, while an installed-origin app whose declarations live in another webview
-  carries the other-webview marker `DECLARED ACTIONS: not visible from this webview`. The rendered text
+  `DECLARED ACTIONS: none`, while an installed-origin app whose declarations are NOT registered in
+  this webview carries the other-webview marker `DECLARED ACTIONS: not visible from this webview` —
+  a registered installed surface renders its declared actions at `host` scope. The rendered text
   is bounded by `ORDER_CATALOGUE_MAX_BYTES` = **8192** UTF-8 bytes; when the full action list would
   exceed the bound, whole action lines are dropped from the tail and an explicit
   `CATALOGUE TRUNCATED: <shown> of <total> actions shown` marker names the true counts (the catalogue
@@ -825,10 +826,15 @@ enablement work in Fredo**.
   message. The **`order` offer schema is unchanged**: still exactly `action` plus optional `arguments`,
   with no confirmation-shaped property — the catalogue tells the model which declared ids exist and
   grants it nothing.
-- **The bound application's app mode is a turn-context message added alongside the global persona (Spec #3508).**
-  A built-in application declares, in its own webview, the **control prompt** the companion adopts
-  when it is bound to that app and an optional **live context provider**, through ONE registration
-  seam in `shared/app-agent/appMode.ts`: `registerAppMode(appId, declaration)` stores one entry per
+- **The bound application's app mode is a turn-context message added alongside the global persona (Specs #3508, #3572).**
+  An application declares the **control prompt** the companion adopts when it is bound to that app and
+  an optional **live context provider**, through ONE registration seam in
+  `shared/app-agent/appMode.ts`: a built-in application calls `registerAppMode(appId, declaration)` in
+  its own webview, and a third-party app declares `window.__FREDO_APP_MODE__` in its own document —
+  read fresh on every installed-agent report by the host-authored reporter (`agent_seam.js`) and
+  carried on the shipped installed-agent beacon/reply contract as the additive `appMode` key (absent
+  when none — never `null`) — and registers through the SAME `registerAppMode` seam, fresh per turn.
+  `registerAppMode(appId, declaration)` stores one entry per
   app id in a per-webview, module-scoped registry (the last registration for an id wins; the returned
   disposer is idempotent and never removes a newer registration), and `readAppModeTurnData(appId)`
   resolves the per-turn `AppModeTurnData` (`{appId, appName, prompt, context, contextOmitted}`)
@@ -844,13 +850,17 @@ enablement work in Fredo**.
   The `\n`-joined message opens with the header `APP MODE (<appName> / <appId>):`, then the
   `PROMPT:` label line and the prompt, then the `CONTEXT:` label line and the serialized, filtered
   context; when the context is absent, empty, malformed or unreadable the `CONTEXT:` block is
-  omitted entirely (the prompt-only message), and when the provider's filtered context exceeds the
-  cap the last line is exactly `CONTEXT OMITTED: over cap` with no context text. The caps are UTF-8
+  omitted entirely (the prompt-only message); when a built-in provider's filtered context exceeds the
+  cap the last line is exactly `CONTEXT OMITTED: over cap` with no context text, while an installed
+  third-party app's over-cap context is prompt-only with NO marker on the installed wire. The caps are UTF-8
   bytes: the prompt by `APP_MODE_PROMPT_MAX_BYTES` = **4096** (an over-cap prompt is refused at
-  registration), the serialized filtered context by `APP_MODE_CONTEXT_MAX_BYTES` = **8192** (over
+  registration, and a third-party app's over-cap prompt drops the whole `appMode` key), the serialized
+  filtered context by `APP_MODE_CONTEXT_MAX_BYTES` = **8192** (over
   cap is omitted, never truncated) and the rendered app-mode message by `APP_MODE_MAX_BYTES` =
   **16384**; every entry flagged `hidden: true` or `secret: true` is excluded before serialization
-  and before the cap is measured. **The lifecycle is transient and binding-scoped:** the registry is
+  and before the cap is measured. A third-party app's report is guarded at the same **16384**-byte
+  cap on the beacon payload (`BEACON_MAX_BYTES`) — the reporter drops the context first and then the
+  whole `appMode` key, so the snapshot leg still lands. **The lifecycle is transient and binding-scoped:** the registry is
   module-scoped per webview and never persisted (no `localStorage`, settings key or backend write),
   app mode attaches only on the whole-binding turn (`addressee.source === 'binding'`), is cleared on
   a binding switch, an unbind, a binding loss or returning home, and crosses a FIFO wait only (the
@@ -1176,8 +1186,10 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   where its declarations are not visible from here — never "this app exposes no actions" (FINDING
   #3245-1, corrected together with the receipt that makes it true). The declared surface is read by the
   receipt's OWN builder (`buildCompanionInjectionFacts`), not passed in by a call site, so a turn cannot
-  lose that fact by forgetting; the scope is derived from the app's ORIGIN, never from the count it
-  qualifies. Every app-targeted turn also carries the REQUIRED `regionScope` (`'app' | 'region'`) and —
+  lose that fact by forgetting; `orderSurfaceScope` derives from registry presence — `orderSurfaceScopeFor`
+  returns `host` when `readOrderSurface(appId)` is non-null, with the app's ORIGIN as the unregistered
+  fallback (`otherWebview` only for an installed-origin app whose declarations are not registered in
+  this webview) — never from the count it qualifies. Every app-targeted turn also carries the REQUIRED `regionScope` (`'app' | 'region'`) and —
   for a region turn only — the PHYSICAL `regionRect` (absent key for a whole-app turn), so the receipt
   distinguishes a region turn from its typed equivalent while their `OrderInvocation` identity stays
   equal. The classification is stated as DATA in
