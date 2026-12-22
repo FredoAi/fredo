@@ -285,3 +285,15 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   (emit the worker as a same-origin asset, bundle the dependency); never widen the policy. #3568
   rounds 1-3: a top-level wasm compile under `script-src 'self'`, a `blob:` worker with no
   `worker-src`, and a dynamic import on an absent host route each cost a round.
+- **G-670 (a shared submit path that gains an await owns the covering suites for OTHER callers).**
+  Worked case (#3572): a capsule awaited a bounded installed app-mode read on the shared composer
+  submit path and ran only its named suites. A pre-existing test for the installed-host-window
+  origin drives that same submit path; it waited for the chat call and got none because nothing
+  answered the new installed-agent request, so the required UI leg reddened after the branch
+  landed (repaired by a test-only commit answering the request, a re-serve and a superseding
+  verdict). Before declaring green, walk the shared entry point's callers and the suites that
+  drive them for other origins — the plan's named suite list is not that set — run them, and
+  refresh any covering test that must now answer the new request or wait past the new step in
+  the same change. Distinct from G-512 (a shared literal), G-633 (an exported surface's
+  import-bound dependents) and G-647 (a promise-returning callable inside async act): the
+  covering test here may not import the changed function and may spell no changed value.
