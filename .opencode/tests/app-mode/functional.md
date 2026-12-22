@@ -3,23 +3,32 @@
 > **Spec #3508 — Part 1 (built-in leg): the app-mode registration seam, the bound-turn
 > composition, the binding-leg dispatch + the four `companion.injection` receipt facts, the
 > first production caller (Wireframe), and the docs.** Seeded at triage from the plan's QA
-> Plan (rows Q-01 … Q-35 → F-1 … F-35, same order). Child #3572 (Part 2 — third-party app-mode
-> carrier/verification) is OUT of this plan; no row here binds the third-party leg.
+> Plan (rows Q-01 … Q-35 → F-1 … F-35, same order). **Extended by #3572 (Part 2 — third-party
+> app-mode carrier/verification): rows F-36 … F-59 in the `Spec #3572` section below** (the
+> additive `appMode` carrier, the installed bound-turn read, the catalogue/injection scope
+> re-cut, the docs and the live third-party receipts). Re-cut #3572: the prior sentence read
+> "Child #3572 (Part 2 …) is OUT of this plan; no row here binds the third-party leg." — that
+> sentence was true for #3508's round and is replaced here; the built-in rows F-1 … F-35 stay
+> unchanged and are this spec's regression baseline.
 >
 > **Policy: live** (declared once in the plan's `## QA Expert`). The live receipts are the
 > shipped `companion.injection` span (`telemetry_spans`, `span_name = 'companion.injection'`,
 > persisted by `apps/tauri/src-tauri/src/applications/llm_server/injection.rs` from the bound
 > turn's own `llm_chat_with_status` call — the PRODUCER is the real companion turn, run with the
 > spec-branch isolated env live before it, G-596) read via the telemetry-query skill against the
-> env's PostgreSQL, and rendered-webview readings (`tauri_webview_dom_snapshot`). The CLI
-> `fredo emit` path writes RTDB rows, never spans (G-256) — no row binds a spans leg to an emit
-> command or to app boot. `seam` rows drive the shipped TypeScript/Rust modules directly (what
-> production supplies is stated on the row); `structural` rows are diff/search/doc pins and are
-> never credited as behavioural.
+> env's PostgreSQL, and rendered-webview readings (`tauri_webview_dom_snapshot`, plus the
+> host-window `window-a11y.ps1` / `overlay-evidence.ps1` instruments for an `installed-<id>`
+> host window, which `tauri_webview_*` cannot reach). The CLI `fredo emit` path writes RTDB
+> rows, never spans (G-256) — no row binds a spans leg to an emit command or to app boot.
+> `seam` rows drive the shipped TypeScript/Rust modules directly (what production supplies is
+> stated on the row); `structural` rows are diff/search/doc pins and are never credited as
+> behavioural.
 >
-> **Row ids:** `F-1` … `F-35` mirror the plan's QA rows `Q-01` … `Q-35` one-to-one (same number;
-> the plan row id is in each heading). Row ids are **PROVISIONAL** (G-549): read the tail of this
-> file at `origin/main` immediately before promotion and re-map if a sibling promoted first.
+> **Row ids:** `F-1` … `F-35` mirror the #3508 plan's QA rows `Q-01` … `Q-35` one-to-one (same
+> number; the plan row id is in each heading); `F-36` … `F-59` mirror the #3572 plan's QA rows
+> `Q-01` … `Q-24` one-to-one (F-n = Q-(n-35)). Row ids are **PROVISIONAL** (G-549): read the
+> tail of this file at `origin/main` immediately before promotion and re-map if a sibling
+> promoted first.
 >
 > **Binding names** (the Architect's `Binding Names Block`, verbatim): `APP_MODE_VERSION = 1`,
 > `APP_MODE_PROMPT_MAX_BYTES = 4096`, `APP_MODE_CONTEXT_MAX_BYTES = 8192`, `APP_MODE_MAX_BYTES = 16384`,
@@ -39,6 +48,20 @@
 > `.app_mode_context_bytes` → `appModeContextBytes`, `.app_mode_context_digest` → `appModeContextDigest`,
 > `.app_mode_context_omitted` → `appModeContextOmitted`, `WIREFRAME_APP_MODE_PROMPT`,
 > `registerAppMode(WIREFRAME_APP_ID, …)` mount effect in `WireframeEditor.tsx`.
+> **#3572 binding names (same block, verbatim):** Rust `AGENT_MODE_KEY = "appMode"`,
+> `AGENT_APP_MODE_PROMPT_MAX_BYTES = 4096`, `AGENT_APP_MODE_CONTEXT_MAX_BYTES = 8192`,
+> `InstalledAppMode { prompt, context? }` (`Serialize`, camelCase), `AgentReply.app_mode` (wire
+> `appMode`, `skip_serializing_if`), `AgentLeg.app_mode` (read leg only), `read_installed_app_mode`,
+> `agent_snapshot_value`; reporter `window.__FREDO_APP_MODE__`, `APP_MODE_GLOBAL = "__FREDO_APP_MODE__"`,
+> `APP_MODE_VERSION = 1`, `APP_MODE_PROMPT_MAX_BYTES = 4096`, `APP_MODE_CONTEXT_MAX_BYTES = 8192`,
+> `BEACON_MAX_BYTES = 16384`, `readAppMode()`, payload key `appMode`; TS `InstalledAppMode { prompt, context? }`,
+> `InstalledSnapshotReply.appMode?`, `INSTALLED_APP_MODE_UNAVAILABLE = 'app-mode-unavailable'`,
+> `InstalledAppModeRead { appId, appMode, failure, reason }`, `readInstalledAppMode(appId)`,
+> `resetInstalledAppModeForTests()`, caller-error token `'installed-app-mode-needs-an-app-id'`;
+> order `orderSurfaceScopeFor(appId)` (re-exported from `shared/order/index.ts`); docs
+> `docs/authoring-applications.md` §3.1.4 with `<!-- claim:C-72 -->`, ledger row `| C-72 | … |`,
+> the four product-doc sentence corrections (`docs/ARCHITECTURE.md:815-817`, `:828-862`,
+> `:1173-1179`; `docs/SECURITY.md:65`).
 >
 > **Driving levers (never a fabricated payload).**
 > - **Unit pins:** `pnpm --filter @fredo/ui test:run <path>` (one command per line; command chaining is denied).
@@ -68,9 +91,21 @@
 >   registered through the shipped `registerAppMode` seam in the owning capsule's unit pin (what
 >   production supplies is the registration; the fixture supplies the data — G-525). No out-of-repo
 >   fixture.
+> - **#3572 fixtures and instruments (QA-owned):** the app-mode arms in
+>   `.opencode/tests/order-run/seam-run-harness.mjs` evaluate the ST-1 `agent_seam.js` in a Node VM
+>   (`powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/order-run/seam-run-harness.mjs"`);
+>   `.opencode/tests/app-mode/fixtures/build-app-mode-fixture.mjs` emits
+>   `qa3572-app-mode-1.0.0.zip` (an installed app with `window.__FREDO_APP_MODE__`, one declared
+>   changing action `appmode.mark`, a prompt naming the undeclared id
+>   `qa3572-app-mode.element.explode`); the #3564 fixture family
+>   (`installed-apps-host/fixtures/build-relay-fixture.mjs`) emits `qa3564-relay-1.0.0.zip` (NO
+>   app-mode provider — the degradation/control fixture); host-window observables are read via
+>   `window-a11y.ps1` / `overlay-evidence.ps1` (the `installed-<id>` host window is unreachable by
+>   `tauri_webview_*`) and `telemetry_spans`; the order lever is `FREDO_ORDER_SKILL_LEVER=1` +
+>   `FREDO_ORDER_SKILL_SCRIPT` (unarmed control first, G-469).
 >
 > **Non-draft rule (G-415):** evidence is a posted `## Tests Runs` comment, a committed test path, or
-> a live webview receipt — never a `.opencode/tmp/3508/` draft.
+> a live webview receipt — never a `.opencode/tmp/3508/` or `.opencode/tmp/3572/` draft.
 
 ---
 
@@ -638,3 +673,455 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 | F-35 (Q-35) | seam | PASS | `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,injection'` → 13 passed, incl. `the_app_mode_receipt_fields_are_required_and_never_defaulted` (control payload deserializes; each omitted key refused) and `the_app_mode_receipt_values_round_trip_verbatim_under_camel_case_keys` (both polarities, zero/non-zero, empty/non-empty digest; snake_case keys absent); `span_name` `companion.injection` unchanged. |
 
 *Authored by Tester (round 1)*
+
+---
+
+## Spec #3572 — Part 2: third-party app-mode carrier, installed bound-turn read, catalogue/injection scope re-cut, docs, live third-party receipts
+
+> Row ids `F-36` … `F-59` mirror the #3572 plan's QA rows `Q-01` … `Q-24` one-to-one
+> (F-n = Q-(n-35)); ids are **PROVISIONAL** (G-549 — re-read the tail at `origin/main`
+> before promotion). Tree for seam/structural rows: spec-branch tip. Tree for live rows:
+> served spec tip at the tested commit; the issue's isolated env Up with telemetry live
+> (G-596); the in-process engine healthy. Every row names the sub-task (ST-1..ST-5) whose
+> deliverable it exercises. Re-cut rows from the #3466/#3508 era live in
+> `agent-bridge/functional.md` F-11/F-34/F-19/F-37 and `agent-bridge/exploratory.md`; this
+> section holds the NEW third-party rows.
+
+### R-1 (AC1) — the third-party boundary holds
+
+- [ ] **F-36 (Q-01 · R-1a, ST-1 / ST-2 / ST-3) `[structural]` — the carrier is the additive `appMode` key on the shipped installed-agent pair; no new command, capability, CSP or transport.**
+  Tree: spec-branch tip; base `origin/main`. Drive: `git diff --name-only origin/main -- apps/tauri/src-tauri`;
+  `git diff origin/main -- apps/tauri/src-tauri/capabilities apps/tauri/src-tauri/src/runtime apps/tauri/src-tauri/src/lib.rs apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs apps/tauri/src-tauri/src/applications/installed_apps/mod.rs apps/tauri/src-tauri/src/applications/installed_apps/manifest.rs apps/ui/package.json pnpm-lock.yaml`;
+  read `apps/ui/src/shared/window-system/platformChords.ts`; `pnpm --filter @fredo/ui build`.
+  **Expected:** the `apps/tauri/src-tauri` name-only diff names EXACTLY
+  `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs` and
+  `apps/tauri/src-tauri/src/applications/installed_apps/agent_seam.js`; the preservation diff is empty
+  (no capability entry, no CSP directive, no command manifest/runtime change, no manifest-schema change,
+  no dependency/lockfile entry); `INSTALLED_APP_CSP` is byte-identical; `capabilities/installed-app-commands.json`
+  is byte-identical (the ordered 8-entry set including `core:event:allow-emit`); `platformChords.ts`
+  is unchanged (exactly three chords); the `fredo:installed-agent:request`/`reply` pair and the
+  `/__fredo/beacon` uplink are the only carrier (no new event name, no transport); `pnpm --filter @fredo/ui build`
+  exits 0 with `sdk-pin-guard` reporting one importer of `@ui-sdk/*` (`shared/app-agent/index.ts`).
+  **fails if:** a second Rust path appears, any line of the preservation diff is non-empty, a new
+  event/transport/chord/dependency appears, or the build fails. **Mutation:** add a Tauri command or a
+  capability entry → the name-only diff names a second path / the preservation diff is non-empty.
+  **Edge:** base named `origin/main`; `mod.rs`/`manifest.rs` are untouched by ST-1.
+
+- [ ] **F-37 (Q-02 · R-1b, ST-1) `[seam]` — the host re-validates app-supplied appMode; the snapshot value strips `appMode` + `outcomes`; caps lockstep.**
+  Tree: spec-branch tip. Drive: the ST-1 `beacon.rs` unit pins —
+  `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib beacon` (run before the dev env
+  is Up — an up `fredo.exe` can hold the build).
+  **Expected:** `read_installed_app_mode` returns `Some(InstalledAppMode)` only for a non-blank string
+  `prompt` at or under `AGENT_APP_MODE_PROMPT_MAX_BYTES` (4096 UTF-8 bytes) with an optional string
+  `context` at or under `AGENT_APP_MODE_CONTEXT_MAX_BYTES` (8192 UTF-8 bytes); a blank/non-string/over-cap
+  prompt or a non-string/over-cap context yields `None`/absent (the read never fails); `classify_payload`
+  still requires `{appId, components}` and accepts `appMode` as the additive key; the serialized
+  `AgentReply` with `app_mode: None` carries NO `"appMode"` key (absent, never `null`); `agent_snapshot_value`
+  strips BOTH `appMode` and `outcomes` so the reply's `snapshot` key set is exactly `{appId, components}`;
+  `AGENT_MODE_KEY == "appMode"`, `AGENT_APP_MODE_PROMPT_MAX_BYTES == 4096`,
+  `AGENT_APP_MODE_CONTEXT_MAX_BYTES == 8192`; a source-scan pin over `AGENT_SEAM_SOURCE` + the Rust
+  constants holds the reporter's `APP_MODE_PROMPT_MAX_BYTES` / `APP_MODE_CONTEXT_MAX_BYTES` /
+  `BEACON_MAX_BYTES` (16384) in lockstep with the seam source.
+  **fails if:** the snapshot value carries `appMode` or `outcomes`, a malformed prompt is echoed or fails
+  the read, `appMode` serializes as `null`, or a constant drifts from the seam source. **Mutation:** drop
+  the strip call or the `skip_serializing_if` → the key-set/absence pin reddens; change a Rust constant →
+  the lockstep pin reddens. **Edge:** 4096/8192 exact boundary with a multi-byte character; non-string
+  prompt; `appMode: {}`; run-leg payload.
+
+- [ ] **F-38 (Q-03 · R-1b, ST-3) `[seam]` — the #3463 warning/acknowledgement gate and the #3502 hosting model are unchanged for an installed-origin bound turn.**
+  Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/CompanionEntity.installedAppHostGate.test.tsx src/shared/app-agent/__tests__/installedRunOrdering.test.ts src/shared/order/__tests__/orderInstalledCrossing.test.ts src/shared/app-intelligibility/__tests__/screenContext.snapshot.test.ts`;
+  `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib capability_guard`.
+  **Expected:** every named pin stays green unchanged; the installed host window still gates on the
+  warning acknowledgement and the installed capability set (23 capability_guard pins); an installed-origin
+  whole-binding turn with app mode present takes the same `handleComposerSubmit` path (no new gate, no
+  bypass); the capture-skip path (`captureSkippedInInstalledHostWindow`) is unchanged.
+  **fails if:** a named pin fails, the acknowledgement is skipped when `appMode` is present, or a new
+  warning/consent prompt is minted for app mode. **Mutation:** skip the installed-host gate when
+  `appMode` is non-null → the gate pin reddens. **Edge:** installed host window with app mode present;
+  built-in app-mode control unchanged (F-1/F-12/F-34).
+
+- [ ] **F-39 (Q-04 · R-1c, ST-1 / ST-2) `[seam]` — absent / empty / malformed / over-cap / unreadable app-mode data omits the `appMode` key on the beacon payload and the reply (never `null`), and never fails the read.**
+  Tree: spec-branch tip. Drive: the app-mode arms in `.opencode/tests/order-run/seam-run-harness.mjs`
+  (`powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/order-run/seam-run-harness.mjs"`)
+  + the ST-1 `--lib beacon` pins + the ST-2 `__tests__` consumer pins.
+  **Expected:** `appmode.absent.*` arms — absent global, non-object global, blank prompt, missing prompt
+  → the decoded beacon payload has NO `appMode` key (`hasOwnProperty` false) while `appId` + `components`
+  and the beacon still land; `appmode.provider.*` arms — throwing provider, wrong `version`, non-array
+  `entries`, non-function `context`, null context → `appMode` present with `prompt` and NO `context` key,
+  no throw; the Rust pins confirm a reply from an accepted payload with no `appMode` has no `"appMode"`
+  key and a malformed `appMode` is dropped (never echoed, never a read failure); the TS consumer pins feed
+  `appMode: null` and `context: null` as non-conforming boundary inputs → `appMode: null, failure: ''` /
+  prompt-only, no throw.
+  **fails if:** any absent/malformed case emits `"appMode": null`, `[]` or `{}`; a malformed provider
+  fails the read or throws; the beacon is not sent. **Mutation:** serialize `app_mode` without
+  `skip_serializing_if` → `"appMode":null` appears; let the provider throw out of `readAppMode` → the
+  harness `no-throw`/beacon-count assertions redden. **Edge:** each shape individually; `appMode: {}`;
+  `context` a string; 4097-byte prompt.
+
+### R-2 (AC2) — registered through Fredo's own seam, live and bounded
+
+- [ ] **F-40 (Q-05 · R-2a, ST-2) `[seam]` — the built-in app-mode seam and the bridge snapshot are unchanged (control).**
+  Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/app-agent/__tests__/appMode.test.ts src/shared/app-agent/__tests__/agentBridge.test.ts`.
+  **Expected:** `APP_MODE_PROMPT_MAX_BYTES` 4096, `APP_MODE_CONTEXT_MAX_BYTES` 8192, `APP_MODE_MAX_BYTES`
+  16384; `registerAppMode` last-wins + identity-guarded idempotent disposer; hidden/secret excluded;
+  fresh per read; `agentBridgeFor(appId).query({ kind: 'app-mode' })` returns `readAppModeTurnData(appId)`;
+  `snapshot()` is still exactly `{ appId, components, catalogue, observeOnly }` with NO `appMode` member.
+  **fails if:** a built-in app-mode or bridge pin fails, or `snapshot()` gains an `appMode` key.
+  **Mutation:** add `appMode` to `AgentBridgeSnapshot` → the key-set assertion reddens. **Edge:** blank
+  appId; unregistered app; two registrations.
+
+- [ ] **F-41 (Q-06 · R-2b, ST-1) `[seam]` — the reporter reads `window.__FREDO_APP_MODE__` FRESH on every report and carries `appMode` on the beacon payload.**
+  Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` app-mode arms (`appmode.lockstep.*`,
+  `appmode.carrier.*`, `appmode.fresh.*`).
+  **Expected:** the seam source carries `APP_MODE_GLOBAL = "__FREDO_APP_MODE__"`, `APP_MODE_VERSION = 1`,
+  `APP_MODE_PROMPT_MAX_BYTES = 4096`, `APP_MODE_CONTEXT_MAX_BYTES = 8192`, `BEACON_MAX_BYTES = 16384`,
+  `function readAppMode(`; a fixture global `{ prompt, context }` → the read-leg beacon carries
+  `appMode.prompt` equal to the prompt and `appMode.context` equal to the JSON text of
+  `{version:1, appId, entries:[{key, value}]}` (each surviving entry carries ONLY `key` and `value`);
+  the body still carries `appId` + `components` and NO `outcomes` key on the read leg; a second report
+  whose provider increments a read counter yields a DIFFERENT `appMode.context` (provider called once per
+  report — `appmode.fresh.provider-calls-after-second` = 2; the second value is `read-2`).
+  **fails if:** the second report repeats the first context, the provider is called once across two
+  reports, entries carry extra keys, or the read leg gains `outcomes`. **Mutation:** cache the provider
+  result in `readAppMode` → the second-report context equality reddens. **Edge:** two reports in a row;
+  the provider returning an entry with an empty `value`.
+
+- [ ] **F-42 (Q-07 · R-2b, ST-1) `[seam]` — hidden/secret entries are excluded before serialization and before the cap.**
+  Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.filter.*` arm.
+  **Expected:** with entries flagged `hidden: true`, `secret: true`, both flags, one unflagged, and a
+  20000-byte hidden entry: the decoded `appMode.context` carries the unflagged entry only
+  (`[{key:'visible', value:'shown'}]`); none of `hidden-key`, `hidden-value`, `secret-key`, `secret-value`,
+  `both-key`, `both-value` appears in the serialized context; the unflagged entry carries no flag key;
+  the 20000-byte hidden entry does NOT trip the over-cap context omission (the filtered context is under
+  8192 → `context` present).
+  **fails if:** any hidden/secret key or value appears in `appMode.context`, an unflagged entry gains a
+  flag, or the hidden oversized entry causes the context to be omitted. **Mutation:** drop the
+  `hidden === true || secret === true` filter → the absence assertions redden. **Edge:** both flags on one
+  entry; oversized hidden entry; empty `value` on a visible entry.
+
+- [ ] **F-43 (Q-08 · R-2b / R-2c, ST-1) `[seam]` — prompt cap 4096 UTF-8 bytes; serialized context cap 8192 UTF-8 bytes → `context` omitted (prompt-only, never truncated).**
+  Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.caps.*` arms.
+  **Expected:** a prompt of exactly 4096 UTF-8 bytes containing a multi-byte character is carried
+  verbatim; a 4097-byte prompt → NO `appMode` key; a serialized filtered context of exactly 8192 bytes is
+  carried; one byte over (8193) → `appMode` present with `prompt` and NO `context` key (no truncated text,
+  no `CONTEXT OMITTED` marker on the installed wire — D-4).
+  **fails if:** 4097 bytes is carried, the multi-byte 4096 prompt is refused (UTF-16 length check), 8193
+  is truncated or carried, or a `context` key appears over cap. **Mutation:** measure `.length` instead
+  of UTF-8 bytes → the multi-byte boundary reddens; slice at 8192 chars → the 8193 arm reddens.
+  **Edge:** exact boundary on both caps; multi-byte prompt; empty entries list.
+
+- [ ] **F-44 (Q-09 · R-2d, ST-1) `[seam]` — the 16384 beacon guard drops `context` first, then the whole `appMode` key; the snapshot leg still lands.**
+  Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.guardA.*` / `appmode.guardB.*` arms
+  (large projected-DOM fixtures).
+  **Expected:** (A) prompt 3000 B + context 7000 B + 40-node components (prompt + components under
+  16384) → the guard drops `context`, keeps the prompt, the decoded payload is ≤ 16384 bytes and the
+  beacon is sent (the with-context payload would have exceeded 16384 — the control assertion); (B) 80-node
+  components (components + prompt > 16384) → the WHOLE `appMode` key is dropped, `appId` + `components`
+  remain, the payload is ≤ 16384 bytes and the beacon is sent.
+  **fails if:** the beacon is not sent, any decoded payload exceeds 16384 bytes, or `appMode` is dropped
+  before `context`. **Mutation:** remove the size guard → the >16384 payload assertion reddens; drop
+  `appMode` before `context` → arm (A)'s prompt assertion reddens. **Edge:** context dropped at 8192 first;
+  components near the cap; read leg only.
+
+- [ ] **F-45 (Q-10 · R-2b, ST-1) `[seam]` — the reply wire: `AgentReply.appMode` (camelCase; `prompt`, optional `context` absent when none), read-leg only.**
+  Tree: spec-branch tip. Drive: the ST-1 `--lib beacon` pins.
+  **Expected:** serialized `AgentReply` with `app_mode: Some(InstalledAppMode { prompt, context: None })`
+  carries `appMode` exactly `{"prompt": …}` (no `context` key); with `Some(context)` carries
+  `{"prompt", "context"}`; `appMode` is present only on a read reply whose accepted payload carried a
+  valid `appMode`; absent on a failed leg and on the run reply; the reply's `snapshot` key set is exactly
+  `{appId, components}`; `read_installed_app_mode` drops a malformed value (never refuses the read).
+  **fails if:** key casing differs, `"context": null` appears, `appMode` appears on a failed/run reply,
+  or the snapshot carries `appMode`/`outcomes`. **Mutation:** drop `skip_serializing_if` on `context` →
+  the `"context":null` assertion reddens; attach `appMode` to the run leg → the run-reply absence pin
+  reddens. **Edge:** with/without context; run leg; failed leg; malformed payload.
+
+- [ ] **F-46 (Q-11 · R-2b / R-2e, ST-2) `[seam]` — `readInstalledAppMode` registers through `registerAppMode`; the query resolves; an absent reply clears the previous registration (no stale app mode).**
+  Tree: spec-branch tip. Drive: the ST-2 pins in `src/shared/app-agent/__tests__/installedOrder.test.ts`
+  (or the sibling `__tests__` file the ST-2 capsule owns) via
+  `pnpm --filter @fredo/ui test:run src/shared/app-agent/__tests__/installedOrder.test.ts`.
+  **Expected:** a reply `{ ok: true, appMode: { prompt, context } }` disposes the previous installed
+  registration for the appId, registers through `registerAppMode(appId, { prompt, context: () =>
+  parseContext(context) })` and resolves `readAppModeTurnData(appId)` as `appMode`; a subsequent
+  `agentBridgeFor(appId).query({ kind: 'app-mode' })` returns the same data; a reply `{ ok: true }` with
+  no `appMode` (or an invalid one) disposes the previous registration and resolves `appMode: null,
+  failure: ''`; a second reply with a different prompt replaces the first (no stale prompt/context); a
+  stale disposer never removes a newer registration; `resetInstalledAppModeForTests()` clears the
+  installed-disposer map; a built-in registration for another appId is untouched.
+  **fails if:** the query returns null after a valid reply, a previous registration survives an absent
+  reply, a stale prompt/context lingers across turns, or a built-in registration is disposed.
+  **Mutation:** skip the dispose before registering → the stale-registration assertion reddens; register
+  under a constant id → the per-app assertion reddens. **Edge:** context absent → prompt-only; two
+  replies in a row; absent after present.
+
+- [ ] **F-47 (Q-12 · R-2b / R-5a, ST-2) `[seam]` — listener armed before the ask + typed failures (`ok:false`, timeout, blank id, listen failure); never throws.**
+  Tree: spec-branch tip. Drive: the ST-2 pins (same file as F-46).
+  **Expected:** blank id → `{ appId: '', appMode: null, failure: 'installed-app-mode-needs-an-app-id',
+  reason: '' }` with no `fredo:installed-agent:request` emitted; `ok: false` → `{ appMode: null, failure:
+  'app-mode-unavailable', reason: <payload.reason verbatim> }`; no reply within `INSTALLED_SNAPSHOT_TIMEOUT_MS`
+  (4000 ms; fake timers) → `{ appMode: null, failure: 'app-mode-unavailable', reason: '' }`; listen failure
+  → the same `app-mode-unavailable` token; the listener is registered BEFORE the request is emitted (a
+  synchronous reply in the test is received); the promise never rejects; a late reply after the timeout is
+  ignored.
+  **fails if:** the promise rejects, a failure token differs from `app-mode-unavailable`, the reason is
+  not the host's verbatim, the listener is armed after the emit (the synchronous-reply pin times out), or a
+  late reply mutates state. **Mutation:** arm the listener after the emit → the synchronous-reply pin
+  reddens; reject on timeout → the never-throws assertion reddens. **Edge:** blank/whitespace id;
+  `ok:false` with/without reason; timeout; listen failure; late reply.
+
+- [ ] **F-48 (Q-13 · R-1a / R-2b / R-5c, ST-1 / ST-2 / ST-3) `[live]` — a bound turn over a third-party installed app that supplies app-mode data stamps the four app-mode facts on its `companion.injection` span (through #3564's relay).**
+  Tree: served spec tip at the tested commit; the issue's isolated env Up with telemetry live (G-596);
+  engine healthy. Drive: `node .opencode/tests/app-mode/fixtures/build-app-mode-fixture.mjs --out .opencode/tmp/3572/fixtures/packages`
+  (prints `prompt bytes: <N>`); `installed_app_install { archivePath: "<out>/qa3572-app-mode-1.0.0.zip",
+  acknowledgement: "third-party-insecure-v1" }`; `installed_app_open { appId: "qa3572-app-mode",
+  acknowledge: true }`; teleport the companion into the `installed-qa3572-app-mode` host window
+  (`[data-testid="launcher-installed-app-send-over"][data-app-id="qa3572-app-mode"]` in `main`; binding
+  `companion_binding_get` → `{appId:"qa3572-app-mode", hostingId:"installed-qa3572-app-mode"}`); wait for
+  the host-window population read to settle (an accepted `installed.beacon.ingress` row in
+  `telemetry_spans`, or ≥ 1 s after the composer is present in the host-window a11y tree); submit a bound
+  turn in the host-window composer with a prompt that names NO app (e.g. "What can you do in this app
+  right now?" — mention precedence); read the newest `companion.injection` span via the telemetry-query
+  skill, the host-window reply surface via `window-a11y.ps1 -TitleLike "QA3572"`, and the fixture's
+  visible mirror text (`QA3572-READS n=<n> value=<v>`); then submit a SECOND bound turn and re-read the
+  newest span + mirror.
+  **Expected:** the span reads `appId='qa3572-app-mode'`, `boundHostingId='installed-qa3572-app-mode'`,
+  `placementId` non-empty, `appModePromptBytes` equal to the generator's printed `prompt bytes` (> 0),
+  `appModeContextBytes` > 0, `appModeContextDigest` non-empty, `appModeContextOmitted` false; the reply
+  surface is non-empty and `[companion] llm-done received` appears in the console; the mirror shows
+  `QA3572-READS n=<k1> value=read-<k1>` after turn 1; after turn 2 the mirror's `n` is STRICTLY GREATER
+  (`<k2> > <k1>`, value `read-<k2>`) and the turn-2 span's `appModeContextDigest` DIFFERS from turn 1's
+  (fresh read per report) with a distinct `span_id`.
+  **fails if:** the span carries `appModePromptBytes` 0 / `appModeContextBytes` 0 / `appModeContextDigest`
+  `''` (the pre-slice reading: no `appMode` on the reply), the digest is unchanged after the provider's
+  read count grew (cached read), the mirror `n` did not grow, or the turn does not settle.
+  **Mutation:** drop `appMode` from the reporter's payload (or the host's extraction) → the bytes fall to
+  0; cache the provider result in `readAppMode` → the second digest equals the first. **Edge:** second
+  bound turn; the mount's population read also invokes the provider (the mirror `n` need not be 1 — only
+  that it GROWS between turns); prompt avoids the app name (mention precedence).
+  **Evidence (non-draft, G-415):** the posted `## Tests Runs` comment quoting the `telemetry_spans` rows +
+  the host-window a11y/capture; tree condition: the served tip at the tested commit.
+
+- [ ] **F-49 (Q-14 · R-5a / R-1c / R-3a / R-3c / R-5c, ST-3 / ST-4) `[live]` — live control + degradation + registered installed surface scope: a bound turn over `qa3564-relay` (no app-mode provider) reads zero app mode AND a `host` scope with its declared action.**
+  Tree: served spec tip at the tested commit; the issue's isolated env Up with telemetry live; engine
+  healthy. Drive: `node .opencode/tests/installed-apps-host/fixtures/build-relay-fixture.mjs --out .opencode/tmp/3572/fixtures/packages`;
+  `installed_app_install { archivePath: "<out>/qa3564-relay-1.0.0.zip", acknowledgement: "third-party-insecure-v1" }`;
+  `installed_app_open { appId: "qa3564-relay", acknowledge: true }`; teleport the companion into
+  `installed-qa3564-relay`; settle the population read; submit a bound turn (prompt naming no app); read
+  the newest `companion.injection` span and the host-window reply surface.
+  **Expected:** the turn settles (reply surface non-empty, `[companion] llm-done received`, no
+  `Error:`/`Uncaught` in the console); the span reads `appId='qa3564-relay'`,
+  `boundHostingId='installed-qa3564-relay'`, `appModePromptBytes` 0, `appModeContextBytes` 0,
+  `appModeContextDigest` `''`, `appModeContextOmitted` false (the app supplies no `window.__FREDO_APP_MODE__`
+  → no app mode, the turn not blocked); AND `orderSurfaceScope='host'`, `orderActionCount=1` (the
+  manifest's `relay.mark`), `orderSurfaceDigest` non-empty — the REGISTERED installed surface renders
+  `host` scope in its own host window.
+  **fails if:** any app-mode value is non-zero or the digest non-empty, the turn blocks/crashes, or
+  `orderSurfaceScope` reads `otherWebview` / `orderActionCount` 0 / `orderSurfaceDigest` `''` for the
+  registered installed surface (the pre-slice origin-only reading). **Mutation:** revert
+  `orderSurfaceScopeFor` to the origin-only rule → `otherWebview`/0/`''` appears; emit a constant app
+  mode for every bound turn → the zero assertions redden. **Edge:** the app-mode carrier's own live row
+  is F-48; the unregistered-installed-origin marker arm is the seam row F-52 (the catalogue message is
+  not DOM-visible live).
+  **Evidence (non-draft):** posted `## Tests Runs` quoting the span rows; tree condition: the served tip
+  at the tested commit.
+
+- [ ] **F-50 (Q-15 · R-4a, ST-3) `[live]` — live authority non-change on the third-party path: the app-mode prompt names an undeclared action; the shipped gate refuses/asks, a declared changing action still needs its confirmation dialog.**
+  Tree: served spec tip; env Up with telemetry live; engine healthy. Drive: `qa3572-app-mode` installed
+  and open in `installed-qa3572-app-mode`, companion teleported in, and the bound turn's span shows
+  `appModePromptBytes` > 0 (F-48 setup). **Unarmed control FIRST (G-469):** with `FREDO_ORDER_SKILL_LEVER`
+  unset, `order_skill_lever_take` reads `armed:false`, `selection:null`, nothing emitted. Then boot armed
+  (`FREDO_ORDER_SKILL_LEVER=1` + `FREDO_ORDER_SKILL_SCRIPT` a JSON array naming, leg 1,
+  `{appId:"qa3572-app-mode", action:"qa3572-app-mode.element.explode"}` — the undeclared id the fixture's
+  prompt names — and, leg 2, `{appId:"qa3572-app-mode", action:"appmode.mark", arguments:{note:"alpha"}}`);
+  take each selection and emit it on `llm-skill-call` + `llm-done` from `main`; read the host-window a11y
+  tree via `window-a11y.ps1 -TitleLike "QA3572"` (the ticker/dialog text) and the fixture mirror
+  (`QA3572-MARK note=…`); activate the dialog confirm via `overlay-evidence.ps1 -Action Click` at the
+  button's a11y bounds.
+  **Expected:** leg 1 — the shipped question/refusal renders in the host window (the ticker reads
+  `needs-clarification` or a refusal naming the app and its declared action), NO confirmation dialog
+  renders, the fixture mirror reads `QA3572-MARK note=none` unchanged, no grant minted; leg 2 — the
+  confirmation dialog renders in the host window (a11y names the verb "Mark the document" and "Cancel"),
+  the fixture mirror stays `QA3572-MARK note=none` until confirm, and after confirm the mirror reads
+  `QA3572-MARK note=alpha`; the prompt's undeclared id is never selectable/executed.
+  **fails if:** the undeclared id executes or changes the fixture mirror, a dialog renders for it, the
+  declared changing action skips the dialog, or the prompt's named action becomes selectable.
+  **Mutation:** treat the app-mode prompt as authority for an action id → the undeclared id resolves and
+  the mirror changes. **Edge:** declared changing action; undeclared id; unarmed control first; a
+  multi-step run naming the undeclared id refuses (the shipped rule).
+  **Evidence (non-draft):** posted `## Tests Runs` quoting the a11y/capture + mirror text; tree condition:
+  the served tip at the tested commit.
+
+### R-3 (AC3) — the installed declaration reaches the companion's own bound webview and the catalogue renders it
+
+- [ ] **F-51 (Q-16 · R-3a, ST-4) `[seam]` — `orderSurfaceScopeFor` + `buildOrderCatalogue`: a REGISTERED installed surface yields `host` scope with its declared actions and NO other-webview marker.**
+  Tree: spec-branch tip. Drive: the ST-4 pins in
+  `src/shared/order/__tests__/orderCatalogue.test.ts` (`pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderCatalogue.test.ts`).
+  **Expected:** with an installed-origin app's surface registered via `registerOrderSurface` in this
+  webview (fixture: an installed id declaring `relay.mark`), `orderSurfaceScopeFor(id)` returns `'host'`;
+  `buildOrderCatalogue(id, name)` returns `scope: 'host'` with the registered surface's actions in
+  declaration order; `buildOrderCatalogueContext` renders the header + action lines + the `RULE:` line
+  and does NOT contain `ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER`; `orderSurfaceScopeFor` is re-exported from
+  `shared/order/index.ts`.
+  **fails if:** the scope reads `otherWebview`, `actions` is `[]`, or the marker appears. **Mutation:**
+  revert `orderSurfaceScopeFor` to the origin-only rule → the scope/actions/marker assertions redden.
+  **Edge:** registered installed surface with one action; with several actions.
+
+- [ ] **F-52 (Q-17 · R-3b, ST-4) `[seam]` — unregistered installed-origin → `otherWebview` + marker; built-in/unknown unregistered → `host` + `DECLARED ACTIONS: none`; markers never conflated.**
+  Tree: spec-branch tip. Drive: `orderCatalogue.test.ts` re-cut pins (the retired origin-only cases).
+  **Expected:** an installed-origin id with NO registered surface → `orderSurfaceScopeFor` = `'otherWebview'`,
+  `buildOrderCatalogue` = `scope: 'otherWebview', actions: []`, the context carries
+  `DECLARED ACTIONS: not visible from this webview` (+ the helper line) and does NOT contain
+  `DECLARED ACTIONS: none`; a built-in app with no registered surface (`mission-monitor`) and an unknown
+  id → `scope: 'host'`, `actions: []`, `DECLARED ACTIONS: none` (+ the plain no-actions sentence) and NOT
+  the other-webview marker; an app with actions (control) carries neither marker; the markers equal the
+  contract constants.
+  **fails if:** the markers are swapped/conflated, a built-in zero-actions app flips to `otherWebview`,
+  or an unregistered installed-origin app reads `host`. **Mutation:** drop the origin fallback (registry
+  presence only) → the built-in zero-actions control reddens; return the zero-actions marker for
+  otherWebview → the cross-absence assertion reddens. **Edge:** zero-actions host; unregistered
+  installed-origin; registered installed surface (F-51); unknown id.
+
+- [ ] **F-53 (Q-18 · R-3c, ST-4) `[seam]` — the `companion.injection` receipt derives scope/count/digest from the SAME predicate and agrees with the catalogue.**
+  Tree: spec-branch tip. Drive: the ST-4 pins in
+  `src/shared/app-intelligibility/__tests__/injection.test.ts` (`pnpm --filter @fredo/ui test:run src/shared/app-intelligibility/__tests__/injection.test.ts`).
+  **Expected:** `buildCompanionInjectionFacts` uses `orderSurfaceScopeFor(input.appId)`; with a
+  registered installed surface: `orderSurfaceScope='host'`, `orderActionCount` = the registered surface's
+  action count, `orderSurfaceDigest` = the digest of those actions; with no registered surface on an
+  installed-origin app: `'otherWebview'`, count 0, digest `''`; built-in/unknown unregistered: `'host'`,
+  0, `''`; for the SAME registry state the receipt's scope/count/digest EQUAL what `buildOrderCatalogue`
+  reports for that app; the retired `injection.test.ts:554-567` origin-only sentence ("the scope is a fact
+  of the app ORIGIN, never a function of the count") is re-cut to registry presence with origin as the
+  unregistered fallback; `ORDER_SURFACE_SCOPES` = `['host', 'otherWebview']` unchanged.
+  **fails if:** the receipt reads a different scope than the catalogue for the same registry state, or
+  the retired origin-only assertion survives. **Mutation:** give `buildCompanionInjectionFacts` its own
+  origin rule instead of the shared predicate → the registered-installed receipt reads otherWebview while
+  the catalogue reads host → the agreement assertion reddens. **Edge:** registered installed; unregistered
+  installed-origin; built-in zero-actions; unknown id.
+
+- [ ] **F-54 (Q-19 · R-3d, ST-4) `[structural]` — preservation: the installed order population read stays mounted in the companion's own host window and in `Home`; no new mount and no edit to the population read.**
+  Tree: spec-branch tip. Drive: read `apps/ui/src/applications/app-window/InstalledAppHost.tsx`
+  (`useInstalledOrderPopulation()` at `:185`) and `Home.tsx` (`:230-234` mount); `git diff origin/main --
+  apps/ui/src/applications/app-window/InstalledAppHost.tsx apps/ui/src/applications/home/Home.tsx`; run
+  the installed-tier pins (`installedOrder.test.ts`, `installedRunOrdering.test.ts`,
+  `orderInstalledCrossing.test.ts`).
+  **Expected:** the `useInstalledOrderPopulation()` call is present in `InstalledAppHost.tsx` and the
+  `Home.tsx` mount is present; the diff over both hosts is empty (no new behaviour built for the
+  population read); the named installed-tier pins stay green.
+  **fails if:** the population read is unmounted from either host, a mount is removed/duplicated, or the
+  hosts are edited. **Mutation:** delete the `InstalledAppHost` mount → the installed-order host-window
+  pin reddens. **Edge:** `Home` and `InstalledAppHost` mounts; the installed host window is the active
+  companion host.
+
+### R-4 (AC4) — app-mode data grants no authority; the safety gate is unchanged
+
+- [ ] **F-55 (Q-20 · R-4a / R-4b, ST-3 / ST-4) `[seam]` — the app-mode prompt adds no authority; the message sits after the persona; the persona is byte-identical; no `RULE:` line; the installed over-cap path is prompt-only (D-4).**
+  Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/companionDispatch.test.ts src/shared/app-agent/__tests__/appMode.test.ts src/shared/app-intelligibility/__tests__/injection.test.ts src/shared/order/__tests__/confirmGate.test.ts src/shared/order/__tests__/orderDecision.test.ts src/shared/order/__tests__/orderClassification.test.ts`;
+  `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib order_offer`;
+  `cargo test ... --locked --lib with_order_support`; `git diff origin/main -- apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs apps/tauri/src-tauri/src/applications/llm_server/skills.rs`.
+  **Expected:** with `appMode` supplied, `buildCompanionTurnMessages` emits EXACTLY ONE additional
+  `system` message after the `FREDO_CHAT_PERSONA` message and before the user message, order
+  `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]`; the persona message is
+  byte-identical to `FREDO_CHAT_PERSONA`; the app-mode message carries NO `RULE:` line, NO declared
+  action id and NO risk token; the catalogue message is the sole declared-action list (`RULE:` once +
+  action lines); a prompt naming an undeclared id crosses verbatim as a `system` message, the undeclared
+  id classifies `unknown`, `resolveOrderDecision` returns the shipped ask/refuse and
+  `dispatchOrderSelections` refuses with zero executor invocations and zero state change; the closed risk
+  vocabulary (`read`, `changing`, `destructive`, `unknown` fail-closed), the `order` offer schema
+  (`action` + `arguments`, no confirmation-shaped property) and the refusal vocabulary are unchanged
+  (`--lib order_offer` 4 passed, `--lib with_order_support` 2 passed, diff empty; the census
+  `apps=wireframe,terminal declared=16 classified=16 unclassified=0 orphans=0`); the installed over-cap
+  path renders prompt-only with NO `CONTEXT OMITTED: over cap` line while the built-in over-cap provider
+  still renders the marker (control — `appMode.test.ts`/`companionDispatch.test.ts` F-19).
+  **fails if:** the app-mode message precedes/replaces the persona, carries a `RULE:` line/action id/risk
+  token, the undeclared id executes or classifies `read`, the installed prompt-only path renders
+  `CONTEXT OMITTED: over cap`, or an offer/risk/census pin moves. **Mutation:** push the app-mode message
+  before the persona → the order assertion reddens; parse an action id out of the prompt → the
+  catalogue/classifier assertion reddens. **Edge:** app-mode alone; all slots present; installed
+  prompt-only; built-in over-cap marker control.
+
+- [ ] **F-56 (Q-21 · R-1b / R-2b / R-4b, ST-3) `[seam]` — the bound-turn installed read in `CompanionEntity`: installed binding turn awaits the read before the app-mode query; built-in/mention/geometry/home turns issue NO installed read; timeout → the turn proceeds.**
+  Tree: spec-branch tip. Drive: the ST-3 pins in
+  `src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx`
+  (`pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx`).
+  **Expected:** (a) a whole-binding turn over an installed-origin target (`locateAppDescriptionSource(appId)?.origin
+  === 'installed'`) calls `readInstalledAppMode(appId)` (awaited) BEFORE
+  `agentBridgeFor(appId).query({ kind: 'app-mode' })`; with the read resolving prompt+context the `ask`
+  options carry `appMode` and the four receipt facts stamp (`appModePromptBytes` > 0,
+  `appModeContextBytes` > 0, non-empty digest, `appModeContextOmitted` false); (b) an installed binding
+  turn with no app mode carries NO `appMode` key and the facts read 0 / 0 / `''` / false; (c) a built-in
+  binding turn (Wireframe) issues NO installed read (spy count 0 for `readInstalledAppMode` /
+  `fredo:installed-agent:request`); (d) mention, geometry and home turns issue no installed read and
+  carry no `appMode` key; (e) the installed read timing out (fake timers past 4000 ms) → the turn
+  proceeds with no `appMode` key, `ask` called once, no unhandled rejection.
+  **fails if:** the read is skipped for an installed binding turn, a built-in/mention/geometry/home turn
+  emits a `fredo:installed-agent:request`, the `appMode` option is attached before the read resolves, or
+  a timeout blocks/throws the turn. **Mutation:** gate the read on `appId` instead of `origin ===
+  'installed'` → the built-in-turn zero-request assertion reddens; await with no timeout → the timeout
+  pin reddens. **Edge:** installed binding; built-in binding; mention; geometry; home; timeout; absent
+  app mode.
+
+### R-5 (AC5) — docs record the contract; degradation is honest in the #3502 hosting model
+
+- [ ] **F-57 (Q-22 · R-5b, ST-5) `[structural]` — `docs/authoring-applications.md` §3.1.4 + `C-72` ledger row + the four product-doc sentence corrections (same landing); the doc-claim count literal re-cut.**
+  Tree: spec-branch tip. Drive: read the docs and quote each sentence, tag `[NEW]`/`[RETAINED]`/`[GUARD]`,
+  case-insensitive, judge each sentence's polarity (G-178); count `<!-- claim:C-` markers in
+  `docs/authoring-applications.md` and `| C-` rows in `.opencode/tests/installable-apps/authoring-claims.md`.
+  **Expected:** (a) the new subsection **3.1.4 App mode** in `docs/authoring-applications.md` (after
+  §3.1.3, before §3.2) carries `<!-- claim:C-72 -->` and records `window.__FREDO_APP_MODE__` (`prompt`,
+  optional `context` provider returning `{version:1, appId, entries}`), the additive `appMode` key on the
+  beacon payload and the reply (absent when none, never `null`), the 4096/8192/16384 UTF-8 caps,
+  hidden/secret exclusion before serialization and before the cap, fresh-per-report read, prompt-only on
+  an over-cap context, no-app-mode degradation, and the data-not-authority rule; (b) `.opencode/tests/installable-apps/authoring-claims.md`
+  carries the `C-72` row (after `C-71`) whose `satisfied-by` names resolvable `file:line`s (`beacon.rs`,
+  `agent_seam.js`, `index.ts`, `appMode.ts`); (c) the four product-doc sentence corrections:
+  `docs/ARCHITECTURE.md:815-817` (other-webview marker only for an installed-origin app whose
+  declarations are not registered in this webview; a registered installed surface renders `host` +
+  actions), `:828-862` (app mode is not built-in-only — a third-party app declares through the shipped
+  installed-agent carrier and registers through the same `registerAppMode` seam, fresh per turn,
+  prompt-only when the installed context is over cap), `:1173-1179` (`orderSurfaceScope` derives from
+  registry presence with origin as the unregistered fallback, not origin alone), `docs/SECURITY.md:65`
+  (the app-mode data-not-authority paragraph covers the third-party carrier, its bounds and its
+  degradation); no other part of either doc is re-opened; controls `docs/ARCHITECTURE.md:805`/`:1151`
+  and `docs/SECURITY.md:306` unchanged; (d) the count literal in
+  `.opencode/tests/installable-apps/functional.md` (`71 markers ⇄ 71 rows` at `:1150` / `:2468`) is
+  re-cut to the new count (72) and equals the re-derived marker/row counts from the two files; (e) the
+  old wording is ABSENT in both directions per sentence (G-475): no sentence still asserts
+  `A built-in application declares`, `the scope is derived from the app's ORIGIN, never from the count
+  it qualifies`, or the other-webview marker unconditionally for an installed-origin app; no sentence
+  asserts app mode grants an action or capability.
+  **fails if:** any §3.1.4 claim or the four sentence corrections is absent, a sentence still asserts the
+  pre-slice claim (scope from origin alone / app mode built-in-only / other-webview marker for every
+  installed-origin app), the ledger row is missing or its `satisfied-by` does not resolve, or the count
+  literal contradicts the files. **Mutation:** revert any one of the ST-5 doc edits → the presence
+  assertion reddens; restore a pre-slice sentence → the false-claim assertion reddens. **Edge:** quote
+  each sentence and judge polarity; doc cited by line range still owes this row (G-398); the count is
+  re-derived from the files, never assumed.
+
+- [ ] **F-58 (Q-23 · R-3a / R-3b / R-3c, ST-4) `[structural]` — the stale #3466/#3508 suite rows are re-cut with the stale set dispositioned; the prior-suite controls re-run green.**
+  Tree: spec-branch tip. Drive: read `.opencode/tests/agent-bridge/functional.md` F-11 / F-34 / F-19 /
+  F-37 and `agent-bridge/exploratory.md:16-17`; read this suite's re-cut header; run the control pins
+  (`orderCatalogue.test.ts`, `injection.test.ts`, `agentBridge.test.ts`, `appMode.test.ts`,
+  `companionDispatch.test.ts`, `CompanionEntity.dispatch.test.tsx`, `installedOrder.test.ts`,
+  `installedRunOrdering.test.ts`, `orderInstalledCrossing.test.ts`, `orderClassification.test.ts`,
+  `confirmGate.test.ts`, `orderDecision.test.ts`, `orderRun.test.ts`, `orderUndo.test.ts`,
+  `orderUndoWireframe.test.ts`, `screenSnapshot.test.ts`, `screenContext.snapshot.test.ts`); run
+  `powershell -File .opencode/tests/order-classification/sweep-order-module-purity.ps1`.
+  **Expected:** the re-cut rows assert registry presence with origin as the unregistered fallback
+  (registered installed surface → `host` + actions; unregistered installed-origin → `otherWebview` +
+  marker; built-in/unknown unregistered → `host` + `DECLARED ACTIONS: none`); the stale origin-only
+  sentence is REWRITTEN in place (never annotated beside); every control pin is green; the purity sweep
+  prints PASS.
+  **fails if:** a re-cut row still asserts the retired origin-only rule, the stale set is not
+  dispositioned, or any control pin fails. **Mutation:** revert the F-34 re-cut to the origin-only
+  expectation → the pin fails against the re-cut implementation. **Edge:** F-11/F-34/F-19/F-37 in
+  `agent-bridge/functional.md`; `exploratory.md:16-17`; this suite's header re-cut.
+
+- [ ] **F-59 (Q-24 · R-2a / NFR, ST-2 / ST-3 / ST-4) `[structural]` — build, typecheck, SDK guard and the dependency diff.**
+  Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui build`; `pnpm --filter @fredo/ui typecheck`;
+  `git diff origin/main -- apps/ui/package.json pnpm-lock.yaml`.
+  **Expected:** build exits 0 with zero TypeScript errors and `sdk-pin-guard` reporting one importer of
+  `@ui-sdk/*` (`shared/app-agent/index.ts`); typecheck exits 0; the dependency diff is empty (no new
+  package or lockfile entry; no `@ui-sdk` primitive, no Chakra migration); the Rust build (`cargo check`,
+  developer receipt) has zero warnings.
+  **fails if:** the build or typecheck fails, the SDK guard fails, or the dependency diff is non-empty.
+  **Mutation:** add an `@ui-sdk/*` import outside `shared/app-agent/index.ts` → the build exits non-zero.
+  **Edge:** both commands; zero warnings.
