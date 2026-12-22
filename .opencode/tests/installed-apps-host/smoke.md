@@ -111,16 +111,26 @@ screenshot dir `.opencode/tmp/3564/e2e/`.
   the framed theme mirror: `--body-bg`/`colorScheme` take the pushed values and `events=1`; no new
   `fredoapp` serve line appears (no reload). EXPECT: the mirror updates live inside the framed document.
 
-- [ ] **S-12 — Read leg answers.** With the companion hosted in the host window, send a turn; the reply
-  surface settles with a model reply (not the typed `beaconUnavailable` copy); `telemetry_spans` shows
-  `installed.beacon.ingress` `reason='accepted'`, `kind='agent-snapshot'`, `payloadBytes>0` for
-  `session_id='qa3564-relay'` and `companion.injection` with `structuredLegSource='snapshot'`,
-  `snapshotComponentCount=5`, `fellBackForAppId=''`. EXPECT: accepted ingress + injection snapshot leg.
+- [ ] **S-12 — Read leg answers.** With the companion hosted in the host window over `qa3564-relay`,
+  send a REAL bound turn; the reply surface settles with a model reply (not the typed
+  `beaconUnavailable`/`captureUnavailable` copy); `telemetry_spans` shows `installed.beacon.ingress`
+  `reason='accepted'`, `kind='agent-snapshot'`, `payloadBytes` greater than 0, `nonceAgeMs` at least
+  0, `session_id=''` and NO `appId` key (the raw accepted-ingress shape; quote the count) and
+  `companion.injection` with `structuredLegSource='snapshot'`, `snapshotComponentCount=5`,
+  `fellBackForAppId=''`, `screenshotBytes=0`. EXPECT: accepted ingress + injection snapshot leg.
 
-- [ ] **S-13 — Act leg answers and the frame changes.** Drive one confirmed `relay.mark` run from `main`
-  (lever `qa3564-order-lever.json`); after the confirm the frame mirror reads `QA3564-MARK note=alpha`,
-  `QA3564-LOG steps=1 last=relay.mark source=agent`; the reply carries `outcomes` `[performed]` and
-  `snapshotBound=24`. EXPECT: the step ran in the framed document.
+- [ ] **S-13 — Act leg answers and the frame changes.** Install + open `qa3564-relay`; teleport the
+  companion into the installed host window (the composer opens on arrival; the placement is minted
+  from the window's own installed app id, ST-6); arm the lever (`qa3564-order-lever.json`), emit the
+  selection on `llm-skill-call` + `llm-done` from `main`; the confirmation dialog renders in the HOST
+  WINDOW — activate `[data-testid="fredo-order-confirmation-confirm"]` via
+  `overlay-evidence.ps1 -Action Click -X x -Y y` at its `window-a11y.ps1 -TitleLike "QA3564"` bounds;
+  after the confirm the frame mirror reads `QA3564-MARK note=alpha`, `QA3564-LOG steps=1
+  last=relay.mark source=agent`; the host-window ticker settles on the Done sentence; the reply
+  carries `outcomes` `[performed]` and `snapshotBound=24`; the `installed.beacon.ingress` accepted
+  row reads `session_id=''`, NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`,
+  `accepted=true`, `payloadBytes` greater than 0, `nonceAgeMs` at least 0. EXPECT: the step ran in
+  the framed document.
 
 - [ ] **S-14 — Build gates and pin suites green.** `pnpm --filter @fredo/ui build` -> `EXITCODE=0`;
   `cargo-isolated.ps1 -Verb check` -> `EXITCODE=0` with zero `warning:` lines;

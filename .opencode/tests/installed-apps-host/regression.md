@@ -170,20 +170,29 @@ zero warnings. No regression recorded.
 > or the companion read/act leg. The #3564 functional rows are F-38..F-59 in `functional.md`.
 
 - [ ] **R-12 — Built-in apps and their theme path are unchanged.** A built-in app window (`app-<id>`,
-  `?view=app&id=<appId>`) still renders `StandaloneAppWindow`, its own in-window canvas re-tints live on a
-  theme change, and the companion teleports to `app-<id>` and `terminal` and answers a turn; the installed
-  relay reaches ONLY `installed-*` windows (`broadcast_theme` enumerates `installed_app_windows`; the
-  `theme_push.rs` pin `the_module_owns_exactly_one_command_and_one_apply_function` stays green). FAIL if a
-  built-in window gains the installed-app host route, its theme path changes, or a non-`installed-*` window
-  receives the installed relay statement.
+  `?view=app&id=<appId>`) still renders `StandaloneAppWindow`, and its theme is mount-time/persisted
+  (no cross-window theme subscription — `ThemeProvider.tsx` untouched by #3564): its painted
+  `--body-bg` stays at its mount-time value across a theme change in `main`, and after close/reopen
+  it reads the persisted theme. The companion teleports to `app-<id>` and `terminal` and answers a
+  turn; the installed relay reaches ONLY `installed-*` windows (`broadcast_theme` enumerates
+  `installed_app_windows`; the `theme_push.rs` pin
+  `the_module_owns_exactly_one_command_and_one_apply_function` stays green). FAIL if a built-in
+  window gains the installed-app host route, its theme path changes from the persisted/mount-time
+  behaviour (it re-tints live across windows without a reopen, or a reopen does not read the
+  persisted theme), or a non-`installed-*` window receives the installed relay statement.
 
 - [ ] **R-13 — The #3502 host-window companion experience is unchanged.** With an installed app open in
   `installed-<id>`, the companion mounts ONCE in the host window (binding `{appId, hostingId}`), no
   `companion-overlay` window is created, the host route renders root `[data-testid="installed-app-host"]`
   + one full-viewport `[data-testid="installed-app-frame"]` with no new chrome/control/DOM hook added by
-  the relay, and the host-window gates still hold (no `Hold Space to speak` promise, no
-  `fredo-order-confirmation` control rendered in the host window). FAIL if the relay adds a visible
-  element, the companion mounts twice or in `main`, or a gate flips.
+  the relay; the voice gate stays suppressed (no `Hold Space to speak` promise); the host window shows
+  ZERO `fredo-order-confirmation` nodes when no installed-target run is pending, and a built-in-target
+  confirmation request still renders null there (the #3502 fail-closed gate — the committed
+  `CompanionEntity.installedAppHostGate.test.tsx` pin); an installed-target pending run's dialog in
+  the host window is the AC2 act leg's safety gate (ST-6, F-44), and the host-window turn answers
+  with a model reply (ST-5). FAIL if the relay adds a visible element, the companion mounts twice or
+  in `main`, the voice gate flips, a built-in-target confirmation renders in the host window, or the
+  host-window turn settles on the unavailable copy.
 
 - [ ] **R-14 — The #3502 capability boundary is unchanged.** `capabilities/installed-app-commands.json` is
   byte-equal to `INSTALLED_CAPABILITY_FILE_LITERAL`; `INSTALLED_CAPABILITY_PERMISSIONS` is the ordered
@@ -199,15 +208,24 @@ zero warnings. No regression recorded.
   (baseline plus ONLY the exact `http://127.0.0.1:<port>` in `connect-src`), and the consent-revoke reload
   still reloads the host window and re-creates the iframe. FAIL if any of these regresses.
 
-- [ ] **R-16 — The beacon read/act contract, the nonce/timeout bounds and the refusal vocabulary are
-  unchanged.** `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000, `BEACON_NONCE_STORE_CAP` 64,
-  `BEACON_MAX_BYTES` 16384, `BEACON_MAX_NODES` 120, `RUN_REPORT_MAX_NODES` 24; the six `BeaconFailure`
-  reasons (`timeout`, `not-open`, `eval-failed`, `invalid-report`, `invalid-app` + the `Oversize` reason
-  `oversize`) and the eight outcome reasons unchanged; the `/__fredo/beacon` ingress and the
-  `installed.beacon.ingress` span (`reason`/`accepted`/`payloadBytes`/`nonceAgeMs`/`appId`/`kind`) are the
-  same route and span; the reply shape (`outcomes`, `snapshotBound`, `agent_reply`) unchanged; the
-  `fredo:installed-agent:request` / `fredo:installed-agent:reply` event pair unchanged. FAIL if a bound
-  changes, a token is renamed/added, or the span/route/reply shape differs.
+- [ ] **R-16 — The beacon read/act contract, the nonce/timeout bounds, the refusal vocabulary and the
+  ingress-row shapes are unchanged.** `BEACON_TIMEOUT_MS` 2000, `BEACON_NONCE_TTL_MS` 2000,
+  `BEACON_NONCE_STORE_CAP` 64, `BEACON_MAX_BYTES` 16384, `BEACON_MAX_NODES` 120,
+  `RUN_REPORT_MAX_NODES` 24; the six `BeaconFailure` reasons (`timeout`, `not-open`, `eval-failed`,
+  `invalid-report`, `invalid-app` + the `Oversize` reason `oversize`) and the eight outcome reasons
+  unchanged; the `/__fredo/beacon` ingress and the `installed.beacon.ingress` span are the same route
+  and span, and its attribute shapes are the shipped ones — **accepted** (raw ingress): `session_id=''`,
+  NO `appId` key, `kind='agent-snapshot'`, `reason='accepted'`, `accepted=true`, `payloadBytes`
+  greater than 0, real `nonceAgeMs`; **oversize** (raw ingress): `session_id=''`, NO `appId` key, NO
+  `kind` key, `reason='oversize'`, `accepted=false`, `payloadBytes` greater than 16384, real
+  `nonceAgeMs`; **not-open** (correlation branch): `appId` present, `session_id`=appId,
+  `reason='not-open'`, `accepted=false`, `payloadBytes=0`, `nonceAgeMs=-1`, NO `kind` key; **timeout**
+  (correlation branch): `appId` present, `session_id`=appId, `reason='timeout'`, `accepted=false`,
+  `payloadBytes=0`, `nonceAgeMs=2000`, `kind='agent-snapshot'`; the reply shape (`outcomes`,
+  `snapshotBound`, `agent_reply`) unchanged; the `fredo:installed-agent:request` /
+  `fredo:installed-agent:reply` event pair unchanged. FAIL if a bound changes, a token is
+  renamed/added, the span/route/reply shape differs, or an accepted/oversize row carries an `appId`
+  or a non-empty `session_id` (or the refusal rows lose their `appId`).
 
 - [ ] **R-17 — The frame-side seam globals and the served document markup are unchanged.** The served
   `fredoapp` document's markup gains NO script tag and NO config key (`render_document` byte-identity pin
@@ -232,10 +250,12 @@ zero warnings. No regression recorded.
 ## Cross-suite notes for #3564
 
 - `.opencode/tests/installed-apps-host/functional.md` F-17/F-18 (Spec #3502) recorded the interim
-  degradation as an ACCEPTED state (framed theme keeps its served theme; the beacon leg settles `timeout`).
-  #3564 **supersedes those two rows' expectation** — re-cut them to the relay world in the #3564 testing
-  round (a red on the old interim expectation is a superseded pin, not a regression; G-555). The rest of
-  the #3502 suite (F-1..F-16, F-19..F-37) stays green and is this suite's R-12..R-18 control.
+  degradation as an ACCEPTED state (framed theme keeps its served theme; the beacon leg settles
+  `timeout`). #3564 **supersedes those two rows' expectation**, and the re-cut is LANDED in this
+  landing (the ST-7 QA pass rewrote F-17/F-18 in place to the relay world — G-555: a rewrite, never
+  an annotation beside the falsified sentence; landed on `spec/3564` before the round-2 capture,
+  G-357/G-554). The rest of the #3502 suite (F-1..F-16, F-19..F-37) stays green and is this suite's
+  R-12..R-18 control.
 - `.opencode/tests/installed-apps-disclosure/`, `.opencode/tests/installed-apps-security-check/`,
   `.opencode/tests/installable-apps/` — no supersession; the #3463 gate, the advisory security check and
   the install/addon paths stay green.
