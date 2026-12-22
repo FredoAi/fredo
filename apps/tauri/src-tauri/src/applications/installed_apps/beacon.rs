@@ -122,6 +122,29 @@
 //!   `timeout`.
 //! * The host resolves every step's `hostAction` / `mode` from the DECLARATION
 //!   ([`read_installed_order_actions`], read per call), never from the payload.
+//!
+//! # The additive app-mode key (Spec #3572 ST-1)
+//!
+//! The SAME carrier carries an installed application's app-mode declaration — no
+//! new command, capability, CSP directive, event pair or transport:
+//!
+//! * The reporter reads the app-exposed global `window.__FREDO_APP_MODE__` FRESH on
+//!   every report (never cached), filters `hidden === true || secret === true`
+//!   entries, caps the prompt at [`AGENT_APP_MODE_PROMPT_MAX_BYTES`] and the
+//!   serialized context at [`AGENT_APP_MODE_CONTEXT_MAX_BYTES`] UTF-8 bytes, and
+//!   adds the ONE key [`AGENT_MODE_KEY`] to the accepted payload. The reporter's
+//!   literals are pinned in lockstep with these constants.
+//! * The reporter's 16384-byte ingress guard ([`BEACON_MAX_BYTES`]) drops the
+//!   `context` first and re-measures, then drops the whole `appMode` key, so the
+//!   snapshot leg still lands within the cap.
+//! * The host RE-VALIDATES the untrusted app value
+//!   ([`read_installed_app_mode`]) and carries it on the reply's additive
+//!   `appMode` key — the READ leg only; absent on a failed leg and on a run reply,
+//!   and never `null` (G-413).
+//! * [`agent_snapshot_value`] strips `appMode` (with `outcomes`) from the accepted
+//!   payload so the reply's `snapshot` stays exactly `{ appId, components }` on
+//!   BOTH legs. [`classify_payload`] is unchanged — `appId` + `components` are
+//!   still required, and there is no second payload kind.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -220,6 +243,21 @@ pub const HOST_RELAY_RUN_ORDER: &str = "runOrder";
 /// `components` are still required by [`classify_payload`] — so this is a key on
 /// the accepted payload, never a second payload kind.
 pub const BEACON_OUTCOMES_KEY: &str = "outcomes";
+
+/// The ONE additive key an app-mode declaration crosses on (Spec #3572 ST-1):
+/// the beacon payload, the reply and the reporter (`AGENT_SEAM_SOURCE`) all name
+/// it `appMode`. ABSENT when the app declares none — never `null` (G-413).
+pub const AGENT_MODE_KEY: &str = "appMode";
+
+/// The app-mode prompt cap, in UTF-8 bytes — the host-side mirror of
+/// `APP_MODE_PROMPT_MAX_BYTES` in `AGENT_SEAM_SOURCE` and `appMode.ts` (4096).
+/// A blank or over-cap prompt drops the whole `appMode` key.
+pub const AGENT_APP_MODE_PROMPT_MAX_BYTES: usize = 4096;
+
+/// The serialized app-mode context cap, in UTF-8 bytes — the host-side mirror
+/// of `APP_MODE_CONTEXT_MAX_BYTES` in `AGENT_SEAM_SOURCE` and `appMode.ts`
+/// (8192). An over-cap context is omitted (prompt-only), never truncated.
+pub const AGENT_APP_MODE_CONTEXT_MAX_BYTES: usize = 8192;
 
 /// The DOM event the run statement dispatches ONE of, per step, into the installed
 /// document (Spec #3433 ST-5). The application's own code answers on it; the seam
@@ -1231,21 +1269,76 @@ struct AgentRequest {
 /// The READ leg populates `snapshot` alone (`snapshot_bound: None`, no outcomes), so
 /// its serialized reply is byte-identical to the shipped one: the run's two keys are
 /// absent, never `null` and never `[]` (G-413).
+/// One app-supplied app-mode declaration as it crosses the installed-agent
+/// contract (Spec #3572 ST-1) — the host's RE-VALIDATED view of the app's
+/// `window.__FREDO_APP_MODE__` declaration.
+///
+/// It is untrusted app data: the prompt is a non-blank string within
+/// [`AGENT_APP_MODE_PROMPT_MAX_BYTES`] UTF-8 bytes and the optional context a
+/// non-blank string within [`AGENT_APP_MODE_CONTEXT_MAX_BYTES`] UTF-8 bytes.
+/// `context` is an ABSENT key when none (G-413) — never `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledAppMode {
+    prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
+}
+
+/// Re-validate and extract the app-supplied `appMode` value from an accepted
+/// beacon payload (Spec #3572 ST-1).
+///
+/// The payload is UNTRUSTED app data: only a non-blank string `prompt` within
+/// [`AGENT_APP_MODE_PROMPT_MAX_BYTES`] UTF-8 bytes is accepted — anything else
+/// drops the whole key. The optional `context` is carried only when it is a
+/// non-blank string within [`AGENT_APP_MODE_CONTEXT_MAX_BYTES`] UTF-8 bytes; a
+/// missing, empty, malformed or over-cap context degrades to prompt-only. Never
+/// panics, never refuses the read: `None` is the absent key.
+fn read_installed_app_mode(payload: &serde_json::Value) -> Option<InstalledAppMode> {
+    let declared = payload.as_object()?.get(AGENT_MODE_KEY)?.as_object()?;
+    let prompt = declared.get("prompt")?.as_str()?;
+    if prompt.trim().is_empty() {
+        return None;
+    }
+    if prompt.len() > AGENT_APP_MODE_PROMPT_MAX_BYTES {
+        return None;
+    }
+    let context = declared
+        .get("context")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .filter(|value| value.len() <= AGENT_APP_MODE_CONTEXT_MAX_BYTES)
+        .map(str::to_string);
+    Some(InstalledAppMode {
+        prompt: prompt.to_string(),
+        context,
+    })
+}
+
 struct AgentLeg {
     snapshot: Option<serde_json::Value>,
     /// The component bound the snapshot was projected to — present IFF the snapshot
     /// came from a RUN report ([`RUN_REPORT_MAX_NODES`]).
     snapshot_bound: Option<usize>,
     outcomes: Vec<InstalledOrderStepOutcome>,
+    /// The re-validated app-mode declaration (Spec #3572 ST-1) — the READ leg
+    /// only; the run leg carries `None`.
+    app_mode: Option<InstalledAppMode>,
 }
 
 impl AgentLeg {
-    /// The shipped READ leg: the snapshot and nothing else.
-    fn snapshot_only(snapshot: serde_json::Value) -> Self {
+    /// A READ leg: the snapshot and, optionally, a re-validated app-mode
+    /// declaration (Spec #3572 ST-1) — absent when the app declares none (never a
+    /// `null` key).
+    fn snapshot_with_app_mode(
+        snapshot: serde_json::Value,
+        app_mode: Option<InstalledAppMode>,
+    ) -> Self {
         Self {
             snapshot: Some(snapshot),
             snapshot_bound: None,
             outcomes: Vec::new(),
+            app_mode,
         }
     }
 }
@@ -1268,6 +1361,10 @@ impl AgentLeg {
 /// Both are ABSENT on a read reply, and `snapshotBound` is present IFF the snapshot
 /// came from a run report — so the bound the post-act observation was projected to
 /// is READ rather than claimed.
+///
+/// `appMode` is the additive app-mode key (Spec #3572 ST-1): present only on a
+/// read reply whose accepted payload carried a valid declaration; absent on a
+/// failed leg, on a run reply, and when the app declares none (G-413).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentReply {
@@ -1283,6 +1380,8 @@ struct AgentReply {
     outcomes: Option<Vec<InstalledOrderStepOutcome>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     snapshot_bound: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_mode: Option<InstalledAppMode>,
 }
 
 /// Build the correlated reply from the leg's outcome and the HOST-read declaration
@@ -1316,6 +1415,7 @@ fn agent_reply(
                 Some(leg.outcomes)
             },
             snapshot_bound: leg.snapshot_bound,
+            app_mode: leg.app_mode,
         },
         Err(failure) => AgentReply {
             request_id: request_id.to_string(),
@@ -1328,6 +1428,7 @@ fn agent_reply(
             orders,
             outcomes: None,
             snapshot_bound: None,
+            app_mode: None,
         },
     }
 }
@@ -1341,8 +1442,9 @@ fn agent_reply(
 /// size/TTL bounds and [`classify_payload`] are reused verbatim — one payload kind,
 /// one channel, no new command and no new capability.
 ///
-/// The snapshot the reply carries is the report with the outcomes key REMOVED, so it
-/// stays exactly `AppSnapshot`-shaped while the outcomes travel under their own key.
+/// The snapshot the reply carries is the report with the non-snapshot keys REMOVED
+/// (`outcomes` — and, Spec #3572 ST-1, `appMode`), so it stays exactly
+/// `AppSnapshot`-shaped while the outcomes travel under their own key.
 fn run_installed_order_steps(
     app: &AppHandle,
     run_id: &str,
@@ -1365,21 +1467,22 @@ fn run_installed_order_steps(
     })?;
     let outcomes = read_order_step_outcomes(&payload, &instructions)?;
     Ok(AgentLeg {
-        snapshot: Some(run_report_snapshot(payload)),
+        snapshot: Some(agent_snapshot_value(payload)),
         snapshot_bound: Some(RUN_REPORT_MAX_NODES),
         outcomes,
+        app_mode: None,
     })
 }
 
-/// The run report's SNAPSHOT half: the accepted payload with [`BEACON_OUTCOMES_KEY`]
-/// removed (Spec #3433 ST-5).
-///
-/// The reply carries the outcomes under their OWN key, so the snapshot it carries
-/// stays exactly `AppSnapshot`-shaped (`{ appId, components }`) — a consumer never
-/// sees a run-only key on the snapshot type.
-fn run_report_snapshot(mut payload: serde_json::Value) -> serde_json::Value {
+/// The reply's SNAPSHOT half: the accepted payload with the two non-snapshot keys
+/// removed — [`BEACON_OUTCOMES_KEY`] (Spec #3433 ST-5) and [`AGENT_MODE_KEY`]
+/// (Spec #3572 ST-1) — so the reply's `snapshot` stays exactly `AppSnapshot`-shaped
+/// (`{ appId, components }`) on BOTH legs: a consumer never sees a run-only or
+/// app-mode key on the snapshot type.
+fn agent_snapshot_value(mut payload: serde_json::Value) -> serde_json::Value {
     if let Some(object) = payload.as_object_mut() {
         object.remove(BEACON_OUTCOMES_KEY);
+        object.remove(AGENT_MODE_KEY);
     }
     payload
 }
@@ -1422,9 +1525,13 @@ fn install_agent_request_listener(app: &AppHandle) {
                 .unwrap_or_default();
             let timeout = Duration::from_millis(BEACON_TIMEOUT_MS);
             let leg = match request.steps.as_deref() {
-                // The shipped READ leg, unchanged.
-                None => request_agent_snapshot(&handle, &request.app_id, timeout)
-                    .map(AgentLeg::snapshot_only),
+                // The shipped READ leg, unchanged — plus the additive `appMode`
+                // key (Spec #3572 ST-1): the accepted payload's declaration is
+                // re-validated here and stripped from the snapshot value.
+                None => request_agent_snapshot(&handle, &request.app_id, timeout).map(|payload| {
+                    let app_mode = read_installed_app_mode(&payload);
+                    AgentLeg::snapshot_with_app_mode(agent_snapshot_value(payload), app_mode)
+                }),
                 // The ACT leg: one run, one correlation, the same uplink.
                 Some(steps) => run_installed_order_steps(
                     &handle,
@@ -2296,7 +2403,7 @@ mod tests {
         assert!(orders.is_empty(), "an absent key declares nothing");
         let wire = serde_json::to_string(&agent_reply(
             "req-a",
-            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
             orders,
         ))
             .expect("serialize");
@@ -2312,7 +2419,7 @@ mod tests {
         assert!(orders.is_empty(), "a declared-empty list is zero actions");
         let wire = serde_json::to_string(&agent_reply(
             "req-b",
-            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
             orders,
         ))
             .expect("serialize");
@@ -2331,7 +2438,7 @@ mod tests {
         assert_eq!(orders.len(), 1, "one declared row is read");
         let wire = serde_json::to_string(&agent_reply(
             "req-c",
-            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
             orders,
         ))
             .expect("serialize");
@@ -2397,7 +2504,7 @@ mod tests {
         assert!(orders.is_empty());
         let wire = serde_json::to_string(&agent_reply(
             "req-e",
-            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
             orders,
         ))
             .expect("serialize");
@@ -2706,9 +2813,10 @@ mod tests {
 
         // The reply carries the bound, and the snapshot stays AppSnapshot-shaped.
         let leg = AgentLeg {
-            snapshot: Some(run_report_snapshot(payload)),
+            snapshot: Some(agent_snapshot_value(payload)),
             snapshot_bound: Some(RUN_REPORT_MAX_NODES),
             outcomes,
+            app_mode: None,
         };
         let reply = agent_reply("req-run", Ok(leg), Vec::new());
         let wire = serde_json::to_string(&reply).expect("serialize");
@@ -2942,7 +3050,7 @@ mod tests {
 
         let wire = serde_json::to_string(&agent_reply(
             "req-1",
-            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
             Vec::new(),
         ))
         .expect("serialize");
@@ -3211,6 +3319,355 @@ mod tests {
             body.matches("record_not_open(app, &id)").count(),
             body.matches("return Err(BeaconFailure::NotOpen)").count(),
             "every NotOpen return is accompanied by its record — no untraced arm"
+        );
+    }
+
+    // ── 10. The app-mode carrier (Spec #3572 ST-1) ───────────────────────────
+
+    /// The host constants and the reporter's literals are ONE contract: every
+    /// binding name the plan pins, in lockstep.
+    #[test]
+    fn the_app_mode_constants_and_the_reporter_literals_are_in_lockstep() {
+        assert_eq!(AGENT_MODE_KEY, "appMode");
+        assert_eq!(AGENT_APP_MODE_PROMPT_MAX_BYTES, 4096);
+        assert_eq!(AGENT_APP_MODE_CONTEXT_MAX_BYTES, 8192);
+        assert_eq!(BEACON_MAX_BYTES, 16384);
+
+        let source = AGENT_SEAM_SOURCE;
+        let literals = [
+            "APP_MODE_GLOBAL = \"__FREDO_APP_MODE__\"".to_string(),
+            "APP_MODE_VERSION = 1".to_string(),
+            format!("APP_MODE_PROMPT_MAX_BYTES = {AGENT_APP_MODE_PROMPT_MAX_BYTES}"),
+            format!("APP_MODE_CONTEXT_MAX_BYTES = {AGENT_APP_MODE_CONTEXT_MAX_BYTES}"),
+            format!("BEACON_MAX_BYTES = {BEACON_MAX_BYTES}"),
+            "function readAppMode(".to_string(),
+            format!("payload.{} = appMode", AGENT_MODE_KEY),
+        ];
+        for literal in &literals {
+            assert!(
+                source.contains(literal),
+                "agent_seam.js must carry `{literal}` — the binding-name lockstep"
+            );
+        }
+        // The app-exposed global is the author contract (read through the
+        // APP_MODE_GLOBAL binding), and the reader is actually CALLED.
+        assert!(source.contains("window.__FREDO_APP_MODE__"));
+        assert!(source.contains("var appMode = readAppMode();"));
+        // The 16384 guard drops the context first, then the whole appMode key.
+        let drop_context = source
+            .find("delete payload.appMode.context")
+            .expect("the guard must drop the context first");
+        let drop_key = source
+            .find("delete payload.appMode;")
+            .expect("the guard must drop the whole appMode key");
+        assert!(
+            drop_context < drop_key,
+            "the context is dropped before the whole appMode key (context {drop_context}, key {drop_key})"
+        );
+        // Non-vacuity: a drifted cap literal is not matched by the exact strings above.
+        assert!(!source.contains("APP_MODE_PROMPT_MAX_BYTES = 4097"));
+        assert!(!source.contains("APP_MODE_CONTEXT_MAX_BYTES = 8193"));
+    }
+
+    /// The absent-key rule (G-413) on the serialized reply: `app_mode: None` carries
+    /// NO `appMode` key, and an absent/malformed app-supplied value drops the key —
+    /// never `null`, never a read failure.
+    #[test]
+    fn the_app_mode_key_is_absent_when_the_app_declares_none_or_malformed() {
+        let wire = serde_json::to_string(&agent_reply(
+            "req-none",
+            Ok(AgentLeg::snapshot_with_app_mode(delivered_snapshot(), None)),
+            Vec::new(),
+        ))
+        .expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        assert!(
+            value.get(AGENT_MODE_KEY).is_none(),
+            "no appMode key when None: {wire}"
+        );
+        assert!(!wire.contains("\"appMode\":null"), "never a null key: {wire}");
+
+        // The host extractor drops every malformed shape (never fails the read).
+        let malformed = [
+            serde_json::json!({ "appId": "x", "components": [] }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": null }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": "not-an-object" }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": [] }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": {} }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": { "prompt": 5 } }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": { "prompt": "   " } }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": { "prompt": "" } }),
+            serde_json::json!({ "appId": "x", "components": [], "appMode": { "context": "{}" } }),
+            serde_json::json!([1, 2, 3]),
+            serde_json::json!("text"),
+        ];
+        for payload in &malformed {
+            assert_eq!(
+                read_installed_app_mode(payload),
+                None,
+                "a malformed appMode must be omitted, never fail the read: {payload}"
+            );
+        }
+    }
+
+    /// The caps are UTF-8 bytes: a 4096-byte prompt (incl. a multi-byte character)
+    /// is accepted verbatim; 4097 drops the whole key; an 8192-byte context is
+    /// carried; 8193/empty/malformed context degrades to prompt-only (context
+    /// ABSENT, never truncated).
+    #[test]
+    fn the_app_mode_prompt_and_context_caps_are_utf8_bytes() {
+        let prompt_4096 = format!("{}é", "a".repeat(4094));
+        assert_eq!(prompt_4096.len(), 4096);
+        let accepted = read_installed_app_mode(&serde_json::json!({
+            "appId": "x",
+            "components": [],
+            "appMode": { "prompt": prompt_4096, "context": "{\"version\":1}" }
+        }))
+        .expect("a 4096-byte prompt is accepted");
+        assert_eq!(accepted.prompt, prompt_4096);
+        assert_eq!(accepted.context.as_deref(), Some("{\"version\":1}"));
+
+        let prompt_4097 = format!("{}é", "a".repeat(4095));
+        assert_eq!(prompt_4097.len(), 4097);
+        assert_eq!(
+            read_installed_app_mode(&serde_json::json!({
+                "appId": "x",
+                "components": [],
+                "appMode": { "prompt": prompt_4097 }
+            })),
+            None,
+            "an over-cap prompt drops the whole appMode key"
+        );
+
+        let context_8192 = "c".repeat(AGENT_APP_MODE_CONTEXT_MAX_BYTES);
+        let context_8193 = "c".repeat(AGENT_APP_MODE_CONTEXT_MAX_BYTES + 1);
+        let at_cap = read_installed_app_mode(&serde_json::json!({
+            "appId": "x",
+            "components": [],
+            "appMode": { "prompt": "p", "context": context_8192 }
+        }))
+        .expect("the prompt survives");
+        assert_eq!(at_cap.context.as_deref(), Some(context_8192.as_str()));
+        let over_cap = read_installed_app_mode(&serde_json::json!({
+            "appId": "x",
+            "components": [],
+            "appMode": { "prompt": "p", "context": context_8193 }
+        }))
+        .expect("the prompt survives an over-cap context");
+        assert_eq!(over_cap.prompt, "p");
+        assert_eq!(
+            over_cap.context, None,
+            "an over-cap context is omitted, never truncated"
+        );
+
+        // Context boundary shapes degrade to prompt-only.
+        for context in [
+            serde_json::json!(null),
+            serde_json::json!(5),
+            serde_json::json!({ "not": "a string" }),
+            serde_json::json!(""),
+            serde_json::json!("   "),
+        ] {
+            let mode = read_installed_app_mode(&serde_json::json!({
+                "appId": "x",
+                "components": [],
+                "appMode": { "prompt": "p", "context": context }
+            }))
+            .expect("the prompt survives");
+            assert_eq!(mode.prompt, "p");
+            assert_eq!(mode.context, None, "context {context} degrades to prompt-only");
+        }
+    }
+
+    /// The reply wire: `appMode` camelCase, `prompt` + optional `context` (absent
+    /// when none — never `null`), read leg only; the snapshot is exactly
+    /// `{ appId, components }` on BOTH legs (appMode + outcomes stripped).
+    #[test]
+    fn the_app_mode_reply_wire_and_the_snapshot_value_are_exact() {
+        let prompt_only = agent_reply(
+            "req-prompt",
+            Ok(AgentLeg::snapshot_with_app_mode(
+                delivered_snapshot(),
+                Some(InstalledAppMode {
+                    prompt: "do the thing".to_string(),
+                    context: None,
+                }),
+            )),
+            Vec::new(),
+        );
+        let wire = serde_json::to_string(&prompt_only).expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        assert!(
+            value.get("app_mode").is_none(),
+            "the wire key is camelCase: {wire}"
+        );
+        let mode = value.get(AGENT_MODE_KEY).expect("appMode present");
+        let keys: Vec<&str> = mode
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["prompt"], "context is an ABSENT key when none");
+        assert_eq!(mode["prompt"], serde_json::json!("do the thing"));
+        assert!(!wire.contains("\"context\":null"), "never a null context: {wire}");
+
+        let with_context = agent_reply(
+            "req-context",
+            Ok(AgentLeg::snapshot_with_app_mode(
+                delivered_snapshot(),
+                Some(InstalledAppMode {
+                    prompt: "do the thing".to_string(),
+                    context: Some("{\"version\":1}".to_string()),
+                }),
+            )),
+            Vec::new(),
+        );
+        let wire = serde_json::to_string(&with_context).expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        let mode = value[AGENT_MODE_KEY].as_object().expect("object");
+        let mut keys: Vec<&str> = mode.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["context", "prompt"]);
+        assert_eq!(value[AGENT_MODE_KEY]["prompt"], serde_json::json!("do the thing"));
+        assert_eq!(value[AGENT_MODE_KEY]["context"], serde_json::json!("{\"version\":1}"));
+
+        // A failed leg carries no appMode key at all.
+        let failed = serde_json::to_string(&agent_reply(
+            "req-f",
+            Err(BeaconFailure::NotOpen),
+            Vec::new(),
+        ))
+        .expect("serialize");
+        assert!(
+            !failed.contains(AGENT_MODE_KEY),
+            "a failed leg carries no appMode: {failed}"
+        );
+
+        // The snapshot value carries NEITHER appMode NOR outcomes (both legs use
+        // the ONE strip helper).
+        let payload = serde_json::json!({
+            "appId": ORDER_APP_ID,
+            "components": [{ "ref": "a", "component": "button", "label": "A", "value": "", "actions": [] }],
+            BEACON_OUTCOMES_KEY: [{ "index": 0, "actionId": "notes.create", "status": "performed" }],
+            AGENT_MODE_KEY: { "prompt": "p", "context": "{}" }
+        });
+        let snapshot = agent_snapshot_value(payload);
+        let object = snapshot.as_object().expect("snapshot object");
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["appId", "components"],
+            "the snapshot is exactly {{appId, components}}: {snapshot}"
+        );
+        assert!(snapshot.get(AGENT_MODE_KEY).is_none());
+        assert!(snapshot.get(BEACON_OUTCOMES_KEY).is_none());
+
+        // A run reply (app_mode None) carries no appMode key either.
+        let run_leg = AgentLeg {
+            snapshot: Some(agent_snapshot_value(serde_json::json!({
+                "appId": ORDER_APP_ID,
+                "components": [],
+                AGENT_MODE_KEY: { "prompt": "p" }
+            }))),
+            snapshot_bound: Some(RUN_REPORT_MAX_NODES),
+            outcomes: Vec::new(),
+            app_mode: None,
+        };
+        let run_wire = serde_json::to_string(&agent_reply("req-run", Ok(run_leg), Vec::new()))
+            .expect("serialize");
+        assert!(
+            !run_wire.contains(AGENT_MODE_KEY),
+            "a run reply carries no appMode: {run_wire}"
+        );
+    }
+
+    /// `classify_payload` is unchanged: a body carrying `appMode` is accepted only
+    /// with `appId` + `components`; the key alone is not a payload.
+    #[test]
+    fn an_app_mode_key_rides_the_one_accepted_payload_kind() {
+        let _guard = locked_store();
+        let now = Instant::now();
+        let nonce = open_nonce_at(now);
+        let body = serde_json::json!({
+            "appId": "qa3572-app-mode",
+            "components": [],
+            AGENT_MODE_KEY: { "prompt": "control the app", "context": "{\"version\":1}" }
+        });
+        let text = serde_json::to_string(&body).expect("serialize");
+        let query = format!("nonce={nonce}&d={}", encode(&text));
+        assert_eq!(
+            ingest(Some(&query), now),
+            BeaconOutcome::Accepted {
+                bytes: text.len(),
+                nodes: 0,
+                kind: BeaconPayloadKind::AgentSnapshot,
+            }
+        );
+        assert!(classify_payload(&body).is_some());
+
+        let app_mode_only = serde_json::json!({
+            "appId": "qa3572-app-mode",
+            AGENT_MODE_KEY: { "prompt": "control the app" }
+        });
+        assert_eq!(
+            classify_payload(&app_mode_only),
+            None,
+            "components is still required — no second payload kind"
+        );
+        let nonce = open_nonce_at(now);
+        let text = serde_json::to_string(&app_mode_only).expect("serialize");
+        let query = format!("nonce={nonce}&d={}", encode(&text));
+        assert_eq!(ingest(Some(&query), now), BeaconOutcome::Malformed);
+    }
+
+    /// The WIRING, by source order (a silent-re-removal guard): the read leg
+    /// extracts the app-mode value BEFORE stripping it from the snapshot, and the
+    /// run leg never carries one.
+    #[test]
+    fn the_read_leg_carries_app_mode_and_the_run_leg_never_does() {
+        const SOURCE: &str = include_str!("beacon.rs");
+        let listener = SOURCE
+            .find("fn install_agent_request_listener(")
+            .expect("the listener must stay");
+        let body = &SOURCE[listener..];
+        let extract_at = body
+            .find("let app_mode = read_installed_app_mode(&payload);")
+            .expect("the read leg must extract the app-mode value");
+        let strip_at = body
+            .find("AgentLeg::snapshot_with_app_mode(agent_snapshot_value(payload), app_mode)")
+            .expect("the read leg must attach the extracted app-mode value");
+        let run_branch_at = body
+            .find("Some(steps) => run_installed_order_steps(")
+            .expect("the run branch must stay");
+        assert!(
+            extract_at < strip_at && strip_at < run_branch_at,
+            "the read leg extracts appMode before the snapshot strip (extract {extract_at}, \
+             strip {strip_at}, run {run_branch_at})"
+        );
+
+        let run = SOURCE
+            .find("fn run_installed_order_steps(")
+            .expect("the run leg must stay");
+        let run_end = SOURCE[run..]
+            .find("\n}\n")
+            .map(|offset| offset + run)
+            .expect("run_installed_order_steps closes");
+        let run_body = &SOURCE[run..run_end];
+        assert!(
+            run_body.contains("app_mode: None,"),
+            "the run leg must never carry an app-mode declaration: {run_body}"
+        );
+        assert!(
+            !run_body.contains("read_installed_app_mode("),
+            "the run leg never reads the app-mode key: {run_body}"
+        );
+        // The snapshot helper replaced the run-only one — one helper for BOTH legs.
+        assert!(SOURCE.contains("fn agent_snapshot_value("));
+        assert!(
+            !SOURCE.contains(&format!("fn {}( ", "run_report_snapshot")),
+            "the run-only snapshot helper is retired — agent_snapshot_value is the ONE strip"
         );
     }
 }
