@@ -1,1 +1,0 @@
-import{r as t,j as o}from"./check-circuit-json-assembly-explosion-collisions-CDCU43YZ-CEINaFa9.js";function c(){return t.useEffect(()=>{window.location.replace(`https://tscircuit.com/${window.location.search}${window.location.hash}`)},[]),o.jsx("a",{href:"https://tscircuit.com/",children:"Continue to tscircuit"})}export{c as LandingPage};

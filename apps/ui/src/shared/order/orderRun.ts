@@ -42,7 +42,8 @@
  *   3. **Renderability is TOTAL** (`canRenderOrderRun`, R-2g). Every run gets
  *      exactly one answer from a discriminated union: renderable, or one of four
  *      named reasons — two of which are the declared BOUNDS
- *      (`ORDER_RUN_MAX_STEPS`, `ORDER_RUN_MAX_STEP_TEXT`). A run that cannot be
+ *      (`ORDER_RUN_MAX_STEPS`, `ORDER_RUN_MAX_STEP_TEXT`, and the `code` payload's
+ *      own `ORDER_RUN_MAX_CODE_BYTES` UTF-8 byte bound). A run that cannot be
  *      shown EXACTLY is refused; it is never clipped, never narrowed to a
  *      renderable subset and never reduced to a `title`-only fallback.
  *
@@ -86,8 +87,25 @@ export const ORDER_RUN_MAX_STEPS = 8;
  * it the step cannot be shown in full, so the run is UNRENDERABLE and refused
  * (never clamped, never clipped): the disclosure grows and wraps, and the
  * dialog's ONE scroll region stays the shipped payload group.
+ *
+ * The `code` payload argument is EXCLUDED from this painted-char budget (it is
+ * never painted in the `name: value` lines); its own bound is the UTF-8 byte
+ * bound `ORDER_RUN_MAX_CODE_BYTES` below.
  */
 export const ORDER_RUN_MAX_STEP_TEXT = 192;
+
+/**
+ * How many UTF-8 BYTES of a `code` payload argument one step may carry.
+ *
+ * Spec #3581 ST-5 (PO Option A) — a declared `code` argument is disclosed
+ * verbatim, never clipped, in the confirmation's ONE scroll region, so it is
+ * bounded by its own UTF-8 byte length rather than by the 192-painted-char
+ * `name: value` budget. Exactly `16_384` bytes is admitted; `16_385` refuses the
+ * run as `unrenderable-args` / `over-budget` BEFORE the gate (the shipped
+ * sentence, no new cause). `''` is admitted at renderability (0 bytes); the
+ * handler's own required-non-empty validation answers after confirmation.
+ */
+export const ORDER_RUN_MAX_CODE_BYTES = 16_384;
 
 /** Which tier the run addresses. Read from the declaration site, never inferred. */
 export type OrderRunTargetTier = 'built-in' | 'installed';
@@ -167,8 +185,10 @@ export type OrderRunRenderability =
       readonly reason: 'unrenderable-args';
       /**
        * `over-budget` — a step's rendered argument text exceeds
-       * `ORDER_RUN_MAX_STEP_TEXT`; `second-payload` — a SECOND step declares the
-       * payload argument, which the dialog's ONE scroll region cannot show.
+       * `ORDER_RUN_MAX_STEP_TEXT`, or a present `code` argument is not a string
+       * or exceeds `ORDER_RUN_MAX_CODE_BYTES` UTF-8 bytes; `second-payload` — a
+       * SECOND step declares the payload argument (`text` OR `code`), which the
+       * dialog's ONE scroll region cannot show.
        */
       readonly cause: 'over-budget' | 'second-payload';
     };
@@ -262,6 +282,25 @@ const ORDER_RUN_STEPS_ARG = 'steps';
  * this constant feeds is `ORDER_RUN_MAX_STEP_TEXT`.
  */
 const ORDER_RUN_PAYLOAD_ARG_NAME = 'text';
+
+/**
+ * The declared argument name that turns a step into a CODE payload disclosure
+ * (Spec #3581 ST-5).
+ *
+ * MIRROR of `ORDER_CODE_PAYLOAD_ARG_NAME` (`OrderConfirmation.tsx`), for the
+ * same purity reason as the `text` mirror above: a pure model module must not
+ * import a React component. A `code` argument is EXCLUDED from the rendered
+ * `name: value` lines and from the 192-painted-char budget; its bound is
+ * `ORDER_RUN_MAX_CODE_BYTES` (UTF-8 bytes of the raw value). A step is
+ * payload-bearing when its args own `text` OR `code` (one per run).
+ */
+const ORDER_RUN_CODE_PAYLOAD_ARG_NAME = 'code';
+
+/**
+ * The global UTF-8 encoder the `code` bound measures with — NO import, so the
+ * committed purity sweep's pattern set still reads zero hits for this module.
+ */
+const UTF8_ENCODER = new TextEncoder();
 
 /**
  * The severity ladder, keyed by the CLOSED vocabulary so a fifth class is a
@@ -364,6 +403,10 @@ const SECOND_PAYLOAD: OrderRunRenderability = Object.freeze({
  * The rendered argument disclosure for ONE step: `name: value` per line, names
  * sorted (so the surface paints a stable order) and lines joined by `\n`.
  *
+ * A `code` argument is EXCLUDED (Spec #3581 ST-5): it is never painted in the
+ * step's `name: value` lines — it is disclosed verbatim in the confirmation's
+ * ONE scroll region and bounded by `ORDER_RUN_MAX_CODE_BYTES` instead.
+ *
  * This is the text `ORDER_RUN_MAX_STEP_TEXT` bounds — the SAME rendering the
  * confirmation paints, so the predicate and the surface cannot disagree about
  * what "rendered" means.
@@ -376,6 +419,7 @@ export function renderOrderRunStepArgs(args: Readonly<Record<string, string>>): 
 function orderRunArgLines(args: Readonly<Record<string, string>>): readonly string[] {
   if (args === null || typeof args !== 'object') return [];
   return Object.keys(args)
+    .filter((name) => name !== ORDER_RUN_CODE_PAYLOAD_ARG_NAME)
     .sort()
     .map((name) => `${name}: ${args[name]}`);
 }
@@ -394,11 +438,22 @@ function renderedArgChars(args: Readonly<Record<string, string>>): number {
   return chars;
 }
 
+/** The UTF-8 byte length of a string (the `code` bound's unit — never chars). */
+function utf8ByteLength(value: string): number {
+  return UTF8_ENCODER.encode(value).length;
+}
+
 /**
  * A TOTAL predicate: can this run be shown EXACTLY as it will be executed?
  *
  * `no-steps` / `step-count` / `unresolved-step` / `unrenderable-args` (with its
  * cause) — exactly one answer, never a partial render and never a subset.
+ *
+ * Per step, in this order: (a) the rendered (non-`code`) argument lines over
+ * `ORDER_RUN_MAX_STEP_TEXT`; (b) a PRESENT own `code` argument that is not a
+ * string or exceeds `ORDER_RUN_MAX_CODE_BYTES` UTF-8 bytes; (c) the step counts
+ * as payload-bearing when its args own `text` OR `code`. (a) and (b) are
+ * checked before (c), so `over-budget` still wins over `second-payload`.
  */
 export function canRenderOrderRun(run: OrderRun): OrderRunRenderability {
   const steps: readonly OrderRunStep[] = run?.steps ?? [];
@@ -412,11 +467,21 @@ export function canRenderOrderRun(run: OrderRun): OrderRunRenderability {
   }
   let payloadSteps = 0;
   for (const step of steps) {
-    if (renderedArgChars(step.args) > ORDER_RUN_MAX_STEP_TEXT) {
+    const args = step.args ?? {};
+    if (renderedArgChars(args) > ORDER_RUN_MAX_STEP_TEXT) {
       return OVER_BUDGET;
     }
-    const args = step.args ?? {};
-    if (Object.prototype.hasOwnProperty.call(args, ORDER_RUN_PAYLOAD_ARG_NAME)) {
+    if (Object.prototype.hasOwnProperty.call(args, ORDER_RUN_CODE_PAYLOAD_ARG_NAME)) {
+      const argsRecord: Readonly<Record<string, unknown>> = args;
+      const code: unknown = argsRecord[ORDER_RUN_CODE_PAYLOAD_ARG_NAME];
+      if (typeof code !== 'string' || utf8ByteLength(code) > ORDER_RUN_MAX_CODE_BYTES) {
+        return OVER_BUDGET;
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(args, ORDER_RUN_PAYLOAD_ARG_NAME) ||
+      Object.prototype.hasOwnProperty.call(args, ORDER_RUN_CODE_PAYLOAD_ARG_NAME)
+    ) {
       payloadSteps += 1;
     }
   }

@@ -29,6 +29,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  ORDER_RUN_MAX_CODE_BYTES,
   ORDER_RUN_MAX_STEPS,
   ORDER_RUN_MAX_STEP_TEXT,
   buildOrderRun,
@@ -941,5 +942,139 @@ describe('Spec #3466 ST-2 — `buildOrderRun` source default, identity immutabil
     expect(run.steps).toHaveLength(9);
     const renderability = canRenderOrderRun(run);
     expect(renderability).toEqual({ renderable: false, reason: 'step-count' });
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3581 ST-5 — bounded `code` payload disclosure (F-CODE-3)             */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3581 ST-5 — bounded code payload disclosure (F-CODE-3)', () => {
+  /** One `changing` step carrying `args` (the QA-authored fixture shape). */
+  function step(args: Readonly<Record<string, unknown>>): OrderRunStep {
+    return stepOf('changing', { args: args as unknown as Readonly<Record<string, string>> });
+  }
+
+  it("declares the code bound as 16_384 UTF-8 bytes and the 'code' payload-argument name mirror", () => {
+    expect(ORDER_RUN_MAX_CODE_BYTES).toBe(16_384);
+    expect(ORDER_RUN_MAX_CODE_BYTES).toBe(16 * 1024);
+    const model = readRepoFile('apps/ui/src/shared/order/orderRun.ts');
+    expect(model).toMatch(/const ORDER_RUN_CODE_PAYLOAD_ARG_NAME\s*=\s*'code'/);
+    const confirmation = readRepoFile(
+      'apps/ui/src/shared/components/companion/OrderConfirmation.tsx',
+    );
+    expect(confirmation).toMatch(/export const ORDER_CODE_PAYLOAD_ARG_NAME\s*=\s*'code'/);
+  });
+
+  it('code is excluded from the rendered argument lines and from the 192-painted-char budget', () => {
+    expect(renderOrderRunStepArgs({ code: 'x'.repeat(1000) })).toBe('');
+    expect(renderOrderRunStepArgs({ name: 'blink', code: 'x'.repeat(1000) })).toBe('name: blink');
+    expect(renderabilityOf([step({ code: 'x'.repeat(1000) })])).toEqual({ renderable: true });
+    expect(renderabilityOf([step({ name: 'n'.repeat(186), code: 'x'.repeat(1000) })])).toEqual({
+      renderable: true,
+    });
+    expect(renderabilityOf([step({ name: 'n'.repeat(187), code: 'x'.repeat(1000) })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+  });
+
+  it('EXACTLY 16_384 UTF-8 bytes of code is admitted and 16_385 refuses as unrenderable-args / over-budget', () => {
+    expect(renderabilityOf([step({ code: 'a'.repeat(16_384) })])).toEqual({ renderable: true });
+    expect(renderabilityOf([step({ code: 'a'.repeat(16_385) })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+    expect(renderabilityOf([step({ code: 'é'.repeat(8192) })])).toEqual({ renderable: true });
+    expect(renderabilityOf([step({ code: 'é'.repeat(8192) + 'a' })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+    expect(renderabilityOf([step({ code: '€'.repeat(5461) + 'a' })])).toEqual({ renderable: true });
+  });
+
+  it('a present non-string code refuses as unrenderable-args / over-budget', () => {
+    for (const value of [42, null, undefined]) {
+      expect(renderabilityOf([step({ code: value })])).toEqual({
+        renderable: false,
+        reason: 'unrenderable-args',
+        cause: 'over-budget',
+      });
+    }
+    expect(renderabilityOf([step({})])).toEqual({ renderable: true });
+  });
+
+  it('a payload-bearing step is one owning text OR code, and a SECOND payload-bearing step refuses second-payload', () => {
+    expect(renderabilityOf([step({ text: 'hello' }), step({ code: 'world' })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'second-payload',
+    });
+    expect(renderabilityOf([step({ code: 'world' }), step({ elementId: 'e1' })])).toEqual({
+      renderable: true,
+    });
+    expect(renderabilityOf([step({ code: 'a' }), step({ code: 'b' })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'second-payload',
+    });
+    expect(renderabilityOf([step({ text: 'hello', code: 'world' })])).toEqual({ renderable: true });
+    expect(renderabilityOf([step({ text: 'hello' }), step({ elementId: 'e1' })])).toEqual({
+      renderable: true,
+    });
+  });
+
+  it('PRECEDENCE: over-budget wins over second-payload, including a code over-bound', () => {
+    expect(renderabilityOf([step({ text: 'hello' }), step({ code: 'a'.repeat(16_385) })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+    expect(renderabilityOf([step({ code: 'a'.repeat(16_385) }), step({ code: 'b' })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+  });
+
+  it('the text payload bound and behaviour are unchanged', () => {
+    expect(renderOrderRunStepArgs({ text: 'x'.repeat(186) })).toHaveLength(192);
+    expect(renderabilityOf([step({ text: 'x'.repeat(186) })])).toEqual({ renderable: true });
+    expect(renderabilityOf([step({ text: 'x'.repeat(187) })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+    expect(renderOrderRunStepArgs({ text: 'hello' })).toBe('text: hello');
+  });
+
+  it('the row is FAILABLE: counting code in the 192 budget or counting characters instead of bytes both read differently', () => {
+    // Real reading: a 1000-char code is renderable — `code` is excluded from the
+    // 192-painted-char `name: value` budget.
+    expect(renderabilityOf([step({ code: 'x'.repeat(1000) })])).toEqual({ renderable: true });
+    // Mutation 1: a budget that included the code line would read `over-budget`.
+    const codeInBudgetLine = `code: ${'x'.repeat(1000)}`;
+    expect(codeInBudgetLine.length).toBeGreaterThan(ORDER_RUN_MAX_STEP_TEXT);
+    expect(renderabilityOf([step({ code: 'x'.repeat(1000) })])).not.toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+
+    // Real reading: 'é' x 8200 = 16 400 UTF-8 bytes (8 200 chars) -> over-budget.
+    const multiByte = 'é'.repeat(8200);
+    expect(multiByte.length).toBe(8_200);
+    expect(new TextEncoder().encode(multiByte).length).toBe(16_400);
+    expect(renderabilityOf([step({ code: multiByte })])).toEqual({
+      renderable: false,
+      reason: 'unrenderable-args',
+      cause: 'over-budget',
+    });
+    // Mutation 2: a char-counting mutant (8 200 <= 16 384) would admit it.
+    expect(multiByte.length <= ORDER_RUN_MAX_CODE_BYTES).toBe(true);
+    expect(renderabilityOf([step({ code: multiByte })])).not.toEqual({ renderable: true });
   });
 });

@@ -24,25 +24,33 @@
  * auto-focus on Confirm — a second confirm path would be a second entry into
  * `confirmOrder`, which is exactly what AC-7's structural chain forbids.
  *
- * ## Spec #3295 ST-5 — `Byte-Faithful Disclosure`
+ * ## Spec #3295 ST-5 — `Byte-Faithful Disclosure` (extended by Spec #3581 ST-5)
  *
- * When (and ONLY when) the action's DECLARATION names the payload argument
- * (`text`), the body gains ONE bordered group between the verb row and the
- * warning:
+ * When (and ONLY when) the action's DECLARATION names a payload argument — the
+ * shipped `text`, or the `code` kind added by Spec #3581 ST-5 — the body gains
+ * ONE bordered group between the verb row and the warning:
  *
  *   - the verbatim payload (`white-space: pre-wrap`, the ONLY scroll region,
  *     `max-height: 132px`) with every non-printable byte substituted in place as
  *     `\xNN`, so a trailing CR is legible rather than invisible;
- *   - the named submit row (`data-order-submit="0d"`), because the executor
- *     appends `\r` after the payload;
- *   - the byte summary row (size, line count, control bytes);
- *   - the attribution line carrying `data-order-session`.
+ *   - for the `text` kind ONLY: the named submit row (`data-order-submit="0d"`),
+ *     because the terminal executor appends `\r` after the payload, and the
+ *     attribution line carrying `data-order-session`;
+ *   - the byte summary row (size, line count, control bytes) for either kind.
+ *
+ * The payload KIND is declaration-driven (`declaredPayloadArgName`): `'text'`
+ * when the declaration names `text` (text precedence), else `'code'` when it
+ * names `code`, else `null` (no group). The `code` kind labels the group
+ * `The circuit code that will be applied`, keeps the code verbatim in the SAME
+ * ONE scroll region (never clipped), and renders NO submit row and NO session
+ * attribution — a circuit code edit appends no `0x0D` and is not typed into a
+ * terminal session.
  *
  * Three renderings, all total: **present** (a non-empty string), **empty**
- * (`''` ⇒ `(empty)` and the loud "Enter goes to whatever is already at the
- * prompt" line — an empty payload is ADMITTED and writes exactly one byte
- * `0x0D`), and **missing** (absent/non-string ⇒ `(missing)`, and NO submit row,
- * because that claim would be false).
+ * (`''` ⇒ `(empty)` and the loud line — for `text`, an empty payload is ADMITTED
+ * and writes exactly one byte `0x0D`; for `code`, the handler rejects empty code
+ * after confirmation), and **missing** (absent/non-string ⇒ `(missing)`, and NO
+ * submit row, because that claim would be false).
  *
  * A payload-less action renders **exactly as it does today** — the group, the
  * widening, the extra focus stop and the block are all conditional on the
@@ -159,6 +167,8 @@ export function orderConfirmationConfirmLabel(label: string): string {
 
 /** The declared argument name that turns this dialog into a payload disclosure. */
 export const ORDER_PAYLOAD_ARG_NAME = 'text';
+/** The declared argument name for the CODE payload kind (Spec #3581 ST-5). */
+export const ORDER_CODE_PAYLOAD_ARG_NAME = 'code';
 /** The declared argument name the attribution line names (the bound session, C7). */
 export const ORDER_SESSION_ARG_NAME = 'sessionId';
 
@@ -184,6 +194,14 @@ export const ORDER_PAYLOAD_EMPTY_LINE =
   'Nothing is typed first - Enter goes to whatever is already at the prompt.';
 /** The missing payload's line: nothing can be typed at all. */
 export const ORDER_PAYLOAD_MISSING_LINE = 'The text did not arrive - nothing can be typed.';
+
+/** The code group's own label (Spec #3581 ST-5). */
+export const ORDER_CODE_PAYLOAD_LABEL = 'The circuit code that will be applied';
+/** The empty code's loud line: nothing will be applied. */
+export const ORDER_CODE_PAYLOAD_EMPTY_LINE = 'The circuit code is empty - nothing will be applied.';
+/** The missing code's line: there is nothing to apply. */
+export const ORDER_CODE_PAYLOAD_MISSING_LINE =
+  'The circuit code did not arrive - there is nothing to apply.';
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -364,39 +382,57 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
   // The DECLARATION that decides the shipped payload group. For a run the subject is the
   // run's payload-bearing STEP (the model refuses a SECOND one), so a one-step payload
   // run renders the shipped group exactly as the single action did — and the group stays
-  // the dialog's ONE scroll region in every state.
-  function declaresPayloadArg(appId: string, actionId: string): boolean {
-    return (
-      readOrderAction(appId, actionId)?.args.some(
-        (argument) => argument.name === ORDER_PAYLOAD_ARG_NAME,
-      ) ?? false
-    );
+  // the dialog's ONE scroll region in every state. The payload KIND is declaration-driven
+  // with `text` precedence (Spec #3581 ST-5): `text`, else `code`, else none.
+  function declaredPayloadArgName(appId: string, actionId: string): 'text' | 'code' | null {
+    const declaration = readOrderAction(appId, actionId);
+    if (declaration === null) return null;
+    if (declaration.args.some((argument) => argument.name === ORDER_PAYLOAD_ARG_NAME)) {
+      return 'text';
+    }
+    if (declaration.args.some((argument) => argument.name === ORDER_CODE_PAYLOAD_ARG_NAME)) {
+      return 'code';
+    }
+    return null;
   }
 
   const payloadStep: OrderRunStep | null =
     runSteps === null
       ? null
-      : (runSteps.find((step) => declaresPayloadArg(run?.appId ?? '', step.actionId)) ?? null);
-  const declaresPayload =
-    run === null ? declaresPayloadArg(invocation.appId, invocation.actionId) : payloadStep !== null;
+      : (runSteps.find(
+          (step) => declaredPayloadArgName(run?.appId ?? '', step.actionId) !== null,
+        ) ?? null);
+  const payloadKind: 'text' | 'code' | null =
+    run === null
+      ? declaredPayloadArgName(invocation.appId, invocation.actionId)
+      : payloadStep === null
+        ? null
+        : declaredPayloadArgName(run.appId, payloadStep.actionId);
+  const payloadDeclared = payloadKind !== null;
   const subjectArgs: Readonly<Record<string, string>> =
     run === null ? invocation.args : (payloadStep?.args ?? {});
+  const payloadArgName =
+    payloadKind === 'code' ? ORDER_CODE_PAYLOAD_ARG_NAME : ORDER_PAYLOAD_ARG_NAME;
 
-  const rawPayload: unknown = declaresPayload
-    ? (subjectArgs[ORDER_PAYLOAD_ARG_NAME] as unknown)
+  const rawPayload: unknown = payloadDeclared
+    ? (subjectArgs[payloadArgName] as unknown)
     : undefined;
   // Present = a string; missing = absent or not a string. `''` is a STRING and is
   // therefore the ADMITTED empty payload (C4), not a missing one.
   const payload = typeof rawPayload === 'string' ? rawPayload : null;
-  const payloadDeclared = declaresPayload;
   const payloadMissing = payloadDeclared && payload === null;
   const payloadEmpty = payload === '';
   const payloadBytes = payload === null ? 0 : UTF8_ENCODER.encode(payload).length;
 
-  const rawSession: unknown = payloadDeclared
-    ? (subjectArgs[ORDER_SESSION_ARG_NAME] as unknown)
-    : undefined;
+  const rawSession: unknown =
+    payloadKind === 'text' ? (subjectArgs[ORDER_SESSION_ARG_NAME] as unknown) : undefined;
   const sessionId = typeof rawSession === 'string' ? rawSession : '';
+
+  const payloadLabel = payloadKind === 'code' ? ORDER_CODE_PAYLOAD_LABEL : ORDER_PAYLOAD_LABEL;
+  const payloadMissingLine =
+    payloadKind === 'code' ? ORDER_CODE_PAYLOAD_MISSING_LINE : ORDER_PAYLOAD_MISSING_LINE;
+  const payloadEmptyLine =
+    payloadKind === 'code' ? ORDER_CODE_PAYLOAD_EMPTY_LINE : ORDER_PAYLOAD_EMPTY_LINE;
 
   const blockText = payloadMissing
     ? ORDER_PAYLOAD_MISSING_GLYPH
@@ -437,7 +473,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
       }}
     >
       <Portal>
-        <Dialog.Backdrop bg="overlay.scrim" />
+        <Dialog.Backdrop bg="overlay.scrim" _motionReduce={{ animation: 'none !important' }} />
         <Dialog.Positioner zIndex="modal">
           <Dialog.Content
             data-testid={ORDER_CONFIRMATION_TESTID}
@@ -563,11 +599,11 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                       // block grows and wraps (GAP-6), the payload group stays the dialog's
                       // ONE scroll region.
                       const payloadText =
-                        declaresPayload &&
+                        payloadKind !== null &&
                         payloadStep !== null &&
                         payloadStep.index === step.index
-                          ? typeof (step.args ?? {})[ORDER_PAYLOAD_ARG_NAME] === 'string'
-                            ? ((step.args ?? {})[ORDER_PAYLOAD_ARG_NAME] as string)
+                          ? typeof (step.args ?? {})[payloadArgName] === 'string'
+                            ? ((step.args ?? {})[payloadArgName] as string)
                             : null
                           : null;
                       return (
@@ -647,7 +683,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                             </Text>
                           ) : null}
 
-                          {payloadText !== null ? (
+                          {payloadText !== null && payloadKind === 'text' ? (
                             <Text fontFamily="mono" fontSize="12px" color="fg.default">
                               {`Then Enter - \\x${ORDER_SUBMIT_SEQUENCE_HEX}, 1 byte.`}
                             </Text>
@@ -682,7 +718,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                   gap="6px"
                 >
                   <Text color="fg.muted" fontSize="11px" lineHeight="1.4">
-                    {ORDER_PAYLOAD_LABEL}
+                    {payloadLabel}
                   </Text>
 
                   {/*
@@ -693,7 +729,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                   */}
                   <chakra.div
                     role="group"
-                    aria-label={ORDER_PAYLOAD_LABEL}
+                    aria-label={payloadLabel}
                     tabIndex={0}
                     data-order-payload={payload === null ? undefined : JSON.stringify(payload)}
                     data-order-payload-bytes={payload === null ? undefined : payloadBytes}
@@ -720,17 +756,17 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
 
                   {payloadMissing ? (
                     <Text fontSize="12px" fontWeight="600" color="fg.default">
-                      {ORDER_PAYLOAD_MISSING_LINE}
+                      {payloadMissingLine}
                     </Text>
                   ) : null}
 
                   {payloadEmpty ? (
                     <Text fontSize="12px" fontWeight="600" color="fg.default">
-                      {ORDER_PAYLOAD_EMPTY_LINE}
+                      {payloadEmptyLine}
                     </Text>
                   ) : null}
 
-                  {payload !== null ? (
+                  {payloadKind === 'text' && payload !== null ? (
                     <Box
                       borderTopWidth="1px"
                       borderColor="border.subtle"
@@ -759,7 +795,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                 </Box>
               ) : null}
 
-              {payloadDeclared ? (
+              {payloadKind === 'text' ? (
                 <Text
                   mt="3"
                   color="fg.muted"

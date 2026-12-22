@@ -25,6 +25,49 @@
         "risk": "read",
         "undoable": false,
         "args": []
+      },
+      {
+        "id": "tscircuit.design.create",
+        "label": "Create design",
+        "description": "Create a new design in the editor, optionally with a name and starting circuit code. Can be undone through the editor's own undo.",
+        "risk": "changing",
+        "undoable": true,
+        "args": [
+          { "name": "name", "type": "string", "required": false },
+          { "name": "code", "type": "string", "required": false }
+        ]
+      },
+      {
+        "id": "tscircuit.code.edit",
+        "label": "Edit circuit code",
+        "description": "Replace the circuit code of the current design. Can be undone through the editor's own undo.",
+        "risk": "changing",
+        "undoable": true,
+        "args": [
+          { "name": "code", "type": "string", "required": true }
+        ]
+      },
+      {
+        "id": "tscircuit.design.save",
+        "label": "Save design",
+        "description": "Save the current design as a copy in the editor's local backend.",
+        "risk": "changing",
+        "undoable": false,
+        "consequence": "Replaces a previously saved copy of this design.",
+        "args": [
+          { "name": "name", "type": "string", "required": false }
+        ]
+      },
+      {
+        "id": "tscircuit.design.load",
+        "label": "Load design",
+        "description": "Open a saved design from the editor's local backend, replacing the design currently open.",
+        "risk": "destructive",
+        "undoable": false,
+        "consequence": "Replaces the design currently open; unsaved changes are lost.",
+        "args": [
+          { "name": "designId", "type": "string", "required": true }
+        ]
       }
     ]
   }
