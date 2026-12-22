@@ -586,6 +586,20 @@ instrument whose subject is produced by a later sub-task states its first-green 
 command, the earliest point instrument and subject coexist — and reports an instrument failure
 distinctly from a subject result. If you hold no run grant for what you author, say so.
 
+**Self-test parity for a live probe (G-674).** #3584's PowerShell export probe carried a first-green
+self-test (comparator legs, escaping, a loopback listener) that read green, and its matrix action's
+first run then reported fifteen instrument reds. Each lay in a path the self-test never entered:
+the matrix threw away a shared helper's return where the self-test kept it, so the helper's printed
+lines disappeared; the seed file was written with the host shell's default encoding and the
+backend's parser rejected it; and an accepted-path boundary vector was copied from the contract's
+total-length ceiling into a single path segment that the filesystem caps at 255. A probe's
+self-test must therefore walk the matrix's own routes — the same helper invocation shape for the
+same discard or capture form, the same seed path read back through the product's parser, and every
+boundary vector the matrix checks. Measure a platform limit on the host instead of deriving it from
+a contract's summary number, and when the product binary is built by a later capsule, prove those
+routes against a fixture or the pre-change binary. The committed-tests execution grant is yours:
+run the parity pass before the tester's round so a harness repair never costs a verification cycle.
+
 **State shape and gate classes (G-397, G-403, G-366).** A reshaped piece of state gets a row per
 migrated consumer that acts on the whole set and commits exactly one undo step; a primary-only row
 passes against a consumer still reading the derived mirror. A gate class spanning components gets a

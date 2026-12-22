@@ -461,6 +461,13 @@ The long form of the receipt rules the playbook states in one line each.
   reading (G-421, G-436).** The previous round is on `origin/main`, so an empty diff means the path is
   PRESENT and equal. To prove presence read the path at the tip; to prove the round's delta diff
   against the round's own pre-merge base.
+- **A plan-listed row is carried by its OWN evidence line, never by a cross-reference (#3584).** The
+  audit of #3584 recorded a reporting gap: the plan's acknowledgement-gate live row (F-96) had no
+  line of its own in the verdict — its clause was cross-referenced inside a sibling row and in the
+  residual notes, so a reader scoring the plan against the verdict could not find its observed
+  reading and the Auditor had to re-derive it. When a plan-listed row's live leg was not driven,
+  post the row by its id as UNVERIFIED with the reason; never fold it into a sibling row's prose or
+  a Caveats bullet.
 
 ## evidence-channel
 

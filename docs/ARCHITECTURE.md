@@ -1383,7 +1383,7 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   on mount and on any install/remove/disable, so a cold boot registers the surfaces without a manual
   re-read.
 
-- **The tscircuit editor's companion control — the first third-party app with a declared order surface and an app mode (Spec #3507, Slice 1: the read surface; Spec #3581: the editing surface and the bounded `code` disclosure).**
+- **The tscircuit editor's companion control — the first third-party app with a declared order surface and an app mode (Spec #3507, Slice 1: the read surface; Spec #3581: the editing surface and the bounded `code` disclosure; Spec #3584: the offline export substrate).**
   The shipped tscircuit editor package (`third-party-apps/tscircuit-editor/`, appId
   `tscircuit-editor`, `manifestVersion: 4`) declares **six** order actions in its own
   `capabilities.orderActions` — the two Slice 1 read rows and the four editing rows added by
@@ -1397,9 +1397,11 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   false`, args `name` optional, consequence `Replaces a previously saved copy of this design.`)
   and `tscircuit.design.load` (label `Load design`, `risk: "destructive"`, `undoable: false`, args
   `designId` required, consequence `Replaces the design currently open; unsaved changes are
-  lost.`). No other action is declared — `tscircuit.export.manufacture` is **not** declared on
-  this slice (it moved to the follow-up export slice #3584), and this slice ships no export
-  bridge method, export backend route or bundled converter; a non-`read` action declares a
+  lost.`). No other action is declared — `tscircuit.export.manufacture` is **not** declared yet
+  (it stays on the follow-up export slice, child #3587); Spec #3584 (Slice 2B-1) shipped the
+  offline export substrate — bridge v3 `exportManufacture`, the local-backend
+  `POST /api/exports/write` route and the bundled `circuit-json-to-*` converters (below) — with
+  no action declaration or `fredo-order-step` handler arm; a non-`read` action declares a
   `consequence` iff it is not undoable. **Catalogue visibility reads the ONE published declaration
   source per call:** the host validates the six rows against
   `applications/installed_apps/order_actions.rs` and resolves the declaration per call through
@@ -1428,9 +1430,9 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   when the bridge is absent (prompt-only); the prompt is the exact literal within 4096 bytes and
   the serialized context stays within 8192 bytes, and the context reaches the bound turn through
   the shipped `[grounding?, screen-context?, catalogue?, persona, app-mode?, user]` slot order.
-  **The editor control bridge is `version: 2` and carries the write/undo half**
-  (`window.__FREDO_TSCIRCUIT_EDITOR__`, added to `scripts/tscircuit-app/upstream.patch` and the
-  regenerated bundle):
+  **The editor control bridge is `version: 3` (Spec #3584 adds `exportManufacture`) and carries
+  the write/undo half** (`window.__FREDO_TSCIRCUIT_EDITOR__`, added to
+  `scripts/tscircuit-app/upstream.patch` and the regenerated bundle):
   `getState()` returns the editor's in-memory `designName`, `files[{path, content}]`,
   `mainFilePath`, `currentFile`, `previewStatus`, `previewError`, `lastRunCode` and
   `hasCircuitJson` plus Spec #3581's `savedDesigns[{designId, name}]` sorted by `designId`
@@ -1469,8 +1471,8 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   `handler-error` and `action_not_declared`; invalid arguments answer `{ status: 'failed', detail:
   'invalid-arguments' }` without calling the bridge, a missing bridge or method answers `{ status:
   'refused', detail: 'editor-unavailable' }`, a thrown call answers `{ status: 'failed', detail:
-  'handler-error' }`, and any undeclared id (including the moved `tscircuit.export.manufacture`)
-  answers `{ status: 'refused', detail: 'action_not_declared' }`. **Reads run unconfirmed and
+  'handler-error' }`, and any undeclared id (including `tscircuit.export.manufacture`, which is
+  not declared yet — child #3587) answers `{ status: 'refused', detail: 'action_not_declared' }`. **Reads run unconfirmed and
   change nothing:** the shipped gate grants a `read` with no confirmation dialog and no grant
   minted or consumed, and neither read action writes a design file or persisted state — while the
   app-mode prompt and context are information, not authority (they add no action, change no risk
@@ -1497,7 +1499,27 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   missing/invalid id, `404 not_found` when no saved copy exists). A saved copy uses the working
   design's own `designs/default.json` shape, the existing `/api/files/*` flow and the working
   file shape are unchanged, and save/load write only through this local backend under the
-  editor's #3504 local-backend consent. **The bounded `code` payload-style disclosure is the one
+  editor's #3504 local-backend consent. **The offline fabrication-export substrate (Spec #3584,
+  Slice 2B-1) extends the same bridge and local backend:** bridge v3 adds
+  `exportManufacture(args?: { format?: string })` — format `all` (default) | `gerber` | `bom` |
+  `pnp`, composing `gerber/<filename>`, `bom.csv` and `pick_and_place.csv` from the retained
+  `lastCircuitJson` and resolving `{ status: 'performed', exportId, files }` or
+  `{ status: 'failed', detail }` with detail one of `invalid-arguments`, `unsupported-format`,
+  `no-circuit`, `backend-unavailable`, `handler-error`, never rejecting — and the local backend
+  serves `POST /api/exports/write` behind the same loopback bearer gate: it validates the export
+  id and every `files[{ path, content }]` relative POSIX path (containment; all validation
+  before any directory creation or write) and writes under
+  `$FREDO_LOCAL_BACKEND_DATA_DIR/exports/<designId>/<exportId>/` with `designId =
+  design_slug(<working design's current name>)` falling back to `default`. The
+  `circuit-json-to-gerber`, `circuit-json-to-bom-csv` and `circuit-json-to-pnp-csv` converters
+  are bundled into the editor bundle — exact-pinned dependencies plus
+  `src/fredo-export-converters.ts` in `scripts/tscircuit-app/upstream.patch`, installed through
+  the shipped `globalThis.tscircuitDynamicImportResolver(name, fallback)` seam so non-converter
+  module ids fall through — so the editor's own Fabrication Files flow and the bridge compose
+  fabrication files with no `/api/<name>/latest/+esm` or external request. **Named limitation:**
+  `exportManufacture` has no caller on #3584 (the declared `tscircuit.export.manufacture` row and
+  its `fredo-order-step` handler arm are child #3587); the editor's own Fabrication Files control
+  flow exercises the bundled converters live. **The bounded `code` payload-style disclosure is the one
   deliberate gate amendment (Spec #3581, PO Option A):** the shipped run renderability bounds
   every step's rendered arguments at `ORDER_RUN_MAX_STEP_TEXT` = 192 painted chars
   (`apps/ui/src/shared/order/orderRun.ts`); a declared `code` argument is instead admitted as a
