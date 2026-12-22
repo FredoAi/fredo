@@ -2,7 +2,9 @@
 
 > Standardized boilerplate (`.opencode/tests/README.md`) adapted to the app-mode feature
 > (Spec #3508, Part 1 — built-in leg). **Policy: live** (declared once in the plan's
-> `## QA Expert`).
+> `## QA Expert`). **Spec #3572 (Part 2 — third-party leg)** adds S-9 and S-10 below (the
+> third-party app-mode fixture quick path and its no-app-mode control); S-1..S-8 stay the
+> built-in smoke.
 >
 > **Prerequisites:** the spec-branch isolated env is Up (`dev-env.ps1 -Action Up` with this
 > issue's env id and slot, dev-environment skill), the companion is ON at the seat, the
@@ -62,6 +64,12 @@
   (which runs `sdk-pin-guard.mjs` + tsc + vite build).
   **Expected:** exit 0, zero TypeScript errors, SDK pin unchanged, `sdk-pin-guard` reporting one
   importer of `@ui-sdk/*` (`shared/app-agent/index.ts`). Record the exit code and output tail.
+
+- [ ] **S-9: Feature quick path — a third-party installed app's app-mode data reaches a bound turn.** Build the fixture (`node .opencode/tests/app-mode/fixtures/build-app-mode-fixture.mjs --out .opencode/tmp/3572/fixtures/packages`), install `qa3572-app-mode-1.0.0.zip` (`installed_app_install { archivePath, acknowledgement: "third-party-insecure-v1" }`), open it (`installed_app_open { appId: "qa3572-app-mode", acknowledge: true }`), teleport the companion into `installed-qa3572-app-mode` (`launcher-installed-app-send-over` in `main`), settle the population read, submit a bound turn (a prompt naming no app), read the newest `companion.injection` span via the telemetry-query skill and the host-window a11y tree via `window-a11y.ps1 -TitleLike "QA3572"`.
+  **Expected:** `appId='qa3572-app-mode'`, `boundHostingId='installed-qa3572-app-mode'`, `appModePromptBytes` equal to the generator's printed prompt byte count (> 0), `appModeContextBytes` > 0, `appModeContextDigest` non-empty, `appModeContextOmitted` false; the reply surface is non-empty; the fixture mirror reads `QA3572-READS n=<k> value=read-<k>`; `orderSurfaceScope='host'` with `orderActionCount=1` (the fixture's declared `appmode.mark`).
+
+- [ ] **S-10: Feature quick path — control: a third-party installed app with no app-mode provider reads zero app mode.** Build `qa3564-relay` (`node .opencode/tests/installed-apps-host/fixtures/build-relay-fixture.mjs --out .opencode/tmp/3572/fixtures/packages`), install + open it, teleport the companion into `installed-qa3564-relay`, submit a bound turn, read the newest span.
+  **Expected:** `appId='qa3564-relay'`, `appModePromptBytes` 0, `appModeContextBytes` 0, `appModeContextDigest` `''`, `appModeContextOmitted` false; the turn settles (reply non-empty, no `Error:`/`Uncaught`); `orderSurfaceScope='host'`, `orderActionCount=1` (its registered `relay.mark`), `orderSurfaceDigest` non-empty.
 
 ---
 
