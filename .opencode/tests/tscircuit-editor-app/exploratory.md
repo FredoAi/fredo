@@ -233,3 +233,42 @@
   the addon scan / host declaration read refuse the declaration fail-closed (no `orders` key, zero
   rows, no catalogue) rather than accept a malformed row? Record the refusal code and the catalogue
   count (F-43/F-65).
+
+## Slice 2B-1 (Spec #3584) — exploratory probes
+
+> Prompts, not scripts — record the command, the reading and the tree condition. Pre-state as in
+> `README.md`; the harness first-green leg (`tscircuit-export-probe.ps1 -Action SelfTest`)
+> before the first live probe. A confirmed finding promotes to `functional.md` as a new `F-` case
+> (keep the origin note).
+
+- [ ] **E-39: Windows filesystem edge on an accepted-but-unwritable path.** The containment rule
+  rejects backslash/colon/control chars but not Windows reserved device names or trailing dot/space
+  segments (`bom.csv.`, `CON`, `aux.txt`). Run the harness against a scratch instance, or POST such
+  a path to a running backend with the app's token unavailable — use the harness by adding a
+  scratch data dir? Only if a QA-run probe exists: record whether the write fails with `500
+  internal_error` (an fs failure mapped by the existing `Io` arm, no file written) or is refused
+  400. Either is a recorded reading; it is NOT an AC failure (the contract's containment predicate
+  does not name these). Report any write OUTSIDE the export directory as a finding (F-82/F-83).
+- [ ] **E-40: the route harness against the pre-change binary.** If an older
+  `tscircuit-backend.exe` copy exists (a scratch copy from `origin/main`, built in a throwaway
+  worktree), run `tscircuit-export-probe.ps1 -Exe <old exe> -Action ExportMatrix`: does the
+  positive control go RED (`write-valid-status FAIL expected=[200] actual=[404]`) while the
+  harness still reports a clean matrix otherwise? This is the harness's own defect-world
+  discrimination control (G-476/G-520). Record the failing case names; a harness that passes
+  against the old binary is an instrument defect (G-315).
+- [ ] **E-41: same `export_id` across two different `designId`s.** With two working design names
+  (seed `designs/default.json` name A, write, then rewrite the design name to B and restart the
+  scratch instance — the harness's own scratch dir), POST the SAME `export_id`: are the files
+  written under `exports/<slugA>/<exportId>/` and `exports/<slugB>/<exportId>/` separately (the
+  target includes `designId`), with no overwrite across designs? Record the two paths (F-80).
+- [ ] **E-42: a body just over the 64 MiB cap sent with a real body vs header-only.** The harness
+  sends a header-only `Content-Length: 67108865` request. Record whether a client that actually
+  streams 64 MiB+1 of bytes gets the 413 response and a closed connection without the server
+  buffering the whole body (the `read_request` header check refuses before reading). Any hang over
+  the `READ_TIMEOUT_MS` or a 500 is a finding (F-83).
+- [ ] **E-43: the editor's Fabrication Files flow while the backend is stopped (consent revoked).**
+  With the editor open in `running`, revoke `high-risk.local-backend` (F-31) so the shell reloads
+  to `consent_required`, then re-open/grant and retry the Download → `Fabrication Files` click.
+  Does the first attempt (no backend) fail cleanly without a stuck busy toast, and does the
+  post-grant attempt compose with zero `/api/circuit-json-to-*` lines? Record the toasts, access
+  log and UIA (F-91).
