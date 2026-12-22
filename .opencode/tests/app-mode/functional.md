@@ -689,7 +689,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 
 ### R-1 (AC1) — the third-party boundary holds
 
-- [ ] **F-36 (Q-01 · R-1a, ST-1 / ST-2 / ST-3) `[structural]` — the carrier is the additive `appMode` key on the shipped installed-agent pair; no new command, capability, CSP or transport.**
+- [x] **F-36 (Q-01 · R-1a, ST-1 / ST-2 / ST-3) `[structural]` — the carrier is the additive `appMode` key on the shipped installed-agent pair; no new command, capability, CSP or transport.**
   Tree: spec-branch tip; base `origin/main`. Drive: `git diff --name-only origin/main -- apps/tauri/src-tauri`;
   `git diff origin/main -- apps/tauri/src-tauri/capabilities apps/tauri/src-tauri/src/runtime apps/tauri/src-tauri/src/lib.rs apps/tauri/src-tauri/src/applications/installed_apps/scheme.rs apps/tauri/src-tauri/src/applications/installed_apps/mod.rs apps/tauri/src-tauri/src/applications/installed_apps/manifest.rs apps/ui/package.json pnpm-lock.yaml`;
   read `apps/ui/src/shared/window-system/platformChords.ts`; `pnpm --filter @fredo/ui build`.
@@ -707,7 +707,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   capability entry → the name-only diff names a second path / the preservation diff is non-empty.
   **Edge:** base named `origin/main`; `mod.rs`/`manifest.rs` are untouched by ST-1.
 
-- [ ] **F-37 (Q-02 · R-1b, ST-1) `[seam]` — the host re-validates app-supplied appMode; the snapshot value strips `appMode` + `outcomes`; caps lockstep.**
+- [x] **F-37 (Q-02 · R-1b, ST-1) `[seam]` — the host re-validates app-supplied appMode; the snapshot value strips `appMode` + `outcomes`; caps lockstep.**
   Tree: spec-branch tip. Drive: the ST-1 `beacon.rs` unit pins —
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib beacon` (run before the dev env
   is Up — an up `fredo.exe` can hold the build).
@@ -728,7 +728,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   the lockstep pin reddens. **Edge:** 4096/8192 exact boundary with a multi-byte character; non-string
   prompt; `appMode: {}`; run-leg payload.
 
-- [ ] **F-38 (Q-03 · R-1b, ST-3) `[seam]` — the #3463 warning/acknowledgement gate and the #3502 hosting model are unchanged for an installed-origin bound turn.**
+- [x] **F-38 (Q-03 · R-1b, ST-3) `[seam]` — the #3463 warning/acknowledgement gate and the #3502 hosting model are unchanged for an installed-origin bound turn.**
   Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/CompanionEntity.installedAppHostGate.test.tsx src/shared/app-agent/__tests__/installedRunOrdering.test.ts src/shared/order/__tests__/orderInstalledCrossing.test.ts src/shared/app-intelligibility/__tests__/screenContext.snapshot.test.ts`;
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib capability_guard`.
   **Expected:** every named pin stays green unchanged; the installed host window still gates on the
@@ -740,7 +740,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   `appMode` is non-null → the gate pin reddens. **Edge:** installed host window with app mode present;
   built-in app-mode control unchanged (F-1/F-12/F-34).
 
-- [ ] **F-39 (Q-04 · R-1c, ST-1 / ST-2) `[seam]` — absent / empty / malformed / over-cap / unreadable app-mode data omits the `appMode` key on the beacon payload and the reply (never `null`), and never fails the read.**
+- [x] **F-39 (Q-04 · R-1c, ST-1 / ST-2) `[seam]` — absent / empty / malformed / over-cap / unreadable app-mode data omits the `appMode` key on the beacon payload and the reply (never `null`), and never fails the read.**
   Tree: spec-branch tip. Drive: the app-mode arms in `.opencode/tests/order-run/seam-run-harness.mjs`
   (`powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/order-run/seam-run-harness.mjs"`)
   + the ST-1 `--lib beacon` pins + the ST-2 `__tests__` consumer pins.
@@ -760,7 +760,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 
 ### R-2 (AC2) — registered through Fredo's own seam, live and bounded
 
-- [ ] **F-40 (Q-05 · R-2a, ST-2) `[seam]` — the built-in app-mode seam and the bridge snapshot are unchanged (control).**
+- [x] **F-40 (Q-05 · R-2a, ST-2) `[seam]` — the built-in app-mode seam and the bridge snapshot are unchanged (control).**
   Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/app-agent/__tests__/appMode.test.ts src/shared/app-agent/__tests__/agentBridge.test.ts`.
   **Expected:** `APP_MODE_PROMPT_MAX_BYTES` 4096, `APP_MODE_CONTEXT_MAX_BYTES` 8192, `APP_MODE_MAX_BYTES`
   16384; `registerAppMode` last-wins + identity-guarded idempotent disposer; hidden/secret excluded;
@@ -770,7 +770,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   **Mutation:** add `appMode` to `AgentBridgeSnapshot` → the key-set assertion reddens. **Edge:** blank
   appId; unregistered app; two registrations.
 
-- [ ] **F-41 (Q-06 · R-2b, ST-1) `[seam]` — the reporter reads `window.__FREDO_APP_MODE__` FRESH on every report and carries `appMode` on the beacon payload.**
+- [x] **F-41 (Q-06 · R-2b, ST-1) `[seam]` — the reporter reads `window.__FREDO_APP_MODE__` FRESH on every report and carries `appMode` on the beacon payload.**
   Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` app-mode arms (`appmode.lockstep.*`,
   `appmode.carrier.*`, `appmode.fresh.*`).
   **Expected:** the seam source carries `APP_MODE_GLOBAL = "__FREDO_APP_MODE__"`, `APP_MODE_VERSION = 1`,
@@ -786,7 +786,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   result in `readAppMode` → the second-report context equality reddens. **Edge:** two reports in a row;
   the provider returning an entry with an empty `value`.
 
-- [ ] **F-42 (Q-07 · R-2b, ST-1) `[seam]` — hidden/secret entries are excluded before serialization and before the cap.**
+- [x] **F-42 (Q-07 · R-2b, ST-1) `[seam]` — hidden/secret entries are excluded before serialization and before the cap.**
   Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.filter.*` arm.
   **Expected:** with entries flagged `hidden: true`, `secret: true`, both flags, one unflagged, and a
   20000-byte hidden entry: the decoded `appMode.context` carries the unflagged entry only
@@ -799,7 +799,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   `hidden === true || secret === true` filter → the absence assertions redden. **Edge:** both flags on one
   entry; oversized hidden entry; empty `value` on a visible entry.
 
-- [ ] **F-43 (Q-08 · R-2b / R-2c, ST-1) `[seam]` — prompt cap 4096 UTF-8 bytes; serialized context cap 8192 UTF-8 bytes → `context` omitted (prompt-only, never truncated).**
+- [x] **F-43 (Q-08 · R-2b / R-2c, ST-1) `[seam]` — prompt cap 4096 UTF-8 bytes; serialized context cap 8192 UTF-8 bytes → `context` omitted (prompt-only, never truncated).**
   Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.caps.*` arms.
   **Expected:** a prompt of exactly 4096 UTF-8 bytes containing a multi-byte character is carried
   verbatim; a 4097-byte prompt → NO `appMode` key; a serialized filtered context of exactly 8192 bytes is
@@ -810,7 +810,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   of UTF-8 bytes → the multi-byte boundary reddens; slice at 8192 chars → the 8193 arm reddens.
   **Edge:** exact boundary on both caps; multi-byte prompt; empty entries list.
 
-- [ ] **F-44 (Q-09 · R-2d, ST-1) `[seam]` — the 16384 beacon guard drops `context` first, then the whole `appMode` key; the snapshot leg still lands.**
+- [x] **F-44 (Q-09 · R-2d, ST-1) `[seam]` — the 16384 beacon guard drops `context` first, then the whole `appMode` key; the snapshot leg still lands.**
   Tree: spec-branch tip. Drive: the `seam-run-harness.mjs` `appmode.guardA.*` / `appmode.guardB.*` arms
   (large projected-DOM fixtures).
   **Expected:** (A) prompt 3000 B + context 7000 B + 40-node components (prompt + components under
@@ -823,7 +823,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   `appMode` before `context` → arm (A)'s prompt assertion reddens. **Edge:** context dropped at 8192 first;
   components near the cap; read leg only.
 
-- [ ] **F-45 (Q-10 · R-2b, ST-1) `[seam]` — the reply wire: `AgentReply.appMode` (camelCase; `prompt`, optional `context` absent when none), read-leg only.**
+- [x] **F-45 (Q-10 · R-2b, ST-1) `[seam]` — the reply wire: `AgentReply.appMode` (camelCase; `prompt`, optional `context` absent when none), read-leg only.**
   Tree: spec-branch tip. Drive: the ST-1 `--lib beacon` pins.
   **Expected:** serialized `AgentReply` with `app_mode: Some(InstalledAppMode { prompt, context: None })`
   carries `appMode` exactly `{"prompt": …}` (no `context` key); with `Some(context)` carries
@@ -835,7 +835,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   the `"context":null` assertion reddens; attach `appMode` to the run leg → the run-reply absence pin
   reddens. **Edge:** with/without context; run leg; failed leg; malformed payload.
 
-- [ ] **F-46 (Q-11 · R-2b / R-2e, ST-2) `[seam]` — `readInstalledAppMode` registers through `registerAppMode`; the query resolves; an absent reply clears the previous registration (no stale app mode).**
+- [x] **F-46 (Q-11 · R-2b / R-2e, ST-2) `[seam]` — `readInstalledAppMode` registers through `registerAppMode`; the query resolves; an absent reply clears the previous registration (no stale app mode).**
   Tree: spec-branch tip. Drive: the ST-2 pins in `src/shared/app-agent/__tests__/installedOrder.test.ts`
   (or the sibling `__tests__` file the ST-2 capsule owns) via
   `pnpm --filter @fredo/ui test:run src/shared/app-agent/__tests__/installedOrder.test.ts`.
@@ -853,7 +853,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   under a constant id → the per-app assertion reddens. **Edge:** context absent → prompt-only; two
   replies in a row; absent after present.
 
-- [ ] **F-47 (Q-12 · R-2b / R-5a, ST-2) `[seam]` — listener armed before the ask + typed failures (`ok:false`, timeout, blank id, listen failure); never throws.**
+- [x] **F-47 (Q-12 · R-2b / R-5a, ST-2) `[seam]` — listener armed before the ask + typed failures (`ok:false`, timeout, blank id, listen failure); never throws.**
   Tree: spec-branch tip. Drive: the ST-2 pins (same file as F-46).
   **Expected:** blank id → `{ appId: '', appMode: null, failure: 'installed-app-mode-needs-an-app-id',
   reason: '' }` with no `fredo:installed-agent:request` emitted; `ok: false` → `{ appMode: null, failure:
@@ -952,7 +952,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 
 ### R-3 (AC3) — the installed declaration reaches the companion's own bound webview and the catalogue renders it
 
-- [ ] **F-51 (Q-16 · R-3a, ST-4) `[seam]` — `orderSurfaceScopeFor` + `buildOrderCatalogue`: a REGISTERED installed surface yields `host` scope with its declared actions and NO other-webview marker.**
+- [x] **F-51 (Q-16 · R-3a, ST-4) `[seam]` — `orderSurfaceScopeFor` + `buildOrderCatalogue`: a REGISTERED installed surface yields `host` scope with its declared actions and NO other-webview marker.**
   Tree: spec-branch tip. Drive: the ST-4 pins in
   `src/shared/order/__tests__/orderCatalogue.test.ts` (`pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderCatalogue.test.ts`).
   **Expected:** with an installed-origin app's surface registered via `registerOrderSurface` in this
@@ -965,7 +965,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   revert `orderSurfaceScopeFor` to the origin-only rule → the scope/actions/marker assertions redden.
   **Edge:** registered installed surface with one action; with several actions.
 
-- [ ] **F-52 (Q-17 · R-3b, ST-4) `[seam]` — unregistered installed-origin → `otherWebview` + marker; built-in/unknown unregistered → `host` + `DECLARED ACTIONS: none`; markers never conflated.**
+- [x] **F-52 (Q-17 · R-3b, ST-4) `[seam]` — unregistered installed-origin → `otherWebview` + marker; built-in/unknown unregistered → `host` + `DECLARED ACTIONS: none`; markers never conflated.**
   Tree: spec-branch tip. Drive: `orderCatalogue.test.ts` re-cut pins (the retired origin-only cases).
   **Expected:** an installed-origin id with NO registered surface → `orderSurfaceScopeFor` = `'otherWebview'`,
   `buildOrderCatalogue` = `scope: 'otherWebview', actions: []`, the context carries
@@ -980,7 +980,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   otherWebview → the cross-absence assertion reddens. **Edge:** zero-actions host; unregistered
   installed-origin; registered installed surface (F-51); unknown id.
 
-- [ ] **F-53 (Q-18 · R-3c, ST-4) `[seam]` — the `companion.injection` receipt derives scope/count/digest from the SAME predicate and agrees with the catalogue.**
+- [x] **F-53 (Q-18 · R-3c, ST-4) `[seam]` — the `companion.injection` receipt derives scope/count/digest from the SAME predicate and agrees with the catalogue.**
   Tree: spec-branch tip. Drive: the ST-4 pins in
   `src/shared/app-intelligibility/__tests__/injection.test.ts` (`pnpm --filter @fredo/ui test:run src/shared/app-intelligibility/__tests__/injection.test.ts`).
   **Expected:** `buildCompanionInjectionFacts` uses `orderSurfaceScopeFor(input.appId)`; with a
@@ -997,7 +997,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   the catalogue reads host → the agreement assertion reddens. **Edge:** registered installed; unregistered
   installed-origin; built-in zero-actions; unknown id.
 
-- [ ] **F-54 (Q-19 · R-3d, ST-4) `[structural]` — preservation: the installed order population read stays mounted in the companion's own host window and in `Home`; no new mount and no edit to the population read.**
+- [x] **F-54 (Q-19 · R-3d, ST-4) `[structural]` — preservation: the installed order population read stays mounted in the companion's own host window and in `Home`; no new mount and no edit to the population read.**
   Tree: spec-branch tip. Drive: read `apps/ui/src/applications/app-window/InstalledAppHost.tsx`
   (`useInstalledOrderPopulation()` at `:185`) and `Home.tsx` (`:230-234` mount); `git diff origin/main --
   apps/ui/src/applications/app-window/InstalledAppHost.tsx apps/ui/src/applications/home/Home.tsx`; run
@@ -1013,7 +1013,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 
 ### R-4 (AC4) — app-mode data grants no authority; the safety gate is unchanged
 
-- [ ] **F-55 (Q-20 · R-4a / R-4b, ST-3 / ST-4) `[seam]` — the app-mode prompt adds no authority; the message sits after the persona; the persona is byte-identical; no `RULE:` line; the installed over-cap path is prompt-only (D-4).**
+- [x] **F-55 (Q-20 · R-4a / R-4b, ST-3 / ST-4) `[seam]` — the app-mode prompt adds no authority; the message sits after the persona; the persona is byte-identical; no `RULE:` line; the installed over-cap path is prompt-only (D-4).**
   Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/companionDispatch.test.ts src/shared/app-agent/__tests__/appMode.test.ts src/shared/app-intelligibility/__tests__/injection.test.ts src/shared/order/__tests__/confirmGate.test.ts src/shared/order/__tests__/orderDecision.test.ts src/shared/order/__tests__/orderClassification.test.ts`;
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib order_offer`;
   `cargo test ... --locked --lib with_order_support`; `git diff origin/main -- apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs apps/tauri/src-tauri/src/applications/llm_server/skills.rs`.
@@ -1038,7 +1038,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   catalogue/classifier assertion reddens. **Edge:** app-mode alone; all slots present; installed
   prompt-only; built-in over-cap marker control.
 
-- [ ] **F-56 (Q-21 · R-1b / R-2b / R-4b, ST-3) `[seam]` — the bound-turn installed read in `CompanionEntity`: installed binding turn awaits the read before the app-mode query; built-in/mention/geometry/home turns issue NO installed read; timeout → the turn proceeds.**
+- [x] **F-56 (Q-21 · R-1b / R-2b / R-4b, ST-3) `[seam]` — the bound-turn installed read in `CompanionEntity`: installed binding turn awaits the read before the app-mode query; built-in/mention/geometry/home turns issue NO installed read; timeout → the turn proceeds.**
   Tree: spec-branch tip. Drive: the ST-3 pins in
   `src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx`
   (`pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx`).
@@ -1061,7 +1061,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
 
 ### R-5 (AC5) — docs record the contract; degradation is honest in the #3502 hosting model
 
-- [ ] **F-57 (Q-22 · R-5b, ST-5) `[structural]` — `docs/authoring-applications.md` §3.1.4 + `C-72` ledger row + the four product-doc sentence corrections (same landing); the doc-claim count literal re-cut.**
+- [x] **F-57 (Q-22 · R-5b, ST-5) `[structural]` — `docs/authoring-applications.md` §3.1.4 + `C-72` ledger row + the four product-doc sentence corrections (same landing); the doc-claim count literal re-cut.**
   Tree: spec-branch tip. Drive: read the docs and quote each sentence, tag `[NEW]`/`[RETAINED]`/`[GUARD]`,
   case-insensitive, judge each sentence's polarity (G-178); count `<!-- claim:C-` markers in
   `docs/authoring-applications.md` and `| C-` rows in `.opencode/tests/installable-apps/authoring-claims.md`.
@@ -1096,7 +1096,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   each sentence and judge polarity; doc cited by line range still owes this row (G-398); the count is
   re-derived from the files, never assumed.
 
-- [ ] **F-58 (Q-23 · R-3a / R-3b / R-3c, ST-4) `[structural]` — the stale #3466/#3508 suite rows are re-cut with the stale set dispositioned; the prior-suite controls re-run green.**
+- [x] **F-58 (Q-23 · R-3a / R-3b / R-3c, ST-4) `[structural]` — the stale #3466/#3508 suite rows are re-cut with the stale set dispositioned; the prior-suite controls re-run green.**
   Tree: spec-branch tip. Drive: read `.opencode/tests/agent-bridge/functional.md` F-11 / F-34 / F-19 /
   F-37 and `agent-bridge/exploratory.md:16-17`; read this suite's re-cut header; run the control pins
   (`orderCatalogue.test.ts`, `injection.test.ts`, `agentBridge.test.ts`, `appMode.test.ts`,
@@ -1115,7 +1115,7 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   expectation → the pin fails against the re-cut implementation. **Edge:** F-11/F-34/F-19/F-37 in
   `agent-bridge/functional.md`; `exploratory.md:16-17`; this suite's header re-cut.
 
-- [ ] **F-59 (Q-24 · R-2a / NFR, ST-2 / ST-3 / ST-4) `[structural]` — build, typecheck, SDK guard and the dependency diff.**
+- [x] **F-59 (Q-24 · R-2a / NFR, ST-2 / ST-3 / ST-4) `[structural]` — build, typecheck, SDK guard and the dependency diff.**
   Tree: spec-branch tip. Drive: `pnpm --filter @fredo/ui build`; `pnpm --filter @fredo/ui typecheck`;
   `git diff origin/main -- apps/ui/package.json pnpm-lock.yaml`.
   **Expected:** build exits 0 with zero TypeScript errors and `sdk-pin-guard` reporting one importer of
@@ -1125,3 +1125,40 @@ pins), `--lib order_offer` **4 passed**, `--lib with_order_support` **2 passed**
   **fails if:** the build or typecheck fails, the SDK guard fails, or the dependency diff is non-empty.
   **Mutation:** add an `@ui-sdk/*` import outside `shared/app-agent/index.ts` → the build exits non-zero.
   **Edge:** both commands; zero warnings.
+
+---
+
+## Tester run — round 1 (2026-12-22, tested commit 474e54f5f5d21aa880fdcc8ab7dcdd587047fda5, env spec3572)
+
+Tree condition: repo root on `spec/3572` at `474e54f5f5d21aa880fdcc8ab7dcdd587047fda5`
+(clean working tree; base `origin/main` = `89e22e1`). Rust pins ran via
+`cargo-isolated.ps1 -Verb nextest` (CI runner `cargo-nextest 0.9.150`, no substitution) BEFORE the
+dev env was Up. The live rows `F-48` / `F-49` / `F-50` (and `smoke.md` S-9/S-10) are driven against
+the served isolated env and carry their receipts (the `telemetry_spans` rows and the host-window
+a11y/capture) in the posted `## Tests Runs (round 1)` comment — not recorded here, because the
+suite commit precedes the round's last branch-writing action (the live capture, G-357).
+
+| Row | Result | Evidence (round 1) |
+|---|---|---|
+| F-36 (Q-01) | PASS | `git diff --name-only origin/main -- apps/tauri/src-tauri` → exactly `apps/tauri/src-tauri/src/applications/installed_apps/agent_seam.js` and `.../beacon.rs`; preservation diff over `capabilities`, `runtime`, `lib.rs`, `scheme.rs`, `mod.rs`, `manifest.rs`, `apps/ui/package.json`, `pnpm-lock.yaml` empty; `git diff origin/main -- .../platformChords.ts` empty; `pnpm --filter @fredo/ui build` exit 0, `sdk-pin-guard: scanned 8 manifest(s); 2 @ui-sdk/* declaration(s) in 1 manifest(s) => 0.1.0-beta.24; scanned 774 source file(s); 1 importer(s) of @ui-sdk/* (seam: 1, other: 0)`; `capabilities/installed-app-commands.json` byte-identical (preservation diff empty); `--lib beacon` 48 passed incl. `the_read_leg_request_and_reply_are_byte_identical` (the shipped pair carries the additive key, no new event/transport). |
+| F-37 (Q-02) | PASS | `cargo-isolated.ps1 -Verb nextest -ExtraArgs '--lib,beacon'` → `48 tests run: 48 passed` (2438 skipped): `read_installed_app_mode` validation pins `the_app_mode_prompt_and_context_caps_are_utf8_bytes`, `the_app_mode_key_is_absent_when_the_app_declares_none_or_malformed`, `the_app_mode_reply_wire_and_the_snapshot_value_are_exact`, `an_app_mode_key_rides_the_one_accepted_payload_kind`, `the_app_mode_constants_and_the_reporter_literals_are_in_lockstep`; snapshot key set exactly `{appId, components}` (strip helper on both legs). |
+| F-38 (Q-03) | PASS | Named pins: `CompanionEntity.installedAppHostGate.test.tsx` 11, `installedRunOrdering.test.ts` 16, `orderInstalledCrossing.test.ts` 9, `screenContext.snapshot.test.ts` 4 (+ `screenSnapshot.test.ts` 12) → 5 files / 52 tests passed; `--lib capability_guard` 23 passed. Whole UI suite 373 files / 5907 tests passed (incl. `CompanionComposer.test.tsx` 31 — the CI-fix control). |
+| F-39 (Q-04) | PASS | `seam-run-harness.mjs` → `RESULT: PASS (148 checks)` exit 0: `appmode.absent.*` (absent / non-object / blank-prompt / missing-prompt → `no-appmode-key` with `control-appId "qa3433-notes"`, beacon sent); `appmode.provider.*` (throwing / wrong-version / non-array-entries / context-not-function / context-null → `prompt-kept` + `no-context-key`, `no-throw`); beacon pins (`the_app_mode_key_is_absent_when_the_app_declares_none_or_malformed`); `installedAppMode.test.ts` 27 tests incl. non-conforming `appMode: null` / `context: null` boundary inputs. |
+| F-40 (Q-05) | PASS | `appMode.test.ts` 35 + `agentBridge.test.ts` 21 passed (4-file batch 93 tests with `installedAppMode` 27 / `installedOrder` 10): caps 4096/8192/16384, last-wins + idempotent disposer, hidden/secret exclusion, fresh per read, `query({kind:'app-mode'})` returns `readAppModeTurnData`, `snapshot()` key set unchanged (no `appMode`). |
+| F-41 (Q-06) | PASS | `seam-run-harness.mjs` 148 checks: `appmode.lockstep[0..5]` — `APP_MODE_GLOBAL = "__FREDO_APP_MODE__"`, `APP_MODE_VERSION = 1`, `APP_MODE_PROMPT_MAX_BYTES = 4096`, `APP_MODE_CONTEXT_MAX_BYTES = 8192`, `BEACON_MAX_BYTES = 16384`, `function readAppMode(`; `appmode.carrier.*` prompt verbatim + context `{"version":1,"appId":"qa3433-notes","entries":[{"key":"reads","value":"read-1"}]}`, `entry-keys "[\"key\",\"value\"]"`, read leg no `outcomes`; `appmode.fresh.provider-calls-after-second = 2`, `second-value "read-2"`, `second-context-differs`. |
+| F-42 (Q-07) | PASS | Harness `appmode.filter.*`: `kept-entries "[{\"key\":\"visible\",\"value\":\"shown\"}]"`; `absent:hidden-key/hidden-value/secret-key/secret-value/both-key/both-value`; `oversize-hidden-not-omitted` (20000-byte hidden entry dropped before the cap, `context` present). |
+| F-43 (Q-08) | PASS | Harness `appmode.caps.*`: `prompt4096-bytes 4096` + `prompt4096-accepted`; `prompt4097-bytes 4097` + `prompt4097-omitted` (no `appMode` key); `context8192-bytes 8192` + `context8192-carried`; `context8193-bytes 8193` + `context8193-omitted` (prompt only, no `context` key, no `CONTEXT OMITTED` marker on the installed wire — D-4). |
+| F-44 (Q-09) | PASS | Harness `appmode.guardA.*`: `beacon-count 1`, `under-cap` ≤16384, `components 40`, `prompt-kept`, `context-dropped`, `would-have-exceeded`; `appmode.guardB.*`: `beacon-count 1`, `under-cap`, `components 80`, `appmode-dropped`, `appId "qa3433-notes"`. |
+| F-45 (Q-10) | PASS | Beacon pins 48 passed: `the_app_mode_reply_wire_and_the_snapshot_value_are_exact` (camelCase `appMode`, `{"prompt",…}` / `+ "context"`, absent when None, snapshot key set `{appId, components}`), `the_read_leg_carries_app_mode_and_the_run_leg_never_does`, `the_app_mode_key_is_absent_when_the_app_declares_none_or_malformed`. |
+| F-46 (Q-11) | PASS | `installedAppMode.test.ts` 27 + `installedOrder.test.ts` 10 passed (batch 4 files / 93 tests): stdout `[installed-app-mode Q-11] appId=qa3572-app-mode failure='' contextBytes=82 appIds=qa3572-app-mode`; register-through-`registerAppMode`, bridge query resolves, absent/invalid reply dispossesses (`appMode: null, failure: ''`), second reply replaces, stale disposer inert, built-in registration untouched. |
+| F-47 (Q-12) | PASS | `installedAppMode.test.ts` 27 passed (same file, Q-12 block): blank id token `installed-app-mode-needs-an-app-id` with no request emitted; `ok:false` → `app-mode-unavailable` + verbatim host `reason`; 4000 ms fake-timer timeout → `app-mode-unavailable`, `reason: ''`; listen failure same token; listener armed before the emit (synchronous-reply pin); never rejects; late reply ignored. |
+| F-51 (Q-16) | PASS | `orderCatalogue.test.ts` 21 passed (batch with `injection.test.ts` 38 + `companionDispatch.test.ts` 91 → 3 files / 150 tests): registered installed surface → `orderSurfaceScopeFor` `'host'`, `buildOrderCatalogue` `scope: 'host'` + actions in declaration order, context carries header + action lines + `RULE:` and no `ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER`; `orderSurfaceScopeFor` re-exported from `shared/order/index.ts`. |
+| F-52 (Q-17) | PASS | `orderCatalogue.test.ts` 21 passed: unregistered installed-origin → `'otherWebview'` + marker, never `DECLARED ACTIONS: none`; built-in/unknown unregistered → `'host'` + `DECLARED ACTIONS: none`, never the other-webview marker; markers never conflated; controls green. |
+| F-53 (Q-18) | PASS | `injection.test.ts` 38 passed: `buildCompanionInjectionFacts` uses `orderSurfaceScopeFor`; registered installed → `host` / count / digest agree with `buildOrderCatalogue` for the same registry state; unregistered installed-origin → `otherWebview` / 0 / `''`; built-in/unknown unregistered → `host` / 0 / `''`; `ORDER_SURFACE_SCOPES = ['host','otherWebview']`. |
+| F-54 (Q-19) | PASS | `InstalledAppHost.tsx:185` `useInstalledOrderPopulation();` present; `applications/home/components/Home.tsx:234` `useInstalledOrderPopulation();` present; `git diff origin/main -- apps/ui/src/applications/app-window/InstalledAppHost.tsx apps/ui/src/applications/home/Home.tsx` empty; `installedOrder.test.ts` 10, `installedRunOrdering.test.ts` 16, `orderInstalledCrossing.test.ts` 9 passed. |
+| F-55 (Q-20) | PASS | `companionDispatch.test.ts` 91, `appMode.test.ts` 35, `injection.test.ts` 38, `confirmGate.test.ts` 34, `orderDecision.test.ts` 16, `orderClassification.test.ts` 32 passed (6 files / 150 in the order batch; `confirmOrder call sites: 1 over 398 scanned`; census `apps=wireframe,terminal declared=16 classified=16 unclassified=0 orphans=0`); `--lib order_offer` 4 passed, `--lib with_order_support` 2 passed; `git diff origin/main -- .../order_offer.rs .../skills.rs` empty. |
+| F-56 (Q-21) | PASS | `CompanionEntity.dispatch.test.tsx` 49 passed (incl. `#3572 ST-3` Q-21(a) stdout `promptBytes=28 contextBytes=82 digest=09a4df3c332e98 order=installed-read>installed-read-settled>app-mode-query`; Q-21(c) built-in binding turn issues no installed read; (b)/(d)/(e) absence, mention/geometry/home and timeout arms green). |
+| F-57 (Q-22) | PASS | Docs read + diff: `docs/authoring-applications.md` new §3.1.4 (after §3.1.3, before §3.2) carries `<!-- claim:C-72 -->`, records `window.__FREDO_APP_MODE__`, `prompt`/`context` provider, additive `appMode` key (absent, never `null`), 4096/8192/16384 UTF-8 caps, hidden/secret exclusion, fresh-per-report read, prompt-only over-cap, degradation and the data-not-authority rule; `.opencode/tests/installable-apps/authoring-claims.md:78` carries the `C-72` row with resolvable citations (`beacon.rs:250/255/260/1282/1297/1384/1482`, `agent_seam.js:118-122/231-305/337-351`, `index.ts:800/811/935`, `appMode.ts:49-58/207/251`, `CompanionEntity.tsx:2622-2632`; spot-read `beacon.rs:250-260`, `agent_seam.js:118-122`, `index.ts:800`, `CompanionEntity.tsx:2622-2632` resolve); four sentence corrections present in `git diff origin/main -- docs/ARCHITECTURE.md docs/SECURITY.md` (`:813-817` region, `:826-862`, `:1186-1190` `orderSurfaceScopeFor`, `docs/SECURITY.md:65`); old wording absent from the docs (`git grep -n "A built-in application declares"` matches only this suite's own line 1088); counts re-derived: **72** `claim:C-` markers in `docs/authoring-applications.md` = **72** `C-` rows in `authoring-claims.md`; `installable-apps/functional.md:1150` and `:2468` carry the re-cut `72 markers ⇄ 72 rows`; controls (`ARCHITECTURE.md:805`/`:1151`, `SECURITY.md:306`) unchanged. |
+| F-58 (Q-23) | PASS | `agent-bridge/functional.md` F-11 (lines 197-222), F-34 (502-525), F-37 (553-562), F-19 edge (327-328) and `exploratory.md:14-22` read — re-cut in place to registry presence with the origin fallback (`orderSurfaceScopeFor`); controls all green (`orderCatalogue` 21, `injection` 38, `agentBridge` 21, `appMode` 35, `companionDispatch` 91, `CompanionEntity.dispatch` 49, `installedOrder` 10, `installedRunOrdering` 16, `orderInstalledCrossing` 9, `orderClassification` 32, `confirmGate` 34, `orderDecision` 16, `orderRun` 47, `orderUndo` 15, `orderUndoWireframe` 6, `screenSnapshot` 12, `screenContext.snapshot` 4); `powershell -File .opencode/tests/order-classification/sweep-order-module-purity.ps1` → `SCAN: 3 module(s) read; 0 forbidden import(s) in total (expected 0)`, `CONTROL: a react import in CompanionComposer.tsx = 1 (expected > 0)`, `RESULT: PASS`. |
+| F-59 (Q-24) | PASS | `pnpm --filter @fredo/ui build` exit 0 (sdk-pin-guard OK, tsc clean, vite build); `pnpm --filter @fredo/ui typecheck` exit 0; `git diff origin/main -- apps/ui/package.json pnpm-lock.yaml` empty. Rust build: `cargo check` is the developer receipt (ST-3-CI `dev-verify-ST-3-ci.md`: build/typecheck green at 474e54f); `--lib` filters ran clean. |
+
