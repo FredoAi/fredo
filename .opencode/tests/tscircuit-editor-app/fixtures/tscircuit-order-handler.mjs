@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs
 //
-// QA-authored seam harness for Spec #3507 (Slice 1) — extended in place by Spec #3581 (Slice 2A):
-// the tscircuit editor's app-bound mode declaration, its `fredo-order-step` handler (the two read
-// arms + the four editing arms), the six-row manifest/README mirror and the app-mode context.
+// QA-authored seam harness for Spec #3507 (Slice 1) — extended in place by Spec #3581 (Slice 2A)
+// and Spec #3587 (Slice 2B-2): the tscircuit editor's app-bound mode declaration, its
+// `fredo-order-step` handler (the two read arms + the four editing arms + the export arm), the
+// seven-row manifest/README mirror and the app-mode context.
 //
 // It mounts the REAL third-party-apps/tscircuit-editor/main.js in the
 // `consent_required` honest state (so it never imports the editor bundle) with
@@ -20,15 +21,16 @@
 //
 // What the fixture SUPPLIES that production supplies (G-583 seam): the stub
 // DOM, `window.__FREDO_INSTALLED__`, and the stub `window.__FREDO_TSCIRCUIT_EDITOR__`
-// bridge (`version: 2`; `getState` / `runPreview` / `createDesign` / `editCode` /
-// `undoLastChange` / `saveDesign` / `loadDesign`). The handler + the provider
-// are the real shipped code.
+// bridge (`version: 3`; `getState` / `runPreview` / `createDesign` / `editCode` /
+// `undoLastChange` / `saveDesign` / `loadDesign` / `exportManufacture`). The
+// handler + the provider are the real shipped code.
 //
-// Scope (Spec #3581): this harness exercises `main.js`'s app-mode declaration +
-// `fredo-order-step` handler ONLY. It does NOT import or execute the real editor
-// control bridge (`scripts/tscircuit-app/upstream.patch` -> the content-hashed
-// editor bundle), so no bridge-shape / `getState()` field / `runPreview()`
-// timeout case lives here — those are bound by the structural pins in F-62.
+// Scope (Spec #3581 + Spec #3587): this harness exercises `main.js`'s app-mode
+// declaration + `fredo-order-step` handler ONLY. It does NOT import or execute
+// the real editor control bridge (`scripts/tscircuit-app/upstream.patch` -> the
+// content-hashed editor bundle), so no bridge-shape / `getState()` field /
+// `runPreview()` timeout / `exportManufacture` composition case lives here —
+// those are bound by the structural pins in F-62 and F-87..F-92.
 //
 // Usage:
 //   node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest
@@ -53,7 +55,7 @@ const MAIN_JS = resolve(PACKAGE_DIR, 'main.js')
 const MANIFEST_JSON = resolve(PACKAGE_DIR, 'fredo-app.json')
 const README_MD = resolve(PACKAGE_DIR, 'README.md')
 
-// The six declared order action ids (Binding Names Block, Spec #3581).
+// The seven declared order action ids (Binding Names Block, Spec #3587).
 const DECLARED_IDS = [
   'tscircuit.design.read',
   'tscircuit.preview.run',
@@ -61,14 +63,18 @@ const DECLARED_IDS = [
   'tscircuit.code.edit',
   'tscircuit.design.save',
   'tscircuit.design.load',
+  'tscircuit.export.manufacture',
 ]
 
-// The six-row manifest contract (API Contract §1): id, label, risk, undoable,
-// consequence (null = absent), args (name/type/required in order).
+// The seven-row manifest contract (API Contract §1 of Spec #3587): id, label,
+// description, risk, undoable, consequence (null = absent), args
+// (name/type/required in order).
 const EXPECTED_ROWS = [
   {
     id: 'tscircuit.design.read',
     label: 'Read the design',
+    description:
+      'Report the current tscircuit design: its files, its main file and code, and the preview status.',
     risk: 'read',
     undoable: false,
     consequence: null,
@@ -77,6 +83,8 @@ const EXPECTED_ROWS = [
   {
     id: 'tscircuit.preview.run',
     label: 'Run preview',
+    description:
+      "Run or rebuild the editor's preview of the current design (schematic and PCB views).",
     risk: 'read',
     undoable: false,
     consequence: null,
@@ -85,6 +93,8 @@ const EXPECTED_ROWS = [
   {
     id: 'tscircuit.design.create',
     label: 'Create design',
+    description:
+      "Create a new design in the editor, optionally with a name and starting circuit code. Can be undone through the editor's own undo.",
     risk: 'changing',
     undoable: true,
     consequence: null,
@@ -96,6 +106,8 @@ const EXPECTED_ROWS = [
   {
     id: 'tscircuit.code.edit',
     label: 'Edit circuit code',
+    description:
+      "Replace the circuit code of the current design. Can be undone through the editor's own undo.",
     risk: 'changing',
     undoable: true,
     consequence: null,
@@ -104,6 +116,7 @@ const EXPECTED_ROWS = [
   {
     id: 'tscircuit.design.save',
     label: 'Save design',
+    description: "Save the current design as a copy in the editor's local backend.",
     risk: 'changing',
     undoable: false,
     consequence: 'Replaces a previously saved copy of this design.',
@@ -112,10 +125,23 @@ const EXPECTED_ROWS = [
   {
     id: 'tscircuit.design.load',
     label: 'Load design',
+    description:
+      "Open a saved design from the editor's local backend, replacing the design currently open.",
     risk: 'destructive',
     undoable: false,
     consequence: 'Replaces the design currently open; unsaved changes are lost.',
     args: [{ name: 'designId', type: 'string', required: true }],
+  },
+  {
+    id: 'tscircuit.export.manufacture',
+    label: 'Export fabrication files',
+    description:
+      "Export the current design's fabrication files (Gerber, BOM and pick-and-place) through the editor's local backend.",
+    risk: 'changing',
+    undoable: false,
+    consequence:
+      "Writes files locally through the editor's local backend; not removed by undo; local only, no hosted ordering.",
+    args: [{ name: 'format', type: 'string', required: false }],
   },
 ]
 
@@ -254,7 +280,9 @@ function dispatchOrderStep(env, detail) {
     mode: 'local',
     hostAction: null,
     source: 'agent',
-    args: detail.args && typeof detail.args === 'object' ? detail.args : {},
+    // Pass `args` verbatim when the caller provided the key (so non-object args
+    // reach the handler's validation); omit it -> `{}` as before.
+    args: Object.prototype.hasOwnProperty.call(detail, 'args') ? detail.args : {},
     respond(raw) {
       calls.push(raw)
     },
@@ -331,13 +359,20 @@ function selftest() {
 
 // ---- subject cases --------------------------------------------------------
 
-// A stub v2 bridge with call capture (production supplies the real bridge object;
+// A stub v3 bridge with call capture (production supplies the real bridge object;
 // the harness supplies this stub — G-583 seam). `overrides` replace methods for
-// the failure arms; `__calls` records the four editing-method invocations.
+// the failure arms; `__calls` records the editing/export method invocations.
 function bridgeWith(state, overrides) {
-  const calls = { createDesign: [], editCode: [], undoLastChange: 0, saveDesign: [], loadDesign: [] }
+  const calls = {
+    createDesign: [],
+    editCode: [],
+    undoLastChange: 0,
+    saveDesign: [],
+    loadDesign: [],
+    exportManufacture: [],
+  }
   const bridge = {
-    version: 2,
+    version: 3,
     getState: () => state,
     runPreview: async () => ({ status: 'rendered', error: '' }),
     createDesign: (args) => {
@@ -359,6 +394,14 @@ function bridgeWith(state, overrides) {
     loadDesign: async (args) => {
       calls.loadDesign.push(args)
       return { status: 'performed', designId: args && args.designId, name: 'Blink' }
+    },
+    exportManufacture: (args) => {
+      calls.exportManufacture.push(args)
+      return {
+        status: 'performed',
+        exportId: 'export-qa-1',
+        files: ['gerber/F_Cu.gbr', 'bom.csv', 'pick_and_place.csv'],
+      }
     },
     __calls: calls,
   }
@@ -432,6 +475,9 @@ function manifestRowsCase() {
     }
     if (row.id !== expected.id) problems.push(`row ${i} id=${row.id}`)
     if (row.label !== expected.label) problems.push(`row ${i} label=${row.label}`)
+    if (row.description !== expected.description) {
+      problems.push(`row ${i} description=${JSON.stringify(row.description)}`)
+    }
     if (row.risk !== expected.risk) problems.push(`row ${i} risk=${row.risk}`)
     if (row.undoable !== expected.undoable) problems.push(`row ${i} undoable=${row.undoable}`)
     if (Object.prototype.hasOwnProperty.call(row, 'hostAction')) {
@@ -440,9 +486,6 @@ function manifestRowsCase() {
     const consequence = row.consequence === undefined || row.consequence === null ? null : row.consequence
     if (consequence !== expected.consequence) problems.push(`row ${i} consequence=${consequence}`)
     if (!argsEqual(row.args, expected.args)) problems.push(`row ${i} args=${JSON.stringify(row.args)}`)
-  }
-  if (rows.some((row) => row && row.id === 'tscircuit.export.manufacture')) {
-    problems.push('export row present')
   }
   return case_(
     'manifest-rows',
@@ -474,12 +517,13 @@ async function manifestCensusCase(env) {
       problems.push(`${id} action_not_declared`)
     }
   }
-  // the moved export id is the undeclared control
+  // The undeclared control is an id the editor truly does not declare (the old
+  // `tscircuit.export.manufacture` control is now declared — Spec #3587).
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = fullBridge()
-  const exportCalls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: {} })
+  const undeclaredCalls = dispatchOrderStep(env, { actionId: 'tscircuit.board.fabricate', args: {} })
   await settle()
-  if (!respondIs(exportCalls, { status: 'refused', detail: 'action_not_declared' })) {
-    problems.push(`export control=${callsText(exportCalls)}`)
+  if (!respondIs(undeclaredCalls, { status: 'refused', detail: 'action_not_declared' })) {
+    problems.push(`undeclared control=${callsText(undeclaredCalls)}`)
   }
   return case_(
     'manifest-handler-census',
@@ -697,7 +741,7 @@ async function runSubject() {
 
   // read, getState throws -> failed/handler-error
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = {
-    version: 2,
+    version: 3,
     getState: () => {
       throw new Error('stub getState boom')
     },
@@ -718,7 +762,7 @@ async function runSubject() {
 
   // preview, error -> failed/preview-error
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = {
-    version: 2,
+    version: 3,
     getState: () => baseState({ previewStatus: 'error', previewError: 'boom' }),
     runPreview: async () => ({ status: 'error', error: 'boom' }),
   }
@@ -731,7 +775,7 @@ async function runSubject() {
   // preview, timeout arm (the bridge's 15 s timeout settles as status:'error',
   // error:'timeout' — main.js must map it to failed/preview-error, not performed)
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = {
-    version: 2,
+    version: 3,
     getState: () => baseState({ previewStatus: 'error', previewError: 'timeout' }),
     runPreview: async () => ({ status: 'error', error: 'timeout' }),
   }
@@ -755,7 +799,7 @@ async function runSubject() {
 
   // preview, runPreview throws -> failed/handler-error
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = {
-    version: 2,
+    version: 3,
     getState: () => baseState(),
     runPreview: () => {
       throw new Error('stub runPreview boom')
@@ -768,10 +812,10 @@ async function runSubject() {
   )
 
   // undeclared id -> refused/action_not_declared (defensive arm; unreachable via
-  // the host gate). Slice 2A: tscircuit.design.create is now DECLARED, so the
-  // undeclared control is the moved export id.
+  // the host gate). Spec #3587: `tscircuit.export.manufacture` is now DECLARED,
+  // so the undeclared control is an id the editor truly does not declare.
   env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState())
-  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.board.fabricate' })
   await settle()
   results.push(
     case_(
@@ -982,6 +1026,179 @@ async function runSubject() {
       'order-save-backend-unavailable',
       respondIs(calls, { status: 'failed', detail: 'backend-unavailable' }),
       callsText(calls),
+    ),
+  )
+
+  // --- handler arms: the export action (Spec #3587, Slice 2B-2) -------------
+  // export, args absent / null -> bridge.exportManufacture({}) once, performed.
+  bridge = bridgeWith(baseState())
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridge
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportAbsent = respondIs(calls, { status: 'performed' })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: null })
+  await settle()
+  const exportNull = respondIs(calls, { status: 'performed' })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: undefined })
+  await settle()
+  const exportUndefined = respondIs(calls, { status: 'performed' })
+  const exportCallsAbsent = bridge.__calls.exportManufacture
+  results.push(
+    case_(
+      'order-export-performed',
+      exportAbsent &&
+        exportNull &&
+        exportUndefined &&
+        exportCallsAbsent.length === 3 &&
+        exportCallsAbsent.every((entry) => argsEqual(entry, {})),
+      `absent=${exportAbsent} null=${exportNull} undefined=${exportUndefined} bridge=${JSON.stringify(exportCallsAbsent)}`,
+    ),
+  )
+
+  // export, format present -> the format is passed ONLY when present.
+  bridge = bridgeWith(baseState())
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridge
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: { format: 'gerber' } })
+  await settle()
+  const exportFormatOk =
+    respondIs(calls, { status: 'performed' }) &&
+    bridge.__calls.exportManufacture.length === 1 &&
+    argsEqual(bridge.__calls.exportManufacture[0], { format: 'gerber' }) &&
+    Object.keys(bridge.__calls.exportManufacture[0]).length === 1
+  results.push(
+    case_(
+      'order-export-format-performed',
+      exportFormatOk,
+      `${callsText(calls)} bridge=${JSON.stringify(bridge.__calls.exportManufacture)}`,
+    ),
+  )
+
+  // export, invalid arguments: non-plain-object args or a non-string format ->
+  // failed/invalid-arguments WITHOUT calling the bridge; a string format
+  // (including an unsupported string) is forwarded to the bridge.
+  bridge = bridgeWith(baseState())
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridge
+  const exportInvalidArgs = [
+    [],
+    'export',
+    7,
+    { format: 7 },
+    { format: true },
+    { format: null },
+    { format: {} },
+    { format: [] },
+  ]
+  let exportInvalidOk = true
+  for (const args of exportInvalidArgs) {
+    calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args })
+    await settle()
+    if (!respondIs(calls, { status: 'failed', detail: 'invalid-arguments' })) exportInvalidOk = false
+  }
+  const exportInvalidBridgeCalls = bridge.__calls.exportManufacture.length
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: { format: 'all' } })
+  await settle()
+  const exportValidString = respondIs(calls, { status: 'performed' })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture', args: { format: 'stl' } })
+  await settle()
+  const exportUnsupportedStringForwarded =
+    respondIs(calls, { status: 'performed' }) &&
+    argsEqual(bridge.__calls.exportManufacture[1], { format: 'stl' }) &&
+    bridge.__calls.exportManufacture.length === 2
+  results.push(
+    case_(
+      'order-export-invalid-arguments',
+      exportInvalidOk &&
+        exportInvalidBridgeCalls === 0 &&
+        exportValidString &&
+        exportUnsupportedStringForwarded,
+      `invalid=${exportInvalidOk} invalidBridgeCalls=${exportInvalidBridgeCalls} validString=${exportValidString} forwarded=${exportUnsupportedStringForwarded}`,
+    ),
+  )
+
+  // export, bridge absent / exportManufacture absent or not a function ->
+  // refused/editor-unavailable.
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWithout('exportManufacture', baseState())
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportNoMethod = respondIs(calls, { status: 'refused', detail: 'editor-unavailable' })
+  delete env.win.__FREDO_TSCIRCUIT_EDITOR__
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportNoBridge = respondIs(calls, { status: 'refused', detail: 'editor-unavailable' })
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), { exportManufacture: 'not-a-function' })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportNotFunction = respondIs(calls, { status: 'refused', detail: 'editor-unavailable' })
+  results.push(
+    case_(
+      'order-export-editor-unavailable',
+      exportNoMethod && exportNoBridge && exportNotFunction,
+      `noMethod=${exportNoMethod} noBridge=${exportNoBridge} notFunction=${exportNotFunction}`,
+    ),
+  )
+
+  // export, bridge throws synchronously or rejects -> failed/handler-error.
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), {
+    exportManufacture: () => {
+      throw new Error('stub exportManufacture boom')
+    },
+  })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportThrows = respondIs(calls, { status: 'failed', detail: 'handler-error' })
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), {
+    exportManufacture: () => Promise.reject(new Error('stub exportManufacture reject')),
+  })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportRejects = respondIs(calls, { status: 'failed', detail: 'handler-error' })
+  results.push(
+    case_(
+      'order-export-handler-error',
+      exportThrows && exportRejects,
+      `throws=${exportThrows} rejects=${exportRejects}`,
+    ),
+  )
+
+  // export, bridge failure tokens are forwarded; unknown details coerce to
+  // handler-error (the extended TSCIRCUIT_ORDER_BRIDGE_FAILURE_TOKENS list).
+  const exportFailureTokens = [
+    'no-circuit',
+    'unsupported-format',
+    'backend-unavailable',
+    'handler-error',
+    'invalid-arguments',
+    'design-not-found',
+  ]
+  let exportTokensOk = true
+  const exportTokenReadings = []
+  for (const detail of exportFailureTokens) {
+    env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), {
+      exportManufacture: async () => ({ status: 'failed', detail }),
+    })
+    calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+    await settle()
+    const ok = respondIs(calls, { status: 'failed', detail })
+    if (!ok) exportTokensOk = false
+    exportTokenReadings.push(`${detail}:${ok ? 'ok' : callsText(calls)}`)
+  }
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), {
+    exportManufacture: async () => ({ status: 'failed', detail: 'not-in-the-closed-set' }),
+  })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportUnknownDetail = respondIs(calls, { status: 'failed', detail: 'handler-error' })
+  env.win.__FREDO_TSCIRCUIT_EDITOR__ = bridgeWith(baseState(), {
+    exportManufacture: async () => ({ status: 'failed' }),
+  })
+  calls = dispatchOrderStep(env, { actionId: 'tscircuit.export.manufacture' })
+  await settle()
+  const exportMissingDetail = respondIs(calls, { status: 'failed', detail: 'handler-error' })
+  results.push(
+    case_(
+      'order-export-failure-tokens',
+      exportTokensOk && exportUnknownDetail && exportMissingDetail,
+      `tokens=${exportTokenReadings.join(',')} unknown=${exportUnknownDetail} missing=${exportMissingDetail}`,
     ),
   )
 
