@@ -948,3 +948,167 @@ family refuses `|`, `;`, `&&`).
   **Edge:** re-cut only one carrier → the other three redden; widen `ACTION_SPECS` → the help
   baseline reddens.
 
+---
+
+# #3590 rows — recorded-phase state machine, 1:1 Project Status map, auto-close at done (ADDED by Spec #3590)
+
+Scope: `.opencode/pipeline.json` + the state-machine crate `.opencode/scripts/pipeline/src/**`
+(ST-1), the mock GitHub adapter `adapters/mock/github.rs` (ST-2), the offline harness
+`.opencode/scripts/test-scripts.ps1` (ST-3), and the pipeline docs/skill (ST-4).
+**Verification policy: `static`** — every reading is an executed harness pin, a read-only
+state-machine CLI invocation, or a committed source/config/doc read. There is NO product runtime,
+no webview, no render and no `telemetry_spans` producer; a `live` leg would be unsatisfiable. No
+row asserts a live GitHub write, and H-1..H-7 are human-applied (never an automated pass).
+**How the harness is read:** `test-scripts.ps1` takes no per-pin filter — run it ONCE and quote
+the named pin lines plus the `=== Results ===` block (`Failed:`/`Skipped:` print only when
+non-zero, so their ABSENCE is the reading). The new AC1..AC5 pin labels are authored by ST-3 (its
+Work bullet 5 names each assertion); the Tester reads the new pin block in the committed
+`test-scripts.ps1` at the tested tip to match the exact label. A pin that cannot be located is
+UNVERIFIED, never PASS. Ids continue from F-54.
+
+- [ ] F-55 (R-1.1 — the phase comes from the record, never a label) Harness run: quote the AC1
+  phase-source pin ST-3 adds — a mock issue transitioned to `planning`, then EVERY label removed,
+  then `--action context` read for its `Phase:` line. Structural companion: `read`
+  `.opencode/scripts/pipeline/src/app/transitions.rs` and `domain/phase.rs`. **Expected:** the pin
+  prints `PASS`; `current_phase(issue)` is `recorded_phase(issue).unwrap_or(Phase::Backlog)` with
+  its signature unchanged and no `get_issue`/label read on the phase path; `recorded_phase` returns
+  the `phase` field of the LAST `phase.started` event in `.opencode/state/issues/<N>.jsonl` that
+  `Phase::from_str` accepts. **Mutation that must redden it:** the pre-change label resolver (no
+  label after removal → `Phase::Backlog` → prints `Phase: backlog`); a resolver that reads the
+  FIRST `phase.started` instead of the last (a re-transitioned issue reads its old phase).
+  **Edge:** a `transition` event is not an anchor; a `close-issue` canceled event records the FROM
+  phase (it is not an anchor).
+- [ ] F-56 (R-1.2 — labels removed, phase identical to the labelled case) The same pin's two
+  reads, in order: the mock issue's label set (empty) and then `--action context` `Phase:`; the
+  re-cut pins cover `planning`, `implementation`, `testing`, `done`. **Expected:** the label set is
+  EMPTY before the Phase read and the resolved phase is unchanged. **Mutation:** a label-removal
+  drive that removed nothing reads the labelled world and passes vacuously (the pin must show the
+  empty set FIRST); removing the recorded-phase resolver reddens.
+- [ ] F-57 (R-1.3 — no log / no `phase.started` resolves `backlog`) Harness run: the AC1 no-log
+  pin leg. **Expected:** `Phase: backlog`, exit 0. **Mutation:** a resolver that falls back to a
+  label on the log miss returns the fixture's label phase (`planning`/`done`) instead of `backlog`;
+  a resolver that errors on a missing log reddens on exit code.
+- [ ] F-58 (R-1.4 — every open issue's phase unchanged) `gh issue list --state open --limit 300
+  --json number,labels`, then for EACH open issue `rust-script .opencode/scripts/pipeline-state.rs
+  --issue <N> --agent qa-expert` and its `Phase:` line, paired with the last `phase.started` in
+  `.opencode/state/issues/<N>.jsonl`. **Expected:** mismatch count 0 (population quoted, 38 at the
+  2026-12-22 planning tip: 31 backlog / 6 done / 1 planning); the ST-1 preflight (posted
+  `## Developer ST-1 — verification`) carries the same counts; `--action health` cross-reads the
+  in-flight members. **Mutation:** the label-derived resolver answers from remaining labels, so an
+  issue whose labels were stripped reads `backlog` — the equality list is non-empty. **Edge:** one
+  invocation per issue (no loops/pipes); the counts are re-derived at the tested tip, never the
+  literal 38.
+- [ ] F-59 (R-2.1 — the 1:1 nine-name map) `read` `.opencode/pipeline.json`
+  `project.status_by_phase`; quote the AC2 set-equality pin (ST-3 Work bullet 4(a)). **Expected:**
+  the nine keys `backlog, planning, implementation, testing, audit, post-audit, cleanup, done,
+  canceled` map to exactly `Backlog, Planning, Implementation, Testing, Audit, Post-audit,
+  Cleanup, Done, Canceled`, one distinct NAME per key; `label_to_phase` and `project.phases` are
+  absent; the pin prints PASS. **Mutation:** the pre-change `project.phases` (`implementation`→
+  `Coding`, `testing`→`E2E`, four phases sharing `Reviewing`) reddens the pin and the read.
+- [ ] F-60 (R-2.2 — the option id is resolved by NAME) Harness run: the per-phase end-to-end pins
+  reading `Mock-ProjectStatusJournal <N>` (`implementation`→`Implementation`, `testing`→`Testing`,
+  `audit`→`Audit`, `post-audit`→`Post-audit`, `cleanup`→`Cleanup`, `done`→`Done`); the
+  `project-status-options.json` seeds (a DIFFERENT fieldId; a missing option name). **Expected:**
+  each journal `update` carries the binding Status NAME and the `optionId` that options file gives
+  for that NAME; the seeded field-id mismatch and absent name fail the sync loudly. **Mutation:** a
+  hard-coded option id from `project.phases` never tracks a re-seeded id; `done` journaling the
+  shared `Reviewing` id reddens. **Edge:** `canceled` resolves `Canceled`; names match
+  case-sensitively.
+- [ ] F-61 (R-2.3 — the docs state the 1:1 map and the name resolution) `read`
+  `.opencode/pipeline.json`, `docs/agentic-pipeline/state-machine.md`,
+  `docs/agentic-pipeline/github.md`, `.opencode/skills/pipeline-state/SKILL.md`: quote the
+  sentence that states the map and the option-name resolution. **Expected:** all four state the
+  9-name map + name-based resolution (asserting `status_field_id`) and none presents
+  `Coding`/`Reviewing`/`E2E` as a current Status. **Mutation:** pre-change `state-machine.md:234`
+  and `SKILL.md:38` list the collapsed names and no resolution rule. **Edge:** `references.md` is
+  the Curator's ledger — not this row's subject; a clearly historical sentence is not a defect.
+- [ ] F-62 (R-3.1 — the item is resolved by node id, never a first-100 scan) Harness run:
+  `Set-MockProjectItem -Issue <N> -ItemId PVTI_seed` seeds `project-items.json` for `NODE_<n>`,
+  one transition runs, then `Mock-ProjectStatusJournal <N>` is read; the ST-2 mock change removes
+  the `items(first:100)` branch. **Expected:** an `update` line with `itemId` `PVTI_seed` and NO
+  `add` line for that issue; journal `op` values lie in `{project-items, status-field, add,
+  update}`. **Mutation:** the pre-change project-wide scan misses an item outside the first 100,
+  so it adds a duplicate (`add` line) or skips — neither is `update` on `PVTI_seed`.
+- [ ] F-63 (R-3.2 — a sync failure is recorded AND surfaced) Harness run: the forced-failure pin
+  with `FREDO_MOCK_GRAPHQL_FAIL=1`; the re-cut sync-failure pin (ST-3 Work bullet 6 — the old
+  `skipping` assertion is replaced by the NEW literal); the seed with `project-status-options.json`
+  missing `Done`. **Expected:** stdout carries `PROJECT STATUS SYNC FAILED: #<N> <phase> ->
+  <Status>: <reason>`, a `state_machine.failure` event carries `site=sync-project-status`,
+  `phase`, `reason` and `status`, the exit code stays 0, and the old skipping text is absent from
+  the failure path. **Mutation:** the pre-change sync records the failure and returns `Ok(())`
+  while printing the skipping line (`app/transitions.rs:114-124`) — the literal assertion reddens.
+- [ ] F-64 (R-3.3 — a sync failure cannot change the phase) After the forced
+  `FREDO_MOCK_GRAPHQL_FAIL=1` transition, read `--action context` `Phase:` and the record's last
+  `phase.started`. **Expected:** the resolved phase equals the persisted new phase; the action
+  exits 0; `phase.started` is present and last; `--action verify` stays `INTEGRITY: OK`. **Mutation:**
+  a failure that aborts before `phase.started` appends leaves the PREVIOUS phase; a resolver that
+  reads the Project Status field reads a stale value after the failed sync.
+- [ ] F-65 (R-3.4 — every phase-change path syncs) `Mock-ProjectStatusJournal <N>` after
+  `create-issue` (start phase), `transition`, `audit-record` (audit→post-audit), both
+  `close-issue --to-phase done` legs, `close-issue --to-phase canceled`. **Expected:** every path
+  leaves an `update` line with its Status NAME — `audit-record` included (the pre-change flow at
+  `app/audit.rs:371-374` swaps a label and calls no sync). **Mutation:** an `audit-record` with no
+  journal op reddens. **Edge:** both done legs journal `Done`; canceled journals `Canceled`; an
+  `impl-plan` create starts at `Planning`.
+- [ ] F-66 (R-4.1 — done posts Final Status, syncs `Done`, closes the issue) The done/close pins on
+  BOTH legs: `Mock-IssueState <N>`, the `## Final Status` comment, the journal's `Done` update,
+  the printed line, the `close-issue` event count. **Expected:** state `CLOSED`; `## Final Status`
+  present on BOTH legs; journal `Done`; exactly ONE `close-issue` event; the printed lines
+  `CLEANUP -> DONE: #<N> closed (Status 'Done', Final Status posted)` and
+  `MACHINE CLOSE -> DONE: #<N> closed on landed commit <sha> (Status 'Done')`; order = Final
+  Status, Status `Done`, `gh issue close --reason completed`, event. **Mutation:** the pre-change
+  legs leave the issue OPEN (labels swapped, `(issue left OPEN for human close)`) and the machine
+  leg posts no `## Final Status`.
+- [ ] F-67 (R-4.2 — no archive path in the machine) The AC4 pin reads the journal after a done
+  close; `read` the done-leg tail of `close_issue_flow` in
+  `.opencode/scripts/pipeline/src/app/comments.rs`. **Expected:** no journal archive op (ops stay
+  within `{project-items, status-field, add, update}`); the item's last journal `status` stays
+  `Done`; the flow tail calls no archive verb and no `gh project`. **Mutation:** an archive op
+  line or an archive mutation in the flow reddens. **Edge:** H-4/H-5 are human-applied and never
+  an automated pass here.
+- [ ] F-68 (R-4.3 — `done` stays terminal, canceled is `not planned`) Quote the existing pin
+  `Reopen removed: done -> planning is refused (terminal)` and the canceled close pin; `read`
+  `.opencode/pipeline.json` `transitions`. **Expected:** the reopen pin prints PASS; no leg out of
+  `done` in `transitions`; an already-done `close-issue --to-phase done` is refused; canceled
+  closes with `--reason "not planned"` and journals `Canceled`. **Mutation:** a `done: planning`
+  edge, or a canceled leg reusing `completed`, reddens. **Edge:** `implementation -> planning`
+  stays legal (rescope, not a reopen).
+- [ ] F-69 (R-5.1 — no machine write applies a phase label) The AC5 pin (after create, transition,
+  audit-record and close the mock issue's labels contain no phase label and the mock
+  `issue edit` journal shows no phase-label add/remove) plus the re-cut label-swap pins (now
+  asserting the recorded phase via `--action context` and an UNCHANGED label set); `read`
+  `app/transitions.rs`, `app/issues.rs`, `app/comments.rs`. **Expected:** every re-cut pin asserts
+  `Phase:` AND an unchanged label set (an inversion, not a blind substitution); no phase label is
+  written; `create-issue` builds no `--label` argv; `swap_phase_label` is absent.
+  **Mutation:** the pre-change `create-issue --label` and `transition --add-label/--remove-label`
+  change the label set and leave add/remove journal lines.
+- [ ] F-70 (R-5.2 — the `blocked` modifier still toggles) The kept `block`, `unblock`, `entry_ok`
+  and `hardening-lock-open-issues` pins. **Expected:** all print PASS; `block` adds `blocked`,
+  `unblock` removes it; `entry_ok` still refuses a blocked issue with `issue is blocked — see the
+  Status comment for the reason`. **Mutation:** a blanket zero-label-writes rewrite drops the
+  `blocked` toggle → the mock shows no `blocked` label after `block`.
+- [ ] F-71 (R-5.3 — docs/skill stop treating labels as phase state) `read` the ten ST-4 files
+  (`state-machine.md`, `github.md`, `pipeline.md`, `README.md`,
+  `templates/Final-status-comment-template.md`, `playbooks/orchestrator.md`,
+  `playbooks/product-owner.md`, `playbooks/tester.md`, `playbooks/qa-expert.md`,
+  `.opencode/skills/pipeline-state/SKILL.md`). **Expected:** the removal list names the retired
+  phase labels + legacy sub-issue labels and says `blocked` is KEPT; the worktree/entry gate reads
+  the recorded phase (`Implementation`/`Testing`); no carrier states labels are phase state or that
+  done is left OPEN for a human close. **Mutation:** pre-change `state-machine.md:106,247-253`,
+  `pipeline.md:82,223-246`, `github.md:41-56`, `SKILL.md:38-40`. **Edge:** `references.md` and
+  `staffing.md`'s `blocked` statements stay byte-identical.
+- [ ] F-72 (N-4 — the harness floor) ONE harness run at the tested tip:
+  `powershell -File .opencode/scripts/test-scripts.ps1` — quote the `=== Results ===` block and
+  the pins named above; then `rust-script .opencode/scripts/pipeline-state.rs --action verify`.
+  **Expected:** exit 0; `Passed:` equals `Total:`; NO `Failed:` line and NO `Skipped:` line; every
+  re-cut pin and every new AC pin appears in the output ending `PASS`; `verify` prints
+  `INTEGRITY: OK — record is append-only and unmodified`. **Mutation:** deleting a pin removes its
+  line from the output; a rewritten record exits 3. **Edge:** the run lock refuses a concurrent
+  run (report and re-run, never delete the lock); the run is offline (mock store under `%TEMP%`).
+- [ ] F-73 (N-1 — scope: no product code, no new action) `git diff --name-only origin/main HEAD`;
+  `rust-script .opencode/scripts/pipeline-state.rs --action help`. **Expected:** the diff names
+  only the capsule files (plus `.opencode/tests/pipeline-hygiene/**` when the seeded suite landed
+  on the same tip); no `apps/**`, no product `docs/*.md`, no `AGENTS.md`, no `opencode.json`, no
+  `.opencode/scripts/pipeline/src/commands/help.rs`; the action set is unchanged. **Mutation:** an
+  added action (`help.rs` changed) or any product touch reddens.
+
