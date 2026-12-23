@@ -8,18 +8,19 @@ The durable feature suite for **the self-hosted tscircuit editor app package**:
 
 - **Slice 2A (Spec #3581)** — the editor's four editing actions (`tscircuit.design.create`, `tscircuit.code.edit`, `tscircuit.design.save`, `tscircuit.design.load`; app-local), the bridge **v2** write/undo half (`createDesign`, `editCode`, `undoLastChange`, `saveDesign`, `loadDesign`, `savedDesigns`), the local backend saved-design library (`POST /api/designs/save`, `GET /api/designs/list`, `POST /api/designs/load`, `designs/saved/<designId>.json`; rebuilt staged `tscircuit-backend.exe`), the app-mode `design.saved`/`design.savedCount` context + re-cut prompt, the package README re-cut, the `docs/ARCHITECTURE.md` + `docs/SECURITY.md` docs re-cut, and the bounded `code` payload-style disclosure in the order gate (`apps/ui/src/shared/order/orderRun.ts` + `apps/ui/src/shared/components/companion/OrderConfirmation.tsx`; PO Option A). Export/manufacture moved to child **#3584** and is NOT in this slice. Rows `F-63`, `F-65`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4` and the three perceptual a11y rows are the Slice 2A plan as `- [ ]` cases; the re-cut Slice 1 rows are `F-5`, `F-43`, `F-44`, `F-46`, `F-51`, `F-55`, `F-57`, `F-58`, `F-59`, `F-60`, `F-61`, `F-62`. The six-row surface supersedes the Slice 1 "two read rows" statements; the bridge is `version: 2` (supersedes "read-only"). See the Slice 2A section at the end of `functional.md`.
 
-- `functional.md` — the QA Plan as `- [ ]` cases (`F-1` … `F-20` Slice A; `F-21` … `F-42` Slice B; `F-43` … `F-62` Slice 1; Slice 2A: `F-63`, `F-65`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4` + `A11Y-FOCUS`/`A11Y-REDUCED-MOTION`/`A11Y-TARGET-SIZE`; Slice 2B-1: `F-80`..`F-99`).
-- `smoke.md` — app boots + the feature's core paths (Slice A `S-1`..`S-10`, Slice B `S-11`..`S-16`, Slice 1 `S-17`..`S-20`, Slice 2A `S-21`..`S-25`, Slice 2B-1 `S-26`..`S-29`).
-- `regression.md` — the "must not change" baseline (Slice A `R-1`..`R-13`, Slice B `R-14`..`R-20`, Slice 1 `R-21`..`R-28`, Slice 2A `R-29`..`R-34`, Slice 2B-1 `R-35`..`R-40`) and the prior suites whose surface overlaps.
-- `exploratory.md` — unscripted probes (Slice A `E-1`..`E-12`, Slice B `E-13`..`E-22`, Slice 1 `E-23`..`E-32`, Slice 2A `E-33`..`E-38`, Slice 2B-1 `E-39`..`E-43`).
+- `functional.md` — the QA Plan as `- [ ]` cases (`F-1` … `F-20` Slice A; `F-21` … `F-42` Slice B; `F-43` … `F-62` Slice 1; Slice 2A: `F-63`, `F-65`..`F-79`, `F-CODE-1b`, `F-CODE-1`, `F-CODE-2`, `F-CODE-3`, `F-DOC-1`..`F-DOC-4` + `A11Y-FOCUS`/`A11Y-REDUCED-MOTION`/`A11Y-TARGET-SIZE`; Slice 2B-1: `F-80`..`F-99`; Slice 2B-2: `F-100`..`F-114`).
+- `smoke.md` — app boots + the feature's core paths (Slice A `S-1`..`S-10`, Slice B `S-11`..`S-16`, Slice 1 `S-17`..`S-20`, Slice 2A `S-21`..`S-25`, Slice 2B-1 `S-26`..`S-29`, Slice 2B-2 `S-30`..`S-33`).
+- `regression.md` — the "must not change" baseline (Slice A `R-1`..`R-13`, Slice B `R-14`..`R-20`, Slice 1 `R-21`..`R-28`, Slice 2A `R-29`..`R-34`, Slice 2B-1 `R-35`..`R-40`, Slice 2B-2 `R-41`..`R-43`) and the prior suites whose surface overlaps.
+- `exploratory.md` — unscripted probes (Slice A `E-1`..`E-12`, Slice B `E-13`..`E-22`, Slice 1 `E-23`..`E-32`, Slice 2A `E-33`..`E-38`, Slice 2B-1 `E-39`..`E-43`, Slice 2B-2 `E-44`..`E-46`).
 - `scripts/tscircuit-backend-probe.ps1` — the QA-authored read-only host probe for Slice B (D12), extended by Slice 2A (`-Action DesignFile -Saved`, `-Action Http -Method POST -Body` for no-token 401 legs, `CORS_ORIGIN=`/`VARY=` output).
 - `scripts/tscircuit-export-probe.ps1` — the QA-authored **live route harness** for Slice 2B-1 (D-SA-3): launches the staged `third-party-apps/tscircuit-editor/backend/tscircuit-backend.exe` with its own fresh loopback port / bearer token / scratch data dir and drives the `POST /api/exports/write` matrix (`-Action SelfTest` first-green; `-Action ExportMatrix` = rows F-80..F-85 / F-94).
-- `fixtures/tscircuit-order-handler.mjs` — the QA-authored node seam harness for Slice 1, extended by Slice 2A (34 cases; stub bridge **v2**; the manifest/README agreement; the four editing arms and their failure tokens; the app-mode saved-design context; it stubs the editor bridge and does NOT execute it — the bridge contract is bound by F-62/F-72/F-86..F-92's structural pins).
+- `fixtures/tscircuit-order-handler.mjs` — the QA-authored node seam harness for Slice 1, extended by Slice 2A and re-cut by Slice 2B-2 (40 cases; stub bridge **v3** with `exportManufacture`; seven declared ids / seven `EXPECTED_ROWS`; the manifest/README agreement; the four editing arms, the export arm and their failure tokens; the app-mode saved-design context; it stubs the editor bridge and does NOT execute it — the bridge contract is bound by F-62/F-72/F-86..F-92's structural pins).
 - `fixtures/run-order-harness.ps1` — a thin runner for the harness (forwards to `node` and prints `HARNESS_EXITCODE=<n>`; adds no assertion) so a role whose shell allowlist admits `powershell -File .opencode/tests/*` but not a bare `node` can run it.
-- `fixtures/slice1-absence-tokens.txt` — the Slice 1 absence-scan token list (reused by F-58/F-91).
-- `fixtures/slice2a-absence-tokens.txt` — the RETIRED Slice 2A no-export token list (superseded by `slice2b1-absence-tokens.txt` — the 2A list contains `exportManufacture` / `/api/exports/write`, which Slice 2B-1 now ships; kept for history, not scanned).
+- `fixtures/slice1-absence-tokens.txt` — the Slice 1 absence-scan token list (reused by F-58/F-78/F-91/F-93/F-DOC-4).
+- `fixtures/slice2a-absence-tokens.txt` — the RETIRED Slice 2A no-export token list (its tokens `exportManufacture` / `/api/exports/write` were shipped by Slice 2B-1; kept for history, not scanned).
 - `fixtures/slice2a-stale-claims.txt` — the retired Slice 1 claims token list for the F-DOC-1/F-DOC-2/F-59/F-60 scans.
-- `fixtures/slice2b1-absence-tokens.txt` — the Slice 2B-1 absence token list (`tscircuit.export.manufacture`, `unsupportedFormat`, `noCircuitJson`): the declared export action is still #3587's, so the package must not name it; scanned over `third-party-apps/tscircuit-editor` (F-58/F-78/F-91/F-93/F-DOC-4).
+- `fixtures/slice2b1-absence-tokens.txt` — **RETIRED by Spec #3587 (Slice 2B-2)**: its token `tscircuit.export.manufacture` is now the declared seventh action; kept for history only, no row scans it.
+- `fixtures/slice2b2-stale-claims.txt` — the Slice 2B-2 falsified-claim token list (the six-row / no-export / bridge-v2 / "not declared yet" / "no caller" sentences): scanned over `docs` and `third-party-apps/tscircuit-editor` (F-59/F-60/F-100..F-104/F-DOC-4).
 
 This feature ships **no OTLP producer of its own**: every live receipt is a rendered-webview receipt (native UIA of the child, native capture, host log, loopback HTTP, main-webview DOM) — no row binds a `telemetry_spans` count to the app's boot or to an emit command.
 
@@ -253,15 +254,17 @@ powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProf
 ```
 
 Expect `SELFTEST=pass positive=true negative=true` (harness) and `SELFTEST=pass … EXITCODE=0`
-(probe), then the subject runs: harness `CASES=34 FAILED=0 EXITCODE=0`; probe reads as named in
-the rows (the probe is a faithful reader and prints `KEY=value` lines only).
+(probe), then the subject runs: harness `CASES=40 FAILED=0 EXITCODE=0` (40 after the Spec #3587
+re-cut; 34 at Slice 2A); probe reads as named in the rows (the probe is a faithful reader and
+prints `KEY=value` lines only).
 
 ### Slice 2A named limitations
 
-- **Bridge structural pins:** the seam harness stubs the bridge (`version: 2`), so the real bridge
-  contract (`getState().savedDesigns`, `runPreview()` timeout, the undo predicate, no export) is
-  bound by the structural pins in F-62/F-72; E-32 stays `UNVERIFIED-by-method`. The harness proves
-  `main.js` only.
+- **Bridge structural pins:** the seam harness stubs the bridge (`version: 3` at the Spec #3587
+  tip; `version: 2` at Slice 2A), so the real bridge
+  contract (`getState().savedDesigns`, `runPreview()` timeout, the undo predicate, the v3
+  `exportManufacture` addition) is bound by the structural pins in F-62/F-72/F-86..F-92; E-32
+  stays `UNVERIFIED-by-method`. The harness proves `main.js` only.
 - **Child-window JS boundary** (carried): read the editor with `window-a11y.ps1` +
   `overlay-evidence.ps1 -Action Capture`; read the backend with the probe.
 - **Token value** (carried): never readable; a 200 in `backend-access.log` proves the token was
@@ -350,3 +353,64 @@ another backend binary (E-40's defect-world control).
   G-314). The `-Action SelfTest` and the `-Action ExportMatrix` defect-world control (E-40) run in
   the testing round before the rows are scored; a `SELFTEST=fail` / `HARNESS_ERROR` is an
   instrument defect (exit 2), never a product row result.
+
+## Slice 2B-2 (Spec #3587) — the seventh declared export action (`tscircuit.export.manufacture`), its handler arm, the docs re-cut and the confirmed local export
+
+### Row ownership (set-equality with the plan's sub-tasks — Slice 2B-2, G-409)
+
+- **ST-1** — `third-party-apps/tscircuit-editor/fredo-app.json` (seventh `capabilities.orderActions`
+  row) and `main.js` (export arm, constants, extended detail-token lists): F-5 (re-cut), F-43
+  (re-cut), F-44 (re-cut), F-51 (re-cut), F-55 (re-cut), F-57 (re-cut), F-58 (re-cut), F-61
+  (re-cut), F-62 (re-cut), F-63 (re-cut), F-65 (re-cut), F-66 (re-cut), F-68 (re-cut), F-76
+  (re-cut), F-77 (re-cut), F-78 (re-cut), F-93 (re-cut), F-95 (re-cut), F-105..F-113.
+- **ST-2** — `third-party-apps/tscircuit-editor/README.md`: F-60 (re-cut), F-103, and the README
+  clauses of F-100..F-102.
+- **ST-3** — `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/FAQ.md`: F-59 (re-cut), F-100,
+  F-101, F-102, F-104, F-114.
+- **QA-authored (sole test author, this suite — no ST ships them):** the re-cut
+  `fixtures/tscircuit-order-handler.mjs` (40 cases), `fixtures/slice2b2-stale-claims.txt`, the
+  retirement of `fixtures/slice2b1-absence-tokens.txt`, `fixtures/README.md`, this README, and the
+  Slice 2B-2 rows (`F-100`..`F-114`) plus the re-cuts in `functional.md`, `smoke.md`,
+  `regression.md` and `exploratory.md`.
+
+### Slice 2B-2 pre-state and first-green legs (G-566)
+
+The Slice 2A pre-state (addon folder → `<repo>/third-party-apps`; grant `high-risk.local-backend`
+AFTER the final manifest bytes; `installed_app_open { appId: "tscircuit-editor", acknowledge: true }`
+→ `"opened"`; backend running; companion bound to `installed-tscircuit-editor`; editor on a rendered
+design with a rendered circuit — the F-23 recipe if none), then the harness's first-green leg
+before the first seam case:
+
+```powershell
+node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest
+node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs
+```
+
+Expect `SELFTEST=pass positive=true negative=true` (exit 0), then `CASE <name> PASS` lines and
+`CASES=40 FAILED=0 EXITCODE=0` (equivalently through
+`powershell -File .opencode/tests/tscircuit-editor-app/fixtures/run-order-harness.ps1 [-Selftest]`).
+The live rows use the env table of the sections above; the stale-claim scans are in
+`fixtures/README.md` (`slice2b2-stale-claims.txt` over `docs` and
+`third-party-apps/tscircuit-editor`; `slice1-absence-tokens.txt` over the package).
+
+### Slice 2B-2 named limitations
+
+- **Bridge v3 now has a caller (Spec #3587):** the wrapper's export arm
+  (`tscircuit.export.manufacture` → `bridge.exportManufacture({ format? })`) calls the shipped
+  #3584 bridge. The bridge's own composition (`no-circuit`, `unsupported-format`, closed failure
+  union) remains a structural pin (F-86..F-90/F-92; child-window JS is unreachable —
+  `tauri_webview_*` does not reach `installed-*` child windows), while the handler's forwarding of
+  those tokens is the seam rows (F-109/F-110) and the live export leg is F-113 (plus F-91's
+  editor Fabrication Files flow).
+- **Export `exportId` / `files` stay out of the settle sentence** — the installed carrier's
+  outcome carries only `status` and `detail` (`applyInstalledOutcomes` drops `detail` for a
+  performed step); a performed export is observable on disk under
+  `exports/<designId>/<exportId>/` and in `backend-access.log` (a failed export carries its token
+  through the halt/settle path).
+- **Child-window JS boundary / token value / offline lever** (carried): the same named
+  limitations as the sections above — every live receipt is a rendered-webview receipt (no
+  `telemetry_spans` leg is owed; this app ships no OTLP producer).
+- **Harness re-cut not executed at authoring:** the Slice 2B-2 harness edits were authored in a
+  planning dispatch without a shell run grant (G-314); the `--selftest` first-green leg and the
+  `CASES=40` subject run execute first in the testing round — a `SELFTEST=fail` (exit 2) is an
+  instrument defect (G-315), never a product row result.
