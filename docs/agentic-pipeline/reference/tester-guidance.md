@@ -830,6 +830,16 @@ The long form of the receipt rules the playbook states in one line each.
   execution are each live reads of the served DOM, and together they satisfy the liveness
   requirement unmodified — so substitute them, disclose the substitution, and never record the row
   UNVERIFIED for the refusal alone.
+- **Between driven orders on the installed editor, refresh the companion with a click on the HOST document.**
+  Measured 2026-12-22 (#3587 round 1): the away companion went home on its 60-second idle timer while the
+  driver worked in the editor iframe, because clicks inside that iframe do not count as activity; an
+  order sent after the retreat was rejected as lacking grounding, and one sent while the companion was
+  hidden was carried into the following turn as a second two-step confirmation (that dialog was
+  cancelled, the order driven again, disclosed as a drive artefact). So each order gets its own teleport
+  preceded by a real click on the host document, and no order is emitted while the companion is hidden.
+  When the bridge's focus action is unavailable and the OS-level foreground helper supplies the click
+  (G-482), the click receipt should name the foreground window, which caught and retired one
+  mis-focused click here.
 
 ## environment
 
