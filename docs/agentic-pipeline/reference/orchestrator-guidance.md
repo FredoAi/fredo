@@ -90,6 +90,16 @@ allowlist before briefing it (G-517) and carry the same spelling into any copy-p
 committed during the round does not exist in a worktree cut before it — that is repo state, not a
 permission.
 
+**Write a likely command in a brief in its deny-safe form (G-500, G-521).** The chain rules test the
+whole command string, an inline program included, so a copy-paste block in a brief can fail for
+punctuation the brief author never saw as punctuation. On #3587 the ST-1 brief carried a JSON check as
+a one-line node program whose body contained a semicolon; the developer came back with a bare shell
+denial, replaced the body with a separator-free equivalent and disclosed the change. Sibling streams
+hit the same wall with `git -C <path>` (the verb-prefixed grants do not match it; set the working
+directory instead) and with a `--jq` filter containing a pipe (use an index or slice projection).
+Prefer a separator-free spelling or a script file the brief names, and read a bare denial as a rule
+match before escalating it as a missing grant.
+
 **Name the assertion, never a report of the set (G-530).** When a capsule must preserve an enumerated
 set, the verification step names the committed assertion that encodes the set plus its expected
 executed count. A report measures the text a constant was copied from, not the rule's coverage of it.
