@@ -87,36 +87,39 @@
 > .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` →
 > `SELFTEST=pass` (F-51).
 
-- [ ] **S-17: the manifest declares the six rows and the addon scan lists the app (RE-CUT by
-  Spec #3581, Slice 2A)** — Read
-  `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has the SIX rows:
-  the two reads `tscircuit.design.read`, `tscircuit.preview.run` + the four editing rows
+- [ ] **S-17: the manifest declares the seven rows and the addon scan lists the app (RE-CUT by
+  Spec #3581, Slice 2A; RE-CUT by Spec #3587, Slice 2B-2)** — Read
+  `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has the SEVEN
+  rows: the two reads `tscircuit.design.read`, `tscircuit.preview.run` + the four editing rows
   `tscircuit.design.create`, `tscircuit.code.edit`, `tscircuit.design.save`,
-  `tscircuit.design.load`; no `tscircuit.export.manufacture`); `installed_apps_list` → zero
-  `invalidFolders`, the `tscircuit-editor` entry lists. Expected: `manifestVersion: 4`; the four
-  editing rows with the declared risks (`changing`/`changing`/`changing`/`destructive`), the two
-  consequences present, all app-local (no `hostAction`). A folder reported `entry_missing` is a
-  named blocker for every live case.
-- [ ] **S-18: the bound turn carries the app-mode prompt + context and the six-row catalogue on the
-  addon-folder route (RE-CUT by the round-2 Fix Plan, ST-4, RE-CUT by Spec #3581 Slice 2A)** —
-  pre-state: the addon folder points at `<repo>/third-party-apps` (the primary install route);
-  consent granted after the final manifest bytes; bind the companion to the editor; query
-  `telemetry_spans` for the bound turn's `companion.injection` row. Expected: `appModePromptBytes`
-  >0 (≤4096), `appModeContextBytes` >0 (≤8192), `appModeContextDigest` non-empty,
-  `appModeContextOmitted` false, `orderActionCount: 6`, `orderSurfaceScope: 'host'`,
-  `orderSurfaceDigest` non-empty and ≠ `15202279b28c9e`. A zero prompt, a count other than 6, a
-  scope other than `host` or the zero-catalogue digest `15202279b28c9e` is a smoke FAIL
-  (F-44/F-45). CONTROL: the zip-install route reads the same `6` / `host` / non-empty digest ≠
-  `15202279b28c9e`.
+  `tscircuit.design.load` + the seventh `tscircuit.export.manufacture` — label `Export fabrication
+  files`, `changing`, `undoable: false`, consequence `Writes files locally through the editor's
+  local backend; not removed by undo; local only, no hosted ordering.`, args `format` optional
+  string, no `hostAction`); `installed_apps_list` → zero `invalidFolders`, the `tscircuit-editor`
+  entry lists. Expected: `manifestVersion: 4`; the six pre-existing rows unchanged; all seven rows
+  app-local (no `hostAction`). A folder reported `entry_missing` is a named blocker for every live
+  case. (F-63/F-43.)
+- [ ] **S-18: the bound turn carries the app-mode prompt + context and the seven-row catalogue on
+  the addon-folder route (RE-CUT by the round-2 Fix Plan, ST-4; RE-CUT by Spec #3581 Slice 2A;
+  RE-CUT by Spec #3587 Slice 2B-2)** — pre-state: the addon folder points at
+  `<repo>/third-party-apps` (the primary install route); consent granted after the final manifest
+  bytes; bind the companion to the editor; query `telemetry_spans` for the bound turn's
+  `companion.injection` row. Expected: `appModePromptBytes` >0 (≤4096), `appModeContextBytes` >0
+  (≤8192), `appModeContextDigest` non-empty, `appModeContextOmitted` false, `orderActionCount: 7`,
+  `orderSurfaceScope: 'host'`, `orderSurfaceDigest` non-empty and ≠ `15202279b28c9e`. A zero
+  prompt, a count other than 7, a scope other than `host` or the zero-catalogue digest
+  `15202279b28c9e` is a smoke FAIL (F-44/F-45). CONTROL: the zip-install route reads the same `7` /
+  `host` / non-empty digest ≠ `15202279b28c9e`.
 - [ ] **S-19: `tscircuit.design.read` settles unconfirmed** — ask the companion to read the design;
   read the settle text on `main` and the reply `outcomes`. Expected: no confirmation dialog; settle
   `Done - Read the design in tscircuit Editor`; outcome `{status:'unchanged'}`; no design write in
   `backend-access.log`. (F-49.)
-- [ ] **S-20: the handler harness is green** — `node
+- [ ] **S-20: the handler harness is green (RE-CUT by Spec #3587 — 40 cases)** — `node
   .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest` →
   `SELFTEST=pass`; then `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs`
-  → `CASES=34 FAILED=0 EXITCODE=0`; quote the case lines. A `SUBJECT=absent` reading means the
-  handler/app-mode declaration is not in `main.js` yet (a named blocker for the live rows, F-51).
+  → `CASES=40 FAILED=0 EXITCODE=0`; quote the case lines (incl. the six `order-export-*` cases). A
+  `SUBJECT=absent` reading means the handler/app-mode declaration is not in `main.js` yet (a named
+  blocker for the live rows, F-51).
 
 ## Slice 2A (Spec #3581) — the editing actions and the bounded `code` disclosure quick paths
 
@@ -125,10 +128,11 @@
 > `installed-tscircuit-editor`); the harness first-green leg and the probe `-Action SelfTest`
 > first-green (README).
 
-- [ ] **S-21: the harness is green (34 cases)** — the `--selftest` and subject commands above;
-  expected `CASES=34 FAILED=0 EXITCODE=0` (quote the `manifest-rows`, `manifest-handler-census`,
-  `readme-matches-manifest` and the `order-*-performed` lines). `SELFTEST=fail` is an instrument
-  defect; `SUBJECT=absent` is a named blocker. (F-51.)
+- [ ] **S-21: the harness is green (40 cases, RE-CUT by Spec #3587)** — the `--selftest` and
+  subject commands above; expected `CASES=40 FAILED=0 EXITCODE=0` (quote the `manifest-rows`
+  `rows=7`, `manifest-handler-census` `ids=7`, `readme-matches-manifest`, the `order-export-*`
+  lines and the `order-*-performed` lines). `SELFTEST=fail` is an instrument defect;
+  `SUBJECT=absent` is a named blocker. (F-51.)
 - [ ] **S-22: a confirmed save lands a saved copy** — companion bound; ask to save the current
   design under a name; read the dialog → Confirm; probe `-Action DesignFile -Saved -DataDir
   <env-root>/data/installed-apps-backend-data/tscircuit-editor` → a `DESIGN id=<slug>` line;
@@ -145,12 +149,14 @@
   sentence `I can't show you exactly an argument too long to show you in full would do in tscircuit
   Editor, so I did not run it.`, design unchanged. A dialog or an applied change is a smoke FAIL
   (F-CODE-3).
-- [ ] **S-25: the absence scans are clean (RE-CUT by Spec #3584, Slice 2B-1)** — run the
-  `guard-universe.ps1` commands of `fixtures/README.md` through `run-exitcode.ps1`:
-  `slice1-absence-tokens.txt` over `third-party-apps/tscircuit-editor`; `slice2b1-absence-tokens.txt`
-  over `third-party-apps/tscircuit-editor`; `slice2a-stale-claims.txt` over `docs` and
+- [ ] **S-25: the absence and stale-claim scans are clean (RE-CUT by Spec #3584, Slice 2B-1;
+  RE-CUT by Spec #3587, Slice 2B-2)** — run the `guard-universe.ps1` commands of
+  `fixtures/README.md` through `run-exitcode.ps1`: `slice1-absence-tokens.txt` over
+  `third-party-apps/tscircuit-editor`; `slice2b2-stale-claims.txt` over `docs` and
+  `third-party-apps/tscircuit-editor`; `slice2a-stale-claims.txt` over `docs` and
   `third-party-apps/tscircuit-editor`. Each prints `HITS: 0`, `EXITCODE=0` with
-  `SCANNED:`/`EXCLUDED:`. Any hit is a smoke FAIL (F-58/F-78/F-DOC-1/F-DOC-4/F-91/F-93).
+  `SCANNED:`/`EXCLUDED:`. (`slice2b1-absence-tokens.txt` is RETIRED — no row scans it.) Any hit
+  is a smoke FAIL (F-58/F-59/F-60/F-78/F-DOC-4/F-100..F-104).
 
 ## Slice 2B-1 (Spec #3584) — the offline export substrate quick paths
 
@@ -186,3 +192,38 @@
   listed converter entries (`circuit-json-to-gerber`, `circuit-json-to-bom-csv`,
   `circuit-json-to-pnp-csv`). A red test, a stale count sentence or a missing converter entry is a
   smoke FAIL (F-97/F-98).
+
+## Slice 2B-2 (Spec #3587) — the seventh declared export action, its handler arm and the docs re-cut quick paths
+
+> Pre-state: the `README.md` pre-state (addon folder → `<repo>/third-party-apps`; consent granted
+> AFTER the final manifest bytes; open with `acknowledge: true`; backend running; companion bound
+> to `installed-tscircuit-editor`; editor on a rendered design with a rendered circuit).
+
+- [ ] **S-30: the manifest declares the seventh export row and the harness is green (40 cases)** —
+  Read `third-party-apps/tscircuit-editor/fredo-app.json` (`capabilities.orderActions` has 7 rows;
+  the seventh `tscircuit.export.manufacture`, label `Export fabrication files`, `changing`,
+  `undoable: false`, consequence `Writes files locally through the editor's local backend; not
+  removed by undo; local only, no hosted ordering.`, args `format` optional string, no
+  `hostAction`); run `node .opencode/tests/tscircuit-editor-app/fixtures/tscircuit-order-handler.mjs --selftest`
+  → `SELFTEST=pass positive=true negative=true`, then the subject run → `CASES=40 FAILED=0 EXITCODE=0`
+  (quote `CASE manifest-rows PASS rows=7`, `CASE order-export-performed PASS`). A six-row manifest,
+  a missing export row field or a red harness case is a smoke FAIL (F-63/F-105).
+
+- [ ] **S-31: a confirmed export writes local fabrication files through the local backend** —
+  companion bound → ask to export local fabrication files → Confirmation dialog shows `Export
+  fabrication files`, `tscircuit Editor`, the consequence sentence and not-undoable → Confirm →
+  read the settle text on `main`, `backend-access.log` and
+  `<env-root>/data/installed-apps-backend-data/tscircuit-editor/exports/`: settle `Done - Export
+  fabrication files in tscircuit Editor`, `POST /api/exports/write 200`, files under
+  `exports/<designId>/<exportId>/` (default: gerber + `bom.csv` + `pick_and_place.csv`). No files,
+  no 200 line, a dialog missing the consequence or an external host line is a smoke FAIL (F-113).
+
+- [ ] **S-32: declining the export dialog does nothing** — companion bound → ask to export →
+  dialog shows `Export fabrication files` + app + consequence → click Cancel: no `fredo-order-step`
+  outcome, no `POST /api/exports/write` line, no `exports/` entry created, grant count stays 0.
+  Any write or grant minted on cancel is a smoke FAIL (F-111).
+
+- [ ] **S-33: the Slice 2B-2 stale-claim scans are clean** — run the two `slice2b2-stale-claims.txt`
+  scans of `fixtures/README.md` (`docs` and `third-party-apps/tscircuit-editor`):
+  `HITS: 0`, `EXITCODE=0`, `SCANNED:`/`EXCLUDED:` quoted. Any hit (e.g. `declared yet`,
+  `orderActionCount: 6`, `version: 2;`) is a smoke FAIL (F-59/F-60/F-100..F-104).
