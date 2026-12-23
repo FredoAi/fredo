@@ -68,6 +68,17 @@
         "args": [
           { "name": "designId", "type": "string", "required": true }
         ]
+      },
+      {
+        "id": "tscircuit.export.manufacture",
+        "label": "Export fabrication files",
+        "description": "Export the current design's fabrication files (Gerber, BOM and pick-and-place) through the editor's local backend.",
+        "risk": "changing",
+        "undoable": false,
+        "consequence": "Writes files locally through the editor's local backend; not removed by undo; local only, no hosted ordering.",
+        "args": [
+          { "name": "format", "type": "string", "required": false }
+        ]
       }
     ]
   }

@@ -33,22 +33,24 @@ const NOTE_CONSENT_REQUIRED =
 const NOTE_NONE =
   'The document Fredo served to this window carries no backend entry, so the tscircuit editor is not loaded here.'
 
-// Spec #3507 (Slice 1) + Spec #3581 (Slice 2A) — the app-bound mode
-// declaration and the `fredo-order-step` handler for the declared order
-// actions. The companion reads `window.__FREDO_APP_MODE__` fresh on every
-// installed-agent report and dispatches one `fredo-order-step` CustomEvent per
-// declared step; this wrapper answers by delegating to the editor control
-// bridge the editor publishes (`window.__FREDO_TSCIRCUIT_EDITOR__`, bridge v2:
-// read half + write/undo half).
+// Spec #3507 (Slice 1) + Spec #3581 (Slice 2A) + Spec #3587 (Slice 2B-2) — the
+// app-bound mode declaration and the `fredo-order-step` handler for the
+// declared order actions. The companion reads `window.__FREDO_APP_MODE__` fresh
+// on every installed-agent report and dispatches one `fredo-order-step`
+// CustomEvent per declared step; this wrapper answers by delegating to the
+// editor control bridge the editor publishes
+// (`window.__FREDO_TSCIRCUIT_EDITOR__`, bridge v3: read half + write/undo half
+// + `exportManufacture`).
 //
-// The six declared order actions (the manifest `fredo-app.json` is the single
+// The seven declared order actions (the manifest `fredo-app.json` is the single
 // declaration source; these constants and the package README mirror it):
-//   tscircuit.design.read    — Read the design    (read, undoable: false)
-//   tscircuit.preview.run    — Run preview        (read, undoable: false)
-//   tscircuit.design.create  — Create design      (changing, undoable: true)
-//   tscircuit.code.edit      — Edit circuit code  (changing, undoable: true)
-//   tscircuit.design.save    — Save design        (changing, undoable: false)
-//   tscircuit.design.load    — Load design        (destructive, undoable: false)
+//   tscircuit.design.read           — Read the design          (read, undoable: false)
+//   tscircuit.preview.run           — Run preview              (read, undoable: false)
+//   tscircuit.design.create         — Create design            (changing, undoable: true)
+//   tscircuit.code.edit             — Edit circuit code        (changing, undoable: true)
+//   tscircuit.design.save           — Save design              (changing, undoable: false)
+//   tscircuit.design.load           — Load design              (destructive, undoable: false)
+//   tscircuit.export.manufacture    — Export fabrication files (changing, undoable: false)
 const TSCIRCUIT_APP_ID = 'tscircuit-editor'
 const TSCIRCUIT_APP_MODE_GLOBAL = '__FREDO_APP_MODE__'
 const TSCIRCUIT_EDITOR_BRIDGE_GLOBAL = '__FREDO_TSCIRCUIT_EDITOR__'
@@ -69,12 +71,16 @@ const TSCIRCUIT_ORDER_DETAIL_TOKENS = {
   invalidArguments: 'invalid-arguments',
   designNotFound: 'design-not-found',
   backendUnavailable: 'backend-unavailable',
+  noCircuit: 'no-circuit',
+  unsupportedFormat: 'unsupported-format',
 }
 const TSCIRCUIT_ORDER_BRIDGE_FAILURE_TOKENS = [
   'invalid-arguments',
   'design-not-found',
   'backend-unavailable',
   'handler-error',
+  'no-circuit',
+  'unsupported-format',
 ]
 const TSCIRCUIT_ORDER_ACTION_DESIGN_READ = 'tscircuit.design.read'
 const TSCIRCUIT_ORDER_ACTION_PREVIEW_RUN = 'tscircuit.preview.run'
@@ -82,6 +88,7 @@ const TSCIRCUIT_ORDER_ACTION_DESIGN_CREATE = 'tscircuit.design.create'
 const TSCIRCUIT_ORDER_ACTION_CODE_EDIT = 'tscircuit.code.edit'
 const TSCIRCUIT_ORDER_ACTION_DESIGN_SAVE = 'tscircuit.design.save'
 const TSCIRCUIT_ORDER_ACTION_DESIGN_LOAD = 'tscircuit.design.load'
+const TSCIRCUIT_ORDER_ACTION_EXPORT_MANUFACTURE = 'tscircuit.export.manufacture'
 const TSCIRCUIT_ORDER_ACTION_NOT_DECLARED = 'action_not_declared'
 const TSCIRCUIT_ORDER_DESIGN_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 const TSCIRCUIT_ORDER_DESIGN_ID_MAX_CHARS = 64
@@ -924,6 +931,59 @@ function handleTscircuitOrderStep(event) {
     let pending
     try {
       pending = Promise.resolve(bridge.loadDesign({ designId: parsedId.designId }))
+    } catch (error) {
+      respondOnce({
+        status: 'failed',
+        detail: TSCIRCUIT_ORDER_DETAIL_TOKENS.handlerError,
+      })
+      return
+    }
+    pending.then(
+      (result) => {
+        respondOnce(orderBridgeOutcome(result))
+      },
+      () => {
+        respondOnce({
+          status: 'failed',
+          detail: TSCIRCUIT_ORDER_DETAIL_TOKENS.handlerError,
+        })
+      },
+    )
+    return
+  }
+
+  if (actionId === TSCIRCUIT_ORDER_ACTION_EXPORT_MANUFACTURE) {
+    const argsRecord = orderArgsRecord(detail.args)
+    if (!argsRecord) {
+      respondOnce({
+        status: 'failed',
+        detail: TSCIRCUIT_ORDER_DETAIL_TOKENS.invalidArguments,
+      })
+      return
+    }
+    const format = argsRecord.format
+    if (format !== undefined && typeof format !== 'string') {
+      respondOnce({
+        status: 'failed',
+        detail: TSCIRCUIT_ORDER_DETAIL_TOKENS.invalidArguments,
+      })
+      return
+    }
+    const bridge = readEditorBridge()
+    if (!bridge || typeof bridge.exportManufacture !== 'function') {
+      respondOnce({
+        status: 'refused',
+        detail: TSCIRCUIT_ORDER_DETAIL_TOKENS.editorUnavailable,
+      })
+      return
+    }
+    const request = {}
+    if (typeof format === 'string') {
+      request.format = format
+    }
+    let pending
+    try {
+      pending = Promise.resolve(bridge.exportManufacture(request))
     } catch (error) {
       respondOnce({
         status: 'failed',
