@@ -108,3 +108,33 @@ grant. Ids continue from S-15.
   success, which is the round's own defect reproduced inside its instrument. A green here without
   the named error is a FAIL of this row, not a pass.
 
+---
+
+# #3590 smoke — the fast sanity pass for the recorded-phase state machine (ADDED by Spec #3590)
+
+Run these THREE before the functional set. **Verification policy: `static`** (no product runtime,
+no `telemetry_spans`, no live GitHub write). The Tester holds the harness
+(`powershell -File .opencode/scripts/test-scripts.ps1`, `opencode.json:395`) and the machine
+(`rust-script .opencode/scripts/pipeline-state.rs ...`) — the harness IS the granted entry point
+here, no new runner and no new grant. Ids continue from S-18.
+
+- [ ] S-19: The machine runs at all on the RESHAPED config —
+  `rust-script .opencode/scripts/pipeline-state.rs --issue 3590 --agent tester` prints the
+  `=== PIPELINE STATE ===` context block with its closing `====================` rule, a
+  `Phase:` line and a `Validation:` line. This is the cheapest proof that `load_config`
+  deserializes the new `project.status_by_phase` / `issue_types.<type>.start_phase` shape (a serde
+  mismatch fails every action). **Reddens when:** the config keeps a retired key
+  (`label_to_phase`, `phases.<p>.label`, `project.phases`) or the structs were not updated.
+- [ ] S-20: The harness runs green and the record is intact —
+  `powershell -File .opencode/scripts/test-scripts.ps1` exits **0**, its `=== Results ===` block
+  reads `Passed:` equal to `Total:` with **no `Failed:` line** and **no `Skipped:` line**; then
+  `rust-script .opencode/scripts/pipeline-state.rs --action verify` prints
+  `INTEGRITY: OK — record is append-only and unmodified` (exit 0). **Reddens when:** a pin fails,
+  a pin was deleted, or a record was rewritten.
+- [ ] S-21: The new sync-failure literal is live in the harness output —
+  the forced-failure pin (`FREDO_MOCK_GRAPHQL_FAIL=1`) prints `PASS` and the harness transcript
+  carries `PROJECT STATUS SYNC FAILED:` (NOT the old `skipping` silent-success text), and the
+  done-close pins read `Mock-IssueState` `CLOSED` with a `## Final Status` comment. **Reddens
+  when:** ST-1/ST-2/ST-3 did not land (the literal is absent) or the old silent-success path
+  survived.
+
