@@ -279,3 +279,56 @@ and four doc re-cuts — **no permission change, no product code, no new depende
   **Edge:** no literal total is pinned inside any pin — the number is READ from the run, so a later
   spec adding pins does not redden a correct round.
 
+---
+
+# #3590 rows — the "must not change" baseline for the recorded-phase state machine (ADDED by Spec #3590)
+
+The slice moves phase resolution to the append-only record, re-cuts the Project Status map 1:1,
+surfaces sync failures, auto-closes at done and retires the label-derived phase paths — no product
+code, no new action, no permission change. **Verification policy: `static`.** Ids continue from R-35.
+
+- [ ] R-36 (N-1 — scope) `git diff --name-only origin/main HEAD` names only the plan's capsule
+  files (the 22 edited files of ST-1..ST-4) plus `.opencode/tests/pipeline-hygiene/**` where the
+  QA-seeded suite landed on the same tip. No `apps/**`, no product `docs/*.md`, no `AGENTS.md`, no
+  `opencode.json`, no `.github/workflows/**`. **Mutation:** any product or permission touch reddens.
+- [ ] R-37 (N-2 — record integrity) `rust-script .opencode/scripts/pipeline-state.rs --action
+  verify` prints `INTEGRITY: OK — record is append-only and unmodified` (exit 0) at the tested tip
+  and after the harness run. No event log is rewritten and no `phase.started` is fabricated for the
+  label migration (H-6 sequencing: labels go only after the label-free machine change is live).
+  **Mutation:** rewriting a record exits 3; a backfilled `phase.started` would be an unrecorded
+  append and is a finding.
+- [ ] R-38 (the `blocked` modifier is kept) `block`/`unblock` still toggle the `blocked` label and
+  `entry_ok` still refuses a blocked issue (`issue is blocked — see the Status comment for the
+  reason`); `blocked` stays in `.opencode/pipeline.json` and `docs/agentic-pipeline/staffing.md`
+  stays byte-identical. **Mutation:** a blanket zero-label-writes rewrite drops the toggle.
+- [ ] R-39 (`done` stays terminal) The existing pin `Reopen removed: done -> planning is refused
+  (terminal)` stays green; `transitions` carries no leg out of `done`; the `implementation ->
+  planning` rescope leg stays legal; an already-done `close-issue --to-phase done` stays refused.
+  **Mutation:** a `done: planning` edge reddens; removing the rescope leg reddens a legitimate
+  path.
+- [ ] R-40 (the `#3071` `-f` rule and the `-F` coercion pins) The GraphQL variables stay raw
+  strings (`-f`, never `-F`); the `-F` coercion pins in `test-scripts.ps1` stay green. **Mutation:**
+  switching a variable to `-F` reddens the coercion pin.
+- [ ] R-41 (harness floor, safety refusals and the run lock) `FREDO_MOCK_WORKTREE` still refuses a
+  simulated worktree action without the explicit opt-in; the harness run lock still refuses a
+  concurrent run (never deleted); the run stays offline (mock store under `%TEMP%`, no real GitHub
+  write). **Mutation:** routing the safety opt-in through the world selector, or deleting the
+  lock, reddens.
+- [ ] R-42 (no archive path, no `gh project` call, no new permission) The machine adds no archive
+  mutation and no `gh project` verb; `opencode.json` is untouched (diff leg above). **Mutation:**
+  an archive call or a permission edit reddens.
+- [ ] R-43 (Curator ledger and CONTROL docs untouched) `docs/agentic-pipeline/playbooks/references.md`
+  and the `blocked`-label statements in `docs/agentic-pipeline/staffing.md` are NOT edited (the
+  ledger's present-tense pin `:102`/`:5880` is routed to the Curator's post-audit
+  `record-improvement`). **Mutation:** editing a historical record reddens.
+- [ ] R-44 (no new action name) `rust-script .opencode/scripts/pipeline-state.rs --action help`
+  still lists the same action set; `.opencode/scripts/pipeline/src/commands/help.rs` is not in the
+  diff; `--action context` remains the phase read surface. **Mutation:** adding a
+  `sync-project-status`-style action reddens.
+- [ ] R-45 (overlapping suites) The `phase.started` record is also read by
+  `.opencode/tests/pipeline-health-measures/`, `pipeline-kpis/`, `kpi-census/` and
+  `planning-census/`; re-run their rows after this slice. A changed phase-record semantic that
+  reddens any of them is a regression of this slice, not of theirs. **Mutation:** a `phase.started`
+  ordering change (it must stay LAST in a transition) reddens the in-flight/WIP and cycle-time
+  readings.
+
