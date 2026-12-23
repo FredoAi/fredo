@@ -83,12 +83,16 @@ no `telemetry_spans`.
   spaces, or trim? **A finding:** any normalization makes the plain-repeat NO-OP row (F-50) pass for
   the wrong reason, and it means two different titles can read as "unchanged" — a title could then
   never be corrected to one that differs only in case.
-- [ ] E-20 Probe: **a title edit on an issue whose labels carry MORE THAN ONE phase label.** The flow
-  takes the FIRST `phase_from_label` hit (`issues.rs:411-413`). Probe an issue carrying both `done`
-  and `ready-for-dev`: which rule governs, and is the choice stable across label order in the JSON?
-  **A finding:** the answer depends on array order, so a title edit on a mislabeled issue silently
-  takes the closed-issue exemption or the live-round lock — worth promoting to a row that names the
-  order, or to a guardrail if the order is arbitrary.
+- [ ] E-20 Probe: **a title edit on an issue whose LABELS carry several (possibly retired) phase
+  labels.** Re-cut by Spec #3590: the label-derived phase resolver was retired (ST-1) and
+  `edit-issue` now reads `current_phase(issue)`, which is `recorded_phase(issue)` — the last
+  `phase.started` in `.opencode/state/issues/<N>.jsonl` — so label order selects nothing. Probe an
+  issue carrying BOTH `done` and `ready-for-dev` labels (labels the human has not yet stripped —
+  H-6 is pending) with a recorded phase in between: does the title-only edit take the closed-issue
+  exemption or the live-round lock from the RECORDED phase, and is that independent of the label
+  array order in the JSON? **A finding:** the answer still depends on label order (or on a label at
+  all) → a label read survived on the `edit-issue` path; promote to a row that names the recorded
+  phase it should have read.
 - [ ] E-21 Probe: **the `--title` value as a shell-quoting edge.** `run_gh` passes argv directly, so a
   title containing a quote, a backtick or a `$` is written literally. Probe through the harness with a
   title carrying one of each, and read it back. **A finding:** the stored title differs from the
@@ -99,3 +103,42 @@ no `telemetry_spans`.
   and confirm the journal has exactly two lines in order, each with its own channel flags.
   **A finding:** a single-line journal (truncated rather than appended) would make every "exactly ONE
   invocation" row pass on a two-invocation defect — the one defect AC2 exists to catch.
+
+---
+
+# #3590 exploratory — probes for the recorded-phase state machine (ADDED by Spec #3590)
+
+Each probe names what a *finding* would look like, so a tester who hits one can promote it to a
+`functional.md` row with the origin note. Static policy: no product runtime, no `telemetry_spans`,
+no live GitHub write. Ids continue from E-22.
+
+- [ ] E-23 Probe: **can a hand-added phase label still grant the worktree / entry gate?** After
+  the change, `create-worktree` and `entry_ok` gate on the recorded phase (`Implementation` /
+  `Testing`), not on a label. Probe an issue recorded `backlog` that someone labels
+  `ready-for-dev` (a label the human has not yet deleted): does `create-worktree` still refuse?
+  **A finding:** the label still opens the gate → a label read survived on `domain/guards.rs`.
+  **Promotes to:** a `functional.md` row naming the recorded phase the gate must read.
+- [ ] E-24 Probe: **a `phase.started` event whose `phase` value `Phase::from_str` rejects.** A
+  hand-edited or corrupt record line carrying `phase: "in-progress"` (not a `Phase` key) — does
+  `recorded_phase` SKIP it and take the previous valid anchor, or return `backlog`? **A finding:**
+  the resolver takes the corrupt value's nearest neighbour inconsistently, or silently returns
+  `backlog` for an issue with a long valid history — worth promoting to a row naming the exact
+  fallback rule (`Phase::from_str` accepts only the 8 keys).
+- [ ] E-25 Probe: **two `phase.started` events appended in the same second.** Order is APPEND
+  order, not timestamp order. Probe a record whose last two `phase.started` lines share a `ts`:
+  does the resolver read the later-appended one (expected), or the timestamp-max one? **A finding:**
+  a timestamp sort that can invert two same-second anchors. **Promotes to:** a row naming the
+  append-order rule.
+- [ ] E-26 Probe: **a Project Status option that exists only under its LEGACY name.** With H-1 not
+  yet applied, the board still carries `Coding`/`Reviewing`/`E2E`. The machine resolves the option
+  by exact NAME — probe `project-status-options.json` seeded with the legacy names only: the sync
+  must FAIL loudly (`PROJECT STATUS SYNC FAILED:`) rather than pick a neighbouring option or the
+  first option of the field. **A finding:** a fallback that accepts the legacy name (or any
+  single-select option) is the silent-substitution defect R-2.2 exists to stop.
+- [ ] E-27 Probe: **`gh issue close` fails after the Status sync succeeded.** The done legs order
+  Final Status → Status `Done` → `gh issue close --reason completed` → `close-issue` event. Probe
+  the close call failing (mock fidelity: is there a lever to make the mock's `gh issue close`
+  fail? if not, record the gap rather than improvise): is the failure surfaced and is the
+  `close-issue` event withheld, or is a success event appended for a close that never happened?
+  **A finding:** an appended success event for a failed close, or a silent swallow — promote to a
+  row naming the failure literal.
