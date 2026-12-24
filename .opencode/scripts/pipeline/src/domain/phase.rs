@@ -4,15 +4,6 @@
 use crate::prelude::*;
 
 
-pub(crate) fn phase_label(phase: Phase) -> String {
-    load_config()
-        .ok()
-        .and_then(|c| c.phases.get(phase.as_str()))
-        .map(|p| p.label.clone())
-        .unwrap_or_else(|| phase.as_str().to_string())
-}
-
-
 pub(crate) fn phase_exit_guard(phase: Phase) -> String {
     load_config()
         .ok()
@@ -79,9 +70,19 @@ pub(crate) fn next_phase(phase: Phase) -> Option<Phase> {
 }
 
 
-pub(crate) fn phase_from_label(label: &str) -> Option<Phase> {
-    let cfg = load_config().ok()?;
-    cfg.label_to_phase.get(label).and_then(|p| Phase::from_str(p))
+/// The issue's RECORDED phase (#3590): the `phase` field of the LAST `phase.started`
+/// event in `.opencode/state/issues/<N>.jsonl` that `Phase::from_str` accepts, or
+/// `None` when the issue has no event log or no phase anchor. The event log is the
+/// SINGLE phase authority — no issue label is ever read for phase. No other event
+/// kind is a phase anchor: a `transition` event carries the destination only for
+/// description, and a `close-issue` canceled event records the FROM phase, so a
+/// canceled issue retains its prior recorded phase.
+pub(crate) fn recorded_phase(issue: u32) -> Option<Phase> {
+    read_issue_events(issue)
+        .iter()
+        .filter(|e| e.event_name == "phase.started")
+        .filter_map(|e| Phase::from_str(&e.phase))
+        .next_back()
 }
 
 

@@ -174,9 +174,9 @@ pub(crate) struct GhLabel {
 #[derive(Deserialize)]
 pub(crate) struct GhIssue {
     pub(crate) labels: Vec<GhLabel>,
-    /// GitHub's `OPEN`/`CLOSED` state. `done` is a LABEL on an OPEN issue (it waits
-    /// for the human close); `canceled` is a CLOSED issue. `edit-issue` needs both
-    /// to refuse a closed spec, so the state is read alongside the labels.
+    /// GitHub's `OPEN`/`CLOSED` state. Phase is NOT derived from labels (#3590); it
+    /// comes from the event log. `edit-issue` uses the state (with the phase) to
+    /// refuse a closed spec: `canceled` is a CLOSED issue.
     #[serde(default)]
     pub(crate) state: String,
     #[serde(default)]
@@ -269,10 +269,12 @@ pub(crate) fn prune_logs() {
 pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     let title = a.title.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --title"))?;
     let issue_type = a.issue_type.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --issue-type"))?;
-    let label = load_config()?
+    // The issue type's START PHASE (R-5.1: `create-issue` applies NO phase label —
+    // the phase is recorded in the event log, never on the issue's labels).
+    let start_phase = load_config()?
         .issue_types
         .get(issue_type)
-        .map(|t| t.label.clone())
+        .map(|t| t.start_phase.clone())
         .ok_or_else(|| anyhow::anyhow!("invalid --issue-type: {}", issue_type))?;
     // Body source: an explicit --body-file, or (impl-plan only) the machine-
     // seeded triage template when none is given. The template carries an
@@ -312,7 +314,7 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
         }
     }
     let out = run_gh(&[
-        "issue", "create", "--title", title, "--body-file", &body_path, "--label", &label,
+        "issue", "create", "--title", title, "--body-file", &body_path,
     ])?;
     println!("CREATED: {}", out);
     // Log the metric event under the real new issue number (from the created
@@ -343,10 +345,8 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
                     }
                 }
             }
-            // Record the start phase from the issue type's label so
-            // sub-issues (implementation) and tester issues (testing) get
-            // correct phase anchors instead of a blanket "backlog".
-            let start_phase = load_config()?.label_to_phase.get(&label).cloned().unwrap_or_else(|| "backlog".into());
+            // Record the create under the issue type's START PHASE so every pipeline
+            // issue gets a correct phase anchor (the event log is the phase authority).
             // Coverage: EVERY create records the linkage decision (`--revises N`
             // or `none`), so "what share of specs declared a revision or new"
             // is measurable instead of silently missing.
@@ -447,16 +447,13 @@ pub(crate) fn edit_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     };
     let current = get_issue(issue)?
         .ok_or_else(|| anyhow::anyhow!("edit-issue: issue #{} does not exist or is unreadable", issue))?;
-    let phase = current.labels.iter()
-        .find_map(|l| phase_from_label(&l.name))
-        .unwrap_or(Phase::Backlog);
+    let phase = current_phase(issue)?;
     // The BODY channel's three rules, scoped to a call that supplies a body. A
     // title-only call skips all three; a combined call keeps them for the WHOLE
     // call (the stricter rule governs).
     if let Some(body) = &new_body {
-        // A closed spec (done = label on an OPEN issue awaiting human close;
-        // canceled = CLOSED) is revised by a NEW issue linked with `--revises`,
-        // never by editing history.
+        // A closed spec (done; canceled = CLOSED) is revised by a NEW issue linked
+        // with `--revises`, never by editing history.
         if phase == Phase::Done || current.state.eq_ignore_ascii_case("CLOSED") {
             let msg = if phase == Phase::Done {
                 "issue is done — a closed spec is revised by a NEW issue with --revises, never by editing this one"

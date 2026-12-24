@@ -368,10 +368,17 @@ clear_comment_cache(issue);
     // in the Audit Verdict comment) tells the Orchestrator where the post-audit
     // exits to once the specialists have run: `transition post-audit →
     // cleanup` on success, or `transition post-audit → <phase>` on a restart.
-    swap_phase_label(issue, Phase::Audit, Phase::PostAudit)?;
     append_event(issue, "transition", &a.actor, "post-audit", "success", "audit -> post-audit (audit verdict recorded)")?;
     append_event_attrs(issue, "phase.completed", &a.actor, "audit", "success", "completed audit", &[("phase", "audit"), ("to", "post-audit")])?;
     append_event_attrs(issue, "phase.started", &a.actor, "post-audit", "success", "started post-audit", &[("phase", "post-audit"), ("from", "audit")])?;
+    // Mirror the post-audit phase onto the GitHub project Status field (R-3.4):
+    // audit-record is a phase-change path and previously wrote only a label. Best-effort
+    // and one-way — a failure is recorded + surfaced, never fatal, and never changes the
+    // phase (the `phase.started` append above is the anchor).
+    let sync_outcome = sync_project_status(issue, "post-audit");
+    if let Some(reason) = sync_failure_reason(&sync_outcome) {
+        println!("[project-status] audit-record sync failure for #{}: {}", issue, reason);
+    }
     if verdict == "success" {
         println!("AUDIT PASS -> POST-AUDIT (auto): #{} entered post-audit", issue);
     } else if let Some(to) = restart_to {

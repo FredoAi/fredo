@@ -11,7 +11,6 @@ pub(crate) static CONFIG: OnceLock<PipelineConfig> = OnceLock::new();
 pub(crate) struct PipelineConfig {
     pub(crate) phases: BTreeMap<String, PhaseConfig>,
     pub(crate) transitions: HashMap<String, bool>,
-    pub(crate) label_to_phase: HashMap<String, String>,
     pub(crate) issue_types: HashMap<String, IssueTypeConfig>,
     pub(crate) blocked: BlockedConfig,
     pub(crate) project: Option<ProjectConfig>,
@@ -22,7 +21,6 @@ pub(crate) struct PipelineConfig {
 #[derive(Deserialize)]
 pub(crate) struct PhaseConfig {
     pub(crate) order: u32,
-    pub(crate) label: String,
     pub(crate) exit_guard: String,
     pub(crate) owner: String,
 }
@@ -30,7 +28,7 @@ pub(crate) struct PhaseConfig {
 
 #[derive(Deserialize)]
 pub(crate) struct IssueTypeConfig {
-    pub(crate) label: String,
+    pub(crate) start_phase: String,
 }
 
 
@@ -40,21 +38,16 @@ pub(crate) struct BlockedConfig {
 }
 
 
-/// GitHub project (v2) Status-field sync config (PO feedback, #2688): the machine
-/// mirrors the phase onto the project's Status single-select alongside the phase
-/// labels. `phases` maps a phase/canceled key to its Status option name + option id.
+/// GitHub project (v2) Status-field sync config (#3590): the machine mirrors the
+/// phase onto the project's Status single-select as its 1:1 mirror. `status_by_phase`
+/// maps a phase/canceled key to its Status option NAME — the option id is resolved by
+/// exact NAME at sync time (never a stored or hardcoded option id), so the human's
+/// option-id set is never duplicated in config.
 #[derive(Deserialize)]
 pub(crate) struct ProjectConfig {
     pub(crate) id: String,
     pub(crate) status_field_id: String,
-    pub(crate) phases: HashMap<String, ProjectPhaseStatus>,
-}
-
-
-#[derive(Deserialize)]
-pub(crate) struct ProjectPhaseStatus {
-    pub(crate) status: String,
-    pub(crate) option_id: String,
+    pub(crate) status_by_phase: BTreeMap<String, String>,
 }
 
 

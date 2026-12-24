@@ -1,37 +1,14 @@
-//! The transition flow — phase labels, plan assembly, project status sync, and
-//! the tests-commit root-checkout follow-up.
+//! The transition flow — phase resolution from the event log, plan assembly, project
+//! status sync, and the tests-commit root-checkout follow-up.
 
 use crate::prelude::*;
 
 
-/// Swap an issue's phase label from `from` to `to` (removes the source label,
-/// adds the target label, keeping any non-phase labels).
-pub(crate) fn swap_phase_label(issue: u32, from: Phase, to: Phase) -> anyhow::Result<()> {
-    let issue_str = issue.to_string();
-    let from_label = phase_label(from);
-    let to_label = phase_label(to);
-    let mut edit_args: Vec<&str> = vec!["issue", "edit", &issue_str, "--add-label", &to_label];
-    if from_label != to_label {
-        edit_args.push("--remove-label");
-        edit_args.push(&from_label);
-    }
-    run_gh(&edit_args)?;
-    Ok(())
-}
-
-
 pub(crate) fn current_phase(issue: u32) -> anyhow::Result<Phase> {
-    match get_issue(issue)? {
-        Some(issue) => {
-            for label in &issue.labels {
-                if let Some(p) = phase_from_label(&label.name) {
-                    return Ok(p);
-                }
-            }
-            Ok(Phase::Backlog)
-        }
-        None => Ok(Phase::Backlog),
-    }
+    // The event log is the SINGLE phase authority (#3590): the resolved phase is
+    // the issue's RECORDED phase, defaulting to `backlog` when the issue has no
+    // log or no `phase.started`. Signature unchanged for every existing caller.
+    Ok(recorded_phase(issue).unwrap_or(Phase::Backlog))
 }
 
 
@@ -88,29 +65,42 @@ pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Opti
 
 
 
-/// GitHub project (v2) Status sync (PO feedback, #2688): alongside the phase labels,
-/// mirror the issue's phase onto the configured project's Status single-select field
-/// (Backlog → Planning → Coding → E2E → Reviewing; `done` stays at `Reviewing` —
-/// awaiting human review — and only `canceled` reaches `Done`). The issue is added to the
-/// project on first sync if it is not already there. **Best-effort and fail-safe:** any
-/// failure (no project access, missing item, an unsupported mock) is recorded as a
-/// `state_machine.failure` event and logged as a `[project-status]` note, but is never
-/// fatal to the create/transition/close it runs alongside. The issue stays OPEN on
-/// `done` (manual human close) with Status "Reviewing"; only `canceled` becomes "Done".
+/// GitHub project (v2) Status sync (#3590): the issue's phase is mirrored 1:1 onto
+/// the configured project's Status single-select field. The project item is resolved
+/// from the issue's GraphQL node id (`node(id:$id){ … on Issue { projectItems(first:100)
+/// { nodes { id project { id } } } } }` matched on the configured `project.id`; no
+/// project-wide scan), and the Status option id is resolved by exact NAME from the
+/// project's Status field at sync time (asserting the configured `status_field_id`),
+/// so config stores no option id.
+///
+/// **Visible failure, phase-safe:** any failure (node-id read, field/options read,
+/// item lookup, add, update) is recorded as a `state_machine.failure` event
+/// (`site=sync-project-status`, `phase`, `reason`, `status`) AND surfaced on stdout
+/// with the literal `PROJECT STATUS SYNC FAILED: #<N> <phase> -> <Status>: <reason>` —
+/// never the old silent `— skipping` success. The sync is a ONE-WAY mirror: a failure
+/// never aborts the action and never changes the resolved phase (the event log is the
+/// phase authority).
 ///
 /// **Every id is passed with `-f` (raw string), never `-F`** (#3071): `gh` coerces an
 /// all-digit `-F` value to an Int, and GitHub rejects an Int against a GraphQL `String!`
-/// variable (`Could not coerce value 98236657 to String`). The `canceled` option
-/// id (`98236657`) is all digits, so `-F o=…` failed the whole canceled leg silently; `-f`
-/// sends the value as a raw string and the mutation is accepted.
-pub(crate) fn sync_project_status(issue: u32, phase: &str) -> anyhow::Result<()> {
+/// variable (`Could not coerce value … to String`); `-f` sends the value as a raw string.
+pub(crate) enum SyncOutcome {
+    /// The Status option was set (the item was found or added, the option resolved by NAME).
+    Applied,
+    /// A legitimate no-op: no project configured, or no Status mapped for this phase key.
+    Skipped,
+    /// The sync failed. The failure has already been recorded as a
+    /// `state_machine.failure` event and printed with the `PROJECT STATUS SYNC FAILED:`
+    /// literal; the reason is carried for callers that wish to surface it further.
+    Failed(String),
+}
+
+pub(crate) fn sync_project_status(issue: u32, phase: &str) -> SyncOutcome {
     match sync_project_status_inner(issue, phase) {
-        Ok(()) => Ok(()),
+        Ok(outcome) => outcome,
         Err(e) => {
-            // Best-effort, never fatal — but never SILENT either (#3071): a failed
-            // sync is recorded in the event log so a stalled Status transition is
-            // visible in the log/metrics instead of vanishing into a println.
             let reason = e.to_string();
+            let status = status_name_for(phase).unwrap_or_default();
             let _ = append_event_attrs(
                 issue,
                 "state_machine.failure",
@@ -118,27 +108,49 @@ pub(crate) fn sync_project_status(issue: u32, phase: &str) -> anyhow::Result<()>
                 phase,
                 "failure",
                 &format!("project-status sync failed ({}): {}", phase, reason),
-                &[("site", "sync-project-status"), ("phase", phase), ("reason", reason.as_str())],
+                &[("site", "sync-project-status"), ("phase", phase), ("reason", reason.as_str()), ("status", status.as_str())],
             );
-            println!("[project-status] #{} → '{}' sync failed ({}) — skipping", issue, phase, reason);
-            Ok(())
+            println!("PROJECT STATUS SYNC FAILED: #{} {} -> {}: {}", issue, phase, status, reason);
+            SyncOutcome::Failed(reason)
         }
     }
 }
 
 
+/// Read a `SyncOutcome`'s carried failure reason (the payload of `Failed`), `None`
+/// otherwise. This is the read site for the outcome vocabulary: the sync's callers
+/// keep running after a failure (the event log is the phase authority), and this names
+/// the reason they may surface.
+pub(crate) fn sync_failure_reason(outcome: &SyncOutcome) -> Option<&str> {
+    match outcome {
+        SyncOutcome::Failed(reason) => Some(reason.as_str()),
+        SyncOutcome::Applied | SyncOutcome::Skipped => None,
+    }
+}
+
+
+/// The configured Status option NAME for a phase/canceled key (best-effort; renders
+/// the failure literal even when the sync failed before resolving the option).
+fn status_name_for(phase: &str) -> Option<String> {
+    load_config()
+        .ok()
+        .and_then(|c| c.project.as_ref())
+        .and_then(|p| p.status_by_phase.get(phase).cloned())
+}
+
+
 /// The fallible body of `sync_project_status`. Every failure returns `Err` so the
-/// caller can record it; the only `Ok` early-returns are the legitimate no-ops
-/// (no project configured / no Status mapping for the phase).
-pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Result<()> {
+/// caller records and surfaces it; the only `Ok` early-returns are the legitimate
+/// no-ops (no project configured / no Status mapping for the phase key).
+pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Result<SyncOutcome> {
     let cfg = load_config()?;
     let project = match cfg.project.as_ref() {
         Some(p) => p,
-        None => return Ok(()), // no project configured — status sync is a no-op
+        None => return Ok(SyncOutcome::Skipped), // no project configured — status sync is a no-op
     };
-    let entry = match project.phases.get(phase) {
-        Some(e) => e,
-        None => return Ok(()), // no Status mapping for this phase — skip
+    let status_name = match project.status_by_phase.get(phase) {
+        Some(s) => s.clone(),
+        None => return Ok(SyncOutcome::Skipped), // no Status mapping for this phase — skip
     };
     let owner_repo = gh_repo()?;
     // Resolve the issue's GraphQL node id (REST exposes it as `node_id`).
@@ -149,20 +161,21 @@ pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Resu
         anyhow::bail!("empty node_id for #{}", issue);
     }
 
-    // Find the project item for this issue. `-f` (raw string) for every variable —
+    // Query 1 — the issue-scoped project item lookup, resolved by node id (never a
+    // project-wide `items(first:100)` scan). `-f` (raw string) for every variable —
     // see the `-F` coercion note on `sync_project_status`.
-    let q_find = "query($p:ID!){ node(id:$p){ ... on ProjectV2 { items(first:100){ nodes{ id content{ ... on Issue { number } } } } } } }";
-    let find = run_gh(&["api", "graphql", "-f", &format!("query={}", q_find), "-f", &format!("p={}", project.id)])?;
+    let q_find = "query($id:ID!){ node(id:$id){ ... on Issue { projectItems(first:100){ nodes { id project { id } } } } } }";
+    let find = run_gh(&["api", "graphql", "-f", &format!("query={}", q_find), "-f", &format!("id={}", node_id)])?;
     let item_id: String = serde_json::from_str::<serde_json::Value>(&find)
         .ok()
-        .and_then(|v| v["data"]["node"]["items"]["nodes"]
+        .and_then(|v| v["data"]["node"]["projectItems"]["nodes"]
             .as_array()
             .and_then(|a| a.iter()
-                .find(|it| it["content"]["number"].as_i64() == Some(issue as i64))
+                .find(|it| it["project"]["id"].as_str() == Some(project.id.as_str()))
                 .and_then(|it| it["id"].as_str().map(|s| s.to_string()))))
         .unwrap_or_default();
 
-    // Not in the project yet — add it, then capture the new item id.
+    // Not in THIS project yet — add it, then capture the new item id.
     let item_id = if item_id.is_empty() {
         let q_add = "mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }";
         let s = run_gh(&["api", "graphql", "-f", &format!("query={}", q_add), "-f", &format!("p={}", project.id), "-f", &format!("c={}", node_id)])?;
@@ -177,11 +190,34 @@ pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Resu
         anyhow::bail!("no project item id for #{}", issue);
     }
 
-    // Set the Status field to the phase's option.
+    // Query 2 — the Status single-select field + its options, resolved by NAME. The
+    // configured `status_field_id` is ASSERTED so a mis-pointed field fails loudly
+    // instead of writing to the wrong field.
+    let q_field = "query($p:ID!){ node(id:$p){ ... on ProjectV2 { field(name:\"Status\"){ ... on ProjectV2SingleSelectField { id options { id name } } } } } }";
+    let field = run_gh(&["api", "graphql", "-f", &format!("query={}", q_field), "-f", &format!("p={}", project.id)])?;
+    let fv: serde_json::Value = serde_json::from_str(&field)?;
+    let field_node = &fv["data"]["node"]["field"];
+    let field_id = field_node["id"].as_str().unwrap_or_default();
+    if field_id != project.status_field_id {
+        anyhow::bail!(
+            "Status field id mismatch: the project reports '{}', config expects '{}'",
+            field_id, project.status_field_id
+        );
+    }
+    let option_id: String = field_node["options"]
+        .as_array()
+        .and_then(|a| a.iter().find(|o| o["name"].as_str() == Some(status_name.as_str())))
+        .and_then(|o| o["id"].as_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+    if option_id.is_empty() {
+        anyhow::bail!("option '{}' not found in the Status field options", status_name);
+    }
+
+    // Set the Status field to the phase's NAME-resolved option.
     let q_upd = "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){ updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){ projectV2Item{ id } } }";
-    run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project.id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", project.status_field_id), "-f", &format!("o={}", entry.option_id)])?;
-    println!("[project-status] #{} → Status '{}'", issue, entry.status);
-    Ok(())
+    run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project.id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", project.status_field_id), "-f", &format!("o={}", option_id)])?;
+    println!("[project-status] #{} → Status '{}'", issue, status_name);
+    Ok(SyncOutcome::Applied)
 }
 
 
@@ -391,7 +427,7 @@ pub(crate) fn seed_triage_plan_body(title: &str) -> anyhow::Result<String> {
 /// `transition::run`, which applies the actor gate and calls this.
 ///
 /// ORDERING IS THE ROUND and MUST NOT BE REORDERED:
-/// guards -> leg predicates -> side-effects -> label swap -> lease release -> print ->
+/// guards -> leg predicates -> side-effects -> lease release -> print ->
 /// project sync -> events -> pending-comment flush -> `phase.started` LAST (pin A5).
 pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
     let issue = req_issue(a)?;
@@ -574,9 +610,8 @@ pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    let to_label = phase_label(to);
     // Deterministic side-effects of entering each phase (idempotent). Run
-    // before mutating labels so a failed side-effect leaves no half-state.
+    // before mutating the record so a failed side-effect leaves no half-state.
     let mut notes: Vec<String> = Vec::new();
     match to {
         Phase::Planning => {
@@ -673,7 +708,6 @@ pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
         }
         _ => {}
     }
-    swap_phase_label(issue, phase, to)?;
     // M1 ROOT LEASE: the round's end RELEASES the root lease — a verdict is
     // now posted. Explicit by construction, never inferred from branch state.
     if phase == Phase::Testing && release_root_lease(issue) {
@@ -682,9 +716,13 @@ pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
             issue, phase.as_str(), to.as_str()
         );
     }
-    println!("TRANSITIONED: {} -> {} (label: {})", phase.as_str(), to.as_str(), to_label);
-    // Mirror the new phase onto the GitHub project Status field (best-effort).
-    let _ = sync_project_status(issue, to.as_str());
+    println!("TRANSITIONED: {} -> {}", phase.as_str(), to.as_str());
+    // Mirror the new phase onto the GitHub project Status field (best-effort,
+    // one-way: a failure is recorded + surfaced but never blocks the transition).
+    let sync_outcome = sync_project_status(issue, to.as_str());
+    if let Some(reason) = sync_failure_reason(&sync_outcome) {
+        println!("[project-status] transition sync failure for #{}: {}", issue, reason);
+    }
     append_event(issue, "transition", &a.actor, to.as_str(), "success", &format!("transitioned {} -> {}", phase.as_str(), to.as_str()))?;
     // Phase lifecycle events feed the duration metrics (cycle/lead time).
     append_event_attrs(issue, "phase.completed", &a.actor, phase.as_str(), "success", &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", to.as_str())])?;

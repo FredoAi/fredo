@@ -4,23 +4,22 @@
 use crate::prelude::*;
 
 
-/// Guard for `create-worktree`: the issue must be actionable
-/// (labeled `ready-for-dev`, or `testing` for the CI-fix path). Assignment is not
-/// required — this is a single-developer pipeline, so routing value is nil.
+/// Guard for `create-worktree`: the issue must be actionable — its RECORDED phase is
+/// `Implementation` (developer work) or `Testing` (the CI-fix path, G-164: a red check
+/// on the open spec PR is fixed by a scoped commit on the spec branch while the feature
+/// is in `testing`, so a developer MUST be able to obtain a worktree then). The phase is
+/// read from the event log (`current_phase`), never from an issue label — the retired
+/// phase labels (`ready-for-dev`, `in-progress-dev`, `ready-for-test`, `testing`) are no
+/// longer consulted (#3590 R-5.3). Assignment is not required — this is a
+/// single-developer pipeline, so routing value is nil.
 pub(crate) fn branch_guard(issue: u32) -> anyhow::Result<(bool, String)> {
-    let issue_data = match get_issue(issue)? {
-        Some(i) => i,
-        None => return Ok((false, format!("issue #{} not found", issue))),
-    };
-    let labels: Vec<String> = issue_data.labels.iter().map(|l| l.name.clone()).collect();
-    // H1: the legacy `in-progress-dev` / `ready-for-test` labels were pruned; the
-    // implementation phase label is `ready-for-dev`. `testing` is accepted for the
-    // CI-fix path (G-164): when a check goes red on the open spec PR the remedy is a
-    // scoped fix landed on the spec branch while the feature is in `testing`, so a
-    // developer MUST be able to obtain a worktree then.
-    let actionable = labels.iter().any(|l| l == "ready-for-dev" || l == "testing");
+    if get_issue(issue)?.is_none() {
+        return Ok((false, format!("issue #{} not found", issue)));
+    }
+    let phase = current_phase(issue)?;
+    let actionable = matches!(phase, Phase::Implementation | Phase::Testing);
     if !actionable {
-        return Ok((false, format!("issue #{} is not actionable (labels: {})", issue, labels.join(", "))));
+        return Ok((false, format!("issue #{} is not actionable (phase: {})", issue, phase.as_str())));
     }
     Ok((true, String::new()))
 }
@@ -249,19 +248,21 @@ pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
 
 /// Entry/actionability check for the context block's "Validation" field: whether the
 /// dispatched issue is actionable NOW. Unlike `exit_guard_passes` (an EXIT condition
-/// that must hold to LEAVE a phase), this never blocks a sub-issue on the exit guard
-/// (e.g. `ready-for-test`) — that condition is shown separately under Goals/Handoff.
-/// A sub-issue is actionable iff it carries a dev-work label and the `branch_guard`
-/// passes; feature/tester/impl-plan issues are actionable unless blocked.
+/// that must hold to LEAVE a phase), this never blocks a sub-issue on the exit guard —
+/// that condition is shown separately under Goals/Handoff. A feature/tester/impl-plan
+/// issue is actionable unless blocked; an issue whose RECORDED phase is `Implementation`
+/// is additionally gated by `branch_guard`. The recorded phase replaces the retired
+/// `ready-for-dev` phase label (#3590 R-5.3) — the read is `current_phase`, never a label.
 pub(crate) fn entry_ok(_phase: Phase, issue: u32) -> anyhow::Result<(bool, String)> {
     let issue_data = match get_issue(issue)? {
         Some(i) => i,
         None => return Ok((false, "issue not found".to_string())),
     };
+    // The `blocked` modifier label is NOT a phase label — its toggle stays (R-5.2).
     if issue_data.labels.iter().any(|l| l.name == "blocked") {
         return Ok((false, "issue is blocked — see the Status comment for the reason".to_string()));
     }
-    if issue_data.labels.iter().any(|l| l.name == "ready-for-dev") {
+    if current_phase(issue)? == Phase::Implementation {
         return branch_guard(issue);
     }
     Ok((true, "ok".to_string()))

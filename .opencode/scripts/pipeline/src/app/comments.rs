@@ -1160,12 +1160,13 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     if to_str == "done" {
         if let Some(commit) = &maint_commit {
             // MACHINE CLOSE tail — the spec's teardown/outcome artefacts do not apply.
-            // The issue carries the `done` label and stays OPEN for the human (same
-            // contract as a spec close). The terminal event is the SAME `close-issue`
-            // record every reader already understands (health / improvement / cycle),
-            // carrying `closed_as: done` plus the declared landing `maint` commit, so a
-            // later reader can join the close to the trunk commit it was earned by.
-            swap_phase_label(issue, phase, Phase::Done)?;
+            // The terminal event is the SAME `close-issue` record every reader already
+            // understands (health / improvement / cycle), carrying `closed_as: done`
+            // plus the declared landing `maint` commit, so a later reader can join the
+            // close to the trunk commit it was earned by.
+            // R-4.1 close-at-done order: Final Status, the phase events (anchor last),
+            // Status `Done`, `gh issue close --reason completed`, then `close-issue`.
+            let _ = post_final_status(issue, None);
             if release_root_lease(issue) {
                 println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
             }
@@ -1173,42 +1174,48 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
                 &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", "done")])?;
             append_event_attrs(issue, "phase.started", &a.actor, "done", "success",
                 "started done", &[("phase", "done"), ("from", phase.as_str())])?;
-            // Mirror the done status onto the project Status field (issue stays OPEN).
-            let _ = sync_project_status(issue, "done");
-            println!("MACHINE CLOSE -> DONE: #{} labeled done on landed commit {} (issue left OPEN for human close)", issue, commit);
+            // Mirror the done status onto the project Status field.
+            let sync_outcome = sync_project_status(issue, "done");
+            if let Some(reason) = sync_failure_reason(&sync_outcome) {
+                println!("[project-status] machine close sync failure for #{}: {}", issue, reason);
+            }
+            // R-4.1: the machine CLOSES the issue itself — no manual human close step.
+            run_gh(&["issue", "close", &issue.to_string(), "--reason", "completed"])?;
+            println!("MACHINE CLOSE -> DONE: #{} closed on landed commit {} (Status 'Done')", issue, commit);
             append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success",
-                &format!("labeled done on landed commit {}, awaiting human close ({})", commit, to_str),
+                &format!("closed on landed commit {} (done, Status 'Done')", commit),
                 &[("closed_as", to_str), ("maint", commit)])?;
             return Ok(());
         }
-        // SPEC CLOSE tail. Swap cleanup → done so the issue carries the `done` label,
-        // and record the phase transition. The issue is NOT closed by the machine — the
-        // human closes it manually after human review.
-        swap_phase_label(issue, phase, Phase::Done)?;
+        // SPEC CLOSE tail. The machine posts the ONE `## Final Status` closing comment,
+        // mirrors the phase to Status `Done`, and CLOSES the issue itself (R-4.1 — no
+        // manual human close step), then records the terminal `close-issue`.
+        let _ = post_final_status(issue, a.body_file.as_deref());
+        // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
+        // so the printed list + the `ad-hoc-scripts` event reflect the final
+        // scratch tree even when the cleanup entry predates it. Additive and
+        // best-effort — it never blocks the close.
+        surface_adhoc_scripts(issue, &a.actor, phase.as_str());
         // M1 ROOT LEASE: the spec closed — release (never inferred).
         if release_root_lease(issue) {
             println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
         }
         append_event_attrs(issue, "phase.completed", &a.actor, phase.as_str(), "success", &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", "done")])?;
         append_event_attrs(issue, "phase.started", &a.actor, "done", "success", "started done", &[("phase", "done"), ("from", phase.as_str())])?;
-        // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
-        // so the printed list + the `ad-hoc-scripts` event reflect the final
-        // scratch tree even when the cleanup entry predates it. Additive and
-        // best-effort — it never blocks the close.
-        surface_adhoc_scripts(issue, &a.actor, phase.as_str());
-        // Post the ONE `## Final Status` closing comment: the Orchestrator's
-        // outcome/doc-sync draft (`--body-file`) + the machine's final metrics.
-        let _ = post_final_status(issue, a.body_file.as_deref());
         // G2: prune the issue's scratch dir at the done close (the final
         // status already consumed the ad-hoc inventory). Best-effort.
         if let Ok(root) = project_root() {
             let _ = std::fs::remove_dir_all(root.join(".opencode").join("tmp").join(issue.to_string()));
         }
-        // Mirror the done status onto the project Status field (issue stays OPEN).
-        let _ = sync_project_status(issue, "done");
-        println!("CLEANUP -> DONE: #{} labeled done (issue left OPEN for human close)", issue);
-        // Log the phase transition event; no `gh issue close` — the human closes manually.
-        append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("labeled done, awaiting human close ({})", to_str), &[("closed_as", to_str)])?;
+        // Mirror the done status onto the project Status field.
+        let sync_outcome = sync_project_status(issue, "done");
+        if let Some(reason) = sync_failure_reason(&sync_outcome) {
+            println!("[project-status] cleanup close sync failure for #{}: {}", issue, reason);
+        }
+        // R-4.1: the machine CLOSES the issue itself — no manual human close step.
+        run_gh(&["issue", "close", &issue.to_string(), "--reason", "completed"])?;
+        println!("CLEANUP -> DONE: #{} closed (Status 'Done', Final Status posted)", issue);
+        append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", "closed as done (Status 'Done', Final Status posted)", &[("closed_as", to_str)])?;
         return Ok(());
     }
     // canceled: the machine closes the issue (a canceled feature is not
