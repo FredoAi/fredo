@@ -28,6 +28,14 @@ pub(crate) fn mock_read_issue(n: u32) -> serde_json::Value {
             }
         }
     }
+    // #3590 (ST-2): every mock issue exposes a GraphQL node id as `node_id`
+    // (`NODE_<n>`), the REST shape `gh api repos/<r>/issues/<n> --jq .node_id`
+    // reads. Injected ON READ so an issue written directly on disk by a harness
+    // fixture (`Mock-IssueCreate`) resolves the same node id a created issue does.
+    let has_node_id = v.get("node_id").and_then(|x| x.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+    if !has_node_id {
+        v["node_id"] = serde_json::json!(format!("NODE_{}", n));
+    }
     v
 }
 
@@ -400,6 +408,7 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
             let n = mock_next_counter("issue");
             let issue = serde_json::json!({
                 "number": n,
+                "node_id": format!("NODE_{}", n),
                 "title": title,
                 "body": body,
                 "state": "OPEN",
@@ -951,9 +960,19 @@ pub(crate) fn mock_gh_api(args: &[&str]) -> anyhow::Result<String> {
         // Read lock state (ST-1/AC verification): GET repos/<r>/issues/<n>
         if parts.len() == 1 && method == "GET" {
             let n = parts[0].parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh api: bad issue number `{}`", parts[0]))?;
-            let issue = if mock_issue_exists(n) { mock_read_issue(n) } else {
+            let mut issue = if mock_issue_exists(n) { mock_read_issue(n) } else {
                 serde_json::json!({ "number": n, "title": "", "body": "", "state": "OPEN", "labels": [], "comments": [], "locked": false, "active_lock_reason": serde_json::Value::Null })
             };
+            // #3590 (ST-2): the REST issue carries `node_id`, and `--jq` is
+            // honoured so `gh api repos/<r>/issues/<n> --jq .node_id` returns
+            // `NODE_<n>` (the sync resolves the item by node id, never a
+            // project-wide scan).
+            if issue.get("node_id").and_then(|x| x.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+                issue["node_id"] = serde_json::json!(format!("NODE_{}", n));
+            }
+            if let Some(q) = rest.windows(2).find(|w| w[0] == "--jq").and_then(|w| w.get(1)).copied() {
+                return Ok(mock_jq(&issue, q));
+            }
             return Ok(serde_json::to_string(&issue)?);
         }
     }
@@ -1078,23 +1097,218 @@ pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
         }
     }
 
-    // Return the JSON shape each project-status query parses.
+    // ── Project Status sync shapes (#3590, ST-2) ─────────────────────────────
+    // Resolve the configured project + Status field id so the mock answers with
+    // the SAME ids the machine's config expects (the sync asserts the field id).
+    let cfg = crate::domain::config::load_config().ok();
+    let project = cfg.and_then(|c| c.project.as_ref());
+    let project_id = project.map(|p| p.id.clone()).unwrap_or_default();
+    let status_field_id = project.map(|p| p.status_field_id.clone()).unwrap_or_default();
+    let var = |name: &str| -> String {
+        vars.iter().find(|(k, _, _)| k == name).map(|(_, v, _)| v.clone()).unwrap_or_default()
+    };
+
+    // Query 1 — the ISSUE-SCOPED project item lookup, resolved by node id
+    // (`node(id:$id){ … on Issue { projectItems(first:100){ … } } }`). The
+    // project-wide `items(first:100)` scan is RETIRED with ST-1: it is NOT
+    // recognised here, so a regression to it falls through to the `bail` below
+    // and the sync fails loudly instead of silently skipping.
+    if query.contains("projectItems") {
+        let node_id = var("id");
+        let nodes = match mock_project_item(&node_id, &project_id) {
+            Some(item_id) => serde_json::json!([{ "id": item_id, "project": { "id": project_id } }]),
+            None => serde_json::json!([]),
+        };
+        mock_graphql_journal(serde_json::json!({
+            "op": "project-items",
+            "issue": node_id.strip_prefix("NODE_").unwrap_or(""),
+        }));
+        return Ok(serde_json::json!({
+            "data": { "node": { "projectItems": { "nodes": nodes } } }
+        }).to_string());
+    }
+
+    // Query 2 — the Status single-select field + its options, resolved by NAME
+    // (`field(name:"Status"){ … on ProjectV2SingleSelectField { id options { id name } } }`).
+    if query.contains("ProjectV2SingleSelectField") || query.contains("field(name:\"Status\")") {
+        let (field_id, options) = mock_status_field(&status_field_id);
+        mock_graphql_journal(serde_json::json!({ "op": "status-field" }));
+        return Ok(serde_json::json!({
+            "data": { "node": { "field": { "id": field_id, "options": options } } }
+        }).to_string());
+    }
+
+    // Mutation 1 — set the item's Status field value.
     if query.contains("updateProjectV2ItemFieldValue") {
+        let item_id = var("i");
+        let option_id = var("o");
+        let status = mock_status_field(&status_field_id)
+            .1
+            .iter()
+            .find(|o| o["id"].as_str() == Some(option_id.as_str()))
+            .and_then(|o| o["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        mock_graphql_journal(serde_json::json!({
+            "op": "update",
+            "issue": mock_issue_for_item(&item_id),
+            "itemId": item_id,
+            "status": status,
+            "optionId": option_id,
+        }));
         return Ok(serde_json::json!({
-            "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": "PVTI_mock_item" } } }
+            "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": item_id } } }
         }).to_string());
     }
+
+    // Mutation 2 — add the issue to the project, returning the item id. When
+    // `project-items.json` already maps the content id, THAT seeded id is
+    // returned (no `add` on the lookup path is the AC3 reddening property);
+    // otherwise a deterministic id is minted and the mapping recorded so the
+    // following update resolves back to the issue.
     if query.contains("addProjectV2ItemById") {
+        let content_id = var("c");
+        let issue = content_id.strip_prefix("NODE_").unwrap_or("").to_string();
+        let item_id = match mock_project_item(&content_id, &project_id) {
+            Some(id) => id,
+            None => {
+                let id = format!("PVTI_mock_{}", issue);
+                mock_set_project_item(&content_id, &id);
+                id
+            }
+        };
+        mock_graphql_journal(serde_json::json!({
+            "op": "add",
+            "issue": issue,
+            "itemId": item_id,
+        }));
         return Ok(serde_json::json!({
-            "data": { "addProjectV2ItemById": { "item": { "id": "PVTI_mock_item" } } }
+            "data": { "addProjectV2ItemById": { "item": { "id": item_id } } }
         }).to_string());
     }
-    if query.contains("items(first:100)") {
-        return Ok(serde_json::json!({
-            "data": { "node": { "items": { "nodes": [] } } }
-        }).to_string());
-    }
+
     anyhow::bail!("mock gh api graphql: unrecognized query")
+}
+
+
+/// The `project-items.json` mapping for a GraphQL node id — the item id when the
+/// store maps it AND that mapping belongs to the CONFIGURED project, else `None`
+/// (the item is absent, i.e. the add path).
+///
+/// The documented default form is `{ "NODE_<n>": "PVTI_<item>" }`; an object form
+/// `{ "NODE_<n>": { "id": "PVTI_<item>", "project": "<project id>" } }` lets a
+/// pin seed a mapping to ANOTHER project, which reads as absent (the sync's
+/// node lookup filters on the configured project id).
+fn mock_project_item(node_id: &str, project_id: &str) -> Option<String> {
+    if node_id.is_empty() {
+        return None;
+    }
+    let items = mock_project_items();
+    let entry = items.get(node_id)?;
+    if let Some(id) = entry.as_str() {
+        return Some(id.to_string());
+    }
+    let id = entry.get("id").and_then(|x| x.as_str())?;
+    match entry.get("project").and_then(|x| x.as_str()) {
+        Some(owner) if owner != project_id => None,
+        _ => Some(id.to_string()),
+    }
+}
+
+
+/// The raw `<store>/project-items.json` object (empty when absent/unreadable).
+fn mock_project_items() -> serde_json::Value {
+    mock_read(&mock_file(&["project-items.json"]))
+        .and_then(|c| serde_json::from_str(&c).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+
+/// Record the `NODE_<n>` -> item-id mapping (the freshly added item belongs to
+/// the issue now), so a mutation that carries only the ITEM id can be attributed
+/// back to its issue.
+fn mock_set_project_item(node_id: &str, item_id: &str) {
+    if node_id.is_empty() {
+        return;
+    }
+    let mut items = mock_project_items();
+    if !items.is_object() {
+        items = serde_json::json!({});
+    }
+    items[node_id] = serde_json::json!(item_id);
+    let _ = mock_write(&mock_file(&["project-items.json"]), &serde_json::to_string(&items).unwrap_or_default());
+}
+
+
+/// The issue number a project ITEM belongs to, reverse-mapped from
+/// `project-items.json` (`NODE_<n>` -> item id). Empty when unknown.
+fn mock_issue_for_item(item_id: &str) -> String {
+    if item_id.is_empty() {
+        return String::new();
+    }
+    if let Some(obj) = mock_project_items().as_object() {
+        for (node_id, entry) in obj {
+            let mapped = entry.as_str().map(|s| s.to_string()).or_else(|| {
+                entry.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())
+            });
+            if mapped.as_deref() == Some(item_id) {
+                return node_id.strip_prefix("NODE_").unwrap_or(node_id).to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+
+/// The Status single-select field id + options. `<store>/project-status-options.json`
+/// (`{ "fieldId": "...", "options": [ { "id": "...", "name": "..." }, … ] }`) wins;
+/// the default is the configured `status_field_id` and the nine binding Status
+/// names with deterministic ids `opt-backlog` … `opt-canceled`.
+fn mock_status_field(default_field_id: &str) -> (String, Vec<serde_json::Value>) {
+    const DEFAULT: [(&str, &str); 9] = [
+        ("opt-backlog", "Backlog"),
+        ("opt-planning", "Planning"),
+        ("opt-implementation", "Implementation"),
+        ("opt-testing", "Testing"),
+        ("opt-audit", "Audit"),
+        ("opt-post-audit", "Post-audit"),
+        ("opt-cleanup", "Cleanup"),
+        ("opt-done", "Done"),
+        ("opt-canceled", "Canceled"),
+    ];
+    let defaults = || -> Vec<serde_json::Value> {
+        DEFAULT.iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect()
+    };
+    let override_val = mock_read(&mock_file(&["project-status-options.json"]))
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok());
+    match override_val {
+        Some(raw) => {
+            let field_id = raw.get("fieldId").and_then(|x| x.as_str()).unwrap_or(default_field_id).to_string();
+            let options = raw.get("options").and_then(|o| o.as_array()).cloned().unwrap_or_default();
+            if options.is_empty() {
+                (field_id, defaults())
+            } else {
+                (field_id, options)
+            }
+        }
+        None => (default_field_id.to_string(), defaults()),
+    }
+}
+
+
+/// Append ONE line to `<store>/project-graphql-journal.jsonl` for a graphql op,
+/// so the harness accessor `Mock-ProjectStatusJournal <N>` can read what the sync
+/// did (ops `project-items`, `status-field`, `add`, `update`).
+fn mock_graphql_journal(entry: serde_json::Value) {
+    let path = mock_file(&["project-graphql-journal.jsonl"]);
+    if let Some(parent) = path.parent() {
+        mock_ensure_dir(parent);
+    }
+    let line = format!("{}\n", entry);
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 
@@ -1103,6 +1317,7 @@ pub(crate) fn mock_jq(v: &serde_json::Value, query: &str) -> String {
     match query {
         ".body" => v.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string(),
         ".state" => v.get("state").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+        ".node_id" => v.get("node_id").and_then(|s| s.as_str()).unwrap_or("").to_string(),
         ".nameWithOwner" => mock_repo_name(),
         ".comments[].body" => v.get("comments").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|c| c["body"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
         ".labels[].name" => v.get("labels").and_then(|l| l.as_array()).map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
