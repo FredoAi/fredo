@@ -22,6 +22,6 @@
 
 ## Handoff
 
-- The issue is labeled `done` and left **OPEN** — human review, then close manually. `spec/<N>` is deleted (recreated from `origin/main` on reopen).
+- The issue is **closed** by the machine at the done close (`close-issue --to-phase done` sets Status `Done` and runs `gh issue close <N> --reason completed`) — no manual close step; the human reviews the finished feature afterwards, and the operator's accept/reject is recorded via `human.review`. `spec/<N>` is deleted (recreated from `origin/main` on a re-entry).
 
 *Authored by Orchestrator*

@@ -20,7 +20,7 @@ flowchart TD
     subgraph P1[Phase 1: Backlog]
         PO[Product Owner]
         PO --> |structured dialogue| SUM[Design Summary]
-        SUM --> |backlog issue| BL[Backlog Issue - label: backlog]
+        SUM --> |backlog issue| BL[Backlog Issue - recorded phase: backlog]
     end
 
     BL --> ORCH[Orchestrator]
@@ -36,7 +36,7 @@ flowchart TD
     subgraph P3[Phase 3: Implementation]
         DEV[Developer pool xN]
         DEV --> |work the plan's checklist on<br/>worktrees detached at spec/N, push| SPEC[spec/N integration branch]
-        SPEC --> |commits beyond main| READY[ready-for-dev]
+        SPEC --> |commits beyond main| READY[recorded phase: implementation]
     end
 
     READY --> |spec PR auto-created on →testing| P4
@@ -71,15 +71,15 @@ flowchart TD
 
 **Owner:** Product Owner
 **Input:** Business goals from the human
-**Output:** Backlog issue (label: `backlog`)
-**Goals:** A backlog issue with the required intake sections (## Title, ## Problem / Why now, ## Intended users, ## Proposed behavior / Scope, ## Success metrics, ## Acceptance criteria, ## Out of scope, ## Priority), Gherkin ACs, priority, and label `backlog` — agreed by the human before dispatch. The `backlog → planning` exit gate **enforces the required sections** (a backlog missing them is blocked).
+**Output:** Backlog issue (recorded phase: `backlog` — phase comes from the event log, never a label)
+**Goals:** A backlog issue with the required intake sections (## Title, ## Problem / Why now, ## Intended users, ## Proposed behavior / Scope, ## Success metrics, ## Acceptance criteria, ## Out of scope, ## Priority), Gherkin ACs, priority, and the recorded phase `backlog` — agreed by the human before dispatch. The `backlog → planning` exit gate **enforces the required sections** (a backlog missing them is blocked).
 
 1. **Explore context** — understand scope, constraints, priority. Is this a trivial task (typo, label, single-file tweak) or a complex feature (new architecture, data flow, multiple surfaces)? Adjust dialogue depth accordingly.
 2. **Split check (INVEST-S)** — is the request ONE story-sized slice? If it bundles independent value streams or otherwise fails **S (~half a sprint)**, propose an **N-way SPIDR split**, get the human's approval, and create **one backlog issue per slice** (each INVEST-clean, each with its own revision linkage). The pipeline is single-issue — the Architect can only decompose a spec into capsules on ONE issue, so an oversized backlog is unsplittable downstream. A declined split records the accepted risk in `## Out of scope / constraints`.
 3. **Structured dialogue** — one question at a time. Never ask about implementation details — flag them `[Technical: defer to planning]`.
 4. **Design summary** — What, Wireframe (ASCII, UI only), Behavioral (Gherkin), Non-Behavioral, Risks/Unknowns.
 5. **User confirmation** — the human approves the summary. No dispatch until this happens.
-6. **Create backlog issue** — draft the body per the [backlog template](artifacts.md#backlog-issue), then request the state machine's `create-issue` action (labeled `backlog`). The state machine is the single GitHub writer.
+6. **Create backlog issue** — draft the body per the [backlog template](artifacts.md#backlog-issue), then request the state machine's `create-issue` action — it creates the issue with **no phase label** and records the start phase (`backlog`, from `issue_types.<type>.start_phase`) as a `phase.started` event. The state machine is the single GitHub writer.
 7. **Handoff to the Orchestrator** — the Product Owner dispatches the Orchestrator with the backlog issue number (after a split, only the slice(s) the human chose to start).
 
 **Simplicity heuristic:** trivial tasks get a one-line summary and a single dialogue round — but the summary + confirmation step is never skipped.
@@ -95,7 +95,7 @@ flowchart TD
 
 ### Orchestrator responsibilities
 1. Read the backlog issue.
-2. **Run `transition backlog → planning`** — request the state machine's `transition` action (applies the `planning` label) *before* dispatching the planning cluster, so the planning subagents (software-architect / ui-ux-expert / qa-expert) read the planning phase in their context block. **Auto side-effect:** the machine seeds the A2A working file `.opencode/tmp/<issue>/triage.md` (idempotent). You do NOT run `triage-init` — the transition owns it.
+2. **Run `transition backlog → planning`** — request the state machine's `transition` action (appends the `phase.started` event for `planning` — **no phase label**, and the board Status mirrors `Planning`) *before* dispatching the planning cluster, so the planning subagents (software-architect / ui-ux-expert / qa-expert) read the planning phase in their context block. **Auto side-effect:** the machine seeds the A2A working file `.opencode/tmp/<issue>/triage.md` (idempotent). You do NOT run `triage-init` — the transition owns it.
 3. **Dispatch the three planners in parallel** with the same brief (backlog + any Product Owner notes) and the A2A file path — **except a planner that must AUTHOR a code-hosted artifact, which is dispatched in `implementation`, never here** (see the scheduling rule below). Each planner works in the shared file. **Dispatch briefs are LEAN** (loop hardening, #2694): inline the full backlog/requirement text in the brief so a planner never needs to probe the issue, and tell each planner its only deliverable is **one Edit to its own `## <Agent>` A2A section** — no `gh` probing, no repeated context reads (the runtime loop-recovery prompt, when V2 emits one, plus the state-machine `context` streak guard stop the loops). Read your context once, edit once, return. **The three planners do NOT share one git reach, so never brief them with a blanket claim about it (G-517).** `software-architect` and `ui-ux-expert` hold **no git verb at all**; `qa-expert` holds the **landing cycle only** — `git add*`, `git commit*`, `git push origin HEAD:spec/*` — with the blanket-stage family, `--no-verify`, `--amend`, the tree verbs (`checkout`/`switch`/`reset`/`restore`/`merge`/`worktree`) and the trunk all denied. **Read that off the role's own allowlist at briefing time; never carry it as a remembered capability claim** — a remembered claim is what the old blanket sentence got wrong, and a resource-pattern rule for a tool the session already has is re-read in the running session (so it reaches a live agent on its very next attempt) while it can be uncommitted in the working tree. The allowlist is the authority for what a role may run, not this paragraph and not the role's playbook.
 
    **A role that must author a code-hosted artifact is dispatched in `implementation`, not in `planning` — this is a scheduling rule, not a permission one.** `align-root` is valid only in `implementation`/`testing`, and `spec/<N>` is created by the `planning → implementation` transition, so at triage there is **no branch to push to and no aligned root to commit from**: a plan that schedules the authoring at planning has scheduled a round that structurally cannot land. Dispatch the author in `implementation` against a root the Orchestrator has already aligned with `--action align-root` — a role holding the landing verbs but **no worktree grant** can commit from an aligned root but cannot create one, which is why the alignment is the Orchestrator's step and never the author's.
@@ -136,7 +136,7 @@ The `planning → implementation` transition **assembles the plan into the `## T
 
 **Owner:** Orchestrator (setup/review) + Developer pool (execution)
 **Input:** The `## Triage Plan` comment on the feature issue (single-issue model)
-**Output:** Spec branch `spec/<N>` has commits beyond main (pushed by the developer or by `qa-expert` landing an authored test); the feature is labeled `ready-for-dev`
+**Output:** Spec branch `spec/<N>` has commits beyond main (pushed by the developer or by `qa-expert` landing an authored test); the feature's recorded phase is `implementation` (from the event log — no label)
 **Goals:** All plan checklist items implemented, verified, and pushed to `spec/<N>`. The `implementation → testing` exit gate is **spec branch `spec/<N>` has commits beyond main** — the machine blocks the transition until the round's work is pushed there (normally the developer; a `qa-expert` landing a code-hosted test counts the same way, since the gate reads the branch and not the actor). **Backward rescope:** a human-authorized scope redesign loops `implementation → planning` (the "loop back to Phase 2 (Architect)" rule) — the forward commit gate does NOT apply to the backward leg, the A2A is re-seeded fresh, and the planning cluster re-converges the new scope.
 
 ### 3a. Staffing (Orchestrator)
@@ -146,7 +146,7 @@ The `planning → implementation` transition **assembles the plan into the `## T
 3. **Check pool availability** — every developer has a max of 2 active workstreams on the spec branch. Reduce headcount if the pool is saturated.
 4. **Work list (the plan's checklist)** — there are no sub-issues: the `planning → implementation` transition created only the `## Triage Plan` comment and the spec branch. The plan's `### Sub-issue Decomposition` `- [ ]` lines are the checklist the developer pool works through directly on the feature's `spec/<N>` branch. `generate-work` is removed — no manual work-generation step exists.
 5. **Spec integration branch** — auto-created by the state machine as a side-effect of the `planning → implementation` transition (`spec/<spec-issue>` from `main`). This is the working base for every developer's worktree, testing, and the evidence trail (see [github.md](github.md#branch-naming)).
-6. **Transitions** — the feature issue carries `ready-for-dev` during implementation; no sub-issue, tester-issue, or plan-issue transitions exist.
+6. **Transitions** — the feature's recorded phase is `implementation` during implementation (from the event log; no phase label is written); no sub-issue, tester-issue, or plan-issue transitions exist.
 
 ### 3b. Development (Developer pool)
 
@@ -174,15 +174,15 @@ When the Orchestrator requests changes:
 4. Post `Status: PR #N updated`.
 
 ### Merge
-The Orchestrator reviews each developer's pushes on the spec integration branch against the plan's checklist, requests changes when needed, and returns failed work to the same developer. Once the spec branch has commits beyond main, the Orchestrator transitions the feature to `testing` — which **auto-creates the spec PR** (`spec/<N>` → `main`) and applies the `testing` label — making the feature testable. (On a **post-merge restart** into `testing` there is nothing to open a PR from — the previous round's PR was squash-merged and its branch deleted — so the machine recreates `spec/<N>` from `origin/main` and opens NO PR, recording a `spec-branch.recreated` event; the root must be re-served at the recreated tip because the tree is identical but the commit is new.) Once testing passes, the Orchestrator transitions to `audit`, which **auto-merges the spec PR**. Merged spec PRs auto-delete their head branch (`delete_branch_on_merge`); evidence lives on GitHub as `user-attachments`, not in the branch.
+The Orchestrator reviews each developer's pushes on the spec integration branch against the plan's checklist, requests changes when needed, and returns failed work to the same developer. Once the spec branch has commits beyond main, the Orchestrator transitions the feature to `testing` — which records the `phase.started` event (the phase anchor — **no label**), mirrors Status `Testing`, and **auto-creates the spec PR** (`spec/<N>` → `main`) — making the feature testable. (On a **post-merge restart** into `testing` there is nothing to open a PR from — the previous round's PR was squash-merged and its branch deleted — so the machine recreates `spec/<N>` from `origin/main` and opens NO PR, recording a `spec-branch.recreated` event; the root must be re-served at the recreated tip because the tree is identical but the commit is new.) Once testing passes, the Orchestrator transitions to `audit`, which **auto-merges the spec PR**. Merged spec PRs auto-delete their head branch (`delete_branch_on_merge`); evidence lives on GitHub as `user-attachments`, not in the branch.
 
 ---
 
 ## Phase 4: Testing
 
 **Owner:** Tester (single)
-**Input:** Feature issue (label: `testing`) + the plan's `### QA Plan` (from the `## Triage Plan` comment)
-**Output:** Verdict on the feature issue (a `## Tests Runs` timeline comment); the Orchestrator transitions the feature to `audit` (auto-merging the spec PR), the Auditor's `audit-record --verdict success` auto-transitions `audit → cleanup`, and the Orchestrator's `close-issue --to-phase done` from cleanup labels the issue `done` (left OPEN for the human to close), or the Orchestrator returns the feature to implementation for the failing work
+**Input:** Feature issue (recorded phase: `testing`) + the plan's `### QA Plan` (from the `## Triage Plan` comment)
+**Output:** Verdict on the feature issue (a `## Tests Runs` timeline comment); the Orchestrator transitions the feature to `audit` (auto-merging the spec PR), the Auditor's `audit-record --verdict success` auto-transitions `audit → post-audit`, the post-audit gate runs and `transition post-audit → cleanup` follows, and the Orchestrator's `close-issue --to-phase done` from cleanup posts the `## Final Status`, sets Status `Done` and **closes the issue** (no manual close step), or the Orchestrator returns the feature to implementation for the failing work
 **Goals:** Tester verdict posted with per-case evidence; all failures re-dispatched to the plan's checklist items with expected-vs-actual and repro steps. The testing exit gate is a **verification guardrail**: the verdict must substantiate a PASS under the plan's `> Verification policy` — for `live` policies the evidence must reference `telemetry_spans` (a live-query result); a static-only PASS or a FAIL blocks the exit.
 
 1. **Read the plan's `### QA Plan`** — QA Plan checklist, the spec integration branch to test (`spec/<N>`), and required test data. Identify the feature domain(s) and read the matching durable suites under `.opencode/tests/<feature>/` (persisted to `main` via `tests-commit`; conventions in `.opencode/tests/README.md`).
@@ -192,7 +192,7 @@ The Orchestrator reviews each developer's pushes on the spec integration branch 
    - Classify PASS / FAIL.
    - Persist suite updates to `main` via the `tests-commit` action.
 4. **Verdict:**
-   - **All pass** → post the test report as a `## Tests Runs` timeline comment (draft `.opencode/tmp/<issue>/tests-runs.md` per the Tests-runs template — the machine auto-posts pending timeline drafts on transitions / `audit-record`, or via `post-comments`) and notify the Orchestrator — who transitions the feature to `audit` (auto-merging the spec PR). The Auditor's `audit-record --verdict success` then auto-transitions `audit → cleanup`, and the Orchestrator's `close-issue --to-phase done` from cleanup labels the issue `done` (left OPEN — the human closes it manually).
+   - **All pass** → post the test report as a `## Tests Runs` timeline comment (draft `.opencode/tmp/<issue>/tests-runs.md` per the Tests-runs template — the machine auto-posts pending timeline drafts on transitions / `audit-record`, or via `post-comments`) and notify the Orchestrator — who transitions the feature to `audit` (auto-merging the spec PR). The Auditor's `audit-record --verdict success` then auto-transitions `audit → post-audit`; after the post-audit runs, `transition post-audit → cleanup` follows and the Orchestrator's `close-issue --to-phase done` from cleanup posts the `## Final Status`, sets Status `Done` and **closes the issue** — the machine closes it, no manual step.
    - **Any fail** → post the partial test report (`## Tests Runs`) with a precise failure description per failing case (expected vs actual, evidence, repro steps) and notify the Orchestrator — who dispatches the **Software Architect** to diagnose the root cause and author the round's Fix Plan (`.opencode/tmp/<issue>/fix-plan.md`), then returns the feature to implementation (the transition posts the authored `## Fix Plan (round N)`) and re-dispatches the failing plan checklist work. There is no reopen action.
 
 ### Re-dispatched work
@@ -208,7 +208,7 @@ Failing work goes back through Implementation (Phase 3) and, once pushed again, 
 
 1. **Audit from the record** — the Auditor runs the integrity gate (`verify`) and the audit bundle (`audit`), reads the Tester's verdict and the issue's recorded history (events, rework, blocked, evidence), and independently re-derives each acceptance criterion's verdict against the evidence. Decide: was the issue completed successfully? A case with no evidence is UNVERIFIED/FAIL; a PASS with no supporting evidence is a false PASS.
 2. **Doc-sync (the Orchestrator's gate step)** — the Orchestrator is the product-doc owner. Classify the merged spec diff into doc categories (`ARCHITECTURE.md`, `CLI_GUIDE.md`, `SETUP.md`, `SECURITY.md`, `FAQ.md`), patch the affected product docs, and open the consolidated SPEC MAINT PR (`maint/<N>`, merged through the reviewed no-force route, no `--admin`) via the machine's `maint-pr` action. Product docs are only coherent against the full merged diff, which the gate — running last — is uniquely positioned to see. If the product state doesn't match the docs, that is a failure the Auditor can flag.
-3. **Success** → the Auditor records `audit-record --verdict success` — the state machine **transitions `audit → post-audit`**. In `post-audit` the Orchestrator dispatches the **Curator** (distil + curate) and any specialists, runs the **gate doc-sync**, and opens the pipeline's own edits + the product docs as the consolidated SPEC MAINT PR (`maint/<N>`, merged through the reviewed no-force route, no `--admin`); then `transition post-audit → cleanup` (the teardown-only phase — gated on the SPEC MAINT PR having merged), where the issue stays OPEN. The Orchestrator runs the cleanup teardown and closes as done via `close-issue --to-phase done` (label → `done`, OPEN for the human to close).
+3. **Success** → the Auditor records `audit-record --verdict success` — the state machine **transitions `audit → post-audit`**. In `post-audit` the Orchestrator dispatches the **Curator** (distil + curate) and any specialists, runs the **gate doc-sync**, and opens the pipeline's own edits + the product docs as the consolidated SPEC MAINT PR (`maint/<N>`, merged through the reviewed no-force route, no `--admin`); then `transition post-audit → cleanup` (the teardown-only phase — gated on the SPEC MAINT PR having merged). The Orchestrator runs the cleanup teardown and closes as done via `close-issue --to-phase done` — the machine posts `## Final Status`, sets Status `Done` and **closes the issue** (no manual close; no auto-archive).
 4. **Failure** → the Auditor chooses the phase to restart from (Backlog, Planning, Implementation, or Testing), classifies the root cause (`defect`|`technique`|`environment`|`scope`), and records `audit-record --verdict restart --phase <p> --root-cause <c> --reason "<missed-AC list>"`, which **transitions `audit → post-audit`**. In `post-audit` the **Curator** distills the durable lesson (playbooks, skills, `references.md`, pipeline docs) and the Orchestrator runs the gate; then `transition post-audit → <p>` re-enters the chosen phase. The **Machinist** owns the state machine, permissions, and measurement; the **Toolsmith** owns skills/scripts. Agent identity is proposed to the human, never edited by an agent. Stale product docs are a valid failure reason → restart to Implementation with "sync docs" in scope. **No agent researches product code to improve the pipeline** — code/observability improvements are routed through the Software Architect (a planning → implementation cycle).
 5. **Return** — the restart instruction re-dispatching the pipeline from the chosen phase is executed by the Orchestrator (it owns the whole flow, including restarts).
 
@@ -219,31 +219,31 @@ Failing work goes back through Implementation (Phase 3) and, once pushed again, 
 ## Phase 6: Cleanup
 
 **Owner:** Orchestrator — teardown only (the audit verdict was already recorded by the Auditor at the audit gate)
-**Input:** Auditor audit verdict = success (issue in `cleanup`, label `cleanup`)
-**Output:** Feature labeled `done` (left OPEN), human review
-**Goals:** Teardown complete — no leftover worktrees, stale branches, scratch, or running isolated dev env — then the feature is labeled `done` (the human closes it manually after review).
+**Input:** Auditor audit verdict = success (issue in the recorded phase `cleanup`)
+**Output:** Issue recorded as `done` and **closed** by the machine (`close-issue --to-phase done`), human review
+**Goals:** Teardown complete — no leftover worktrees, stale branches, scratch, or running isolated dev env — then `close-issue --to-phase done` posts `## Final Status`, sets Status `Done` and **closes the issue** (the machine closes it; no manual step).
 
 1. **Remove worktrees** — any leftover developer worktrees are removed (`git worktree remove` / `prune`).
 2. **Stop + clean the isolated dev env** — the round's isolated env (`wf<N>-a`; the id is in the lease `.opencode/state/env-leases/<N>.json`) is stopped + cleaned with `dev-env.ps1 -Action Clean -EnvId <id>`. A completed run never leaves its env running — the accumulation is the G-401 collision class; the "leave running" guidance is intra-run reuse only (between rounds), and the human's manual review is async and is not a reason to keep it.
 3. **Prune stale branches** — the state machine's `prune` action deletes local `spec/*`/`feat/*` branches whose remote counterpart is gone, and `prune --remote` deletes `origin/spec/<N>` for every **closed** spec (open-issue list read once; fail-safe). Merged spec PRs also auto-delete their head branch (`delete_branch_on_merge`); `spec/*` is no longer kept as an evidence record — evidence is uploaded as GitHub `user-attachments`.
 4. **Clean scratch** — leftover gitignored scratch under `.opencode/tmp/` is removed; evidence now lives on GitHub as `user-attachments` (no repo copy to retain).
 5. **Verify no dirty state** — confirm the working tree is clean (no leftover modified/untracked files from the run).
-6. **Label done (leave open)** — `close-issue --to-phase done` (cleanup → done): the machine swaps the label to `done`, records the phase transition, and posts the final-metrics summary. **The issue is NOT closed by the machine** — it stays OPEN so the human closes it manually after review.
-7. **Human review + close** — the human validates the finished feature manually, then closes the issue. If the human finds an issue, they report back and the Product Owner opens a follow-up backlog item (labeled `backlog`, with the bug variant of the PO template).
+6. **Close as done** — `close-issue --to-phase done` (cleanup → done): the machine records the phase transition (`phase.started` `done` — no phase label), posts the ONE `## Final Status` comment (with the final metrics), sets Project Status `Done`, and closes the issue with `gh issue close <N> --reason completed` — printing `CLEANUP -> DONE: #<N> closed (Status 'Done', Final Status posted)`. **The machine closes the issue** — there is no manual close step, and no auto-archive so the item stays in the Done view.
+7. **Human review** — the issue is already closed; the human validates the finished feature (the operator's accept/reject is recorded via `human.review`) and, on a defect, the Product Owner opens a follow-up backlog item (created with **no phase label** — start phase `backlog` — using the bug variant of the PO template).
 
 ---
 
 ## Phase 7: Done
 
 **Owner:** Orchestrator
-**Input:** Cleanup complete (teardown done, issue labeled `done` and left OPEN)
-**Output:** Feature closed by the human, human review
-**Goals:** Feature labeled `done`, branches cleaned, final `## Final Status` comment posted, human review + close initiated.
+**Input:** Cleanup complete (teardown done, issue closed at the `close-issue --to-phase done` close)
+**Output:** Issue closed by the machine at the done close, human review
+**Goals:** Issue recorded as `done` and closed by the machine, branches cleaned, final `## Final Status` comment posted, human review.
 
 1. Confirm the spec PR was merged and the tester verdict passed.
-2. The feature is already labeled `done` and left OPEN — `close-issue --to-phase done` from cleanup labeled it; **the human closes it manually** after review.
+2. The issue is already recorded as `done` and **closed** — `close-issue --to-phase done` from cleanup set Status `Done`, posted `## Final Status` and closed it; there is no manual close step.
 3. The `## Final Status` comment (posted by `close-issue --to-phase done` from the `final-status.md` draft) is the ONE closing comment: outcome + doc-sync classification summary + final metrics + merged PRs.
-4. **Human review + close** — the human validates the finished feature manually, then closes the issue. `done` is **terminal**: a defect in the merged work is **not reopened** — it becomes a **follow-up backlog issue** (the PO links it with `revises: #N`; the `feature.revised` metric tracks it), which runs the pipeline normally.
+4. **Human review** — the human validates the finished feature (accept/reject recorded via `human.review`). `done` is **terminal**: a defect in the merged work is **not reopened** — it becomes a **follow-up backlog issue** (the PO links it with `revises: #N`; the `feature.revised` metric tracks it), which runs the pipeline normally.
 
 ---
 

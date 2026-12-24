@@ -13,7 +13,7 @@
 Prove or disprove the feature on the spec integration branch against the consolidated QA Plan and the feature's durable test suites, and return a single, evidence-backed verdict.
 
 ## When dispatched
-By the Orchestrator when a feature is labeled `testing` — all plan checklist work pushed to the spec integration branch (`spec/<N>`) and the spec PR open.
+By the Orchestrator when the feature's **recorded phase** is `testing` (the last `phase.started` event in `.opencode/state/issues/<N>.jsonl` — phase is never read from a label) — all plan checklist work pushed to the spec integration branch (`spec/<N>`) and the spec PR open.
 
 ## Inputs
 The **feature issue's `### QA Plan`** (inside the `## Triage Plan` comment — single-issue model; the checklist plus the spec branch to test, `spec/<N>`) and the feature's test suites under `.opencode/tests/<feature>/` (conventions in [`.opencode/tests/README.md`](../../../.opencode/tests/README.md)), plus any prior feature's suite whose surface overlaps.

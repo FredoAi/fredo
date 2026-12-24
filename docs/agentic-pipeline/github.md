@@ -2,7 +2,7 @@
 
 GitHub is the communication backbone and the log ([principles.md](principles.md#5-github-is-the-communication-backbone-and-the-log)). This file defines the mechanics: issue types, labels, branch naming, PR checklist, comment prefixes, and the single-writer rule.
 
-> **Single-writer rule (principle 2 point 8):** the **state machine** owns all pipeline GitHub writes — creating issues, setting/transitioning labels, posting comments, creating branches/worktrees, merging PRs, closing issues. Agents draft content and request an action through the state machine ([state-machine.md](state-machine.md#the-action-request-api)); they never call `gh`/`git` to write. They read GitHub directly.
+> **Single-writer rule (principle 2 point 8):** the **state machine** owns all pipeline GitHub writes — creating issues, writing pipeline comments, creating branches/worktrees, merging PRs, closing issues, and toggling the `blocked` modifier label. It applies **no** phase label (phase is recorded in the issue's event log, not on a label). Agents draft content and request an action through the state machine ([state-machine.md](state-machine.md#the-action-request-api)); they never call `gh`/`git` to write. They read GitHub directly.
 
 ---
 
@@ -12,9 +12,9 @@ Each feature/epic produces **one feature (backlog) issue — the single source o
 
 | Issue type | Created by (drafted by) | References | Labels |
 |------------|-----------|------------|--------|
-| Backlog Issue | State machine (Product Owner drafts) | — | `backlog` |
+| Backlog Issue | State machine (Product Owner drafts) | — | none — phase is recorded in `.opencode/state/issues/<N>.jsonl`, never on a label |
 
-The **feature** (backlog issue) is the **single source of truth** — it carries `ready-for-dev` during implementation, all `Status` comments, the `## Triage Plan` plan comment, and the tester's `## Tests Runs` verdict.
+The **feature** (backlog issue) is the **single source of truth** — it carries all `Status` comments, the `## Triage Plan` plan comment, and the tester's `## Tests Runs` verdict. Its pipeline **phase** lives in the recorded event log (the last `phase.started` event), **not** on a label; the only pipeline label is the `blocked` modifier.
 
 > **Closed `temp:` issues are test-harness artifacts, not pipeline issues.** The validation harness `.opencode/scripts/test-scripts.ps1` creates scratch issues titled `temp: <test>` to exercise the state machine (transitions, comment gates, close/cancel, etc.), then closes them in each run's `finally` block. They accumulate with test runs and are closed + harmless. The pipeline itself never creates `temp:` issues. **The public-repo hardening NEVER locks a `temp:` issue** (they must stay commentable + closable during a test run) — both `hardening-lock-open-issues` and the `create-issue` lock-on-create side-effect skip any title starting with `temp:`.
 
@@ -40,20 +40,45 @@ The **feature** (backlog issue) is the **single source of truth** — it carries
 
 ## Labels
 
-The label set models the workflow state. An issue's label is its pipeline state; comments carry the detail. **The state machine sets and transitions every label** — agents request the transition, and the state machine validates it against the phase model before applying it.
+**Labels are NOT phase state.** An issue's pipeline **phase** is resolved from its recorded event log `.opencode/state/issues/<N>.jsonl` — `recorded_phase(issue)` = the last `phase.started` event; `current_phase(issue) = recorded_phase(issue).unwrap_or(Phase::Backlog)`. The machine reads no label for phase and **applies no phase label** on create, transition, `audit-record` or close (AC1/AC5, R-1/R-5). The only pipeline label is the **`blocked` modifier** (`block` sets it, `unblock` clears it) — a condition on any active phase, not a step in the flow.
 
-| Label | Meaning | Requested by | → next |
-|-------|---------|--------------|--------|
-| `backlog` | Backlog issue created (backlog phase) | Product Owner | `planning` |
-| `planning` | Implementation Plan being produced (planning phase — the plan deliverable in `.opencode/tmp/<issue>/triage.md` must converge before leaving) | Orchestrator | `ready-for-dev` |
-| `ready-for-dev` | **Feature** — implementation phase; the developer works directly on the feature's `spec/<N>` branch | Orchestrator | `testing`, or back to `planning` (backward rescope — the "loop back to Phase 2 (Architect)" scope-redesign leg; the forward commit gate does not apply) |
-| `testing` | **Feature** — testing phase; the tester posts its `## Tests Runs` verdict on the **feature issue** | Orchestrator | `audit` or back to `implementation` |
-| `audit` | Auditor is auditing the issue | Auditor | `cleanup` (success) or restart |
-| `cleanup` | Teardown-only phase — Orchestrator removes worktrees, prunes stale branches (spec/* kept), cleans scratch, retains evidence | Auditor (auto via `audit-record --verdict success`) | `done` (via `close-issue`) |
-| `blocked` | Work is stalled on a dependency | Orchestrator or Developer (with `Status` comment) | `ready-for-dev` after unblock |
-| `done` | Work passed testing + cleanup | Orchestrator (auto via cleanup close) | **Terminal** — the human closes it manually; a post-merge defect becomes a follow-up spec (`revises: #N`), never a reopen |
+| Label | Meaning | Toggled by |
+|-------|---------|------------|
+| `blocked` | Work is stalled on a dependency (a modifier on any active phase — never a phase label) | `block` / `unblock` (Orchestrator, Developer, Tester) |
 
-**Label transitions** are executed by the state machine via the `transition` action — never by an agent calling `gh issue edit` directly. The state machine rejects transitions that skip phases or whose guards aren't met.
+**The retired labels are listed for removal (human prerequisite, H-6).** Phase labels `backlog`, `planning`, `ready-for-dev`, `testing`, `audit`, `post-audit`, `cleanup`, `done`; legacy sub-issue workflow labels `capsule`, `ready-for-review`, `ready-for-test`, `in-progress-dev`, `spec:ready-for-e2e`, `pr:approved`; and a stale `triage` if present. **`blocked` is KEPT.** Delete them from the repo label set **only AFTER the label-free machine change is merged to `main`** — the machine then reads phase from the event log, so label removal cannot reset any issue to `Backlog`.
+
+**Phase transitions** are executed by the state machine via the `transition` action — never by an agent calling `gh issue edit` directly. The machine appends the phase events (the `phase.started` event is the phase anchor) and rejects transitions that skip phases or whose guards aren't met; it writes **no** label.
+
+### Phase → Project Status (the 1:1 map)
+
+Every phase maps **1:1** onto a GitHub Project Status option of the same name — no two phases share an option. `pipeline.json → project.status_by_phase`:
+
+| Phase key | Status option name |
+|-----------|--------------------|
+| `backlog` | `Backlog` |
+| `planning` | `Planning` |
+| `implementation` | `Implementation` |
+| `testing` | `Testing` |
+| `audit` | `Audit` |
+| `post-audit` | `Post-audit` |
+| `cleanup` | `Cleanup` |
+| `done` | `Done` |
+| `canceled` | `Canceled` |
+
+The sync **resolves the option id by exact option NAME** at sync time (asserting the configured `status_field_id`), so no option-id handoff is needed. The retired legacy options `Coding`, `Reviewing`, `E2E` are deleted (human prerequisite H-1). The machine syncs Status on every phase-change path (`create-issue`, `transition`, `audit-record`, both `close-issue` done legs, and `canceled`); a sync failure is recorded (`state_machine.failure`) **and** printed (`PROJECT STATUS SYNC FAILED: #<N> <phase> -> <Status>: <reason>`) and never changes the phase. At `done` both close legs set Status `Done` and the machine **closes the issue** (`gh issue close <N> --reason completed`); `canceled` sets Status `Canceled` and closes with `--reason "not planned"`. No auto-archive is applied, so closed Done work stays in the Done view.
+
+### Human-applied GitHub UI prerequisites (H-1..H-7)
+
+These are the human half — applied in the GitHub UI, never an automated pipeline step:
+
+- **H-1** Project `FredoAi/projects/1` ("Fredo") Status single-select field: add options `Implementation`, `Testing`, `Audit`, `Post-audit`, `Cleanup`; keep `Backlog`, `Planning`, `Done`, `Canceled`; delete the legacy options `Coding`, `Reviewing`, `E2E`. Option ids need no handoff — the machine resolves each option id by exact NAME.
+- **H-2** Project auto-add workflow: add every new issue in `FredoAi/fredo` to the project.
+- **H-3** Views: `Active` (`is:open`, group by Status); `Backlog` (Status `Backlog`, sorted by Created); `Done` (Status `Done`, completed work visible).
+- **H-4** Auto-archive: turn the project's auto-archive for `Done` items OFF so closed Done work stays visible (the machine adds no archive path).
+- **H-5** One-time manual archive of the historical Done items.
+- **H-6** Delete the retired labels (the removal list above); keep `blocked`; sequence AFTER the label-free machine change is merged to `main`.
+- **H-7** (optional, recorded) If the project has a built-in workflow that archives items on close, disable it (same as H-4).
 
 ---
 
@@ -62,7 +87,7 @@ The label set models the workflow state. An issue's label is its pipeline state;
 - `spec/<spec-issue>` — the **spec integration branch**, one per spec. Auto-created by the state machine when the feature enters `implementation`. All developer work, testing, and evidence accumulates here. It is **never deleted** (it carries the visual evidence trail), so `prune` leaves `spec/*` alone.
 - There are **no per-developer branches.** The developer works in a **worktree detached at the tip of `spec/<N>`** (`create-worktree` adds `--detach`) and pushes with `git push origin HEAD:spec/<N>`. Detached worktrees allow many developers in parallel (git forbids two *attached* worktrees on one branch, but allows unlimited detached ones).
 - The base branch (`main`) stays stable; the spec integration branch is the working base for a spec's whole lifecycle.
-- **Worktrees are created by the state machine** via the `create-worktree` action once the feature is in the implementation phase (labeled `ready-for-dev`); the base is the feature's own `spec/<N>` branch. The `testing` label is also accepted (G-164) so a scoped CI fix can land on the open spec branch while the feature is in `testing`. `remove-worktree` cleans up; `prune` removes orphaned worktrees.
+- **Worktrees are created by the state machine** via the `create-worktree` action once the feature's **recorded phase** is `Implementation` (read from the event log, never a label); the base is the feature's own `spec/<N>` branch. The `Testing` recorded phase is also accepted (G-164) so a scoped CI fix can land on the open spec branch while the feature is in `testing`. `remove-worktree` cleans up; `prune` removes orphaned worktrees.
 
 **Keep the spec branch synced with `main`'s pipeline config.** Agents' sandbox/tool permissions are read from the `opencode.json` in the working tree they are launched from. When a spec branch forks before pipeline-config changes land on `main` (agent permission allowlists, script paths, skill wiring, docs), agents launched from that stale branch run with the **old** permissions — silent failures (blocked `powershell -File` scripts, missing tool patterns). Before dispatching any agent to a spec branch (especially the **tester**), sync the spec branch with `main`: `git fetch origin main && git merge origin/main` (or rebase) and push. The spec PR then carries the current pipeline config alongside the feature's product code. Developers must also `git fetch origin spec/<N>` + reset their worktree to the new tip before starting.
 
@@ -150,13 +175,13 @@ Because the state machine is the **single writer**, mechanical label/project boo
 |-----------|----------------------|
 | Auto-assemble the plan into the `## Triage Plan` feature-issue comment | `transition` side-effect (`triage → implementation`); `update-plan` (orchestrator-gated, idempotent per-section replacement of the `triage-plan.md` draft) remains for edge/repair only |
 | Persist feature test suites to `main` | `tests-commit` (auto side-effect of `triage → implementation`; shared with the Tester) |
-| Auto label transition on phase change | `transition` (labels + side-effects are state-machine-driven) |
+| Phase change + Project Status mirror (no phase label written) | `transition` (the `phase.started` event is the phase anchor; the board Status is mirrored 1:1 — `Backlog`, `Planning`, `Implementation`, `Testing`, `Audit`, `Post-audit`, `Cleanup`, `Done`; `Canceled` — with the option id resolved by exact NAME) |
 | Auto A2A seed + spec branch + spec PR + merge | `transition` side-effects: `→ triage` seeds the A2A file; `triage → implementation` assembles the `## Triage Plan` comment + persists test suites (`tests-commit`) + creates `spec/<N>`; `→ testing` opens the spec PR — **or, on a post-merge restart, recreates `spec/<N>` from `origin/main` and opens NO PR** (the previous round's PR already merged; a `spec-branch.recreated` event records it); `testing → audit` merges it |
 | Timeline comments (the issue narrative) | auto-posted from `.opencode/tmp/<issue>/*.md` drafts (`triage-plan.md` / `fix-plan.md` / `dev-summary.md` / `dev-verify-<ST-id>.md` / `tests-runs.md` / `audit-verdict.md` / `pipeline-improvement.md` / `final-status.md`) on every transition, `audit-record`, `record-improvement`, and `close-issue`; `post-comments` flushes pending drafts; a `## Tests Runs` draft is refused unless it carries a literal `Verdict:` line AND every image reference is an `https://` URL (bare filenames/local paths are unviewable evidence — refused, draft kept) |
-| Project Status sync (labels + Status) | every transition mirrors the phase onto the GitHub project Status field (Backlog → Planning → Coding → E2E → Reviewing); `create-issue` adds the issue to the project; a finished `done` sets **Reviewing** (awaiting manual human review — the issue stays OPEN for manual test/close) and only `canceled` sets `Done` — best-effort, never fatal |
+| Project Status sync (the one-way board mirror) | every phase change mirrors the new phase onto the GitHub project Status field through the 1:1 map `project.status_by_phase` (`Backlog`, `Planning`, `Implementation`, `Testing`, `Audit`, `Post-audit`, `Cleanup`, `Done`; `canceled` → `Canceled`), resolving the option id by exact option NAME; the item is resolved by the issue's node id (no project-wide first-100 scan); `create-issue` adds the issue to the project; a finished `done` sets **Done** and the machine **closes the issue** (`gh issue close <N> --reason completed`), and `canceled` sets **Canceled** — a sync failure is recorded (`state_machine.failure`) and printed (`PROJECT STATUS SYNC FAILED: #<N> <phase> -> <Status>: <reason>`), never silent, and never changes the phase |
 | SLA escalation on `blocked` | surfaced via the `health` report's **overdue-blocker list** (issues blocked past the default 4h SLA) — not a `blockedDuration` metric |
 | Worktree lifecycle | `create-worktree` / `remove-worktree` (developer); `prune` removes orphaned worktrees; `spec/*` branches are never pruned |
-| Hardening: lock all OPEN pipeline issues | `hardening-lock-open-issues` (Machinist) — enumerate OPEN pipeline issues (pipeline label) and `PUT .../issues/<n>/lock` with `lock_reason: off-topic`; skips `temp:` harness issues; one-shot |
+| Hardening: lock all OPEN pipeline issues | `hardening-lock-open-issues` (Machinist) — enumerate OPEN pipeline issues (**those carrying a recorded phase** — a `.opencode/state/issues/<N>.jsonl` record; the phase is read from the event log, not a label) and `PUT .../issues/<n>/lock` with `lock_reason: off-topic`; skips `temp:` harness issues; one-shot |
 | Hardening: repo interaction limit | `interaction-limit` (Machinist) — `PUT .../interaction-limits` `{ limit: "collaborators_only", expiry: "six_months" }`; temporal |
 | Hardening: lock-on-create | `create-issue` side-effect — a newly created non-`temp:` pipeline issue is locked immediately (best-effort) so it is comment-safe at birth |
 

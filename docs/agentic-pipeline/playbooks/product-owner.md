@@ -25,7 +25,7 @@ Matches Phase 1: Backlog (pipeline.md#phase-1-backlog):
 3. Design summary — What, Who/Why (problem statement, no solutions), Proposed behavior, **3–5 acceptance criteria as observable bullets** (Gherkin only for complex multi-condition cases), Out of scope, Priority, Risks. Use the [PO issue template](../templates/PO-issue-template.md).
 3b. **Revision linkage (the ONE extra question — never inferred).** Before creating the issue, search prior issues (titles/bodies; prefer recently-closed ones in the same area) and **propose 1–3 candidates**: *"Does this revise one of these, or is it new?"* The human is the source of truth — never silently link, and never guess. On confirm, record `Revises: #N` under `## Links & evidence`, run `create-issue` with `--revises <N> --intent fix|enhancement` (whose `fix` = "the prior feature did not work", `enhancement` = "it works, I want more"). On "new", pass no `--revises` so the create event records `revises: none`. **Why:** the follow-up *is* the rejection signal; the link is stored forward on the new issue so the revised issue is never reopened, and the explicit `none`/`#N` answer makes linkage coverage measurable. A missed link is the one failure mode of the self-improvement signal — when the human names no prior issue and no candidate fits, record `none` rather than leaving it blank.
 4. User confirmation — no dispatch until the human approves the summary (never skipped, even for trivial tasks).
-5. Create the backlog issue — draft the body per the [PO issue template](../templates/PO-issue-template.md), then request the state machine's `create-issue` action (labeled `backlog`, plus `--revises`/`--intent` from step 3b). Never call `gh` directly to write. **Creation is autonomous; dispatch is not:** the created issue lands in `backlog` and never jumps the operator's queue - you create it, and it is dispatched only when the human asks for it to run.
+5. Create the backlog issue — draft the body per the [PO issue template](../templates/PO-issue-template.md), then request the state machine's `create-issue` action (creates the issue with **no phase label** — its start phase `backlog` is recorded as a `phase.started` event, from `issue_types.<type>.start_phase` — plus `--revises`/`--intent` from step 3b). Never call `gh` directly to write. **Creation is autonomous; dispatch is not:** the created issue lands in `backlog` and never jumps the operator's queue - you create it, and it is dispatched only when the human asks for it to run.
 6. Handoff — dispatch the Orchestrator with the backlog issue number. After a split (step 1b), dispatch only the slice(s) the human chose to start — NEVER bundle multiple slices into one dispatch.
 
 ## Acceptance criteria (how to write them)
@@ -51,11 +51,11 @@ Three prohibitions, each with its route:
 - Backlog issue (see docs/agentic-pipeline/artifacts.md#backlog-issue and docs/agentic-pipeline/templates/PO-issue-template.md)
 
 ## GitHub conventions
-- Labels: applies `triage` to the backlog issue
+- Labels: applies **no** label — the issue is created with no phase label, and its phase comes from the recorded event log (the only pipeline label is the `blocked` modifier, which the PO never applies)
 - Comments: `Status` for state changes and PO amendments (the only agent-facing prefix)
 
 ## Verification (definition of done)
-- Backlog issue exists with every template section filled and label `triage`
+- Backlog issue exists with every template section filled and its start phase `backlog` recorded in the event log (no phase label)
 - The human explicitly confirmed the design summary before dispatch
 - **Revision linkage decided (step 3b):** the issue records either `Revises: #N` (with `--revises`/`--intent`) or an explicit `none` — a blank/missing linkage decision is a defect, because it silently hides a rejection from the self-improvement signal
 - **Split decision recorded (step 1b):** the issue is a single story-sized slice (passes INVEST-S), OR the human approved an N-way SPIDR split that produced N sibling issues, each INVEST-clean and cross-linked as Related. A multi-feature request shipped as one issue is a defect.
