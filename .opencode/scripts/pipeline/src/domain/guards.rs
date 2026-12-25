@@ -107,6 +107,35 @@ pub(crate) fn pr_merge_guard(pr: &str) -> anyhow::Result<(bool, String)> {
 }
 
 
+/// A1 size-cap verdict (audit A1), as a PURE predicate so its three arms are
+/// unit-testable without a GitHub round-trip.
+///
+/// `pts` is the plan's honest total (`parse_effort_points`), `a2a` the converged
+/// plan file, `body` the issue body. Returns `None` when the plan may proceed,
+/// `Some(reason)` to refuse with that reason.
+///
+/// PASS: no size line; OR `pts <= 15`; OR (`pts > 15` AND a `## Scope Override`
+/// is recorded on EITHER home — the A2A plan file (the preserved escape) OR the
+/// issue body (the authoritative site G-487 names) — AND the plan still carries
+/// its Triage Census marker).
+/// REFUSE (a): `pts > 15` and no override on either home.
+/// REFUSE (c): `pts > 15`, an override recorded, but no census marker — an
+/// override does not skip the Triage Census.
+pub(crate) fn a1_cap_verdict(pts: Option<u32>, a2a: &str, body: &str) -> Option<String> {
+    let pts = pts?;                                              // no size line -> unchanged pass
+    if pts <= 15 { return None; }                                // at/under cap -> unchanged pass
+    let override_recorded = a2a.contains("## Scope Override")    // N-2, the preserved escape
+        || body.contains("## Scope Override");                   // N-3, the body home (AC2)
+    if !override_recorded {
+        return Some(format!("plan is {pts} story points (>15) — split the scope, or record a PO `## Scope Override` section on the issue body justifying the size (A1)"));
+    }
+    if !a2a.contains("**Triage total:**") {                      // AC3c — an override does not skip the census
+        return Some(format!("plan is {pts} story points under a `## Scope Override` but its Triage Census is absent — an override does not skip the census (A1)"));
+    }
+    None
+}
+
+
 pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
     let issue_data = get_issue(issue).ok().flatten();
     match phase {
@@ -151,12 +180,15 @@ pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
             }
             // A1 size cap (audit A1): a plan over ~15 story points is the strongest
             // predictor of rework. Require a split, or an explicit PO
-            // `## Scope Override` section acknowledging the size. Ships with A3
-            // (drivability census) — size alone is confounded by difficulty.
-            if let Some(pts) = parse_effort_points(&a2a) {
-                if pts > 15 && !a2a.contains("## Scope Override") {
-                    return (false, format!("plan is {} story points (>15) — split the scope, or add a PO `## Scope Override` section justifying the size (A1)", pts));
-                }
+            // `## Scope Override` section acknowledging the size — read from EITHER
+            // home: the A2A plan file (the preserved escape) OR the issue body (the
+            // authoritative site G-487 names; fetched above, never re-fetched).
+            // Ships with A3 (drivability census) — size alone is confounded by
+            // difficulty. The verdict logic lives in `a1_cap_verdict` so its three
+            // arms are unit-tested directly.
+            let body = issue_data.as_ref().map(|i| i.body.as_str()).unwrap_or("");
+            if let Some(reason) = a1_cap_verdict(parse_effort_points(&a2a), &a2a, body) {
+                return (false, reason);
             }
             // A3 drivability v1: obvious placeholders in the QA section mean the row
             // cannot be driven, so it would burn a testing round — refuse before
@@ -266,4 +298,71 @@ pub(crate) fn entry_ok(_phase: Phase, issue: u32) -> anyhow::Result<(bool, Strin
         return branch_guard(issue);
     }
     Ok((true, "ok".to_string()))
+}
+
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for the pure `a1_cap_verdict` predicate (ST-1). The three arms
+    //! are exercised with CONTROLLED fixtures — the predicate is a raw substring
+    //! test, so a marker's mere presence is never the assertion; the VERDICT is.
+    use super::a1_cap_verdict;
+
+    /// A `## Scope Override` section (the exact heading `guards.rs` matches).
+    const OVERRIDE: &str = "## Scope Override\n- **Approver:** the operator";
+    /// The Triage Census marker line the override branch requires.
+    const CENSUS: &str = "- **Triage total:** 18 story points";
+    /// A plan with neither the override heading nor a census marker.
+    const PLAIN: &str = "# Plan\n## Software Architect\nno override, no census here";
+
+    #[test]
+    fn no_size_line_passes() {
+        // No `## Staffing Plan` size -> unchanged pass (not every plan is sized).
+        assert_eq!(a1_cap_verdict(None, PLAIN, PLAIN), None);
+    }
+
+    #[test]
+    fn at_or_under_cap_passes_unchanged() {
+        // The cap is INCLUSIVE: 15 passes, and 12 (this spec's own honest total) too.
+        assert_eq!(a1_cap_verdict(Some(12), PLAIN, PLAIN), None);
+        assert_eq!(a1_cap_verdict(Some(15), PLAIN, PLAIN), None);
+    }
+
+    #[test]
+    fn over_cap_with_a2a_override_passes() {
+        // The RETAINED N-2 escape: a recorded override on the A2A plan file.
+        let a2a = format!("{OVERRIDE}\n{CENSUS}");
+        assert_eq!(a1_cap_verdict(Some(18), &a2a, PLAIN), None);
+    }
+
+    #[test]
+    fn over_cap_with_body_override_passes() {
+        // The NEW N-3 home (AC2): a recorded override on the ISSUE BODY alone.
+        let a2a = format!("{PLAIN}\n{CENSUS}");
+        assert_eq!(a1_cap_verdict(Some(18), &a2a, OVERRIDE), None);
+    }
+
+    #[test]
+    fn over_cap_without_override_refuses_naming_size() {
+        // Arm (a): over cap, no override on either home -> refuse, naming the size
+        // AND both remedies (the split route and the body override route).
+        let reason = a1_cap_verdict(Some(18), PLAIN, PLAIN).expect("must refuse");
+        assert!(reason.contains("18 story points"), "reason names the size: {reason}");
+        assert!(reason.contains("split the scope"), "reason names the SPLIT route: {reason}");
+        assert!(reason.contains("## Scope Override"), "reason names the override route: {reason}");
+    }
+
+    #[test]
+    fn over_cap_override_without_census_refuses_naming_census() {
+        // Arm (c): an override does NOT skip the Triage Census (AC3c).
+        let a2a = format!("{OVERRIDE}\nno census marker here");
+        let reason = a1_cap_verdict(Some(18), &a2a, PLAIN).expect("must refuse");
+        assert!(reason.contains("census"), "reason names the census: {reason}");
+    }
+
+    #[test]
+    fn boundary_sixteen_refuses_without_override() {
+        // 16 is over the inclusive cap; with no override it must refuse.
+        assert!(a1_cap_verdict(Some(16), PLAIN, PLAIN).is_some());
+    }
 }

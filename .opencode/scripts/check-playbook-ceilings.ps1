@@ -70,6 +70,25 @@ $ErrorActionPreference = 'Stop'
 # section added to product-owner.md (AC5/R-5.1) moved the product-owner RATCHET row past its
 # recorded value, so it is re-cut here to its re-measured size.
 #   product-owner.md       16238 -> 17119  (+881; measured 17119 - project-field taxonomy)
+# Single-row re-cut (#3595 ST-2, the successor of the stamp above): the split-policy re-cut on this
+# playbook's step 1b and "The mid-pipeline size split" (the ONE split rule: separate issues only for
+# independently shippable value streams; a coherent over-cap feature is ONE issue with sub-tasks on
+# one spec branch under a recorded scope override) moved the product-owner RATCHET row past its
+# recorded value, so it is re-cut here to its re-measured size.
+#   product-owner.md       17119 -> 17702  (+583; measured 17702 - split-policy re-cut)
+# Cross-row value REFRESH (#3595 ST-2, the same landing, disclosed): curator.md's RATCHET row had
+# already gone STALE before this landing - an earlier maintenance sync (#3535, 1fc3f9b9) shrank the
+# playbook and left its row at 23274 (the base tree fails the playbook-trim suite's ratchet check
+# with delta=-117 at the tip this landing descends from). The row is refreshed to the size the tree
+# actually carries, so the table's own contract - the five ratchets record their measured size,
+# delta=0 at this stamp - holds again. No row was added or removed, so the 21 derived controls are
+# unchanged.
+#   curator.md             23274 -> 23157  (-117; measured 23157 - inherited-row refresh)
+# THE STAMP MOVED IN THE SAME COMMIT AS THE PLAYBOOK EDIT (G-675: the check reads the table and the
+# tree together). The documented rule stamps the commit that carried the playbook change; a commit
+# cannot name itself, so where the edit and the re-cut are ONE commit the stamp names this landing's
+# BASE - the last commit whose playbooks were byte-identical to the table that preceded it (the
+# diff receipt then shows exactly what moved).
 # The SIX trimmed rows record their TARGET (the AC), so a regrowth inside the target still
 # reddens nothing below it but any growth past it does; the five ratchets record their measured
 # size, so delta=0 at this stamp and any unrecorded edit reddens.
@@ -77,14 +96,14 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '90e6e4aad5ba38d807822a2b98078a16b9a3d360'
+$MeasuredAt = '00807b05608e5c6410c9266fe444797f31de671e'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
-  @{ Name = 'curator.md';            Bytes = 23274 },
+  @{ Name = 'curator.md';            Bytes = 23157 },
   @{ Name = 'developer.md';          Bytes = 30000 },
   @{ Name = 'machinist.md';          Bytes = 36387 },
   @{ Name = 'orchestrator.md';       Bytes = 40000 },
-  @{ Name = 'product-owner.md';      Bytes = 17119 },
+  @{ Name = 'product-owner.md';      Bytes = 17702 },
   @{ Name = 'qa-expert.md';          Bytes = 40000 },
   @{ Name = 'software-architect.md'; Bytes = 40000 },
   @{ Name = 'tester.md';             Bytes = 40000 },

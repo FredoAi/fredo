@@ -334,7 +334,7 @@ plan's row text for REQ-1d and REQ-2d is superseded by the re-cut durable rows b
   `trim-loss: heading-and-id-census`, `trim-loss: home-subject-census`,
   `trim-loss: disposition-partition`, `shed-receivers: planted-loss`,
   `shed-receivers: planted-duplicate`, `playbook-duplication: pristine (delta form,
-  new=0)`, `split-policy pin: playbook clauses (24)`, `references-query P14`.
+  new=0)`, `split-policy pin: playbook clauses (31)`, `references-query P14`.
   **Reddens when:** the total drops below 448 (a pin was deleted), any listed pin is
   absent, or a pin that passed before this change now fails. **Defect reading:** a
   `Total:` below 448 with `Passed:` equal to it - a silently deleted pin reads as green
