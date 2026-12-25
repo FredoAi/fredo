@@ -43,19 +43,33 @@ counts. Every surface counts at its face value; nothing is argued away.
 | each acceptance criterion | 1, and **at most 3 in total from this line** |
 | each cross-cutting set the change must re-cut in more than one place | 1 |
 
-**Cap check.** Total **> 15** → stop and split, recording the axis and what moves versus what stays,
-BEFORE any Domain Model / Requirements / API Contracts content exists for the unsplit shape. The cap
-is A1 (read by `domain/guards.rs`: the effort parse, the `> 15` comparison and the `## Scope Override`
-escape — the Product Owner's sanctioned way to carry an over-cap slice without a split). This census
-runs in front of that guard, on surfaces rather than on task effort. Test artifacts authored by the
-sole test author are not counted as file surfaces: they are the verification of an acceptance
+**Cap check — TWO figures, and only ONE of them is the trigger.** This census is a PRE-SCREEN written
+before any modelling. The ENFORCED cap is A1 (read by `domain/guards.rs`: the effort parse of the
+`## Staffing Plan` canonical size line, the `> 15` comparison and the `## Scope Override` escape — the
+Product Owner's sanctioned way to carry an over-cap slice without a split), and it reads the HONEST
+total, never the census band. The split trigger is the honest total: **a plan whose honest total
+exceeds the 15 SP cap is the ONLY mid-pipeline split trigger** (G-602, pinned as the SIZE-only clause
+in the Product Owner's playbook; the Orchestrator REPORTS a breach and files nothing).
+
+- **Census total > 15 with the honest total at or under 15 — a CALIBRATION reading, NOT a split.**
+  Record the split axis and what moves versus what stays, then measure and state why no
+  file-independent, contract-complete split of this slice exists; disclose the breach on the triage
+  marker and in `## Discussion`, and CARRY the slice. Do not stop the modelling and do not infer a
+  `## Scope Override`. The next orchestrator must never have to adjudicate a contradiction between
+  the two figures.
+- **Honest total > 15 — the split is decided and recorded FIRST** (axis + what moves versus what
+  stays), or the Product Owner obtains the `## Scope Override` on the A2A file; the modelling stops
+  until it is.
+
+This census runs in front of A1, on surfaces rather than on task effort. Test artifacts authored by
+the sole test author are not counted as file surfaces: they are the verification of an acceptance
 criterion already counted, and counting both double-counts one surface. A product-doc edit or a
 config/data file is a surface like any other — derive the table from the capsule file lists, never
-from the product-code surface alone (G-616, G-621, G-601).
+from the product-code surface alone (G-616, G-621, G-601, G-602).
 
-**Modelling is written only after the census clears the cap.** WHEN the census total is at or under
-the cap, the subsections below are written in the order they appear here; WHEN it exceeds the cap,
-the split is decided and recorded first and the modelling stops until it is.
+**Subsection order.** The subsections below are written in the order they appear here. Where the
+honest total breaches the cap, the step above (the split, or the override) is completed before any
+modelling content is written.
 
 **Calibration duty — record BOTH totals, each under its own marker.** The triage total goes on the
 triage marker above; the honest spec total goes on the canonical size line in `## Staffing Plan`, and
