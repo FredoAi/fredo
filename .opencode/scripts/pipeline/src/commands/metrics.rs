@@ -30,81 +30,42 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
+/// `metrics --issue <N>` — renders the SAME `app::metrics::issue_kpis` value the
+/// `## Final Status` per-spec table consumes (#3593 ST-1). The extraction moved
+/// WHERE the numbers are computed, never the emitted shape: the `--json` key set
+/// and the human text are byte-identical to the pre-extraction body.
 pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
-    let events = read_issue_events(issue);
-    if events.is_empty() {
+    let kpis = issue_kpis(issue);
+    if kpis.events == 0 {
         println!("No metric events recorded for issue #{} yet.", issue);
         return Ok(());
     }
-    let mut phase_starts: BTreeMap<String, i64> = BTreeMap::new();
-    let mut phase_completes: BTreeMap<String, i64> = BTreeMap::new();
-    let mut rework = 0usize;
-    let mut blocked = 0usize;
-    let mut failures = 0usize;
-    let mut transitions: Vec<String> = Vec::new();
-    for e in &events {
-        let ts = chrono::DateTime::parse_from_rfc3339(&e.ts).map(|t| t.timestamp()).unwrap_or(0);
-        match e.event_name.as_str() {
-            "phase.started" => { phase_starts.entry(e.phase.clone()).or_insert(ts); }
-            "phase.completed" => { phase_completes.insert(e.phase.clone(), ts); }
-            "transition" => {
-                transitions.push(e.message.clone());
-                if is_rework(e) { rework += 1; }
-            }
-            "block" => blocked += 1,
-            _ => {}
-        }
-        if e.outcome == "blocked" { blocked += 1; }
-        if e.outcome == "failure" { failures += 1; }
-    }
-    let mut durations: BTreeMap<String, f64> = BTreeMap::new();
-    for (p, s) in &phase_starts {
-        if let Some(en) = phase_completes.get(p) {
-            durations.insert(p.clone(), (en - s) as f64 / 60.0);
-        }
-    }
-    // G4 retrospective fields: per-spec rework-cause mix + ad-hoc script load.
-    let mut rework_causes: BTreeMap<String, usize> = BTreeMap::new();
-    let mut adhoc = 0usize;
-    for e in &events {
-        if e.event_name == "rework.rootcause" {
-            if let Some(rc) = e.attributes.get("rootCause") {
-                *rework_causes.entry(rc.clone()).or_insert(0) += 1;
-            }
-        }
-        if e.event_name == "ad-hoc-scripts" {
-            if let Some(c) = e.attributes.get("count").and_then(|c| c.parse::<usize>().ok()) {
-                adhoc = adhoc.max(c);
-            }
-        }
-    }
-    let (current_round, _) = retry_state(issue);
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-            "issue": issue, "events": events.len(),
-            "phase_durations_min": durations, "rework_loops": rework,
-            "blocked_count": blocked, "failures": failures, "round": current_round,
-            "rework_root_causes": rework_causes, "ad_hoc_scripts": adhoc,
-            "transitions": transitions,
+            "issue": kpis.issue, "events": kpis.events,
+            "phase_durations_min": kpis.phase_durations_min, "rework_loops": kpis.rework_loops,
+            "blocked_count": kpis.blocked_count, "failures": kpis.failures, "round": kpis.round,
+            "rework_root_causes": kpis.rework_root_causes, "ad_hoc_scripts": kpis.ad_hoc_scripts,
+            "transitions": kpis.transitions,
         }))?);
         return Ok(());
     }
-    println!("=== Issue #{} Metrics ===", issue);
-    println!("Round: {}", current_round);
+    println!("=== Issue #{} Metrics ===", kpis.issue);
+    println!("Round: {}", kpis.round);
     println!("Phase durations (minutes):");
-    for (k, v) in &durations { println!("  {} : {}", k, v); }
-    println!("Rework loops (testing->implementation): {}", rework);
-    println!("Rework root causes: {}", if rework_causes.is_empty() {
+    for (k, v) in &kpis.phase_durations_min { println!("  {} : {}", k, v); }
+    println!("Rework loops (testing->implementation): {}", kpis.rework_loops);
+    println!("Rework root causes: {}", if kpis.rework_root_causes.is_empty() {
         "none".to_string()
     } else {
-        rework_causes.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(", ")
+        kpis.rework_root_causes.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(", ")
     });
-    println!("Ad-hoc scripts: {}", adhoc);
-    println!("Blocked count: {}", blocked);
-    println!("Failures: {}", failures);
-    if !transitions.is_empty() {
+    println!("Ad-hoc scripts: {}", kpis.ad_hoc_scripts);
+    println!("Blocked count: {}", kpis.blocked_count);
+    println!("Failures: {}", kpis.failures);
+    if !kpis.transitions.is_empty() {
         println!("Transitions:");
-        for t in &transitions { println!("  {}", t); }
+        for t in &kpis.transitions { println!("  {}", t); }
     }
     Ok(())
 }

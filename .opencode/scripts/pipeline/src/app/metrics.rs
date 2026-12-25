@@ -4,47 +4,92 @@
 use crate::prelude::*;
 
 
-/// The machine-computed final-metrics block for the `## Final Status` comment
-/// (durations, rework, blocked, failures, event count). The mechanical half of
-/// the closing report.
-pub(crate) fn final_metrics_text(issue: u32) -> String {
+/// The ONE derivation of a spec's `metrics --issue` figures (#3593 ST-1).
+///
+/// Every field is the figure `metrics --issue <N> --json` emits, so the
+/// `## Final Status` per-spec KPI table (`app::final_kpi`, which reads this SAME
+/// value) cannot drift from the verb: ONE app-layer call, ONE derivation — the
+/// table equals `metrics --issue` **by construction**, never by two
+/// implementations staying in lockstep. The field names match the emitted JSON
+/// keys; `transitions` carries the raw list (its rendered cell is the list's
+/// LENGTH — `metrics --issue` emits the array).
+pub(crate) struct IssueKpis {
+    pub(crate) issue: u32,
+    pub(crate) events: usize,
+    pub(crate) phase_durations_min: BTreeMap<String, f64>,
+    pub(crate) rework_loops: usize,
+    pub(crate) blocked_count: usize,
+    pub(crate) failures: usize,
+    pub(crate) round: u32,
+    pub(crate) rework_root_causes: BTreeMap<String, usize>,
+    pub(crate) ad_hoc_scripts: usize,
+    pub(crate) transitions: Vec<String>,
+}
+
+
+/// Compute the nine-value per-issue aggregation ONCE — the loop moved VERBATIM out
+/// of `commands::metrics::metrics_per_issue`'s inline block so that verb's JSON +
+/// human renderings AND `app::final_kpi`'s per-spec table all consume the SAME
+/// value (AC1). The emitted shapes are unchanged: the `--json` key set, the
+/// `metrics --all` keys and the human `metrics` text are byte-identical, because
+/// this only moves WHERE the numbers are computed.
+pub(crate) fn issue_kpis(issue: u32) -> IssueKpis {
     let events = read_issue_events(issue);
-    if events.is_empty() {
-        return "no metric events recorded".to_string();
-    }
     let mut phase_starts: BTreeMap<String, i64> = BTreeMap::new();
     let mut phase_completes: BTreeMap<String, i64> = BTreeMap::new();
     let mut rework = 0usize;
     let mut blocked = 0usize;
     let mut failures = 0usize;
+    let mut transitions: Vec<String> = Vec::new();
     for e in &events {
         let ts = chrono::DateTime::parse_from_rfc3339(&e.ts).map(|t| t.timestamp()).unwrap_or(0);
         match e.event_name.as_str() {
             "phase.started" => { phase_starts.entry(e.phase.clone()).or_insert(ts); }
             "phase.completed" => { phase_completes.insert(e.phase.clone(), ts); }
-            "transition" => { if is_rework(e) { rework += 1; } }
-            "block" => { blocked += 1; }
+            "transition" => {
+                transitions.push(e.message.clone());
+                if is_rework(e) { rework += 1; }
+            }
+            "block" => blocked += 1,
             _ => {}
         }
         if e.outcome == "blocked" { blocked += 1; }
         if e.outcome == "failure" { failures += 1; }
     }
-    let mut durations: Vec<(String, f64)> = Vec::new();
+    let mut durations: BTreeMap<String, f64> = BTreeMap::new();
     for (p, s) in &phase_starts {
         if let Some(en) = phase_completes.get(p) {
-            durations.push((p.clone(), (en - s) as f64 / 60.0));
+            durations.insert(p.clone(), (en - s) as f64 / 60.0);
         }
     }
-    durations.sort_by(|a, b| a.0.cmp(&b.0));
-    let dur_text = if durations.is_empty() {
-        "n/a".to_string()
-    } else {
-        durations.iter().map(|(p, m)| format!("{}:{:.0}m", p, m)).collect::<Vec<_>>().join(", ")
-    };
-    format!(
-        "**{}** events · rework **{}** · blocked **{}** · failures **{}** · phase durations ({})",
-        events.len(), rework, blocked, failures, dur_text
-    )
+    // G4 retrospective fields: per-spec rework-cause mix + ad-hoc script load.
+    let mut rework_causes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut adhoc = 0usize;
+    for e in &events {
+        if e.event_name == "rework.rootcause" {
+            if let Some(rc) = e.attributes.get("rootCause") {
+                *rework_causes.entry(rc.clone()).or_insert(0) += 1;
+            }
+        }
+        if e.event_name == "ad-hoc-scripts" {
+            if let Some(c) = e.attributes.get("count").and_then(|c| c.parse::<usize>().ok()) {
+                adhoc = adhoc.max(c);
+            }
+        }
+    }
+    let (current_round, _) = retry_state(issue);
+    IssueKpis {
+        issue,
+        events: events.len(),
+        phase_durations_min: durations,
+        rework_loops: rework,
+        blocked_count: blocked,
+        failures,
+        round: current_round,
+        rework_root_causes: rework_causes,
+        ad_hoc_scripts: adhoc,
+        transitions,
+    }
 }
 
 

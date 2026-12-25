@@ -729,12 +729,12 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   live member's record lines.
 
 - [ ] **F-42 (R-5 — the validation ladder: every refusal reachable, each on its own input class).**
-  **Steps:** run `--token-export <path>` on a verb other than `families` (e.g. `health`);
+  **Steps:** run `--token-export <path>` on a verb other than `families` or `close-issue` (e.g. `health`);
   `--action families --issue 3592 --all`; `--action families --token-export
   fixtures/families-export-object.json`; and the absent-path control `--action families
   --token-export <a path that does not exist>`.
   **Expected:** the cross-verb flag is refused **by name** through the allowlist const
-  `TOKEN_EXPORT_VERBS: [&str; 1] = ["families"]`; `--issue` with `--all` is refused by name (two
+  `TOKEN_EXPORT_VERBS: [&str; 2] = ["families", "close-issue"]`; `--issue` with `--all` is refused by name (two
   scopes on one read); the JSON-object export is refused naming the accepted shape (a bare array)
   **and the rest of the report does NOT print**; the absent path is **NOT** an error —
   `population.token_export: "absent"`, tokens `absent`, exit 0 (a supplied-but-wrong artifact is a

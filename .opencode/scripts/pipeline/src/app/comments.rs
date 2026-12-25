@@ -150,7 +150,7 @@ pub(crate) fn strip_leading_heading(body: &str, heading: &str) -> String {
 /// and the machine's final metrics into a single message — replacing the former
 /// separate metrics `## Status` comment. The machine owns the header + the metrics
 /// block + the footer (anti-spoofing); the Orchestrator owns the outcome/doc-sync prose.
-pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>, token_export: Option<&str>) -> anyhow::Result<()> {
     let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("final-status.md");
     let raw = match body_file {
         Some(f) => std::fs::read_to_string(f)
@@ -160,7 +160,28 @@ pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>) -> anyhow::
         }
     };
     let mut content = strip_leading_heading(&raw, "## Final Status");
-    let metrics = final_metrics_text(issue);
+    // #3593: the machine computes the whole `## Metrics` block (per-spec KPI table +
+    // feature-family cost table) from the ONE `issue_kpis` derivation and the ONE
+    // `family_rollup`/`family_of` computation. The optional token-export path (the
+    // widened `close-issue --token-export`) lets a spec close render measured token
+    // cells; absent, every token cell reads `absent`.
+    //
+    // The close is TERMINAL, so the export read must NEVER abort the fold: a MISSING
+    // flag / UNREADABLE path already reads `absent` (`load_token_export` returns
+    // `Measured::Unknown`), and a readable-but-MALFORMED artifact — the ONLY arm
+    // `load_token_export` refuses — also falls back to `absent` HERE. The failure is
+    // printed to stdout ONLY (never folded into the comment, whose `## Metrics` shape
+    // the QA rows assert), so `## Final Status` and its AC1/AC4 per-spec table are
+    // ALWAYS posted. `load_token_export` and the `families` verb keep the strict
+    // refusal for a READ (a read may fail loudly; a terminal close may not).
+    let export = match load_token_export(token_export) {
+        Ok(e) => e,
+        Err(e) => {
+            println!("WARNING: --token-export could not be read ({e}); token cells will read `absent`");
+            Measured::Unknown(format!("--token-export unreadable: {e}"))
+        }
+    };
+    let metrics = final_kpi::final_kpi_block(issue, &export);
     // Fold the machine metrics into the single `## Metrics` section: replace the
     // Orchestrator's (template) section in place when present, else append it.
     if content.lines().any(|l| l.trim() == "## Metrics") {
@@ -1166,7 +1187,7 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
             // close to the trunk commit it was earned by.
             // R-4.1 close-at-done order: Final Status, the phase events (anchor last),
             // Status `Done`, `gh issue close --reason completed`, then `close-issue`.
-            let _ = post_final_status(issue, None);
+            let _ = post_final_status(issue, None, None);
             if release_root_lease(issue) {
                 println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
             }
@@ -1190,7 +1211,7 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
         // SPEC CLOSE tail. The machine posts the ONE `## Final Status` closing comment,
         // mirrors the phase to Status `Done`, and CLOSES the issue itself (R-4.1 — no
         // manual human close step), then records the terminal `close-issue`.
-        let _ = post_final_status(issue, a.body_file.as_deref());
+        let _ = post_final_status(issue, a.body_file.as_deref(), a.token_export.as_deref());
         // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
         // so the printed list + the `ad-hoc-scripts` event reflect the final
         // scratch tree even when the cleanup entry predates it. Additive and
