@@ -381,3 +381,78 @@ pub(crate) fn regex_lite_find(haystack: &str) -> Option<String> {
     let scope = staffing.as_deref().unwrap_or(haystack);
     canonical_effort_line(scope).or_else(|| first_effort_line(scope))
 }
+
+
+// ── Fold-in: recorded-value parsers + the Size band table (#3600) ─────────────
+
+/// The recorded Priority option NAME set the create seam mirrors onto the Project
+/// `Priority` field: exactly `P0`..`P3` (accepted range `n` in `0..=3`). A value
+/// outside this set records no Priority (nothing is invented).
+pub(crate) const PRIORITY_LABELS: [&str; 4] = ["P0", "P1", "P2", "P3"];
+
+
+/// The literal marker a PO body records a Priority after (`- **Priority:** P<n>`).
+const PRIORITY_MARKER: &str = "**Priority:**";
+
+
+/// The Size band option NAMEs, ascending — the exact option NAMEs resolved in the
+/// Project `Size` field (never a numeric total on the `Size` field).
+pub(crate) const SIZE_BAND_LABELS: [&str; 5] = ["XS", "S", "M", "L", "XL"];
+
+
+/// The inclusive upper point bound of each band in `SIZE_BAND_LABELS` (same index):
+/// `XS` for a total <= 2, `S` <= 5, `M` <= 8, `L` <= 13, `XL` otherwise. A band is
+/// never INFERRED — a caller writes the NAME `size_band_for` returns.
+pub(crate) const SIZE_BAND_MAX_POINTS: [u32; 5] = [2, 5, 8, 13, u32::MAX];
+
+
+/// The ONE absence note shared by the audit-record site and the plan-assembly seam
+/// (G-466): byte-identical to the text `audit.rs:349` printed before it was extracted
+/// as a constant, so the two sites can never disagree. `\u{2014}` is the U+2014 EM DASH.
+pub(crate) const NO_EFFORT_NOTE: &str = "NOTE: no 'Effort: N story points' line found in the ## Triage Plan comment \u{2014} spec size not recorded for trend normalization";
+
+
+/// The Priority value a PO body RECORDS (R-2.2) — EXACTLY two accepted forms, first
+/// match wins: (a) a line whose text after the literal marker `**Priority:**` is
+/// exactly one of `P0`/`P1`/`P2`/`P3`; (b) a line whose entire trimmed text is exactly
+/// one of those. A miss returns `None`: the template's RANGE line
+/// (`- **Priority:** P0–P3 (or Urgent / High / Medium / Low).`, whose tail is not a
+/// single `P<n>` token) and a bare `P4`/`P9` produce NO value — nothing is invented.
+pub(crate) fn parse_priority_label(body: &str) -> Option<String> {
+    for line in body.lines() {
+        if let Some(pos) = line.find(PRIORITY_MARKER) {
+            let tail = line[pos + PRIORITY_MARKER.len()..].trim();
+            if PRIORITY_LABELS.contains(&tail) {
+                return Some(tail.to_string());
+            }
+        }
+        let t = line.trim();
+        if PRIORITY_LABELS.contains(&t) {
+            return Some(t.to_string());
+        }
+    }
+    None
+}
+
+
+/// The Size band NAME for a spec story-point total (R-1.2): the first band in
+/// `SIZE_BAND_LABELS` whose inclusive upper bound in `SIZE_BAND_MAX_POINTS` the total
+/// does not exceed. Every `u32` falls in exactly one band, so no value is invented.
+pub(crate) fn size_band_for(points: u32) -> &'static str {
+    for (i, max) in SIZE_BAND_MAX_POINTS.iter().enumerate() {
+        if points <= *max {
+            return SIZE_BAND_LABELS[i];
+        }
+    }
+    SIZE_BAND_LABELS[SIZE_BAND_LABELS.len() - 1]
+}
+
+
+/// The spec's story-point total parsed from an assembled plan body — a thin WRAPPER
+/// over `regex_lite_find` (R-3.2) so the assembly seam and the audit-record site share
+/// ONE precedence: `regex_lite_find` scopes to `## Staffing Plan` when it exists and
+/// prefers the canonical effort line within the scope. It NEVER re-implements the
+/// precedence; a miss returns `None` (no total is invented).
+pub(crate) fn plan_total_points(plan_body: &str) -> Option<u32> {
+    regex_lite_find(plan_body).and_then(|digits| digits.parse::<u32>().ok())
+}
