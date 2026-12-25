@@ -386,7 +386,9 @@ Plan mapping: **F-1 ↔ R-1.1**, **F-2 ↔ R-1.2**, **F-3 ↔ R-1.3**, **F-4 ↔
   (old wall throughput × cycle, new active rate × cycle; values move; old `computed_wip` 0.9056
   on the 2026-12-14 read; band/floor unchanged; `measured` floor >= 2 completed specs;
   unreachable `(true, None)` arm removed). `KPI_CENSUS.md` header reads
-  `health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8 total=145`; 27 new leaf
+  `health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 families=14 human=8 total=159`
+  (RE-CUT by Spec #3592's R-14/F-40: `families=14` and `total=159` are appended, the four
+  pre-existing counts and `human=8` unchanged); 27 new leaf
   rows in emitted order + `in_flight[]` array container; `state-machine.md` health action row,
   metric-anchors paragraph, `wipConsistency` catalog row updated; skills rows updated.
   **Fails if:** a measure row/column is missing; the subsection sits elsewhere; a doc still states
@@ -433,3 +435,332 @@ Plan mapping: **F-1 ↔ R-1.1**, **F-2 ↔ R-1.2**, **F-3 ↔ R-1.3**, **F-4 ↔
   **Fails if:** the table omits the old figure or re-interprets it as a silent correction/backfill;
   a historical record line is modified; a meaning lacks its includes/excludes clause.
   **Data:** ST-4 (committed docs); real record (read-only); meaning literals verified in F-27.
+
+---
+
+## #3592 — the feature-family cost rollup (F-29..F-43)
+
+Durable suite for the **on-demand, read-only feature-family rollup** added to the machine's
+CLI surface as the ungated verb `--action families` (Spec #3592): the two-edge family join
+(`revises` lineage + shared `feature:*` label), the per-family figures (slices, story points,
+the four token figures, wall-clock including awaiting-operator dwell, pipeline-active time,
+tokens per story point), the absent/unmeasured vocabulary, the `--token-export` input artifact,
+the census + `C-13` pin, and the AC5 edges.
+
+Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32 ↔ R-1.3**,
+**F-33 ↔ R-1.4**, **F-34 ↔ R-2**, **F-35 ↔ R-2**, **F-36 ↔ R-2**, **F-37 ↔ R-2**,
+**F-38 ↔ R-3**, **F-39 ↔ R-4**, **F-40 ↔ R-4**, **F-41 ↔ R-5**, **F-42 ↔ R-5**,
+**F-43 ↔ R-1.1/R-2/R-3 (docs)**.
+
+> **Row-id reservation (G-549).** The tail read before this pass was **F-28**; `F-29..F-43` are
+> reserved fresh and are **PROVISIONAL** — stamped at tip
+> `f4f071291160724defed9a6ad68db4cc95788642`. Re-read this file before promotion; a collision is
+> re-cut then, never appended beside.
+
+> **Reading rule.** The plan's single verification-policy declaration lives in the `## QA Expert`
+> section of the plan; this file restates no class. The receipt is the **verb's own output** and the
+> **harness pin's returned message** — quote the command and its output verbatim into the posted
+> `## Tests Runs` verdict. A pin's word `PASS` alone is not a reading.
+
+> **Fixtures (G-172/G-414).** The RECORD fixtures come from the committed mock-store helpers in
+> `.opencode/scripts/test-scripts.ps1` (`New-MockHealthEvent` `:3624`, `New-MockHealthStore`
+> `:3657`, `Add-MockHealthLog` `:3663`, `Invoke-MockHealthStore` `:3679`,
+> `ConvertFrom-MockHealthJson` `:3706`) under `FREDO_MOCK_STORE`, driven by hand through
+> `Invoke-MockHealthStore <store> @("--action","families",...)`. The `--token-export` INPUT files
+> are **committed** under `fixtures/` beside this file (`fixtures/README.md` states the session-id
+> contract). **`FREDO_MOCK_STORE` does NOT redirect `.opencode/tmp/<id>/`** — the token join reads
+> a member's `dispatch-<role>.json` from the REAL scratch path (`app/dispatch.rs:139-141`), so a
+> fixture that plants no dispatch file reads zero attributed sessions.
+
+> **Evidence classes (G-583).** `seam` = a committed in-repo fixture through a committed seam (the
+> mock record + the committed export files; production supplies the event record and the export);
+> `structural` = a committed doc/census/diff/pin read; `live` = the shipped CLI verb over the real
+> record (operator -> `pipeline-state.rs --action families` -> `commands/families.rs` ->
+> `app/families.rs::family_rollup`). Tree condition (G-443): seam/structural rows at the tested
+> commit with ST-1..ST-4 landed and the crate built, in an isolated mock-store root + the real
+> scratch dir; live rows at the repo root over `.opencode/state/issues/*.jsonl` **as read at that
+> moment** (every live literal is re-derived at test time, never hardcoded).
+
+---
+
+- [ ] **F-29 (R-1.1 — the JSON contract: the row key set, the 8-key `tokens` object, the population block).**
+  **Steps:** on the ST-3 join-fixture store (`families-base`), run
+  `--action families --json`; flatten `families[0]`, `families[0].tokens` and `population`.
+  **Expected:** `families[0]`'s key set is **exactly** the 13 published row keys —
+  `family, join, labels, members, pipeline_active_hrs, pipeline_active_state, slices,
+  story_points_provenance, story_points_total, sized_slices, tokens, wall_clock_hrs,
+  wall_clock_state` (the row binds the keys the plan NAMES; the plan's `## Discussion` flags that
+  its binding block says "14 keys" while naming 13, and the 14th name or the corrected count is
+  the Architect's to publish **before** `C-13` is written — see the `## Discussion` point);
+  `families[0].tokens`'s key set is **exactly** the 8 `cost_usd, input_tokens, output_tokens,
+  per_story_point, reasoning_tokens, rows_contributed, sessions_matched, state`; `population`'s key
+  set is **exactly** the 13 `dangling_refs, family_rows, join_rule, pipeline_active_meaning,
+  slices, source, token_export, token_export_matched, token_export_rows, token_export_unreadable,
+  token_window, tokens_meaning, wall_clock_meaning`; `story_points_provenance` is the byte-identical
+  literal `commands/health.rs` already emits (`self-reported, unvalidated, not used for
+  normalisation`); `members` are STRINGS ascending **numeric**; every key is ALWAYS emitted
+  (`labels`/`members` empty arrays, `token_export` the literal `"absent"` — never an omitted key).
+  **Fails if:** a key is missing, renamed or extra (e.g. `token` singular, `story_points` for
+  `story_points_total`), a conditional key is omitted when empty, or `members` order is
+  lexicographic (an unequal-length pair reverses). **Defect world:** an omitted-when-empty key makes
+  the census comparator read green while a figure is unrendered.
+  **Data:** ST-1 (contract B), ST-2 (the verb); posted `## Tests Runs` verdict quoting both
+  flattened key sequences + the comparator's `Ok`.
+
+- [ ] **F-30 (R-1.1 — the human rendering and the one-binding meaning literals).**
+  **Steps:** on the live real record (and the `families-base` fixture), run `--action families` and
+  `--action families --json`; read every human line and each `population.*_meaning` leaf.
+  **Expected:** the human block carries `=== Feature families ===` then the six header lines
+  `Population: <slices> spec issues over <family_rows> families (<unlinked_rows> unlinked) [record:
+  .opencode/state/issues/*.jsonl]`, `Join: <JOIN_RULE>`, `Wall-clock: <WALL_CLOCK_MEANING>`,
+  `Pipeline-active: <PIPELINE_ACTIVE_MEANING>`, `Tokens: <TOKENS_MEANING>`, `Token source: …`, then
+  one block per family — `family <key> — <slices> slices (<members joined by ", ">), join=<join>`
+  followed by `story points:`, `tokens:`, `tokens per story point:`, `wall-clock:`,
+  `pipeline-active:` — and each of the four meaning literals (`join_rule`, `wall_clock_meaning`,
+  `pipeline_active_meaning`, `tokens_meaning`) appears **byte-identically** in the human line and
+  its JSON leaf (the `#3452` one-binding rule, `commands/kpi.rs:683-709`).
+  **Fails if:** a header or per-family line is missing; a meaning differs by one character between
+  the two renderings; a human figure has no JSON counterpart at all (the human-only-figure defect
+  that would move `$human` off 8). **Defect world:** the human rendering paraphrases or truncates a
+  meaning, or prints a figure with no leaf behind it.
+  **Data:** ST-1 (the literals + `human_lines`), ST-2 (the verb); posted verdict quoting the full
+  human block and the four JSON leaves.
+
+- [ ] **F-31 (R-1.2 — the absent/unmeasured vocabulary: never a fabricated `0`).**
+  **Steps:** on a fixture family whose wall-clock is unmeasured (no parseable member timestamp), its
+  pipeline-active is unmeasured (no completed member) and its tokens are unmeasured (no export),
+  run both renderings.
+  **Expected:** JSON `wall_clock_hrs: null` + `wall_clock_state: "unestablished"`,
+  `pipeline_active_hrs: null` + `pipeline_active_state: "unestablished"`, `tokens.state: "absent"`
+  with all four token figures `null`; human `wall-clock: unmeasured`, `pipeline-active: unmeasured`,
+  `tokens: absent — input/output/reasoning/cost unmeasured`, `tokens per story point: absent`;
+  the COUNT fields `slices`/`sized_slices`/`story_points_total`/`rows_contributed` **may** read a
+  measured `0`.
+  **Fails if:** a TIME or TOKEN figure prints `0`/`0.0h`/`0.000`; a `*_state` reads `present` while
+  its figure is `null` (or `absent` while its figure is non-null); `tokens.state` uses
+  `unestablished`, or a time `*_state` uses `absent` (the vocabularies are frozen per figure class);
+  a genuine measured count `0` is rendered `unmeasured`/`absent`. **Defect world:** `0` substituted
+  for "not measured" — the issue's own named failure.
+  **Data:** ST-1 (the `Measured` carrier + the two vocabularies, `commands/kpi.rs:679-681,767-769`
+  and `app/tokens.rs:190-198`); posted verdict quoting both renderings.
+
+- [ ] **F-32 (R-1.3 — the five pre-existing renderings are unchanged; the census columns hold).**
+  **Steps:** over ONE frozen fixture store, run `--action health`, `--action metrics`,
+  `--action metrics --issue <N>`, `--action metrics --by-build`, `--action tokens --issue <N>` at
+  the tested commit and at the pre-change base (`origin/main`); diff each pair; then run the
+  construction check
+  `git diff origin/main HEAD -- .opencode/scripts/pipeline/src/commands/health.rs
+  .opencode/scripts/pipeline/src/commands/metrics.rs .opencode/scripts/pipeline/src/app/tokens.rs
+  .opencode/scripts/pipeline/src/commands/tokens.rs` with the control
+  `-- .opencode/scripts/pipeline/src/commands/kpi.rs` (ST-2 re-cuts the recount there); read the
+  harness census columns.
+  **Expected:** every one of the five renderings is **byte-identical** between the two trees over
+  the same store; the named-sources diff is **EMPTY** and the control diff is **NON-EMPTY**; the
+  census header reads `health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 families=14
+  human=8 total=159` with every pre-existing row's disposition unchanged.
+  **Fails if:** any rendering differs byte-for-byte; a census column moves (e.g. `health=103`, or
+  `metrics-all` gains a row); a pinned health/metrics/tokens row changes disposition; the control
+  diff is EMPTY (a proof whose control also reads empty is not a proof). **Defect world:** a shared
+  helper (a meaning constant, the `kpi.rs` recount line) was edited, moving `health`/`metrics`.
+  **Data:** ST-2 (the untouched arms), ST-3 (the census); posted verdict quoting the diff readings +
+  the harness `C-1..C-6` result lines.
+
+- [ ] **F-33 (R-1.4 — the `--token-export` present arm, matched-session sums, and `per_story_point`).**
+  **Steps:** on the `families-base` fixture (whose members 900010/900011/900012 carry the fixed
+  dispatch sessions in `fixtures/README.md`), run `--action families --json --token-export
+  .opencode/tests/pipeline-health-measures/fixtures/families-export-matched.json`; then the
+  **unmatched** control; then the **unreadable-row** fixture.
+  **Expected:** matched leg — `tokens.state: "present"`, `tokens.input_tokens: 1500`,
+  `tokens.output_tokens: 600`, `tokens.reasoning_tokens: 150`, `tokens.cost_usd: 1.80` (the sums over
+  the THREE matched sessions only; the `sess-other-spec` row is parsed but NOT summed),
+  `tokens.rows_contributed: 3`, `tokens.sessions_matched: 3`, `population.token_export` is the path
+  as given, `population.token_export_rows: 4`, `population.token_export_matched: 3`,
+  `population.token_export_unreadable: 0`, `population.token_window: "undeclared"`;
+  `tokens.per_story_point: 450.0` = `(1500+600+150)/5` (the family's story points are 3+2=5, one
+  slice unsized), measured **iff** `state=="present"` AND the three sums are non-null AND
+  `story_points_total > 0`. Unmatched control — `sessions_matched: 0`, `state: "absent"`, all four
+  figures `null`, `per_story_point: null`, exit 0. Unreadable-row leg — `token_export_unreadable: 2`
+  (surfaced, never dropped), `sessions_matched: 1`, `input_tokens: 1000`.
+  **Fails if:** a sum includes an UNMATCHED session (the matched leg reading input `101499` **is**
+  the population-leak defect), `rows_contributed` counts the whole file, `per_story_point` prints
+  while `state == "absent"` or `story_points_total == 0`, a blank-`session_id` row is silently
+  dropped instead of counted, or a JSON `null`/absent optional key is coerced to `0`.
+  **Data:** ST-1 (the parser + the `Measured` carrier), ST-2 (the flag), ST-4 (Recipe 18f defines the
+  accepted grammar); posted verdict quoting all three legs + the arithmetic + the exit codes.
+
+- [ ] **F-34 (R-2 — the `revises` lineage arm, transitive, live + fixture).**
+  **Steps:** on a fixture `create-issue` chain `revises:"none"` (root 900001) -> `"900001"` (child
+  900002) -> `"900002"` (grandchild 900003), run `--action families --json`; then over the LIVE real
+  record read a multi-member `revises:#<root>` family.
+  **Expected:** ONE row `family: "revises:#900001"`, `join: "revises"`,
+  `members: ["900001","900002","900003"]`, `slices: 3` (the edge is TRANSITIVE — the grandchild joins
+  through the child); live leg: a `revises:#<root>` family read at the tested commit with its members
+  quoted from the record (the Architect measured the `3568 -> 3505` edge; re-derive at read time,
+  never hardcode).
+  **Fails if:** the chain splits into per-slice families, the grandchild is missed (non-transitive
+  join), `members` order is lexicographic, or the live family is absent. **Control:** two disjoint
+  chains render as TWO rows. **Defect world:** only the direct parent edge is followed, so a
+  grandchild reads `unlinked`.
+  **Data:** ST-1 (the union-find join); posted verdict quoting the fixture family + the live family +
+  the base it was read at.
+
+- [ ] **F-35 (R-2 — the `feature:*` LABEL arm — PLANTED FIXTURE ONLY, never claimed live).**
+  **Steps:** on a fixture with >=2 synthetic `create-issue` events carrying a PLANTED
+  `featureLabels` attribute sharing ONE slug (900004/900005 with `featureLabels:"fam-alfa"`), run
+  `--action families --json`.
+  **Expected:** ONE row `family: "feature:fam-alfa"`, `join: "feature-label"`,
+  `labels: ["fam-alfa"]`, `members` = both ids ascending numeric. **This arm has ZERO live data:**
+  the write side exists (`app/issues.rs:461`) but the Architect measured `"featureLabels":"[^"]`
+  over `.opencode/state/issues/**` = **0 matches**, so **no row may claim a live label family was
+  observed** — the planted fixture is the only reach, and the row states that.
+  **Fails if:** the label arm does not join (two rows), `join` reads `unlinked`, the key uses the
+  `revises:` form, or the row's own text claims a live observation. **Control:** a single
+  `featureLabels` member alone keys its own `feature:<slug>` singleton and is never merged with an
+  unrelated spec.
+  **Data:** ST-1 (the label edge); posted verdict quoting the fixture store and the planted
+  attribute's member count.
+
+- [ ] **F-36 (R-2 — key precedence and the dangling reference).**
+  **Steps:** on the `families-base` fixture: family P — 900010 `featureLabels:"zulu,alfa"`, 900011
+  `featureLabels:"alfa,zulu"`, 900012 `revises:"900010"`; family Q — 900020 root / 900021 child
+  (no label); family R — 900030 `featureLabels:"solo"` alone; family S — 900040 unlinked; a member
+  900050 whose `revises` names `900099`, an id with NO `create-issue` event. Run
+  `--action families --json`.
+  **Expected:** P's key is `feature:alfa` (the **lexicographically-FIRST** shared slug — code-unit
+  order, no locale compare — which also **beats** the `revises:#900010` form its own member carries);
+  Q's key is `revises:#900020`; R's key is `feature:solo`; S's key is `unlinked:#900040`; the
+  dangling id `900099` appears in NO `members` array and `population.dangling_refs >= 1` (surfaced,
+  never merged).
+  **Fails if:** `revises` wins over a shared slug, the lexicographically-SECOND slug wins
+  (`feature:zulu`), insertion order decides, a dangling id is merged into a member list, or
+  `dangling_refs` reads `0` while the fixture plants one. **Defect world:** precedence taken from
+  the member's own record order, and the missing id silently dropped.
+  **Data:** ST-1 (the key-precedence rule + the dangling arm); posted verdict quoting each family's
+  `family`/`join` and `population.dangling_refs`.
+
+- [ ] **F-37 (R-2 — the unlinked singleton is explicit, never merged or dropped; LIVE #3592).**
+  **Steps:** over the LIVE real record, run `--action families --json --issue 3592`; read that one
+  row and the population block; then compare two unrelated unlinked specs' rows.
+  **Expected:** #3592's row is **`family: "unlinked:#3592"`, `join: "unlinked"`,
+  `members: ["3592"]`, `slices: 1`** — a live, drift-free AC5 specimen (`.opencode/state/issues/3592.jsonl`
+  carries `revises:"none"` and no `featureLabels`); two unrelated unlinked specs render as TWO rows
+  with DIFFERENT keys; `population.family_rows` counts every family including the unlinked
+  singletons and `population.slices` equals the population's `create-issue` count.
+  **Fails if:** #3592's row carries any other key or `join`; two unlinked specs share a key (a merge);
+  an unlinked spec is absent from `families[]` (a drop); `family_rows` excludes unlinked rows.
+  **Defect world:** unlinked specs are filtered out of the read (the issue's own prohibition).
+  **Data:** ST-1 (the singleton rule), ST-2 (the `--issue` scope); posted verdict quoting the
+  `--issue 3592` row verbatim + `population.family_rows`/`slices` at the read moment.
+
+- [ ] **F-38 (R-3 — token tolerance: three absent arms + the store-DOWN identity).**
+  **Steps:** run `--action families` under each of: (a) no `--token-export`; (b) `--token-export
+  <a path that does not exist>`; (c) `--token-export` a well-formed array with NO row matching any
+  family session (`fixtures/families-export-unmatched.json`); then (d) with the telemetry cluster
+  DOWN (or, equivalently, no export) re-run (a). Capture the full output and the exit code of each.
+  **Expected:** in (a), (b), (c) — `tokens.state: "absent"`, all four token figures `null`,
+  `per_story_point` unmeasured, and EVERY non-token figure still printed (the population block,
+  `slices`, `story_points_total`/`sized_slices`, `wall_clock_hrs`, `pipeline_active_hrs`, the family
+  lines); exit **0**; no panic. (d)'s output is **byte-identical** to (a)'s — the readable form of
+  "the store's state cannot change this read" (the machine never contacts the store:
+  `app/tokens.rs:12-23`, `adapters/mod.rs:1-3`, `check-ports-seam.ps1` SM-2).
+  **Fails if:** any arm aborts or exits non-zero; a non-token figure is dropped; any token figure
+  reads `0`; (d) differs from (a) by any byte. **Defect world:** the read reaches for `psql`/the
+  store (`absent` becomes a failure), or fabricates a `0`. Note the store-DOWN leg is a
+  **corroboration**: if the cluster cannot be taken down in the round, record (d) as `not shown`
+  and rely on the (a)===(c) identity — never a PASS on an arm that did not run.
+  **Data:** ST-1 (the `Measured` carrier), ST-2 (the flag's absence arm); posted verdict quoting all
+  four readings, the (a)===(d) comparison and every exit code.
+
+- [ ] **F-39 (R-4 — read-only: no event appended, no file written, no spawn; `verify` green).**
+  **Steps:** in the isolated fixture root, record the event count over `.opencode/state/issues/*.jsonl`
+  and a hash of every file under `.opencode/state/**` BEFORE; run `--action families` and
+  `--action families --json`; re-check; run `--action verify`; run the ports/seam guard.
+  **Expected:** the event count is **identical** before/after (quote the non-zero count); no file
+  under `.opencode/state/**` is created or modified (hash set identical); `--action verify` prints
+  `INTEGRITY: OK — record is append-only and unmodified` and exits 0; `check-ports-seam.ps1`'s SM-2
+  property stays green (no raw spawn outside the adapter modules) and the read spawns nothing.
+  **Fails if:** the count moves, a state file changes, `verify` flags, or a spawn escapes the funnel.
+  **Defect world:** the read appends a `families` event or writes a cache/cover file.
+  **Data:** ST-1/ST-2/ST-3 (the read-only invariant); posted verdict quoting the before/after counts
+  and hashes + the `verify` line.
+
+- [ ] **F-40 (R-4 — the census and pin `C-13`; and the QA-owned count re-cuts).**
+  **Steps:** read committed `.opencode/scripts/pipeline/KPI_CENSUS.md` (the `families` rows, the
+  counts line, the `$CONTAINER` array line) and `.opencode/scripts/test-scripts.ps1`
+  (`$CensusArrayContainers` `:5380`, both `$verbs` literals `:5401`/`:5611`, the C-6 counts
+  `:5625-5636`, the pin-id regex `:5618`, pin `C-13`); run the harness and quote the `Test-Script`
+  result lines for `C-6` and `C-13`; then read the three QA-owned count re-cuts.
+  **Expected:** `KPI_CENSUS.md` carries the **14** `families` rows in the flattener's emitted order
+  (`families.families[]` + the 13 `population.*` leaves), the counts line reads `families=14 …
+  total=159` with `human=8`, and `$CensusArrayContainers` gains `families`; `test-scripts.ps1` adds
+  `families` to BOTH `$verbs` literals, extends the C-6 counts with `families=14`/`total=159`, widens
+  the pin-id regex to exactly `C-([1-9]|1[0-3])` (a CLOSED enumeration — **never** `[0-9]{1,2}`),
+  and ships pin `C-13` asserting (i) ordered set-equality of the derived sequence against the census
+  column, (ii) the derived leaf count is **14**, (iii) the frozen key sets of `families[0]` and of
+  `families[0].tokens` (**8** keys), (iv) reddening controls (a planted extra key and a planted row
+  swap each redden — the C-5 shape at `:5573-5607`); `$human` stays **8** and exactly ONE `RETIRED`
+  row (`agent_calls`) survives. **QA-owned in the same landing:** the three count-literal re-cuts
+  already rewritten in `.opencode/tests/pipeline-health-measures/` — `smoke.md` S-3,
+  `regression.md` R-1 and `functional.md` F-25 now read `families=14 … total=159`.
+  **Fails if:** an emitted key has no census row; the derived leaf count != 14; a frozen key set
+  mismatches; the regex widens beyond `1[0-3]`; `$human` moves off 8; the `$verbs` list is not
+  extended (a green that reads **nothing** — `Get-CensusRows` silently skips an unlisted verb while
+  C-6's total stays 145); or a reddening control fails to redden. **Defect world:** the census pin
+  passes because the new verb's rows were never parsed.
+  **Data:** ST-3 (`KPI_CENSUS.md` + `test-scripts.ps1`); posted verdict quoting the harness totals,
+  the `C-6`/`C-13` returned messages and the three re-cut literals.
+
+- [ ] **F-41 (R-5 — the AC5 edges: single-slice, in-flight, unknown id).**
+  **Steps:** (a) on a fixture with a one-member family, run both renderings; (b) on the LIVE record
+  run `--action families --issue <a live member whose latest phase.started is active and which
+  carries no terminal event>` (re-derive the id at test time — the Architect measured `#3587` in
+  flight) and read its family's `wall_clock_hrs` right edge against that member's LAST recorded
+  event; (c) `--action families --issue <an id with no create-issue event>`.
+  **Expected:** (a) the single-slice family renders with `slices: 1`, `sized_slices <= 1`,
+  `join`/`family` per the precedence rule, no error, and no time/token figure reading `0`;
+  (b) the in-flight family renders and its `wall_clock_hrs` right edge is **that slice's latest
+  recorded event** (quote the record's last `ts` for that member and the derived hours); (c) the
+  population block prints with `family_rows: 0` and a named absence line naming the reason, exit 0.
+  **Fails if:** a single-slice family errors or prints `0` for a time/token figure; the in-flight
+  right edge is guessed, dropped, or left `null` while the member's record carries events; the
+  unknown id errors or prints a fabricated family. **Defect world:** an in-flight slice is omitted
+  from its family, so the family reads one slice short and a null right edge.
+  **Data:** ST-1 (the envelope rule), ST-2 (the scope); posted verdict quoting each reading + the
+  live member's record lines.
+
+- [ ] **F-42 (R-5 — the validation ladder: every refusal reachable, each on its own input class).**
+  **Steps:** run `--token-export <path>` on a verb other than `families` (e.g. `health`);
+  `--action families --issue 3592 --all`; `--action families --token-export
+  fixtures/families-export-object.json`; and the absent-path control `--action families
+  --token-export <a path that does not exist>`.
+  **Expected:** the cross-verb flag is refused **by name** through the allowlist const
+  `TOKEN_EXPORT_VERBS: [&str; 1] = ["families"]`; `--issue` with `--all` is refused by name (two
+  scopes on one read); the JSON-object export is refused naming the accepted shape (a bare array)
+  **and the rest of the report does NOT print**; the absent path is **NOT** an error —
+  `population.token_export: "absent"`, tokens `absent`, exit 0 (a supplied-but-wrong artifact is a
+  caller error, distinct from "no artifact"). Each refusal's input class passes every EARLIER
+  predicate, so no general rule shadows a specific code (G-626).
+  **Fails if:** a refusal arm prints the report anyway; the absent path refuses; the object form is
+  silently accepted as an empty export; the mutual-exclusion check fires before the named
+  `--token-export` refusal on the same command line, shadowing it; or a refusal exits 0.
+  **Defect world:** `--token-export` is accepted (and ignored) on `health`, or a wrong-shaped file
+  degrades silently to `absent`.
+  **Data:** ST-2 (the flags + the guards); posted verdict quoting each refusal's message + exit code,
+  plus the absent-path control output.
+
+- [ ] **F-43 (R-1.1/R-2/R-3 documented — the contract is where its readers look).**
+  **Steps:** read committed `docs/agentic-pipeline/state-machine.md` (the action table),
+  `.opencode/skills/pipeline-state/SKILL.md` (the read table) and
+  `.opencode/skills/telemetry-query/SKILL.md` (Recipe 18f); quote each sentence judged.
+  **Expected:** `state-machine.md`'s action table carries a `families` row beside the `tokens` row
+  (`:133`) naming the verb, both scopes (`--issue` / `--all`), `--json`, `--token-export` and the
+  join rule; `SKILL.md`'s read table carries the same row beside `:49`; `telemetry-query/SKILL.md`
+  ships **Recipe 18f** — the per-session query (`GROUP BY s.session_id`), the "no `COALESCE` on a
+  token sum" rule carried from Recipe 18, and the "pass it to `--token-export`" instruction; Recipe
+  17/18/18b are untouched; the `:42` module-map line is NOT extended (recorded, not silently
+  skipped).
+  **Fails if:** a doc still states the join/export does not exist, Recipe 18f is absent or its query
+  lacks the per-session `GROUP BY`, the two action-table rows are missing, or Recipe 17/18/18b was
+  edited. **Defect world:** the shipped verb is undocumented where its readers look (G-398).
+  **Data:** ST-4 (the three committed docs); posted verdict quoting each committed sentence at the
+  tested commit, tagged `[NEW]`/`[RETAINED]`.
