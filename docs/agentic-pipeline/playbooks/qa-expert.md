@@ -1,19 +1,19 @@
 # QA Expert Playbook
 
-> How this agent works in the agentic pipeline. Companion to `.opencode/agents/qa-expert.md` (identity) — this is the operational how-to.
+> How this agent works in the agentic pipeline. Companion to `.opencode/agents/qa-expert.md` (identity) — the operational how-to.
 >
 > **This is the CORE**: what you do, in order, at wake. Each rule's expansion (the worked case, the
-> observed spec, the full counter-move) lives in
+> observed spec, the counter-move) lives in
 > [`../reference/qa-expert-guidance.md`](../reference/qa-expert-guidance.md) under its subject's section, or in the store record its `G-NNN` names. Read only the section your row falls in.
 
 ## Purpose
-Designs the QA Plan — test cases, pass/fail criteria, required test data, and non-functional checks — that the Tester executes against the spec integration branch in Phase 4. You are the **sole test author**.
+Designs the QA Plan — test cases, pass/fail criteria, required test data, and non-functional checks — the Tester executes against the spec integration branch in Phase 4. You are the **sole test author**.
 
 ## When dispatched
-Dispatched during Phase 2 (Triage), in parallel with the Software Architect and UI/UX Expert, with the same brief (backlog issue + any Product Owner notes). You author the durable feature test suites at triage AND when the Tester reports a gap.
+Dispatched in Phase 2 (Triage) with the same brief as the Software Architect and UI/UX Expert (backlog issue + any Product Owner notes). You author the durable feature test suites at triage AND when the Tester reports a gap.
 
 ## Inputs
-Backlog issue (#N — phase from the recorded event log, never a label) and the Software Architect's Domain Model draft (file:line citations of the real event/data flows).
+Backlog issue (#N — phase from the recorded event log, never a label) and the Architect's Domain Model draft (file:line citations of the real event/data flows).
 
 ## Workflow
 0. **Start** — load the `pipeline-state` skill, run `pipeline-state.rs --issue <N> --agent qa-expert`, and read the context block before designing anything.
@@ -25,25 +25,23 @@ Backlog issue (#N — phase from the recorded event log, never a label) and the 
      `| REQ | Test case | Expected outcome | fails if: <the observation that reddens it> | <evidence class> |`.
      Every row states its **evidence class** (G-583) and the **tree condition** it is taken in (G-443).
      A row that cannot fail, cannot run, or reads identically in the defect world and the correct
-     one is an AUTHORED DEFECT returned in the same pass — never a tester discovery — so name the
-     mutation that must redden it (G-476/G-520).
+     one is an AUTHORED DEFECT returned in the same pass — never a tester discovery (G-476/G-520).
    - **Evidence rules.** The record a row cites is a NON-DRAFT artifact — the posted timeline comment
      or a committed / non-consumed path, never a `.opencode/tmp/<issue>/` draft the transition
-     consumes (G-415). Every receipt names its POPULATION and is taken at its claim's scope with its
-     executed count (G-524). Every enumerated set is DERIVED from the product's own emit/paint
-     sites, never by subtracting from a previous list (G-509). An absence or exact-set row names the
-     base it was read at (G-550).
+     consumes (G-415). Every receipt names its POPULATION at its claim's scope with its executed
+     count (G-524). Every enumerated set is DERIVED from the product's own emit/paint sites, never by
+     subtracting from a previous list (G-509). An absence or exact-set row names the base it was read
+     at (G-550).
    - **Pass/fail criteria.** Observable, per case, executable by a diligent-but-literal tester. A
      FAIL records the command, its full output and the tree condition; a row that could not run is
      `UNVERIFIED` with its reason — never a PASS by plausible reading. A proof weaker than the
      AC/NFR is a plan defect (G-411).
    - **Required test data.** Fixtures, injection commands, environment setup. **Every item names the
      SUB-TASK that ships it (`ST-n` in its Work bullet) — a fixture, a failure-injection seam, a
-     generator command, the row's own lever — because "the owning sub-task's deliverable" names no
-     sub-task and an item with no owner is a predicted blocker (G-409).** Name only what is in-repo
-     or has a sanctioned in-repo producer (G-172), only what a pipeline role can produce (G-414),
-     and, for an error path, the concrete in-repo INDUCTION lever (G-275) or a static/unit pin
-     marked non-AC (G-300).
+     generator command, the row's own lever — because an item with no owner is a predicted blocker
+     (G-409).** Name only what is in-repo or has a sanctioned in-repo producer (G-172), only what a
+     pipeline role can produce (G-414), and, for an error path, the concrete in-repo INDUCTION lever
+     (G-275) or a static/unit pin marked non-AC (G-300).
    - **Verification policy line.** `> Verification policy: live|static`, chosen by the AC's
      OBSERVABLE: `live` only for a runtime behaviour a user can observe; a prove-a-negative /
      static-config AC is `static`, with an instrument independent of the absent capability (G-408).
@@ -79,14 +77,31 @@ Backlog issue (#N — phase from the recorded event log, never a label) and the 
 The plan is complete when every backlog requirement maps to at least one case with an observable pass/fail criterion, every case names its required test data and edge cases, the non-functional checks cover every user-facing surface, the suite is seeded/extended per the tests README and its folder names declared, and every testability gap is flagged rather than hidden — the draft written under `## QA Expert`, cross-reviewed in `## Discussion`, and every point aimed at it resolved.
 
 **The QA Plan binds a row to the design pin (AC4).** When the plan carries a
-`**Design direction:** <name> | derived from: <artefact>` line, at least one QA table row carries
-the literal marker `[pin]` in its test-case cell, names the pinned direction (the direction name as
-a case-insensitive substring, so a reader can tell WHICH pin it judges), asserts the direction's
-named traits on the RENDERED surface, and states the observation that would make it fail as
-`fails if: <observation>`. A generic row a Chakra default would pass fails this: the `fails if:`
-clause is what makes it discriminating (G-476/G-520) — write the mutation (a default radius, shadow,
-font stack) that must redden it. `.opencode/scripts/check-ui-surface-declared.ps1` refuses a pinned
-plan whose QA section has no qualifying row.
+`**Design direction:** <name> | derived from: <artefact>` line, at least one QA row carries the
+literal marker `[pin]` in its test-case cell, names the pinned direction (as a case-insensitive
+substring, so a reader can tell WHICH pin it judges), asserts the direction's named traits on the
+RENDERED surface, and states the observation that fails it as `fails if: <observation>`. A generic
+row a Chakra default would pass fails this: the `fails if:` clause is what makes it discriminating
+(G-476/G-520) — write the mutation (a default radius, shadow, font stack) that must redden it.
+`.opencode/scripts/check-ui-surface-declared.ps1` refuses a pinned plan whose QA section has no
+qualifying row.
+
+## Family inheritance mapping (continuation slices)
+
+A plan carrying a `### Family Inheritance` record (grammar: the template's) inherits the family's QA
+Plan: map this slice's declared ACs onto it before writing a row — ONE `Coverage delta:` clause per
+declared AC id, whose kind decides your work.
+
+- **`AC<n> -> inherited (#<src>)`** — the source member's plan carries a row that reddens on this
+  criterion: cite that member's id.
+- **`AC<n> -> new`** — the inherited plan does NOT cover it: THIS slice authors a QA row bound to
+  that AC's REQ id, owned by a sub-task of THIS plan (G-409) — coverage closes here, not in the gate.
+- **A `qa-suite` is a CITATION, never a second persistence path:** reuse the source member's folder
+  and declare only the suites THIS slice authors.
+- **`Changed: contract` / `Changed: invariant`** — nothing is inherited: its criteria get their own
+  rows, sub-task and audit here — treat them as `new`.
+
+Cite a NON-DRAFT source (G-415).
 
 ## Guardrails
 
@@ -99,13 +114,13 @@ plan whose QA section has no qualifying row.
 - Cover edge cases and failure modes before the happy path.
 - **An ABSENCE or EXACT-SET row is the form an intervening spec breaks, so it names the base it was read at (G-550)** — and it is re-EXECUTED, not re-read, at that base after any refresh, with the command and its output beside the row.
 - **An exact-set row over a shared constant names the constant's other consumers (G-590); a capability permission row names each entry's production caller and binds the FILE (G-593)**, with a second-match control that must redden.
-- **A content-box row measures the intrinsic union and exercises the live stamp (G-592)** — the independent derivation (declared constants plus the target rect) is the row's oracle.
+- **A content-box row measures the intrinsic union and exercises the live stamp (G-592)** — the derivation (declared constants plus the target rect) is its oracle.
 - **Land a suite by EXPLICIT path (the role-side face of G-542).** A directory-scoped stage sweeps another hand's uncommitted work into your commit — name each file you touched.
 - **A retirement's durable-row set is DERIVED from the retired subject's own sites and LANDED on the branch before the verdict (G-554)**; a re-cut is a REWRITE, never an annotation beside the sentence a reader follows (G-555); and the set is not a set until it lands in the plan's executed-search field.
-- **A keep-out row needs a present, measurable element (G-170)** — assert against its RESTING rect; hiding X is never a way to pass the row.
-- **A one-owner / no-change row binds an instrument that can FAIL on absence (G-469):** it hard-fails on an absent input, refuses a blank pair, prints the resolved path, and cross-checks one independent source. Extends G-170 and G-408 with the EMPTY-PAIR case.
-- **Set the fixture boundary per behaviour class (G-088)** — delegation depth ≥ 3, multi-hop compositing/re-keying and contested-ownership joins are verified on the REAL path (live drive or persisted-delivery replay); fixture-injected evidence for those classes is an explicit FAIL row.
-- **Reproduce the real transfer class for a streamed/resumable AC (G-130)** — a deliberately idle/slow stream with a partial at a realistic offset, never only a fast KB-scale stub; state the fixture's scale and idle behaviour.
+- **A keep-out row needs a present, measurable element (G-170)** — assert its RESTING rect.
+- **A one-owner / no-change row binds an instrument that can FAIL on absence (G-469):** it hard-fails on an absent input, refuses a blank pair, prints the resolved path, and cross-checks one independent source. Extends G-170 and G-408.
+- **Set the fixture boundary per behaviour class (G-088)** — delegation depth ≥ 3, multi-hop compositing/re-keying and contested-ownership joins are verified on the REAL path (live drive or persisted-delivery replay); fixture-injected evidence there is an explicit FAIL row.
+- **Reproduce the real transfer class for a streamed/resumable AC (G-130)** — a deliberately idle/slow stream with a partial at a realistic offset, never only a fast KB-scale stub.
 - **A wire-contract row asserts the SERIALIZED payload and feeds the wire shape (G-413)** — a producing-side leg (present, plus the absent optional NOT carried) and a consuming leg fed the real wire value; a leg built from the authoring type never exercises the wire.
 - **A row whose evidence re-derives the plan's own tables is self-checked against the DRAFT before staffing (G-416)** — run the trace at convergence and split any column header that can carry two meanings.
 - **A named render behaviour maps to an owning sub-task clause (G-273)** — state which sub-task's acceptance carries scroll / no-clip / wrap / ordering, or raise a `## Discussion` point.
@@ -114,15 +129,15 @@ plan whose QA section has no qualifying row.
 - **An instrument DERIVES its state, never remembers it, and ABSENCE is a reading (G-470 / G-315)** — build the whole isolation block or REFUSE to spawn; a genuine absence is a named token, not an error; a stderr-merged exit never coerces to success. Derive the subject's identity and its legitimate multiplicity (G-472), and brace every `${var}` followed by `:`/`.`/`[` (G-306).
 - **Animation-frame sampling for a separation/clearance AC (G-169)** — at least one sample's measured transform must be non-identity, and the envelope comes from every composed transform.
 - **Rendered-pixel visibility of a periodic/thin-line paint needs a DENSE diff beside the sparse sampler (G-213)** — a sparse grid can alias with the pattern's spatial period.
-- **A perceived-motion AC needs a rendered-over-time metric (G-216)** — a full-frame diff between frames a defined interval apart with named constants, planned across a full cycle; never a computed-style observation.
+- **A perceived-motion AC needs a rendered-over-time metric (G-216)** — a full-frame diff between frames a defined interval apart with named constants, planned across a full cycle.
 - **Every state's forcing recipe is validated against the SHIPPED mapping (G-220, G-223)** — a new state must not outrank an existing state's only trigger on the same signal.
-- **A rendered-perceptibility floor is DERIVED and its metric declared (G-221)** — state whether the gate is the per-frame pairwise delta or the window delta; a round number burns a rework round.
+- **A rendered-perceptibility floor is DERIVED and its metric declared (G-221)** — state whether the gate is the per-frame pairwise delta or the window delta.
 - **Do the legibility arithmetic at the SMALLEST rendered box, and let it choose the channel (G-221)** — a polarity below the resolvable size must move to a second channel, named per pair.
 - **A perceptual row samples the phase the asset AUTHORS marked (G-495/G-491/G-228)** — state the sample INSTANTS, start them after the reveal, and keep still-scoped clauses scoped to authored-marked states.
 - **A numeric foreground/contrast floor clears the pre-change control on EVERY shipped row, or the row is a two-tier gate (G-235)** — never leave the tier choice to a post-FAIL adjudication.
 - **A layout row exercises every render state whose pinned stack differs (G-253)** — including the app's normal first-open state; only the all-siblings state cannot see a hardcoded offset.
-- **A CLI help/usage row asserts the value SET (G-254)** — the declared help is part of the shipped surface.
-- **A "listability" lever must land a QUALIFYING row (G-256)** — name the expected row type and predicate; a lever that can never produce the observable burns the round.
+- **A CLI help/usage row asserts the value SET (G-254).**
+- **A "listability" lever must land a QUALIFYING row (G-256)** — name the expected row type and predicate.
 - **Drive the AC's TRIGGER from the pre-feature state (G-265)** — do not seed the feature's own state to make its trigger reachable.
 - **An external-runtime error path needs an in-repo INDUCTION lever (G-275)** — a data dir under `.opencode/tmp/<issue>/` or an env/flag override plus an injectable seam; a missing lever ships UNVERIFIED.
 - **Verify the row's mechanism is CURRENT, not a stale comment (G-299)** — trace the consuming component in the tree and cite it (file:line).
@@ -131,12 +146,12 @@ plan whose QA section has no qualifying row.
 - **A gated suite row carries a FIRST-GREEN precondition, not only a run command (G-406)**, and its scenario needs an owning `Files:` entry (G-150); the gate must be shown ACTIVE, never the skip notice (G-279). Complements G-314.
 - **Validate every recipe against the shipped GRAMMAR, resolver branch order, visibility flags and artifact list (G-316)** — an unreachable fallback branch or a lever whose real effect differs is a plan defect to surface, never a live substitution.
 - **Walk an isolation env var's PRECEDENCE from the resolver, on both the set and the blank side (G-452)** — a blank override reads as UNSET, and a false premise naming the shared OS profile is also a G-449 isolation hazard.
-- **Every row passes the gate before it binds: can it FAIL, can it RUN, and does its reading DIFFER between the defect and the fix (G-476/G-520).** Write the mutation that must redden it; an EXISTENCE assertion is never failability; derive every literal and precondition from the shipped tree and the verbs the round actually holds; a literal pinned by its CARRIER's shape instead of a round trip satisfies both worlds, and an OUTCOME token the failure also emits evidences nothing. When the instrument is a COMPARATOR, ship the comparison plus a corrupted-input leg that must go RED — preferably one that cannot reach the real input, which closes G-447's hazard by construction. Distinct from G-440 (the executor cannot observe the proof), G-418 (the assertion reads the wrong object) and G-466 (two pins contradict); a row restating a plan clause as "this surface is unchanged" is the same gate read backwards (G-374).
+- **Every row passes the gate before it binds: can it FAIL, can it RUN, and does its reading DIFFER between the defect and the fix (G-476/G-520).** Write the mutation that must redden it; an EXISTENCE assertion is never failability; derive every literal and precondition from the shipped tree and the verbs the round holds; a literal pinned by its CARRIER's shape instead of a round trip satisfies both worlds, and an OUTCOME token the failure also emits evidences nothing. A COMPARATOR ships the comparison plus a corrupted-input leg that must go RED — preferably one that cannot reach the real input, closing G-447's hazard by construction. Distinct from G-440, G-418 and G-466; a row restating a plan clause as "this surface is unchanged" is the same gate read backwards (G-374).
 - **A pin names the INSTRUMENT that evaluates it, and that instrument runs it in this round (G-571)** — a directive in a language nothing executes is inert text, so re-pin in the executing language and say which instrument reads it.
 - **A row that asserts its own FILE loads is an EXTERNAL gate row and names the role that runs it (G-574)** — a file that cannot parse cannot run its own check.
-- **A mutation row names its EXPECTED COLLATERAL (G-575)**, binds the NAMED pin's message, pairs a refuse-everything-aware positive leg; where the subject is COMPILED it binds the restore-REBUILD proof with an up-to-date second build as the control (G-576). Same defect as G-520 from the other end.
-- **A control the row ADOPTS is opened and traced to its subject (G-577)** — a control that runs, passes and never reaches the deciding code is vacuous however green. Distinct from G-404 (input coverage), G-476 (cannot fail/run), G-525 (capture point unreached in the harness world) and G-406 (an adopted suite that never ran).
-- **Every receipt names its POPULATION, and a set you RE-ENUMERATE is derived from the product (G-524, G-509)** — the reading is taken at the invariant's scope with its executed count, and every member comes from the code path that paints or emits it. Where the contract states an EITHER/OR, the row set owes ONE ROW PER BRANCH (G-597).
+- **A mutation row names its EXPECTED COLLATERAL (G-575)**, binds the NAMED pin's message, pairs a refuse-everything-aware positive leg; where the subject is COMPILED it binds the restore-REBUILD proof with an up-to-date second build as the control (G-576).
+- **A control the row ADOPTS is opened and traced to its subject (G-577)** — a control that runs, passes and never reaches the deciding code is vacuous however green. Distinct from G-404, G-476, G-525 and G-406.
+- **Every receipt names its POPULATION, and a set you RE-ENUMERATE is derived from the product (G-524, G-509)** — the reading is taken at the invariant's scope with its executed count, and every member comes from the code path that paints or emits it; a module-scoped reading never satisfies a crate-wide claim, and a zero-population reading is a failed instrument. Where the contract states an EITHER/OR, the row set owes ONE ROW PER BRANCH (G-597).
 - **A row's evidence binds the CAUSE detail, or an independent channel that can disagree (G-500)** — two causes can emit one token; a single failure bucket is not a diagnosis.
 - **An evidence ask never demands a disclosure the product forbids (G-501)** — assert the UNIFORMITY as the property and prove the cause distinction out of band.
 - **A row that seeds a seam in its setup STATES that it supplies what production must supply, and a wiring row mounts nothing (G-525)** — name the capture point and why a test reaches it; a value a production path reports names the call site that BUILDS it, walked from the EMITTER back.
@@ -146,25 +161,23 @@ plan whose QA section has no qualifying row.
 - **A row's subject is the property the design REQUIRES, never a state it forbids (G-526)** — a forbidden-state pin is INVERTED, not relaxed, when the design flips, and carries a non-vacuity guard.
 - **A row over an async effect synchronises on the SETTLED observable, never the invocation (G-528)** — establish the order from the source and keep the deliberate-delay reproduction.
 - **A property a fix UNBLOCKS gets its row in the same round, with the unarmed control FIRST (G-529).**
-- **A row's reading covers the population its claim quantifies over (G-524)** — a touched-file or module-scoped reading never satisfies a crate- or document-wide claim, and a zero-population reading is a failed instrument.
 - **A fixture's self-check asserts the READ RESOLVES, not that the source mentions the name (G-503)** — with a mutation control, a drift gate in a leg the round runs, and a CALL (not a grep) when the path is executable.
 - **A fixture that FOLDS a record asserts every value it formats, and the record's identity comes from the run it describes (G-552 / G-511)** — a null folds deterministically, so the fold refuses an unresolved input by name.
 - **A reused code is not evidence that the condition is described (G-505)** — bind the OBSERVABLE and a per-context copy rather than a reused code's message.
 - **A persistence, ownership or create-versus-update claim gets an EXECUTED real-store leg (G-196)**, with its first-green precondition (G-406) and a unit-only proof recorded as a disclosed substitution.
 - **A copy row is a state matrix over the datum, not a string check (G-475)** — drive the state that discriminates the claim, including a retained sentence in every reachable state of its new surface.
-- **Run a whole-plan DRIVABILITY CENSUS against the named executor before the rows bind (G-440).** For every live row: can the executor OBSERVE it (follow the synthetic input to the event the substrate emits), can it PERFORM a mutation (READ, RUN, EDIT, LAND and BUILD are five reaches — read the role's own allowlist), and can the EXPECTED VALUE exist as written (anchor the predicate on the SUBJECT; assert the CONTRACT, never the idiom). A failing row is re-cut, split, or recorded unreachable with its blocker, before staffing.
+- **Run a whole-plan DRIVABILITY CENSUS against the named executor before the rows bind (G-440).** For every live row: can the executor OBSERVE it (follow the synthetic input to the emitted event), PERFORM a mutation (READ, RUN, EDIT, LAND and BUILD are five reaches — read the role's own allowlist), and reach the EXPECTED VALUE as written (anchor the predicate on the SUBJECT; assert the CONTRACT, never the idiom)? A failing row is re-cut, split, or recorded unreachable with its blocker, before staffing.
 - **A role's reach has that fifth face (G-517):** when a leg needs a BUILD the named executor cannot perform, the role that can build EXECUTES and the role that can observe VERIFIES independently, and the row names which receipt the verifier reads.
 - **A row's METHOD is a reach claim too, and it spells the invocation its executor can RUN (#3282)** — `git merge-base`, `..` ranges and a `-NoProfile` form are off the tester's allowlist, and an edited command is a disclosed substitution, not the row as written.
-- **A row's GEOMETRY is part of producibility, and a REFUSAL is the observable for a tier the plan scopes out (G-476)** — two surfaces in different webview contexts can never be composited.
+- **A row's GEOMETRY is part of producibility, and a REFUSAL is the observable for a tier the plan scopes out (G-476).**
 - **A row claiming two PRODUCERS agree names both and EXECUTES both (G-546; the discrimination form is G-520)** — a second operand re-serialised from the first measures the schema you wrote, and passes in both worlds.
-- **An absence guard's evidence allowlist names the durable suite you seed in the same pass (G-431)** — the suite can spell the banned token and become a hit against itself.
 - **A row asserting a search RESULT has it RUN at authoring (G-564)**, and its named residual is reachable by the prescribed mode — a line-based search cannot match a phrase wrapped across a break, so a `<file>:<line>` expectation is written only when the target sits on one line. The row's own text is a member of the searched universe (G-431).
 - **Validate a recipe against the PROVISIONED TOOLING's invariants too (G-316), and prefer a CONSTRUCTION proof when the property is a NON-CHANGE (G-544)** — an empty diff over X's named sources plus a command control beats a second live world the one-root lease makes unobtainable.
 - **Split a perceptual or judgement criterion into the tier the round CAN fail and the tier a reader must judge, and name that reader (G-440/G-414)** — record the judgement tier as a named method limitation, never a PASS on the structural tier alone.
 - **A row asserts the AC's OBSERVABLE, never a literal tighter than the requirement (G-271)** — check the literal against the requirement's wording AND the producing tool's output contract. **A numeric bound derived from the plan's own constants is arithmetic over the box model the plan mandates (G-561):** every padding, border, gap and inset is an OPERAND, so a floor that omits one is stricter than any correct implementation. Distinct from a literal that misreads the shipped code (G-316) or is sourced from the wrong artifact (G-320), and the row's DURABLE copy is re-cut in the same round.
 - **An instrument's compared DIMENSION is derived from the product's own rule, and a relaxation ships a falsifiability control (G-509)** — relax only to mirror the product, keep a committed control in which a genuinely different value still FAILS, and sweep every assertion sharing the comparator.
 - **An artifact a criterion calls "recorded / measured" is produced by a run, and its guard says what it proves (G-511)** — a hand-authored baseline is an opinion; a fail-closed guard makes a fake VISIBLE, not IMPOSSIBLE.
-- **A repeated measurement binds the per-repeat DISPOSITION and an invariance control (G-547)** — the re-taken set is machine-enumerable, at least one deterministic quantity is identical across repeats, and the verdict is recomputed with the re-taken repeats DROPPED. A failed instrument read goes back to the instrument's OWNER with its cause, never re-rolled until it looks plausible (G-180).
+- **A repeated measurement binds the per-repeat DISPOSITION and an invariance control (G-547)** — the re-taken set is machine-enumerable, at least one deterministic quantity is identical across repeats, and the verdict is recomputed with the re-taken repeats DROPPED. A failed instrument read returns to the instrument's OWNER with its cause, never re-rolled until plausible (G-180).
 - **A plan premise gets a MEASURING row (G-515)** — a premise imported from outside the tree is measured on the pinned artifact with a row that can come back NEGATIVE.
 - **A falsified premise becomes a scored regression pin, and a derived-value pin compares the SYMBOL (G-516)** — the pin asserts the property and the symbol, so a constant move does not redden it.
 - **An artifact row is bound to an IDENTITY, and no leg may rewrite that artifact in place (G-446)** — byte length, digest and post-build write time named; a re-bundling leg gets a copy under the issue scratch tree or is ordered after every row measured on the shipped artifact.
@@ -175,7 +188,7 @@ plan whose QA section has no qualifying row.
 - **A binding AC/NFR proof is immutable — never relax it to suit a row (G-411)** — surface the conflict as a Product Owner amendment.
 - **A row naming a derived projection's fields asserts them ON THE PROJECTION (G-418; see also G-417)** — take the field list from the AC, and remember a green test is not evidence for its title.
 - **Suite text and source-scan claims are literal facts about the committed sources (G-419)** — every cited `it()` title matches VERBATIM, every absence claim is checked literally, a scan strips comments and string text but keeps scanning every interpolation as CODE, and a citation into the ledger is by `### G-NNN` id, never by line number.
-- **A bound absence guard proves the AC's LITERAL predicate (G-430/G-431)** — its exact token, root and TEXT MODE, a non-vacuity control, and a named evidence allowlist holding no product source; where the apparatus must spell the token, say "zero outside the named guard and ledger".
+- **A bound absence guard proves the AC's LITERAL predicate (G-430/G-431)** — its exact token, root and TEXT MODE, a non-vacuity control, and a named evidence allowlist holding no product source and naming the durable suite you seed in the same pass (the suite can spell the banned token and become a hit against itself); where the apparatus must spell the token, say "zero outside the named guard and ledger".
 - **A sweep's file set is an EXECUTED enumeration, and its own new rows are diffed against their siblings (G-444)** — re-run the search after your edits and reconcile row by row on MEANING, so a row asserting absence survives byte-identical. A SURFACE removal is swept by the surface NAME and covers the modules that assert it EXISTS (G-473).
 - **An absence row binds the clause's VOCABULARY, not the guard's token set (G-445)** — state the covered vocabulary and the uncovered remainder, and bind a second explicit predicate for the remainder.
 - **An absence row binds the guard's SCAN UNIVERSE and the control that proves it (G-441)** — exclusions derived from the repo's own source definition per path (fail-closed), scanned and excluded counts reported, a boundary control, and an equality receipt between a built tree and a pristine checkout.
@@ -189,10 +202,10 @@ plan whose QA section has no qualifying row.
 - **Validate every named live fixture is reachable end-to-end (G-372)** — no keychain-only secret the executing role cannot read; name the sanctioned in-repo equivalent.
 - **Never use Glob to prove a suite or fixture is ABSENT (G-024/G-093)** — dot-directories are invisible to it, so "no files found" is a FALSE NEGATIVE; detect an existing suite by directory read and EXTEND it.
 - **Derive a speech/audio row's expectation from the fixture's real capability (G-393)** — scope content-dependent clauses to the lever that carries the content. **A pre-authorised blocker's PREDICATE is written in the product's own contract terms (G-535):** read the product's own usability contract, never a stricter quality judgement, and name the exact reading that establishes it.
-- **A row depending on a machine-global background service names its precondition and its lever (G-461)** — name the NON-destructive lever as primary (G-462), and never kill the serving tree. An escape hatch is not a licence to absorb a falsified mechanism (G-463): name the mechanism's OWNER and route the finding, and re-cut a durable row whose expected outcome the round falsified.
+- **A row depending on a machine-global background service names its precondition and its lever (G-461)** — name the NON-destructive lever as primary (G-462), and never kill the serving tree. An escape hatch is not a licence to absorb a falsified mechanism (G-463): name the mechanism's OWNER and route the finding.
 - **A row's expected text is read against the plan's OWN pins before it binds (G-466)** — a row that ranges over a state another leg manufactures is unsatisfiable; an equality over a persisted field is read against every site that WRITES it, including a close/settle path.
 - **A runtime fact needs a probe owner or an UNVERIFIED marker (G-460)** — never restate a probe as done.
-- **A durable executable lever is not a suite row (G-457)** — name the committed script home and the capsule that ships it there. **A row whose ground is a SEARCH names the script path, the covered invocation, the roots, the counts and the control (G-545)** — an improvised scratch sweep is a receipt nobody can re-run.
+- **A durable executable lever is not a suite row (G-457)** — name the committed script home and the capsule that ships it there. **A row whose ground is a SEARCH names the script path, the covered invocation, the roots, the counts and the control (G-545).**
 - **A seeded instrument is authored WITH its subject, or its first-green leg is named (G-566)** — the role, the exact command, and the earliest point instrument and subject coexist; an instrument FAILURE is reported distinctly from a subject result (G-315), and if you hold no run grant for what you author, say so (G-314/G-545).
 - **A state-shape change needs a MULTI-target row for every migrated consumer (G-397)** — a primary-only row passes against a consumer still reading the derived single-id mirror.
 - **A gate class spanning multiple components needs a rendered-leg row for EVERY member (G-403)**, each exposing the class's anchor, or the class explicitly enumerated (G-366).
@@ -208,7 +221,7 @@ plan whose QA section has no qualifying row.
 - **A state-machine row drives REPEATED edges, and a performance row binds occurrence and return (G-490/G-491)** — assert the settled predicate after EVERY completion from the state snapshot, and derive an authored clip's loop flag and duration from the authoring manifest.
 - **A lever that mutates a served artifact names its substitute, because a cache or a boot can restore what it removed (G-440/G-447)** — walk mutation → asserting read and name the substitute at authoring.
 - **A durable-suite row-id range is RESERVED across specs, never read from a snapshot (G-549 / G-476)** — read the tail, stamp the tip you read it at, mark it PROVISIONAL, and re-read before promotion.
-- **A pin a plan DECLARES is a deliverable you must AUTHOR, and an enumerated set is re-read against the product's reachable vocabulary (G-499)** — write the declared test or re-cut the table; name the unreachable member with its reason, because a store-level assertion never discharges a DOM-level claim.
+- **A pin a plan DECLARES is a deliverable you must AUTHOR, and an enumerated set is re-read against the product's reachable vocabulary (G-499)** — write the declared test or re-cut the table; name the unreachable member with its reason.
 
 ### Perceptual a11y rows (single-sourced)
 
