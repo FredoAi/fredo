@@ -5377,7 +5377,7 @@ $script:CensusFile = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'pip
 # leaf. The unknown directions fail closed: an unlisted object recurses (its members
 # have no rows -> red) and an unlisted array collapses without `[]` (no row -> red).
 $script:CensusMapContainers = @('by_agent', 'by_phase', 'root_cause_mix_on_restarts', 'rework_cause_mix_on_rounds', 'phase_durations_min', 'rework_root_causes')
-$script:CensusArrayContainers = @('integrity_problems', 'overdue_blockers', 'transitions', 'excluded', 'kpis', 'commits', 'segments', 'in_flight')
+$script:CensusArrayContainers = @('integrity_problems', 'overdue_blockers', 'transitions', 'excluded', 'kpis', 'commits', 'segments', 'in_flight', 'families')
 
 function Get-EmittedKeySequence {
   param($Node, [string]$Path, [System.Collections.Generic.List[string]]$Out)
@@ -5398,7 +5398,7 @@ function Get-EmittedKeySequence {
 function Get-CensusRows {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { throw "the KPI census file is missing at $Path" }
-  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
+  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','families','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
   $rows = @()
   foreach ($line in (Get-Content -LiteralPath $Path)) {
     $t = $line.Trim()
@@ -5471,6 +5471,60 @@ function New-CensusRichStore {
     (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "rich-9703-dup" -EventName "state_machine.call" -IssueId "9703" -Phase "implementation")
   )
   return $store
+}
+
+# The `families` fixture (#3592 ST-3). A family fixture needs TWO roots, and the
+# second one is NOT the mock store. The RECORD root is redirected by
+# `FREDO_MOCK_STORE` (`app/metrics.rs:193-204`); the TOKEN join instead reads
+# `.opencode/tmp/<id>/dispatch-<role>.json`, a `project_root()`-anchored path the
+# redirect does NOT cover (`app/dispatch.rs:139-146`). A fixture that plants only
+# the record therefore reads ZERO attributed sessions and its token figures read
+# `absent` -- a false negative of the FIXTURE, not of the read. This builder plants
+# both roots and hands the planted paths back so the pin removes BOTH in its own
+# `finally` (the harness has no shared `.opencode/tmp` sweep, and these paths are
+# outside every store `Remove-MockHealthStore` reaps). Ids are 9360xx: no other pin
+# uses them, so a leftover could not move another pin's reading.
+function New-MockHealthFamilyStore {
+  param([string]$Tag)
+  $store = New-MockHealthStore $Tag
+  # 936001 is the lineage root; 936002 revises it -- ONE two-slice family.
+  Add-MockHealthLog $store "936001" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fam-936001-c" -EventName "create-issue" -IssueId "936001" -Actor "product-owner" -Attributes @{ revises = "none" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fam-936001-p" -EventName "phase.started" -IssueId "936001" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "fam-936001-a" -EventName "audit.verdict" -IssueId "936001" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "3" })
+  )
+  Add-MockHealthLog $store "936002" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "fam-936002-c" -EventName "create-issue" -IssueId "936002" -Actor "product-owner" -Attributes @{ revises = "936001" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "fam-936002-p" -EventName "phase.started" -IssueId "936002" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "fam-936002-a" -EventName "audit.verdict" -IssueId "936002" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "2" })
+  )
+  # The SECOND root: real dispatch records under the repo's own scratch tree.
+  $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $dirs = @()
+  foreach ($p in @(
+      @{ id = "936001"; role = "orchestrator"; session = "ses_fam_936001" },
+      @{ id = "936002"; role = "qa-expert"; session = "ses_fam_936002" })) {
+    $dir = Join-Path $repoRoot (".opencode\tmp\" + $p.id)
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $record = '{"role":"' + $p.role + '","target":"fixture","branch":"spec/3592","phase":"implementation","round":1,"recordedAt":"2026-01-01T00:00:00+00:00","session":"' + $p.session + '"}'
+    [System.IO.File]::WriteAllText((Join-Path $dir ("dispatch-" + $p.role + ".json")), $record, [System.Text.UTF8Encoding]::new($false))
+    $dirs += $dir
+  }
+  # The Recipe 18f export: the two planted sessions (input 800+400, output 300+100,
+  # reasoning 60+40, cost 0.80+0.40) plus one row for a spec OUTSIDE the family --
+  # parsed and counted, never summed (the population-leak control).
+  $export = Join-Path $store "families-export.json"
+  $rows = '[{"session_id":"ses_fam_936001","input_tokens":800,"output_tokens":300,"reasoning_tokens":60,"cost_usd":0.80},' +
+          '{"session_id":"ses_fam_936002","input_tokens":400,"output_tokens":100,"reasoning_tokens":40,"cost_usd":0.40},' +
+          '{"session_id":"ses_other_spec","input_tokens":7777,"output_tokens":7777,"reasoning_tokens":7777,"cost_usd":7.77}]'
+  [System.IO.File]::WriteAllText($export, $rows, [System.Text.UTF8Encoding]::new($false))
+  return [pscustomobject]@{ Store = $store; Dirs = $dirs; Export = $export }
+}
+
+function Remove-MockHealthFamilyStore {
+  param($Fixture)
+  foreach ($d in @($Fixture.Dirs)) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+  Remove-MockHealthStore $Fixture.Store
 }
 
 # Throughput fixture A (#3400 ST-2, C-8/C-9) -- RE-DERIVED for #3452 (R-2.4/R-4.1):
@@ -5608,14 +5662,14 @@ Test-Script "C-5/AC2: the comparator bites - extra emitted key, lingering census
 
 Test-Script "C-6/AC1: the census table parses and its per-verb counts match the declared census counts (census-table)" {
   $rows = @(Get-CensusRows $script:CensusFile)
-  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
+  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','families','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
   $disp = @('PINNED','CORRECTED','RETIRED')
   foreach ($r in $rows) {
     if ($verbs -notcontains $r.verb) { throw "census row verb not declared: '$($r.verb)'" }
     if ($disp -notcontains $r.disposition) { throw "census disposition not in {PINNED,CORRECTED,RETIRED}: '$($r.disposition)' for $($r.verb)/$($r.key)" }
     if ([string]::IsNullOrWhiteSpace($r.population)) { throw "census row has an EMPTY population cell: $($r.verb)/$($r.key)" }
     if ($r.disposition -ne 'RETIRED') {
-      if ($r.pin -notmatch '^(C-([1-9]|1[0-2])|K2-5/K2-6)$') { throw "census pin is not a real pin id: '$($r.pin)' for $($r.verb)/$($r.key)" }
+      if ($r.pin -notmatch '^(C-([1-9]|1[0-3])|K2-5/K2-6)$') { throw "census pin is not a real pin id: '$($r.pin)' for $($r.verb)/$($r.key)" }
     }
   }
   $counts = @{}
@@ -5626,17 +5680,95 @@ Test-Script "C-6/AC1: the census table parses and its per-verb counts match the 
   if ($counts['metrics-all'] -ne 9) { throw "census metrics-all rows must be 9, got $($counts['metrics-all'])" }
   if ($counts['metrics-issue'] -ne 10) { throw "census metrics-issue rows must be 10, got $($counts['metrics-issue'])" }
   if ($counts['metrics-by-build'] -ne 16) { throw "census metrics-by-build rows must be 16, got $($counts['metrics-by-build'])" }
+  if ($counts['families'] -ne 14) { throw "census families rows must be 14, got $($counts['families'])" }
   if ($human -ne 8) { throw "census human-only rows must be 8, got $human" }
-  if ($rows.Count -ne 145) { throw "census total rows must be 145, got $($rows.Count)" }
+  if ($rows.Count -ne 159) { throw "census total rows must be 159, got $($rows.Count)" }
   $retired = @($rows | Where-Object { $_.disposition -eq 'RETIRED' })
   if ($retired.Count -ne 1) { throw "the census must carry EXACTLY ONE RETIRED row, got $($retired.Count)" }
   if ($retired[0].key -notmatch 'agent_calls') { throw "the RETIRED row must be agent_calls, got '$($retired[0].key)'" }
   if (@($rows | Where-Object { $_.key -match 'rework_per_10_points' }).Count -ne 0) { throw "the census must NOT carry a rework_per_10_points row" }
   $header = (Get-Content -LiteralPath $script:CensusFile | Where-Object { $_ -match 'Census counts:' } | Select-Object -First 1)
-  foreach ($needle in @('health=102','metrics-all=9','metrics-issue=10','metrics-by-build=16','human=8','total=145')) {
+  foreach ($needle in @('health=102','metrics-all=9','metrics-issue=10','metrics-by-build=16','families=14','human=8','total=159')) {
     if ($header -notmatch [regex]::Escape($needle)) { throw "the census count line is missing '$needle': $header" }
   }
-  return "census: 145 rows (102/9/10/16 + 8 human), exactly one RETIRED (agent_calls); counts match the header"
+  return "census: 159 rows (102/9/10/16 + families 14 + 8 human), exactly one RETIRED (agent_calls); counts match the header"
+}
+
+# C-13 (#3592 AC4/R-4). The `families` verb's emitted key set IS the census
+# registry's fifth arm: the 14 `families` rows are ORDERED set-equal to the
+# payload's flattened leaves (serde_json = "1" -> BTreeMap -> the row order in the
+# census), the `families[]` array container collapses to ONE leaf, and the
+# per-family row carries the frozen 13-key set (its nested `tokens` object counts
+# as ONE key there) with the frozen 8-key `tokens` set inside it. The fixture's TWO
+# ROOTS are BOTH load-bearing: the record root is redirected by `FREDO_MOCK_STORE`,
+# the token-join root is NOT (`app/dispatch.rs:139-146`), so the record-only control
+# below reads ZERO matched sessions -- the false negative that a record-only fixture
+# would produce. Controls (the C-5 shape): a planted extra emitted key, a lingering
+# census row and a swapped adjacent census row each REDDEN and NAME the defect.
+Test-Script "C-13/AC4: the families verb's emitted leaves are ordered set-equal to the census families column (census-families)" {
+  $fx = New-MockHealthFamilyStore "census-families"
+  try {
+    $raw = Invoke-MockHealthStore $fx.Store @("--action", "families", "--json", "--token-export", $fx.Export)
+    $j = ConvertFrom-MockHealthJson $raw
+    $out = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out
+    $census = Get-CensusColumn $script:CensusFile 'families'
+    $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
+    if (-not $cmp.Ok) { throw ("families census mismatch:" + $cmp.Detail) }
+    if ($out.Count -ne 14) { throw "families --json must flatten to 14 leaf paths, got $($out.Count): " + ($out -join ", ") }
+    if ($out[0] -ne "families[]") { throw "the families[] container must collapse to ONE leaf FIRST, got '$($out[0])'" }
+    if (@($j.families).Count -ne 1) { throw "the fixture must render exactly one family, got $(@($j.families).Count)" }
+    $rowKeys = @($j.families[0].PSObject.Properties.Name)
+    if ($rowKeys.Count -ne 13) { throw "families[0] must carry 13 keys, got $($rowKeys.Count): " + ($rowKeys -join ",") }
+    $rowSorted = (@($rowKeys | Sort-Object) -join ",")
+    if ($rowSorted -ne "family,join,labels,members,pipeline_active_hrs,pipeline_active_state,sized_slices,slices,story_points_provenance,story_points_total,tokens,wall_clock_hrs,wall_clock_state") { throw "families[0]'s key set is not the frozen thirteen, got: $rowSorted" }
+    $tokKeys = @($j.families[0].tokens.PSObject.Properties.Name)
+    if ($tokKeys.Count -ne 8) { throw "families[0].tokens must carry 8 keys, got $($tokKeys.Count): " + ($tokKeys -join ",") }
+    $tokSorted = (@($tokKeys | Sort-Object) -join ",")
+    if ($tokSorted -ne "cost_usd,input_tokens,output_tokens,per_story_point,reasoning_tokens,rows_contributed,sessions_matched,state") { throw "families[0].tokens' key set is not the frozen eight, got: $tokSorted" }
+    if ($j.families[0].tokens.sessions_matched -ne 2) { throw "the fixture's two dispatch records must match 2 sessions, got $($j.families[0].tokens.sessions_matched)" }
+    if ($j.families[0].tokens.rows_contributed -ne 2) { throw "only the family's own export rows may be summed, got $($j.families[0].tokens.rows_contributed)" }
+    if ($j.families[0].tokens.input_tokens -ne 1200) { throw "input_tokens must sum 800+400 = 1200 (the 7777 row is OUTSIDE the family), got $($j.families[0].tokens.input_tokens)" }
+    if ([double]$j.families[0].tokens.per_story_point -ne [double]340.0) { throw "per_story_point must be (1200+400+100)/5 = 340.0, got $($j.families[0].tokens.per_story_point)" }
+    if ($j.population.token_export_rows -ne 3) { throw "token_export_rows must count all 3 parsed rows, got $($j.population.token_export_rows)" }
+    if ($j.population.token_export_matched -ne 2) { throw "token_export_matched must sum the family's matched sessions (2), got $($j.population.token_export_matched)" }
+    # The RECORD-ONLY control: the SAME export against a record with no planted
+    # dispatch root reads ZERO matched sessions (the false negative is the FIXTURE's).
+    $ro = New-MockHealthStore "census-families-record-only"
+    try {
+      Add-MockHealthLog $ro "936011" @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "famro-936011-c" -EventName "create-issue" -IssueId "936011" -Actor "product-owner" -Attributes @{ revises = "none" })
+      )
+      $jro = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $ro @("--action", "families", "--json", "--token-export", $fx.Export))
+      if ($jro.families[0].tokens.sessions_matched -ne 0) { throw "a RECORD-ONLY fixture must read 0 matched sessions, got $($jro.families[0].tokens.sessions_matched) - the control is vacuous unless the record root alone is not enough" }
+      if ($jro.families[0].tokens.state -ne "absent") { throw "a record-only fixture's tokens.state must be absent, got '$($jro.families[0].tokens.state)'" }
+      if ($jro.population.token_export_rows -ne 3) { throw "the record-only control must still PARSE the same 3 export rows, got $($jro.population.token_export_rows)" }
+    } finally {
+      Remove-MockHealthStore $ro
+    }
+    # Control A: a planted EXTRA emitted key must redden AND name it.
+    $j2 = ConvertFrom-MockHealthJson $raw
+    $j2 | Add-Member -NotePropertyName "zz_extra_key" -NotePropertyValue 1 -Force
+    $outA = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j2 -Path '' -Out $outA
+    $cmpA = Compare-CensusSequences -Emitted $outA.ToArray() -Census $census
+    if ($cmpA.Ok) { throw "control A (extra emitted key) did NOT redden the families comparator" }
+    if ($cmpA.Detail -notmatch "zz_extra_key") { throw "control A must NAME the extra emitted key: $($cmpA.Detail)" }
+    # Control B: a census row for a key the payload does not emit must redden AND name it.
+    $censusB = @($census) + @("zz_lingering_row")
+    $cmpB = Compare-CensusSequences -Emitted $out.ToArray() -Census $censusB
+    if ($cmpB.Ok) { throw "control B (lingering census row) did NOT redden the families comparator" }
+    if ($cmpB.Detail -notmatch "zz_lingering_row") { throw "control B must NAME the lingering census row: $($cmpB.Detail)" }
+    # Control C: swap two adjacent census rows -> same set, different ORDER -> must redden.
+    $censusC = @($census)
+    $swap = $censusC[0]; $censusC[0] = $censusC[1]; $censusC[1] = $swap
+    $cmpC = Compare-CensusSequences -Emitted $out.ToArray() -Census $censusC
+    if ($cmpC.Ok) { throw "control C (swapped adjacent census rows) did NOT redden the families comparator" }
+    if ($cmpC.Detail -notmatch "ORDER differs") { throw "control C must report ORDER, got: $($cmpC.Detail)" }
+    return "families: 14 leaf paths (families[] + 13 population leaves) ordered set-equal to the census column; row keys 13 + tokens keys 8 frozen; two-root fixture matches 2 sessions (record-only control: 0); extra-key/lingering-row/row-swap controls each REDDEN"
+  } finally {
+    Remove-MockHealthFamilyStore $fx
+  }
 }
 
 # C-7 (AC3a/R-3a). The First-pass rate human line states ONE population: the
