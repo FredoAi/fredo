@@ -8,11 +8,11 @@ GitHub is the communication backbone and the log ([principles.md](principles.md#
 
 ## Issue Model
 
-Each feature/epic produces **one feature (backlog) issue — the single source of truth**. There is **no separate Implementation Plan issue** and no sub-issues or tester issue: the plan is posted as a `## Triage Plan` timeline comment **on the feature issue**, and the tester posts its `## Tests Runs` verdict on the feature issue. Issue templates live in [artifacts.md](artifacts.md) and `templates/PO-issue-template.md`; the state machine validates drafted **backlog** bodies against the PO template (backlog type, incl. bug-variant bodies) — other bodies are drafted to their templates without machine re-validation.
+Each feature/epic produces **one feature (backlog) issue — the single source of truth**. There is **no separate Implementation Plan issue** and no sub-issues or tester issue: the plan is posted as a `## Triage Plan` timeline comment **on the feature issue**, and the tester posts its `## Tests Runs` verdict on the feature issue. Issue templates live in [artifacts.md](artifacts.md) and `templates/PO-issue-template.md`; the state machine validates every body a `create-issue` presents against the PO template (the backlog-phase bodies — all three native Issue Types `Feature`, `Bug` and `Task`, incl. the bug-variant body) — other bodies are drafted to their templates without machine re-validation.
 
 | Issue type | Created by (drafted by) | References | Labels |
 |------------|-----------|------------|--------|
-| Backlog Issue | State machine (Product Owner drafts) | — | none — phase is recorded in `.opencode/state/issues/<N>.jsonl`, never on a label |
+| Backlog Issue | State machine (Product Owner drafts) | — | classification only — one `area:*` label (required), any `feature:*` label(s), and (with a revision) one `revision:*`; phase is recorded in `.opencode/state/issues/<N>.jsonl`, never on a label |
 
 The **feature** (backlog issue) is the **single source of truth** — it carries all `Status` comments, the `## Triage Plan` plan comment, and the tester's `## Tests Runs` verdict. Its pipeline **phase** lives in the recorded event log (the last `phase.started` event), **not** on a label; the only pipeline label is the `blocked` modifier.
 
@@ -45,6 +45,20 @@ The **feature** (backlog issue) is the **single source of truth** — it carries
 | Label | Meaning | Toggled by |
 |-------|---------|------------|
 | `blocked` | Work is stalled on a dependency (a modifier on any active phase — never a phase label) | `block` / `unblock` (Orchestrator, Developer, Tester) |
+
+### Classification labels (applied by `create-issue`)
+
+Beyond the `blocked` modifier, a machine-created issue carries its **classification**: the labels answer *where it belongs, whether it fixes or extends prior work*, and are applied by `create-issue`. They are descriptors, **not** phase state and **not** flow labels.
+
+| Family | Flag | Cardinality on one create |
+|--------|------|---------------------------|
+| `area:<slug>` | `--area <slug>` (required) | exactly one |
+| `feature:<slug>` | `--feature-label <slug>` (repeatable, optional) | `0..n` |
+| `revision:fix` / `revision:enhancement` | `--revises <N> --intent fix\|enhancement` | at most one — neither `revision:*` label is applied with no `--revises` |
+
+The `--area` and `--feature-label` values are **bare slugs** (`--area pipeline`); the machine renders the label (`area:pipeline`). The vocabulary lives in exactly ONE place — `.opencode/pipeline.json`'s top-level `labels` object (`areas[]`, `features[]`, `revision_intent`) — and an unseeded slug is **refused naming the allowed set** — never silently skipped and never auto-created.
+
+**Issue TYPE is native, never a label.** The issue's type is the **native GitHub Issue Type**, set from `--issue-type <Feature|Bug|Task>` — the only accepted values (the retired `backlog` and `impl-plan` values are refused naming the allowed set). There is no `type:*` label family, and **no `type:*` label is ever applied**.
 
 **The retired labels are listed for removal (human prerequisite, H-6).** Phase labels `backlog`, `planning`, `ready-for-dev`, `testing`, `audit`, `post-audit`, `cleanup`, `done`; legacy sub-issue workflow labels `capsule`, `ready-for-review`, `ready-for-test`, `in-progress-dev`, `spec:ready-for-e2e`, `pr:approved`; and a stale `triage` if present. **`blocked` is KEPT.** Delete them from the repo label set **only AFTER the label-free machine change is merged to `main`** — the machine then reads phase from the event log, so label removal cannot reset any issue to `Backlog`.
 

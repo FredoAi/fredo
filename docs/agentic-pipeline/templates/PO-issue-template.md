@@ -113,19 +113,26 @@ Reference the shared **Definition of Done** (tested, reviewed, demo-able, no reg
 
 ## Item type  [required]
 
-- `user story` — end-user value
+- **Native GitHub Issue Type:** one of `Feature`, `Bug`, `Task` — passed to `create-issue` as `--issue-type <Feature|Bug|Task>` (the only accepted values; the retired `backlog` and `impl-plan` values are refused naming the allowed set). The type is **native** — there is no `type:*` label.
+- Intake kind (for the dialogue): `user story` — end-user value
 - `business story` — process/stakeholder value
 - `technical story` / `task` — must still state the product "why now", but is not forced into story syntax
 - `spike` — investigation, time-boxed
 - `bug` — see bug variant
 - `NFR` — non-functional
 
+**Classification labels (applied by `create-issue`):**
+
+- **Area (required):** exactly one `area:<slug>` label — pass the bare slug with `--area <slug>`.
+- **Feature family (optional, repeatable):** one `feature:<slug>` label per `--feature-label <slug>`.
+- **Revision intent (only with a revision):** `revision:fix` / `revision:enhancement`, applied from `--revises <N> --intent fix|enhancement`; with no `--revises`, neither `revision:*` label is applied.
+
 ---
 
 ## Links & evidence
 
 - Related issues, epic/initiative, story-map position, mockups, designs, competitive references.
-- **Revises:** #N (`fix` | `enhancement`) — or `none` for a genuinely new feature. Confirmed with the human at intake (never inferred); pass `--revises`/`--intent` to `create-issue`. The link is stored forward, so the revised issue is never reopened.
+- **Revises:** #N (`fix` | `enhancement`) — or `none` for a genuinely new feature. Confirmed with the human at intake (never inferred); pass `--revises`/`--intent` to `create-issue`, which applies the matching `revision:fix` / `revision:enhancement` label (and neither `revision:*` label when the linkage is `none`). The link is stored forward, so the revised issue is never reopened.
 - Put the *how* in the conversation, not the card — preserves negotiability.
 
 ---
