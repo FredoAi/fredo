@@ -22024,27 +22024,35 @@ Test-Script "playbook-duplication: planted-control (two worlds, one predicate)" 
 }
 
 # --- Split-policy pin (#3403) ---
-# TWO blocks, one prefix (`split-policy`): the structural pin over the two served
-# playbooks, and the gate control that proves the machine refuses creation from any
+# TWO blocks, one prefix (`split-policy`): the structural pin over the served
+# playbooks + templates, and the gate control that proves the machine refuses creation from any
 # agent but the Product Owner. The QA rows and the ledger record bind to the prefix -
 # do not rename them.
 
-# The structural pin (#3403 AC-2..AC-5, AC-7 REQ-5): 24 clause literals read from the
-# SERVED playbooks (never a copy), plus one discriminating control per clause. The
+# The structural pin (#3403 AC-2..AC-5, AC-7 REQ-5): 31 clause literals read from the
+# SERVED surfaces (never a copy) - the three playbooks (product-owner.md, orchestrator.md,
+# software-architect.md) and the two templates (triage-plan-template.md,
+# PO-issue-template.md) - plus one discriminating control per clause. The
 # printed verdict is ASSERTED, so a dropped or duplicated clause reddens here rather
 # than printing a smaller number nobody compares. The whole-route-row clause is a
 # deliberate SUPERSET of the four BUCKET-* literals (the row is pinned whole so an
 # appended fourth bucket reddens), which is why its own control is ADDITIVE.
-Test-Script "split-policy pin: playbook clauses (24) present in the served playbooks" {
+Test-Script "split-policy pin: playbook clauses (31) present in the served playbooks" {
   $poPath = 'docs/agentic-pipeline/playbooks/product-owner.md'
   $orchPath = 'docs/agentic-pipeline/playbooks/orchestrator.md'
-  foreach ($p in @($poPath, $orchPath)) {
-    if (-not (Test-Path -LiteralPath $p)) { throw "served playbook missing: $p" }
+  $saPath = 'docs/agentic-pipeline/playbooks/software-architect.md'
+  $tpPath = 'docs/agentic-pipeline/templates/triage-plan-template.md'
+  $tplPath = 'docs/agentic-pipeline/templates/PO-issue-template.md'
+  foreach ($p in @($poPath, $orchPath, $saPath, $tpPath, $tplPath)) {
+    if (-not (Test-Path -LiteralPath $p)) { throw "served surface missing: $p" }
   }
   $poText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $poPath).Path)
   $orchText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $orchPath).Path)
+  $saText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $saPath).Path)
+  $tpText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $tpPath).Path)
+  $tplText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $tplPath).Path)
 
-  # id | served file | literal. Ordinal `.Contains()` - no regex, no casing games.
+  # id | served file (po | orch | sa | tp | tpl | both) | literal. Ordinal `.Contains()` - no regex, no casing games.
   $clauses = @(
     @{ Id = 'SIZE-ONLY'; File = 'po'; Text = "the ONLY mid-pipeline split trigger" },
     @{ Id = 'REPORT-NOT-FILE'; File = 'po'; Text = "The Orchestrator REPORTS the breach and files nothing" },
@@ -22069,43 +22077,56 @@ Test-Script "split-policy pin: playbook clauses (24) present in the served playb
     @{ Id = 'ORCH-NO-FILE'; File = 'orch'; Text = "you never file an issue" },
     @{ Id = 'ORDER-CREATE-ORCH'; File = 'orch'; Text = "never jumps the operator's queue" },
     @{ Id = 'ABSENT-EDGE-CASES'; File = 'both'; Text = "Create an issue (edge cases only)" },
-    @{ Id = 'FULL-ROUTE-ROW'; File = 'orch'; Text = "| Route an issue creation to the Product Owner (you never create) | three buckets only: a mid-pipeline size split (the plan's honest total over the 15 SP A1 cap - report the breach, file nothing), a post-merge defect in a done spec (a follow-up spec), an out-of-scope surface found mid-round (the PO files it LOCKED ON CREATE); an instrument/tooling gap is NOT a bucket - route it to the Toolsmith/Machinist |" }
+    @{ Id = 'FULL-ROUTE-ROW'; File = 'orch'; Text = "| Route an issue creation to the Product Owner (you never create) | three buckets only: a mid-pipeline size split (the plan's honest total over the 15 SP A1 cap - a coherent feature's remedy is ONE issue with sub-tasks on one spec branch under a recorded scope override, not a split, so report the breach, file nothing), a post-merge defect in a done spec (a follow-up spec), an out-of-scope surface found mid-round (the PO files it LOCKED ON CREATE); an instrument/tooling gap is NOT a bucket - route it to the Toolsmith/Machinist |" },
+    @{ Id = 'ONE-ISSUE-REMEDY'; File = 'po'; Text = "the remedy is one issue carrying multiple sub-tasks on one spec branch" },
+    @{ Id = 'OVERRIDE-BODY-HOME'; File = 'po'; Text = "records the scope override on the issue body" },
+    @{ Id = 'CENSUS-NOT-SKIPPED'; File = 'po'; Text = "an override does not skip the Triage Census" },
+    @{ Id = 'GUARD-READS-BODY'; File = 'orch'; Text = "the planning exit guard reads the scope override from the issue body" },
+    @{ Id = 'SA-ONE-ISSUE-REMEDY'; File = 'sa'; Text = "one spec branch under a recorded scope override" },
+    @{ Id = 'TPL-ONE-ISSUE-REMEDY'; File = 'tp'; Text = "the remedy is one issue with sub-tasks" },
+    @{ Id = 'TEMPLATE-OVERRIDE-SECTION'; File = 'tpl'; Text = "## Scope Override" }
   )
 
-  if ($clauses.Count -ne 24) { throw "the clause table must carry 24 data lines, found $($clauses.Count)" }
+  if ($clauses.Count -ne 31) { throw "the clause table must carry 31 data lines, found $($clauses.Count)" }
   $ids = @($clauses | ForEach-Object { $_.Id })
-  $expectedIds = @('SIZE-ONLY', 'REPORT-NOT-FILE', 'INDEPENDENT-NOT-TRIGGER', 'PROHIBIT-ABANDON', 'ROUTE-ABANDON', 'PROHIBIT-TOOLGAP', 'ROUTE-TOOLGAP', 'PROHIBIT-OUT-OF-SCOPE', 'ROUTE-LOCKED', 'PO-ONLY', 'ORDER-CREATE', 'EXEC-PARENT', 'EXEC-CHILD-VERBATIM', 'EXEC-AC-ORDINAL', 'ORCH-NO-CREATE', 'BUCKET-SIZE', 'BUCKET-DEFECT', 'BUCKET-OUT-OF-SCOPE', 'NOT-A-BUCKET-TOOLGAP', 'ORCH-REPORT-NEVER-FILE', 'ORCH-NO-FILE', 'ORDER-CREATE-ORCH', 'ABSENT-EDGE-CASES', 'FULL-ROUTE-ROW')
+  $expectedIds = @('SIZE-ONLY', 'REPORT-NOT-FILE', 'INDEPENDENT-NOT-TRIGGER', 'PROHIBIT-ABANDON', 'ROUTE-ABANDON', 'PROHIBIT-TOOLGAP', 'ROUTE-TOOLGAP', 'PROHIBIT-OUT-OF-SCOPE', 'ROUTE-LOCKED', 'PO-ONLY', 'ORDER-CREATE', 'EXEC-PARENT', 'EXEC-CHILD-VERBATIM', 'EXEC-AC-ORDINAL', 'ORCH-NO-CREATE', 'BUCKET-SIZE', 'BUCKET-DEFECT', 'BUCKET-OUT-OF-SCOPE', 'NOT-A-BUCKET-TOOLGAP', 'ORCH-REPORT-NEVER-FILE', 'ORCH-NO-FILE', 'ORDER-CREATE-ORCH', 'ABSENT-EDGE-CASES', 'FULL-ROUTE-ROW', 'ONE-ISSUE-REMEDY', 'OVERRIDE-BODY-HOME', 'CENSUS-NOT-SKIPPED', 'GUARD-READS-BODY', 'SA-ONE-ISSUE-REMEDY', 'TPL-ONE-ISSUE-REMEDY', 'TEMPLATE-OVERRIDE-SECTION')
   $gotIdSet = (@($ids | Sort-Object) -join ',')
   $wantIdSet = (@($expectedIds | Sort-Object) -join ',')
-  if ($gotIdSet -ne $wantIdSet) { throw "clause id SET differs. expected those 24 ids exactly.`nwant: $wantIdSet`ngot:  $gotIdSet" }
+  if ($gotIdSet -ne $wantIdSet) { throw "clause id SET differs. expected those 31 ids exactly.`nwant: $wantIdSet`ngot:  $gotIdSet" }
   $literals = @($clauses | ForEach-Object { $_.Text })
-  if (@($literals | Sort-Object -Unique).Count -ne 24) { throw "two clauses share one literal - one sentence would be pinned twice while another is unpinned" }
+  if (@($literals | Sort-Object -Unique).Count -ne 31) { throw "two clauses share one literal - one sentence would be pinned twice while another is unpinned" }
 
-  # Predicate: the list of clause ids that are NOT satisfied by a given pair of texts.
-  # A clause is satisfied by ORDINAL presence, except the absence clause, which is
-  # satisfied only when the retired sentence appears NOWHERE.
+  # Predicate: the list of clause ids that are NOT satisfied by the given set of served
+  # texts. A clause is satisfied by ORDINAL presence in ITS OWN file, except the absence
+  # clause, which is satisfied only when the retired sentence appears NOWHERE.
   $missingFrom = {
-    param($po, $orch, $table)
+    param($po, $orch, $sa, $tp, $tpl, $table)
     $out = @()
     foreach ($c in $table) {
       if ($c.Id -eq 'ABSENT-EDGE-CASES') {
         if ($po.Contains($c.Text) -or $orch.Contains($c.Text)) { $out += $c.Id }
         continue
       }
-      $hay = if ($c.File -eq 'po') { $po } else { $orch }
+      $hay = switch ($c.File) {
+        'po'  { $po }
+        'sa'  { $sa }
+        'tp'  { $tp }
+        'tpl' { $tpl }
+        default { $orch }
+      }
       if (-not $hay.Contains($c.Text)) { $out += $c.Id }
     }
     return ,$out
   }
 
   # Positive leg - every clause present in the SERVED text.
-  $missing = & $missingFrom $poText $orchText $clauses
+  $missing = & $missingFrom $poText $orchText $saText $tpText $tplText $clauses
   if ($missing.Count -gt 0) { throw "split-policy clauses MISSING from the served playbooks: $($missing -join ', ')" }
 
-  # The printed verdict is ASSERTED, not merely printed: a dropped clause reads 23 here
+  # The printed verdict is ASSERTED, not merely printed: a dropped clause reads 30 here
   # and throws, so the count can never be a number nobody compares.
   $printed = "RESULT: CLEAN ($($clauses.Count) clauses)"
-  if ($printed -ne 'RESULT: CLEAN (24 clauses)') { throw "the pin's printed verdict reads '$printed'; expected 'RESULT: CLEAN (24 clauses)'" }
+  if ($printed -ne 'RESULT: CLEAN (31 clauses)') { throw "the pin's printed verdict reads '$printed'; expected 'RESULT: CLEAN (31 clauses)'" }
 
   # Per-clause controls: mutate a $env:TEMP copy, RE-READ the mutated copy, assert the
   # predicate is RED and NAMES that clause id, then prove the mutation cannot redden an
@@ -22113,7 +22134,13 @@ Test-Script "split-policy pin: playbook clauses (24) present in the served playb
   # it is a deliberate superset; its own control below is additive).
   $controls = 0
   foreach ($c in $clauses) {
-    $srcPath = if ($c.File -eq 'orch') { $orchPath } elseif ($c.File -eq 'both') { $orchPath } else { $poPath }
+    $srcPath = switch ($c.File) {
+      'po'  { $poPath }
+      'sa'  { $saPath }
+      'tp'  { $tpPath }
+      'tpl' { $tplPath }
+      default { $orchPath }
+    }
     $srcText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $srcPath).Path)
     if ($c.Id -eq 'FULL-ROUTE-ROW') {
       # ADDITIVE: append a fourth bucket inside the buckets cell, before the closing
@@ -22133,7 +22160,10 @@ Test-Script "split-policy pin: playbook clauses (24) present in the served playb
       $copyText = [System.IO.File]::ReadAllText($copy)
       $mutPo = if ($srcPath -eq $poPath) { $copyText } else { $poText }
       $mutOrch = if ($srcPath -eq $orchPath) { $copyText } else { $orchText }
-      $red = & $missingFrom $mutPo $mutOrch $clauses
+      $mutSa = if ($srcPath -eq $saPath) { $copyText } else { $saText }
+      $mutTp = if ($srcPath -eq $tpPath) { $copyText } else { $tpText }
+      $mutTpl = if ($srcPath -eq $tplPath) { $copyText } else { $tplText }
+      $red = & $missingFrom $mutPo $mutOrch $mutSa $mutTp $mutTpl $clauses
       if ($red -notcontains $c.Id) { throw "control $($c.Id): the predicate stayed GREEN on a scratch copy with that clause mutated" }
       if ($c.Id -eq 'FULL-ROUTE-ROW') {
         if ($red.Count -ne 1) { throw "the additive control must redden EXACTLY one clause, got: $($red -join ', ')" }
@@ -22149,13 +22179,16 @@ Test-Script "split-policy pin: playbook clauses (24) present in the served playb
       Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
     }
   }
-  if ($controls -ne 24) { throw "expected 24 per-clause controls, ran $controls" }
+  if ($controls -ne 31) { throw "expected 31 per-clause controls, ran $controls" }
 
-  # The controls must leave the SERVED playbooks untouched (a control that mutates the
+  # The controls must leave the SERVED surfaces untouched (a control that mutates the
   # served file and restores it corrupts the tree if it dies mid-loop).
   $poAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $poPath).Path)
   $orchAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $orchPath).Path)
-  if ($poAfter -ne $poText -or $orchAfter -ne $orchText) { throw "the mutation controls touched the SERVED playbooks" }
+  $saAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $saPath).Path)
+  $tpAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $tpPath).Path)
+  $tplAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $tplPath).Path)
+  if ($poAfter -ne $poText -or $orchAfter -ne $orchText -or $saAfter -ne $saText -or $tpAfter -ne $tpText -or $tplAfter -ne $tplText) { throw "the mutation controls touched the SERVED surfaces" }
 
   Write-Host ""
   Write-Host $printed
@@ -22200,6 +22233,113 @@ Test-Script "split-policy gate control: create-issue is PO-only (orchestrator re
     return "orchestrator refused with the reason; PO admitted to INTAKE INVALID; close-issue generic"
   } finally {
     Remove-Item -LiteralPath $badPoDraft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# The override-route pin (#3595 AC2, N-8): the scope override's DEFINED home (the PO
+# template section) AND its WIRED path (the guard reads the issue body at its call
+# site), asserted on the served tree with ONE reddening control per assertion, PLUS a
+# behavioural mock-world leg no TEXT assertion can discriminate (C-2 / G-520: a bare
+# `body.contains("## Scope Override")` fragment is ALSO satisfied by a call site that
+# passes ""). It reuses the `split-policy` prefix (the block comment above forbids
+# renaming it).
+Test-Script "split-policy pin: override route (PO template section + guard body-read call site)" {
+  $tplPath = 'docs/agentic-pipeline/templates/PO-issue-template.md'
+  $guardPath = '.opencode/scripts/pipeline/src/domain/guards.rs'
+  foreach ($p in @($tplPath, $guardPath)) {
+    if (-not (Test-Path -LiteralPath $p)) { throw "override-route surface missing: $p" }
+  }
+  $tplText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $tplPath).Path)
+  $guardText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $guardPath).Path)
+
+  # The predicate over a (template text, guard text, pass-world output, refusal-world
+  # output) tuple: driven with the SERVED texts + the REAL mock-world outputs (positive
+  # leg), then re-driven with ONE mutant input per assertion (the three controls).
+  $overrideFails = {
+    param($tpl, $guard, $passOut, $refuseOut)
+    $out = @()
+    if (-not $tpl.Contains('## Scope Override')) { $out += 'OVR-TPL-SECTION' }
+    # The WHOLE call-site expression, never the bare fragment (C-2): a call site passing
+    # "" still contains `body.contains(...)` but NOT this expression.
+    if (-not $guard.Contains('a1_cap_verdict(parse_effort_points(&a2a), &a2a, body)')) { $out += 'OVR-GUARD-CALLSITE' }
+    # Behavioural: the body-carrying world MUST draft the plan and show NO A1 refusal;
+    # the body-absent world MUST be refused naming the 18 SP size and MUST NOT draft.
+    $passOk = ($passOut -match 'TRIAGE PLAN DRAFTED:') -and ($passOut -notmatch 'plan is 18 story points')
+    $refuseOk = ($refuseOut -match 'BLOCKED:') -and ($refuseOut -match 'plan is 18 story points') -and ($refuseOut -notmatch 'TRIAGE PLAN DRAFTED:')
+    if (-not ($passOk -and $refuseOk)) { $out += 'OVR-BEHAVIOUR' }
+    return ,$out
+  }
+
+  $nums = @()
+  try {
+    # The two mock worlds differ ONLY in the issue BODY.
+    $planBody = @(
+      "# Implementation Plan #__N__ - override route",
+      "", "## Software Architect",
+      "", "### Triage Census", "- **Triage total:** 17 story points (calibration band)",
+      "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch",
+      "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] ST-1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| R-1 | widget | pass | none |",
+      "", "## Summary", "goal",
+      "", "## Staffing Plan", "- **Effort:** 18 story points",
+      "", "## Deployment Notes", "none",
+      "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "",
+      "", "## Convergence: agreed", ""
+    ) -join "`n"
+    $withOverride = "## Scope Override`n- **Approver:** the maintainer | **Approval:** the dispatch | Recorded by: Product Owner`n- **Why one slice:** one indivisible value stream`n- **Decomposition:** ONE issue, sub-tasks ST-1..ST-N on one spec branch; the Triage Census is still recorded"
+    $withoutOverride = "## Title`ntemp override-route fixture (no section)`nThis body carries no scope override."
+
+    $u1 = Mock-IssueCreate -Title "temp: override route (body section)" -Body $withOverride -Label "planning"
+    $passNum = [int]([regex]::Match("$u1", "issues/(\d+)").Groups[1].Value)
+    $nums += $passNum
+    New-Item -ItemType Directory -Path ".opencode/tmp/$passNum" -Force | Out-Null
+    [System.IO.File]::WriteAllText(".opencode/tmp/$passNum/triage.md", ($planBody.Replace("__N__", "$passNum")), [System.Text.UTF8Encoding]::new($false))
+    $r1 = Invoke-MachineUtf8 @("--issue", "$passNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+
+    $u2 = Mock-IssueCreate -Title "temp: override route (no body section)" -Body $withoutOverride -Label "planning"
+    $refuseNum = [int]([regex]::Match("$u2", "issues/(\d+)").Groups[1].Value)
+    $nums += $refuseNum
+    New-Item -ItemType Directory -Path ".opencode/tmp/$refuseNum" -Force | Out-Null
+    [System.IO.File]::WriteAllText(".opencode/tmp/$refuseNum/triage.md", ($planBody.Replace("__N__", "$refuseNum")), [System.Text.UTF8Encoding]::new($false))
+    $r2 = Invoke-MachineUtf8 @("--issue", "$refuseNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+
+    if ($r1.Code -ne 0) { throw "the body-section world did not exit 0 ($($r1.Code)):`n$($r1.Out)" }
+    if ($r2.Code -ne 0) { throw "the refusal world did not exit 0 ($($r2.Code)):`n$($r2.Out)" }
+
+    # Positive leg: the served texts + the REAL outputs must carry NO failing assertion.
+    $red = & $overrideFails $tplText $guardText $r1.Out $r2.Out
+    if ($red.Count -gt 0) { throw "the override route is MISSING: $($red -join ', ')`n--pass world--`n$($r1.Out)`n--refusal world--`n$($r2.Out)" }
+
+    # Control 1: delete the template section -> ONLY OVR-TPL-SECTION reddens.
+    $c1 = & $overrideFails ($tplText.Replace('## Scope Override', '## REMOVED-SECTION')) $guardText $r1.Out $r2.Out
+    if ($c1.Count -ne 1 -or $c1[0] -ne 'OVR-TPL-SECTION') { throw "control 1 (template section deleted) must redden ONLY OVR-TPL-SECTION, got: $($c1 -join ', ')" }
+
+    # Control 2: pass "" at the call site (delete the body read) -> ONLY OVR-GUARD-CALLSITE reddens.
+    $c2 = & $overrideFails $tplText ($guardText.Replace('a1_cap_verdict(parse_effort_points(&a2a), &a2a, body)', 'a1_cap_verdict(parse_effort_points(&a2a), &a2a, "")')) $r1.Out $r2.Out
+    if ($c2.Count -ne 1 -or $c2[0] -ne 'OVR-GUARD-CALLSITE') { throw "control 2 (call site passes "") must redden ONLY OVR-GUARD-CALLSITE, got: $($c2 -join ', ')" }
+
+    # Control 3: hardcode `override_recorded = true` -> the refusal world would WRONGLY
+    # draft the plan -> ONLY OVR-BEHAVIOUR reddens.
+    $c3 = & $overrideFails $tplText $guardText $r1.Out $r1.Out
+    if ($c3.Count -ne 1 -or $c3[0] -ne 'OVR-BEHAVIOUR') { throw "control 3 (override hardcoded recorded) must redden ONLY OVR-BEHAVIOUR, got: $($c3 -join ', ')" }
+
+    return "override route present (PO template section + guard call-site expression); body section -> TRIAGE PLAN DRAFTED (no A1 refusal), no section -> BLOCKED(plan is 18 story points); controls red at OVR-TPL-SECTION / OVR-GUARD-CALLSITE / OVR-BEHAVIOUR"
+  } finally {
+    foreach ($n in $nums) {
+      Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$n") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
     $global:LASTEXITCODE = 0
   }
 }

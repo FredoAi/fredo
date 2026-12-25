@@ -46,7 +46,8 @@ counts. Every surface counts at its face value; nothing is argued away.
 **Cap check — TWO figures, and only ONE of them is the trigger.** This census is a PRE-SCREEN written
 before any modelling. The ENFORCED cap is A1 (read by `domain/guards.rs`: the effort parse of the
 `## Staffing Plan` canonical size line, the `> 15` comparison and the `## Scope Override` escape — the
-Product Owner's sanctioned way to carry an over-cap slice without a split), and it reads the HONEST
+Product Owner's sanctioned way to carry an over-cap slice without a split, recorded on the ISSUE BODY
+that the planning-exit guard reads), and it reads the HONEST
 total, never the census band. The split trigger is the honest total: **a plan whose honest total
 exceeds the 15 SP cap is the ONLY mid-pipeline split trigger** (G-602, pinned as the SIZE-only clause
 in the Product Owner's playbook; the Orchestrator REPORTS a breach and files nothing).
@@ -55,11 +56,15 @@ in the Product Owner's playbook; the Orchestrator REPORTS a breach and files not
   Record the split axis and what moves versus what stays, then measure and state why no
   file-independent, contract-complete split of this slice exists; disclose the breach on the triage
   marker and in `## Discussion`, and CARRY the slice. Do not stop the modelling and do not infer a
-  `## Scope Override`. The next orchestrator must never have to adjudicate a contradiction between
-  the two figures.
-- **Honest total > 15 — the split is decided and recorded FIRST** (axis + what moves versus what
-  stays), or the Product Owner obtains the `## Scope Override` on the A2A file; the modelling stops
-  until it is.
+  `## Scope Override` on either home. The next orchestrator must never have to adjudicate a
+  contradiction between the two figures.
+- **Honest total > 15 — the remedy is decided and recorded FIRST** (axis + what moves versus what
+  stays), and the modelling stops until it is. The remedy has TWO forms: an **independently shippable
+  value stream** takes the sibling-split remedy (separate backlog issues, each INVEST-clean); a
+  **coherent feature** — one indivisible value stream — takes the recorded-override remedy:
+  the remedy is one issue with sub-tasks (`ST-1..ST-N`) on one spec branch. The Product Owner records
+  the `## Scope Override` on the ISSUE BODY, which the planning-exit guard reads; the A2A
+  `## Scope Override` escape is retained, and an override does not skip the Triage Census.
 
 This census runs in front of A1, on surfaces rather than on task effort. Test artifacts authored by
 the sole test author are not counted as file surfaces: they are the verification of an acceptance

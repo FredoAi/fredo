@@ -114,6 +114,16 @@ Scenario: <one behavior, one line>
 
 ---
 
+## Scope Override
+
+- Recorded ONLY when a coherent feature's honest plan exceeds the 15 SP A1 cap AND the work is one
+  indivisible value stream (not independently shippable slices).
+- `**Approver:**` names the approving human | `**Approval:**` cites the decision/dispatch | `Recorded by: Product Owner`
+- `**Why one slice:**` states what the natural split axis would move vs keep, and why it does not split
+- `**Decomposition:**` states ONE issue, sub-tasks `ST-1..ST-N` on one spec branch; the Triage Census is still recorded
+
+---
+
 ## Done statement
 
 Reference the shared **Definition of Done** (tested, reviewed, demo-able, no regressions) — do not restate org-wide quality per item.
