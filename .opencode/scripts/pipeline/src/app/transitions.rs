@@ -53,6 +53,13 @@ pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Opti
     if !body.to_lowercase().contains("*authored by") {
         body.push_str("\n\n*Authored by Orchestrator*");
     }
+    // Mirror the assembled plan's story-point total onto the Project `Size` and
+    // `Estimate` fields (#3600 ST-3, R-1.2 / R-3.1). Placement is load-bearing: the
+    // write runs AFTER the assembled `body` is complete — so it parses the IN-MEMORY
+    // body, never the posted comment, which does not exist yet — and strictly BEFORE
+    // `post_pending_comments` posts the `## Triage Plan`. The absence arm (no canonical
+    // effort line) prints the shared `NO_EFFORT_NOTE` and issues NO project write.
+    let _ = sync_project_size_estimate(issue, Phase::Implementation.as_str(), &body);
     let draft_dir = project_root()?.join(".opencode").join("tmp").join(issue.to_string());
     std::fs::create_dir_all(&draft_dir)?;
     let draft = draft_dir.join("triage-plan.md");
@@ -157,38 +164,11 @@ pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Resu
     let node_id = run_gh(&["api", &format!("repos/{}/issues/{}", owner_repo, issue), "--jq", ".node_id"])?
         .trim()
         .to_string();
-    if node_id.is_empty() {
-        anyhow::bail!("empty node_id for #{}", issue);
-    }
-
-    // Query 1 — the issue-scoped project item lookup, resolved by node id (never a
-    // project-wide `items(first:100)` scan). `-f` (raw string) for every variable —
-    // see the `-F` coercion note on `sync_project_status`.
-    let q_find = "query($id:ID!){ node(id:$id){ ... on Issue { projectItems(first:100){ nodes { id project { id } } } } } }";
-    let find = run_gh(&["api", "graphql", "-f", &format!("query={}", q_find), "-f", &format!("id={}", node_id)])?;
-    let item_id: String = serde_json::from_str::<serde_json::Value>(&find)
-        .ok()
-        .and_then(|v| v["data"]["node"]["projectItems"]["nodes"]
-            .as_array()
-            .and_then(|a| a.iter()
-                .find(|it| it["project"]["id"].as_str() == Some(project.id.as_str()))
-                .and_then(|it| it["id"].as_str().map(|s| s.to_string()))))
-        .unwrap_or_default();
-
-    // Not in THIS project yet — add it, then capture the new item id.
-    let item_id = if item_id.is_empty() {
-        let q_add = "mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }";
-        let s = run_gh(&["api", "graphql", "-f", &format!("query={}", q_add), "-f", &format!("p={}", project.id), "-f", &format!("c={}", node_id)])?;
-        serde_json::from_str::<serde_json::Value>(&s)
-            .ok()
-            .and_then(|v| v["data"]["addProjectV2ItemById"]["item"]["id"].as_str().map(|x| x.to_string()))
-            .unwrap_or_default()
-    } else {
-        item_id
-    };
-    if item_id.is_empty() {
-        anyhow::bail!("no project item id for #{}", issue);
-    }
+    // Resolve (or mint) the issue's project item id — the ONE shared implementation
+    // (`resolve_project_item_id`), so the issue-scoped lookup + `addProjectV2ItemById`
+    // exist ONCE across every project-field writer (G-494). The two query TEXTS were
+    // moved there byte-identical; the node-id-empty and item-missing refusals live there.
+    let item_id = resolve_project_item_id(issue, &project.id, &node_id)?;
 
     // Query 2 — the Status single-select field + its options, resolved by NAME. The
     // configured `status_field_id` is ASSERTED so a mis-pointed field fails loudly
@@ -218,6 +198,272 @@ pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Resu
     run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project.id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", project.status_field_id), "-f", &format!("o={}", option_id)])?;
     println!("[project-status] #{} → Status '{}'", issue, status_name);
     Ok(SyncOutcome::Applied)
+}
+
+
+// ── Project-field writers (#3600) ─────────────────────────────────────────────
+//
+// The Project `Priority`/`Size`/`Estimate` fields are a ONE-WAY mirror of the issue's
+// recorded value (Priority) and of the assembled plan's story-point total (Size +
+// Estimate). They mirror `sync_project_status`: the field and its option are resolved
+// by EXACT NAME at write time — NO field id and NO option id is stored anywhere — and
+// any failure is a LOUD named failure that never aborts the surrounding action.
+
+/// The Project single-select field the create seam mirrors the recorded Priority onto.
+pub(crate) const PROJECT_PRIORITY_FIELD: &str = "Priority";
+/// The Project single-select field the assembly seam mirrors the plan's Size band onto.
+pub(crate) const PROJECT_SIZE_FIELD: &str = "Size";
+/// The Project number field the assembly seam mirrors the plan's story-point total onto.
+pub(crate) const PROJECT_ESTIMATE_FIELD: &str = "Estimate";
+
+
+/// A project field resolved BY NAME: its id and its options as `(id, NAME)` pairs.
+/// NAMES are carried so a caller resolves an option by exact NAME at write time; no
+/// field id and no option id is EVER stored (the AC's constraint).
+pub(crate) struct ProjectField {
+    pub(crate) id: String,
+    pub(crate) options: Vec<(String, String)>,
+}
+
+
+/// Resolve the issue's project ITEM id within `project_id`, adding the item when it is
+/// not yet in the project. SHARED by every project-field writer (the Status sync and the
+/// Priority/Size/Estimate writers), so the issue-scoped lookup + `addProjectV2ItemById`
+/// exist ONCE (G-494).
+///
+/// The two query TEXTS are the shipped ones, moved here byte-identical: the issue-scoped
+/// `projectItems(first:100)` lookup — matched on the configured `project.id`, NEVER a
+/// project-wide scan — and `addProjectV2ItemById`. Every variable is passed `-f` (raw
+/// string) — see the `-F` coercion note on `sync_project_status`.
+pub(crate) fn resolve_project_item_id(issue: u32, project_id: &str, node_id: &str) -> anyhow::Result<String> {
+    if node_id.is_empty() {
+        anyhow::bail!("empty node_id for #{}", issue);
+    }
+
+    // Query 1 — the issue-scoped project item lookup, resolved by node id (never a
+    // project-wide `items(first:100)` scan). `-f` (raw string) for every variable —
+    // see the `-F` coercion note on `sync_project_status`.
+    let q_find = "query($id:ID!){ node(id:$id){ ... on Issue { projectItems(first:100){ nodes { id project { id } } } } } }";
+    let find = run_gh(&["api", "graphql", "-f", &format!("query={}", q_find), "-f", &format!("id={}", node_id)])?;
+    let item_id: String = serde_json::from_str::<serde_json::Value>(&find)
+        .ok()
+        .and_then(|v| v["data"]["node"]["projectItems"]["nodes"]
+            .as_array()
+            .and_then(|a| a.iter()
+                .find(|it| it["project"]["id"].as_str() == Some(project_id))
+                .and_then(|it| it["id"].as_str().map(|s| s.to_string()))))
+        .unwrap_or_default();
+
+    // Not in THIS project yet — add it, then capture the new item id.
+    let item_id = if item_id.is_empty() {
+        let q_add = "mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }";
+        let s = run_gh(&["api", "graphql", "-f", &format!("query={}", q_add), "-f", &format!("p={}", project_id), "-f", &format!("c={}", node_id)])?;
+        serde_json::from_str::<serde_json::Value>(&s)
+            .ok()
+            .and_then(|v| v["data"]["addProjectV2ItemById"]["item"]["id"].as_str().map(|x| x.to_string()))
+            .unwrap_or_default()
+    } else {
+        item_id
+    };
+    if item_id.is_empty() {
+        anyhow::bail!("no project item id for #{}", issue);
+    }
+    Ok(item_id)
+}
+
+
+/// Resolve a project field BY EXACT NAME (the shipped `field(name:)` resolver form,
+/// `transitions.rs:196`), returning its id and its options as `(id, NAME)` pairs. No id
+/// is stored — it is resolved per write. A missing/empty field id is a FAILURE naming
+/// the field, never a silent skip.
+///
+/// ONE query serves both field kinds: the single-select fragment carries `options`, the
+/// plain-field fragment carries `dataType`; a caller requires NEITHER of the other's
+/// keys — which is why `Estimate` (a number field) is NOT required to carry `options`.
+pub(crate) fn resolve_project_field(project_id: &str, field_name: &str) -> anyhow::Result<ProjectField> {
+    let q_field = "query($p:ID!,$n:String!){ node(id:$p){ ... on ProjectV2 { field(name:$n){ ... on ProjectV2SingleSelectField { id name options { id name } } ... on ProjectV2Field { id name dataType } } } } }";
+    let field = run_gh(&["api", "graphql", "-f", &format!("query={}", q_field), "-f", &format!("p={}", project_id), "-f", &format!("n={}", field_name)])?;
+    let fv: serde_json::Value = serde_json::from_str(&field)?;
+    let field_node = &fv["data"]["node"]["field"];
+    let id = field_node["id"].as_str().unwrap_or_default().to_string();
+    if id.is_empty() {
+        anyhow::bail!("field '{}' not found in the project fields", field_name);
+    }
+    let options: Vec<(String, String)> = field_node["options"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| Some((o["id"].as_str()?.to_string(), o["name"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(ProjectField { id, options })
+}
+
+
+/// Write a single-select project field value (`Priority`, `Size`). The option id is
+/// resolved by exact NAME from `resolve_project_field`'s options and passed `-f` (an
+/// option id can be all digits — the #3071 trap). The query TEXT is the shipped Status
+/// write (byte-identical).
+pub(crate) fn write_project_field_single_select(item_id: &str, project_id: &str, field_id: &str, option_id: &str) -> anyhow::Result<()> {
+    let q_upd = "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){ updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){ projectV2Item{ id } } }";
+    run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project_id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", field_id), "-f", &format!("o={}", option_id)])?;
+    Ok(())
+}
+
+
+/// Write a number project field value (`Estimate`). The number is a document LITERAL
+/// (`value:{number:N}`) formatted from a `u32` — no user input reaches the document —
+/// because a raw `-f` string against a `Float!` variable is rejected by GitHub's own
+/// input coercion and `-F` is forbidden outright. Every GraphQL VARIABLE stays `-f`.
+pub(crate) fn write_project_field_number(item_id: &str, project_id: &str, field_id: &str, value: u32) -> anyhow::Result<()> {
+    let q_upd = format!(
+        "mutation($p:ID!,$i:ID!,$f:ID!){{ updateProjectV2ItemFieldValue(input:{{projectId:$p,itemId:$i,fieldId:$f,value:{{number:{}}}}}){{ projectV2Item{{ id }} }} }}",
+        value
+    );
+    run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project_id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", field_id)])?;
+    Ok(())
+}
+
+
+/// Resolve a single-select field BY NAME and write `value` as its option (the option
+/// resolved by exact NAME from that field's own options). Shared by the Priority mirror
+/// and the Size band write.
+fn write_named_single_select(project_id: &str, item_id: &str, field_name: &str, value: &str) -> anyhow::Result<()> {
+    let field = resolve_project_field(project_id, field_name)?;
+    let option_id = field.options.iter()
+        .find(|(_, name)| name == value)
+        .map(|(id, _)| id.clone())
+        .ok_or_else(|| anyhow::anyhow!("option '{}' not found in the {} field options", value, field_name))?;
+    write_project_field_single_select(item_id, project_id, &field.id, &option_id)
+}
+
+
+/// Resolve a number field BY NAME and write `value` to it.
+fn write_named_number(project_id: &str, item_id: &str, field_name: &str, value: u32) -> anyhow::Result<()> {
+    let field = resolve_project_field(project_id, field_name)?;
+    write_project_field_number(item_id, project_id, &field.id, value)
+}
+
+
+/// Record ONE `site=project-fields` failure and print the byte-exact literal
+/// `PROJECT FIELDS SYNC FAILED: #<n> <field> -> <value>: <reason>`. The SAME `reason`
+/// string feeds BOTH the event and the printed line, so the two can never disagree
+/// (G-466). The event carries NO `action` attribute — it lands in
+/// `tool_call_accuracy.unmeasured`, never `unknown_action`. One-way: the caller
+/// continues and never aborts.
+pub(crate) fn record_project_fields_failure(issue: u32, phase: &str, field: &str, value: &str, reason: &str) -> SyncOutcome {
+    let _ = append_event_attrs(
+        issue,
+        "state_machine.failure",
+        "pipeline-state",
+        phase,
+        "failure",
+        &format!("project-field sync failed ({} -> {}): {}", field, value, reason),
+        &[("site", "project-fields"), ("field", field), ("value", value), ("phase", phase), ("reason", reason)],
+    );
+    println!("PROJECT FIELDS SYNC FAILED: #{} {} -> {}: {}", issue, field, value, reason);
+    SyncOutcome::Failed(reason.to_string())
+}
+
+
+/// Combine two per-field outcomes into one: a failure anywhere wins (its reason
+/// carried), else an applied write wins, else it is a skip.
+fn combine_project_field_outcomes(a: SyncOutcome, b: SyncOutcome) -> SyncOutcome {
+    match (a, b) {
+        (SyncOutcome::Failed(reason), _) | (_, SyncOutcome::Failed(reason)) => SyncOutcome::Failed(reason),
+        (SyncOutcome::Applied, _) | (_, SyncOutcome::Applied) => SyncOutcome::Applied,
+        _ => SyncOutcome::Skipped,
+    }
+}
+
+
+/// Mirror the issue's RECORDED Priority (R-2.2) onto the Project `Priority` field. The
+/// value is parsed from the issue body; an absent value prints the byte-exact
+/// `PRIORITY NOT RECORDED: #<n> — no P0–P3 value in the body` (`\u{2014}` U+2014 EM DASH;
+/// inner `\u{2013}` U+2013 EN DASH) and issues NO project write (R-1.3, R-2.1).
+/// Best-effort: a failure is recorded + printed and never propagates.
+pub(crate) fn sync_project_priority(issue: u32, phase: &str, body: &str) -> SyncOutcome {
+    let Some(value) = parse_priority_label(body) else {
+        println!("PRIORITY NOT RECORDED: #{} \u{2014} no P0\u{2013}P3 value in the body", issue);
+        return SyncOutcome::Skipped;
+    };
+    match sync_project_priority_inner(issue, &value) {
+        Ok(outcome) => outcome,
+        Err(e) => record_project_fields_failure(issue, phase, PROJECT_PRIORITY_FIELD, &value, &e.to_string()),
+    }
+}
+
+
+/// The fallible body of `sync_project_priority` for a RESOLVED value: resolve the
+/// issue's project item and the `Priority` field by NAME, resolve the option by exact
+/// NAME, and write it. Mirrors `sync_project_status_inner`; the only `Ok` early-return
+/// is the no-project no-op.
+pub(crate) fn sync_project_priority_inner(issue: u32, value: &str) -> anyhow::Result<SyncOutcome> {
+    let cfg = load_config()?;
+    let Some(project) = cfg.project.as_ref() else { return Ok(SyncOutcome::Skipped) };
+    let owner_repo = gh_repo()?;
+    let node_id = run_gh(&["api", &format!("repos/{}/issues/{}", owner_repo, issue), "--jq", ".node_id"])?.trim().to_string();
+    let item_id = resolve_project_item_id(issue, &project.id, &node_id)?;
+    write_named_single_select(&project.id, &item_id, PROJECT_PRIORITY_FIELD, value)?;
+    println!("[project-priority] #{} \u{2192} {} '{}'", issue, PROJECT_PRIORITY_FIELD, value);
+    Ok(SyncOutcome::Applied)
+}
+
+
+/// Mirror the assembled plan's story-point total onto the Project `Size` and `Estimate`
+/// fields. When the plan carries no canonical effort line, both stay unset and the
+/// shared `NO_EFFORT_NOTE` prints (R-3.1) — NO project write is issued (R-1.3). The two
+/// field writes are attempted INDEPENDENTLY: a failure of one records its OWN failure
+/// (one line + one event per field, R-4.2) and never suppresses the other. Best-effort:
+/// never propagates to the caller.
+pub(crate) fn sync_project_size_estimate(issue: u32, phase: &str, plan_body: &str) -> SyncOutcome {
+    let Some(points) = plan_total_points(plan_body) else {
+        println!("{}", NO_EFFORT_NOTE);
+        return SyncOutcome::Skipped;
+    };
+    match sync_project_size_estimate_inner(issue, phase, points) {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            // A SHARED failure (config/gh_repo/node-id/item resolution) fails BOTH
+            // fields — one failure per field (R-4.2), then the first is returned.
+            let reason = e.to_string();
+            let band = size_band_for(points);
+            let first = record_project_fields_failure(issue, phase, PROJECT_SIZE_FIELD, band, &reason);
+            let _ = record_project_fields_failure(issue, phase, PROJECT_ESTIMATE_FIELD, &points.to_string(), &reason);
+            first
+        }
+    }
+}
+
+
+/// The fallible body of `sync_project_size_estimate` for a RESOLVED total. Resolves the
+/// issue's project item ONCE, then attempts the `Size` and `Estimate` writes
+/// independently — each records its OWN failure (R-4.2) and returns its outcome; the
+/// only propagated `Err` is a SHARED resolution failure (which the caller records once
+/// per field). The only `Ok` early-return is the no-project no-op.
+pub(crate) fn sync_project_size_estimate_inner(issue: u32, phase: &str, points: u32) -> anyhow::Result<SyncOutcome> {
+    let cfg = load_config()?;
+    let Some(project) = cfg.project.as_ref() else { return Ok(SyncOutcome::Skipped) };
+    let owner_repo = gh_repo()?;
+    let node_id = run_gh(&["api", &format!("repos/{}/issues/{}", owner_repo, issue), "--jq", ".node_id"])?.trim().to_string();
+    let item_id = resolve_project_item_id(issue, &project.id, &node_id)?;
+    let band = size_band_for(points);
+    let size_outcome = match write_named_single_select(&project.id, &item_id, PROJECT_SIZE_FIELD, band) {
+        Ok(()) => {
+            println!("[project-size] #{} \u{2192} {} '{}'", issue, PROJECT_SIZE_FIELD, band);
+            SyncOutcome::Applied
+        }
+        Err(e) => record_project_fields_failure(issue, phase, PROJECT_SIZE_FIELD, band, &e.to_string()),
+    };
+    let estimate_outcome = match write_named_number(&project.id, &item_id, PROJECT_ESTIMATE_FIELD, points) {
+        Ok(()) => {
+            println!("[project-estimate] #{} \u{2192} {} {}", issue, PROJECT_ESTIMATE_FIELD, points);
+            SyncOutcome::Applied
+        }
+        Err(e) => record_project_fields_failure(issue, phase, PROJECT_ESTIMATE_FIELD, &points.to_string(), &e.to_string()),
+    };
+    Ok(combine_project_field_outcomes(size_outcome, estimate_outcome))
 }
 
 

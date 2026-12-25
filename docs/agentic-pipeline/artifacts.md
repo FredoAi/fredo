@@ -100,7 +100,7 @@ As a <specific role>, I can <outcome>, so that <value>
 <non-goals, dependencies, NFRs>
 
 ## Priority & value
-<Priority: P0-P3 | RICE gut-check | Must/Should/Could/Won't | strategic goal>
+<recorded as a standalone - **Priority:** P<n> line (n=0..3), rationale on the FOLLOWING line; an absent value stays empty | P0-P3 mirrored to the Project Priority field | RICE gut-check | Must/Should/Could/Won't | strategic goal>
 
 ## INVEST self-check + Ready statement
 <Independent/Negotiable/Valuable/Estimable/Small/Testable all pass>

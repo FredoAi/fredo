@@ -1227,6 +1227,23 @@ pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
         }).to_string());
     }
 
+    // Query 3 (#3600 ST-4) — a project field resolved BY NAME (`field(name:$n)`) for
+    // the Priority/Size/Estimate writers. Matched BEFORE the Status arm's disjunction
+    // below: the C1 query ALSO carries `ProjectV2SingleSelectField` (its two inline
+    // fragments) and would otherwise be swallowed by the Status arm and answered with
+    // the STATUS field's id + options. The discriminator is the `field(name:$n)` token,
+    // which the Status query does not carry. The field is resolved from
+    // `<store>/project-fields.json`; a store OMITTING the field answers an EMPTY node,
+    // so the machine's C1 parse fails LOUDLY naming the field (never a silent skip).
+    if query.contains("field(name:$n)") {
+        let name = var("n");
+        mock_graphql_journal(serde_json::json!({ "op": "field-lookup", "field": name }));
+        let field = mock_project_field(&name).unwrap_or(serde_json::Value::Null);
+        return Ok(serde_json::json!({
+            "data": { "node": { "field": field } }
+        }).to_string());
+    }
+
     // Query 2 — the Status single-select field + its options, resolved by NAME
     // (`field(name:"Status"){ … on ProjectV2SingleSelectField { id options { id name } } }`).
     if query.contains("ProjectV2SingleSelectField") || query.contains("field(name:\"Status\")") {
@@ -1237,10 +1254,39 @@ pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
         }).to_string());
     }
 
-    // Mutation 1 — set the item's Status field value.
+    // Mutation 1 — set an item field value. Two families share this query TEXT: the
+    // #3590 Status write (journaled `op: update`, keyed by `status`) and the #3600
+    // Priority/Size/Estimate writes (journaled `op: field-update`, keyed by
+    // `field`/`value`). Discriminate on the FIELD ID resolved against
+    // `project-fields.json`: the Status field is NOT a store field, so the shipped
+    // `update` rows stay byte-identical while the new writes are drivable offline.
     if query.contains("updateProjectV2ItemFieldValue") {
         let item_id = var("i");
         let option_id = var("o");
+        let issue = mock_issue_for_item(&item_id);
+        if let Some(field_name) = mock_field_name_by_id(&var("f")) {
+            // The written VALUE: a single-select write carries `o` (the option id →
+            // its NAME); a number write carries none — its value is the `value:{number:N}`
+            // document literal.
+            let value: serde_json::Value = if option_id.is_empty() {
+                serde_json::json!(mock_number_literal(&query).parse::<u64>().unwrap_or(0))
+            } else {
+                serde_json::json!(mock_project_field(&field_name)
+                    .and_then(|f| f.get("options").and_then(|o| o.as_array()).cloned())
+                    .and_then(|a| a.iter().find(|o| o["id"].as_str() == Some(option_id.as_str())).and_then(|o| o["name"].as_str()).map(|s| s.to_string()))
+                    .unwrap_or_default())
+            };
+            mock_graphql_journal(serde_json::json!({
+                "op": "field-update",
+                "issue": issue,
+                "itemId": item_id,
+                "field": field_name,
+                "value": value,
+            }));
+            return Ok(serde_json::json!({
+                "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": item_id } } }
+            }).to_string());
+        }
         let status = mock_status_field(&status_field_id)
             .1
             .iter()
@@ -1250,7 +1296,7 @@ pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
             .to_string();
         mock_graphql_journal(serde_json::json!({
             "op": "update",
-            "issue": mock_issue_for_item(&item_id),
+            "issue": issue,
             "itemId": item_id,
             "status": status,
             "optionId": option_id,
@@ -1392,6 +1438,85 @@ fn mock_status_field(default_field_id: &str) -> (String, Vec<serde_json::Value>)
         }
         None => (default_field_id.to_string(), defaults()),
     }
+}
+
+
+/// The `<store>/project-fields.json` field store (#3600 ST-4): field NAME ->
+/// `{ "id": …, "name": …, "dataType": …, "options": [ { "id": …, "name": … }, … ] }`.
+/// An override file wins; the default is the PROVISIONED world (the human prerequisite
+/// MET). A store OMITTING a field is the MISSING-FIELD arm (the prerequisite UNMET).
+pub(crate) fn mock_project_fields() -> serde_json::Value {
+    let override_val = mock_read(&mock_file(&["project-fields.json"]))
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok());
+    override_val.unwrap_or_else(default_project_fields)
+}
+
+
+/// The provisioned default field world: `Priority` options `P0`..`P3`; `Size` options
+/// `XS`,`S`,`M`,`L`,`XL`; `Estimate` a NUMBER field. Each entry is answered VERBATIM by
+/// the field-by-name arm, which is also why the `Estimate` entry carries NO `options`
+/// key — the C1 parse must not require `options` on the number field.
+fn default_project_fields() -> serde_json::Value {
+    serde_json::json!({
+        "Priority": {
+            "id": "PVTSSF_mock_priority",
+            "name": "Priority",
+            "dataType": "SINGLE_SELECT",
+            "options": [
+                { "id": "opt-p0", "name": "P0" },
+                { "id": "opt-p1", "name": "P1" },
+                { "id": "opt-p2", "name": "P2" },
+                { "id": "opt-p3", "name": "P3" }
+            ]
+        },
+        "Size": {
+            "id": "PVTSSF_mock_size",
+            "name": "Size",
+            "dataType": "SINGLE_SELECT",
+            "options": [
+                { "id": "opt-xs", "name": "XS" },
+                { "id": "opt-s", "name": "S" },
+                { "id": "opt-m", "name": "M" },
+                { "id": "opt-l", "name": "L" },
+                { "id": "opt-xl", "name": "XL" }
+            ]
+        },
+        "Estimate": {
+            "id": "PVTF_mock_estimate",
+            "name": "Estimate",
+            "dataType": "NUMBER"
+        }
+    })
+}
+
+
+/// The field object for a field NAME, or `None` when the store OMITS it (the
+/// missing-field arm, where the machine then fails LOUDLY naming the field).
+pub(crate) fn mock_project_field(name: &str) -> Option<serde_json::Value> {
+    mock_project_fields().get(name).cloned()
+}
+
+
+/// The field NAME whose `id` equals `field_id` in the field store, or `None` when
+/// `field_id` is not a store field (e.g. the Status field) — the discriminator between
+/// a #3600 `field-update` row and the #3590 Status `update` row.
+fn mock_field_name_by_id(field_id: &str) -> Option<String> {
+    if field_id.is_empty() {
+        return None;
+    }
+    let fields = mock_project_fields();
+    fields.as_object()?.iter().find_map(|(name, f)| {
+        (f.get("id").and_then(|x| x.as_str()) == Some(field_id)).then(|| name.clone())
+    })
+}
+
+
+/// The decimal `N` of a `value:{number:N}` document literal, or empty when the query
+/// carries none (a single-select write).
+fn mock_number_literal(query: &str) -> String {
+    let needle = "number:";
+    let Some(pos) = query.find(needle) else { return String::new() };
+    query[pos + needle.len()..].chars().take_while(|c| c.is_ascii_digit()).collect()
 }
 
 

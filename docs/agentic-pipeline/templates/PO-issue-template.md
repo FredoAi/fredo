@@ -81,7 +81,16 @@ Scenario: <one behavior, one line>
 
 ## Priority & value
 
-- **Priority:** P0–P3 (or Urgent / High / Medium / Low). No more granular — diminishing returns.
+- **Record the Priority on its own line** — the machine reads the text after the marker, so nothing
+  else may share that line:
+- **Priority:** P<n>
+- `P<n>` is one of `P0`–`P3` (`P0` highest … `P3` lowest). No more granular — diminishing returns.
+- Put the **rationale on the FOLLOWING line**, never on the Priority line itself — a trailing note
+  (`- **Priority:** P2 — urgent`) makes the line unreadable as a value, so the field stays empty
+  rather than being guessed at.
+- **Project-field taxonomy:** the board mirrors this recorded `Priority` (`P0`–`P3`), plus a `Size`
+  band (`XS` / `S` / `M` / `L` / `XL`) and an `Estimate`, both derived from the plan's story-point
+  total. An absent value leaves its field **empty** — it is never invented.
 - Value signal at gut-check: **Reach** (how many), **Impact** (0.25–3), **Confidence** (50–100%).
 - Category: Must / Should / Could / Won't.
 - Strategic goal this serves (OKR / initiative / epic link).

@@ -66,6 +66,10 @@ $ErrorActionPreference = 'Stop'
 # product-owner.md (the ST-10 re-cut of the seven AC4 doc surfaces) moved the product-owner
 # RATCHET row past its recorded value, so it is re-cut here to its re-measured size.
 #   product-owner.md       15376 -> 16238  (+862; measured 16238 - taxonomy re-cut)
+# Single-row re-cut (#3600 ST-6, the successor of the stamp above): the Project-field taxonomy
+# section added to product-owner.md (AC5/R-5.1) moved the product-owner RATCHET row past its
+# recorded value, so it is re-cut here to its re-measured size.
+#   product-owner.md       16238 -> 17119  (+881; measured 17119 - project-field taxonomy)
 # The SIX trimmed rows record their TARGET (the AC), so a regrowth inside the target still
 # reddens nothing below it but any growth past it does; the five ratchets record their measured
 # size, so delta=0 at this stamp and any unrecorded edit reddens.
@@ -73,14 +77,14 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = 'f893735468c47eacc978bb86faca1253c0ecea1c'
+$MeasuredAt = '90e6e4aad5ba38d807822a2b98078a16b9a3d360'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
   @{ Name = 'curator.md';            Bytes = 23274 },
   @{ Name = 'developer.md';          Bytes = 30000 },
   @{ Name = 'machinist.md';          Bytes = 36387 },
   @{ Name = 'orchestrator.md';       Bytes = 40000 },
-  @{ Name = 'product-owner.md';      Bytes = 16238 },
+  @{ Name = 'product-owner.md';      Bytes = 17119 },
   @{ Name = 'qa-expert.md';          Bytes = 40000 },
   @{ Name = 'software-architect.md'; Bytes = 40000 },
   @{ Name = 'tester.md';             Bytes = 40000 },

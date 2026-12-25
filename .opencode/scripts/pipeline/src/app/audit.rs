@@ -346,7 +346,7 @@ clear_comment_cache(issue);
         verdict_attrs.push(("storyPoints", s.as_str()));
         println!("SPEC SIZE RECORDED: {} story points", s);
     } else if verdict == "success" {
-        println!("NOTE: no 'Effort: N story points' line found in the ## Triage Plan comment — spec size not recorded for trend normalization");
+        println!("{}", NO_EFFORT_NOTE);
     }
     append_event_attrs(issue, "audit.verdict", &a.actor, phase,
         if verdict == "success" { "passed" } else { "failed" },
