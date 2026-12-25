@@ -271,8 +271,9 @@ pub(crate) struct ActionArgs {
     /// parsing to `None` (a defaulted `--k abc` is an accepted-and-discarded flag).
     /// Validated `1..=20` and refused on every action other than `health`.
     pub(crate) k: Option<String>,
-    /// `families --token-export <path>` (#3592): the optional Recipe 18f export —
-    /// a bare JSON array of per-session token figures. Consumed by the verbs in
+    /// `--token-export <path>` (`families` and `close-issue`) (#3592; `close-issue`
+    /// added by #3593): the optional Recipe 18f export — a bare JSON array of
+    /// per-session token figures. Consumed by the verbs in
     /// `commands::families::TOKEN_EXPORT_VERBS` ONLY; supplied to any other verb it
     /// is REFUSED BY NAME (`token_export_argv`), because a flag accepted and
     /// discarded would let a caller believe it had supplied the token input.
@@ -523,7 +524,8 @@ fn maint_argv(a: &ActionArgs) -> anyhow::Result<()> {
 /// Validate `--token-export` at the entry point that owns the CLI surface (#3592).
 ///
 /// It is consumed by the verbs in [`crate::commands::families::TOKEN_EXPORT_VERBS`]
-/// (`families` today). Supplied to any other verb it is REFUSED BY NAME — naming
+/// (`families` and `close-issue` today). Supplied to any other verb it is REFUSED
+/// BY NAME — naming
 /// both the flag, the allowed verbs and the offending verb — because an
 /// accepted-and-discarded flag is the trap the same `--k`/`--maint` shapes refuse.
 /// This runs in `main` BEFORE `run_action`, so it can never be shadowed by a
