@@ -468,6 +468,21 @@ The long form of the receipt rules the playbook states in one line each.
   reading and the Auditor had to re-derive it. When a plan-listed row's live leg was not driven,
   post the row by its id as UNVERIFIED with the reason; never fold it into a sibling row's prose or
   a Caveats bullet.
+- **A row whose text names a tree has that referent RESOLVED before you grade it (G-676).** Worked
+  case (#3591): a base-point row read "BEFORE any edit", the first reading of it took that phrase as
+  "the tip as dispatched to me", and the row was filed UNVERIFIED — a row that could in fact be
+  satisfied was one step from leaving the round as a residual. The phrase resolved to the commit the
+  spec branch started from, which was still reachable with a detached worktree at that sha; the row was
+  re-driven at that tree and came back PASS. When a row names a base, a pre-change point or "before any
+  edit", say which commit that is and drive the row at THAT tree; if the referent cannot be settled,
+  file a ROW defect instead of scoring the row off whichever tree is nearest to hand. The same duty runs
+  the other way on an attribution: a recorded stamp, a census figure or a previous round's count is
+  provenance about the tree it names and tells you nothing about the tree you are judging, so "it was
+  already red" needs a reading taken in that tree (or a demonstrated byte-equality against the stamp)
+  before it is written down. Read beside G-443 (the tree condition a receipt carries) and G-476 (a row
+  whose preconditions the shipped topology cannot produce — a fresh detached worktree carries no
+  installed dependency tree, so a dependency-gated pin reddens there for a reason that is not the tree
+  under test).
 
 ## evidence-channel
 
