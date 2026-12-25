@@ -153,6 +153,14 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `-NoProfile -File` spelling is denied (measured #3471; the same parity gap as #3433 item 4). Drop
   the flag and use the granted spelling; the wrapper's `EXITCODE=<n>` line is the receipt. The
   permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note.
+- **G-677 (a wave-boundary red that belongs to the sequencing).** A wave whose tip holds definitions
+  no production code reaches cannot be green: the tree emits a build diagnostic, and the validation
+  harness folds build diagnostics into the stream it parses, so the whole run reddens and the reported
+  population is not the one measured. Name the diagnostic, the item it came from and the wave that
+  owns the caller BEFORE repairing anything, and take the isolating reading — the same run with the
+  diagnostics suppressed — so a sequencing artifact is never counted as a defect nor dismissed as
+  pre-existing (#3600 wave A: 491/492 with the diagnostics suppressed, the one remaining red an
+  environment fact). The remedy is the next wave's push, not an unrelated edit.
 - **G-641 (a portaled modal dialog's events reach the host's ancestor handlers).** React's synthetic
   keyboard events travel the COMPONENT tree, so an ancestor handler in the host shell also sees a key
   raised inside an open portaled `aria-modal` dialog. The visible damage is threefold — the host

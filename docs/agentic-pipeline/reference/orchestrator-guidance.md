@@ -83,12 +83,25 @@ against the sub-task's `Files:`/Work line and any deliverable the plan names for
 the files the capsule must change and must not. A plan whose sections disagree about what an id
 denotes is a convergence defect to fix, not an executor judgement call.
 
+**A brief's file set is DECLARED, not closed (G-675, G-493).** When a brief enumerates the paths a
+capsule may edit, say what the enumeration IS: these are the declared paths, and a file whose RECORDED
+metric this edit moves — a byte ceiling, a census row, any committed table that measures a path in the
+set — is a mandated co-change to land and to declare. Closed-world phrasing ("edit only these N
+files") makes an omitted co-change read as a decision rather than a gap, and it removes the one reader
+who could have noticed. #3600: a wave brief closed its set at seven paths while the very edit it
+authorised obliged a second file, and the co-change surfaced only when the round's own harness
+reddened. Costs one sentence to prevent.
+
 **Spell every sanctioned command as the executor's grant matches it (G-521).** A grant matches the
 command STRING, never a file: the same helper is allowed root-relative and denied as an absolute or
 worktree-relative spelling, while the file exists and the grant is in place. Read the role's own
 allowlist before briefing it (G-517) and carry the same spelling into any copy-paste block. A tool
 committed during the round does not exist in a worktree cut before it — that is repo state, not a
-permission.
+permission. The same duty has a second direction: a helper the role holds NO grant for AT ALL is not a
+spelling fault, and only the refusal reveals it. #3600's wave briefs spelled the validation harness and
+the ports seam guard for the `developer`, which holds neither; the work proceeded solely through the
+granted exit-code wrapper, and the executor reported the mismatch twice (waves A and B). Check the
+addressee's reach — or the wrapper form it does hold — BEFORE the command is written.
 
 **Write a likely command in a brief in its deny-safe form (G-500, G-521).** The chain rules test the
 whole command string, an inline program included, so a copy-paste block in a brief can fail for
@@ -115,7 +128,11 @@ contracts, publish the binding names block first and let its consumers start aft
 authoring lets each planner invent a divergent names set that convergence must then realign. "Read
 your context once" prevents loops; it does not licence a consumer finalising against a placeholder-era
 sibling section, so either sequence the consumer after the producer or allow ONE final re-read of the
-consumed section immediately before finalising.
+consumed section immediately before finalising. That re-read is of the file AS IT NOW IS: when a
+wave's second section author shares one planning file with a sibling author, the first edit shifts the
+file and can change a templated token underneath the second, so a whole-section replacement is
+authored from a read taken immediately before the Edit rather than from the dispatch-time read (#3600:
+one section's first Edit failed against a read that was ~79 lines and one token out of date).
 
 **The two-wave trigger is PUBLICATION, never deferral (G-255, #3497).** Ask one question: does this
 spec publish ANY new binding name — a hook, a prop, an action id, a wire value, a type, an
@@ -127,6 +144,16 @@ spec touching no shared name runs all three in parallel. #3497 ran all three aga
 names and produced, in one bounded pass, a hook two sections both claimed, a contested disposition
 and two shared surfaces nobody owned — so give every shared surface ONE named owner before the wave
 starts.
+
+**A wave brief's verification demand is satisfiable at THAT wave's tip (G-677).** Before writing
+"green at your tip", ask what the wave's own tree can prove. A wave that lands definitions whose only
+call sites belong to the NEXT wave cannot be green however well it is executed: the tree carries a
+build diagnostic, and this harness folds build diagnostics into the stream it parses, so the whole run
+reddens and the reported population is not the one measured. Land the caller with the definition, or
+hold the definition for the wave that calls it, and where the green belongs to the round's final tip,
+name that tip. A red at such a boundary is attributed to the wave that owns the caller before anyone
+repairs it — the isolating reading is the same run with the diagnostics suppressed (#3600: 491/492,
+the one remaining red an environment fact).
 
 **Tool-exposure and empty-report fallbacks (G-019, G-233).** A planner that reports no Edit/Write tool
 is not a loop to spin on: treat its verbatim deliverable as the section draft, apply it yourself, and
