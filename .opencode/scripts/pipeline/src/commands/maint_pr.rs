@@ -10,7 +10,7 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
     }
     let issue = req_issue(a)?;
     let phase = current_phase(issue)?.as_str().to_string();
-    post_audit_maint_pr(issue, &a.actor, &phase, a.title.as_deref(), a.body_file.as_deref())
+    post_audit_maint_pr(issue, &a.actor, &phase, a.title.as_deref(), a.body_file.as_deref(), &a.paths)
 }
 
 
@@ -80,6 +80,7 @@ pub(crate) fn post_audit_maint_pr(
     phase: &str,
     title: Option<&str>,
     body_file: Option<&str>,
+    paths: &[String],
 ) -> anyhow::Result<()> {
     // ALL post-audit SPEC paths ride the ONE PR: the pipeline's own edits + the
     // product docs + the merged SPEC RECORD (`research/spikes/**`, which #3237 gave a
@@ -88,10 +89,10 @@ pub(crate) fn post_audit_maint_pr(
     // suite change belongs to the sole test author / `tests-commit`, never to a spec's
     // post-audit sweep. The machine verb composes the extra entry itself
     // (`machine_landing_paths()`).
-    let paths = MAINT_LANDING_PATHS;
+    let landing_paths = MAINT_LANDING_PATHS;
     // Anything to commit at all?
     let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
-    st.extend(paths.iter().copied());
+    st.extend(landing_paths.iter().copied());
     let dirty = run_cmd("git", &st)?;
     let branch = format!("maint/{}", issue);
     if dirty.trim().is_empty() {
@@ -146,7 +147,7 @@ pub(crate) fn post_audit_maint_pr(
     // exemption census and never writes; the two boundaries below refuse; only then
     // are provably-lossless paths reconciled and the branch switched.
     let root = project_root()?;
-    let scan = maint_scan(&root, paths)?;
+    let scan = maint_scan(&root, landing_paths)?;
     // --- THE DECLARED LANDING SET (the closed-world boundary) --------------------
     // Positive attribution is REQUIRED to land: a path participates only when this
     // run's tip carries it, the trunk carries it, or a RECORD OF THIS RUN names it.
@@ -154,8 +155,8 @@ pub(crate) fn post_audit_maint_pr(
     // in-domain paths — nothing extra, nothing missing. This is the arm that #3271
     // needed: three files that no declaration named, one of which was attributable to
     // no branch at all.
-    let declared = declared_staging_set(issue, &[])?;
-    assert_declared_in_domain(EventSink::Issue(issue), actor, phase, &declared, paths)?;
+    let declared = declared_staging_set(issue, paths)?;
+    assert_declared_in_domain(EventSink::Issue(issue), actor, phase, &declared, landing_paths)?;
     // --- OWNERSHIP: never sweep ANOTHER live branch's deliverable into a merge -----
     // Independent of the declaration: content-loss is silent about authorship, and a
     // path carrying another spec's deliverable would be PUBLISHED by this merge. It also
@@ -171,12 +172,12 @@ pub(crate) fn post_audit_maint_pr(
         Some(&branch),
         &declared,
     )?;
-    assert_declared_landing(issue, actor, phase, &declared, &scan.dirty_scoped, paths)?;
+    assert_declared_landing(issue, actor, phase, &declared, &scan.dirty_scoped, landing_paths)?;
     refuse_real_dirty(&format!("#{}", issue), &scan.real_dirty)?;
     reconcile_lossless_set(&root, &scan.exempt)?;
     // Safety (G-1976) on the landing paths specifically — the SAME content predicate,
     // so a base-equal or HEAD-equal (EOL-only) path is exempt and reconciled.
-    pathspec_clobber_guard(&root, paths, &scan.dirty_scoped)?;
+    pathspec_clobber_guard(&root, landing_paths, &scan.dirty_scoped)?;
     let pr_title = title
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Spec #{}: maintenance sync", issue));
