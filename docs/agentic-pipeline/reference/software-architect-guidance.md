@@ -94,3 +94,15 @@ Planning is done when the technical section is written under your `## Software A
   zero-diff sentence is scoped to what the lookup can actually reach, and the Files/Domain Model
   sections inherit that scope.
 - **A Fix Plan names each leg's wait from its producer's timing and the producer's declared completion signal (G-672).** When a plan or a fix touches a wait or a correlation leg, quote the contract from BOTH sides — the consumer's own backstop, any sibling leg's pinned bound, and the producer's real completion latency — and give a leg with different work its own constant (nonce TTL following the correlation that minted it); never reuse a faster leg's pinned constant and never raise a downstream backstop to accommodate a host wait. The status comes from the producer's DECLARED completion/error signal (the callback the pinned dependency ships), never from shared global state written by an effect that can race the read. Bind the per-leg accept/expire pins and an executed reddening control for the error arm on reverting the declared-signal wiring. #3507 round 1: the read leg's pinned 2 000 ms wait cut off a legitimate preview rebuild (frontend backstop 8 000 ms) and the bridge never consumed the editor's declared run-completion signal, deriving error status from a global written by an effect racing the render; round 2 sized the act leg at 6 000 ms with a per-correlation TTL and wired the declared signal.
+
+- **A capsule names the committed pins its files fall inside, and who runs each (G-678).** A
+  source-scan pin reads a whole TREE, so a file a capsule ADDS under a pin's scan root is judged by
+  that pin with nobody editing the pin — and the compiler gate the capsule runs never sees it (a
+  byte-freezing or rewired-file sweep is the wrong instrument here: there is no existing path to
+  search for). At planning, take the harness's own pin census and, for every `Files:` path, list each
+  pin rooted at that path's directory (or a wildcard over it), then give each a RUNNER — a
+  harness-grant holder — or a stated no-pin reason. The developer runs its own compiler gate and
+  reports the pin as a delegated receipt it could not take; never a silent pass. #3592: a capsule
+  added a command module inside a directory a pin scans for a forbidden token, the briefs bounded
+  verification to `cargo check` + `cargo test`, and the pin ran only as a side-effect of a SIBLING
+  developer's whole-harness pre-flight — the catch was luck, not design.

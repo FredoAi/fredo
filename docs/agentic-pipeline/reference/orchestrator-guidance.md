@@ -337,6 +337,8 @@ deliverable is complete but unmerged ships as an external block (G-462, G-463, G
 declared "no product change expected" names a traced path and a test (G-404, G-577). A SPEC records an
 unrepresentable AC clause as inert rather than rewording (G-424).
 
+**A capsule's verification step names the pins over its files, and the pre-testing gate runs the ones no capsule can (G-678).** A source-scan pin reads a whole tree, so a file a capsule ADDS under its scan root is judged by that pin with no pin edit — and the compiler gate the capsule runs never sees it. At convergence, read each capsule's `Files:` line against the harness's own pin census and require every pin rooted at a listed path's directory to be dispositioned — run by a named harness-grant holder, or an explicit no-pin reason. Because the `developer` role holds no harness grant, a capsule's unclaimed pin is a receipt ASSIGNED to the harness-grant holder (the role split, not dropped), and the harness run you schedule for the pins no capsule can execute IS the pre-testing gate. #3592: a new command module landed in a directory a pin scans for a forbidden token; the capsule's gate was `cargo check` + `cargo test`, the pin ran only as a side-effect of a sibling developer's whole-harness pre-flight, and the catch was another capsule's luck rather than design.
+
 ## 5. Retries, fix plans and human-authorized rework
 
 **Design the fix, don't author it (G-427).** On a tester FAIL the fix scope is the Software
