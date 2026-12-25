@@ -19,7 +19,7 @@ use crate::prelude::*;
 /// is this const; the argv guard (`main.rs::token_export_argv`) reads it, and
 /// nothing else may restate the list — so #3593's extension (adding `close-issue`)
 /// is a one-line widening here.
-pub(crate) const TOKEN_EXPORT_VERBS: [&str; 1] = ["families"];
+pub(crate) const TOKEN_EXPORT_VERBS: [&str; 2] = ["families", "close-issue"];
 
 
 pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {

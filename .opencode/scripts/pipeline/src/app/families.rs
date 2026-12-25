@@ -594,7 +594,11 @@ fn build_row(
 
 /// Sum the export's per-session figures over the family's attributed sessions.
 /// Exact session-id equality only; a figure with no matched row reads `absent`.
-fn compute_tokens(
+///
+/// `pub(crate)` (widened by #3593 ST-1, the ONLY edit to this file): the per-spec
+/// `tokens` row reuses this SAME token-sum rule over the spec's own attributed
+/// sessions instead of duplicating it.
+pub(crate) fn compute_tokens(
     sessions: &BTreeSet<String>,
     export: &Measured<TokenExport>,
     sp_total: u64,

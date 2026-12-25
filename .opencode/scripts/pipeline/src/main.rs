@@ -31,6 +31,7 @@ mod app {
     pub(crate) mod dispatch;
     pub(crate) mod tokens;
     pub(crate) mod families;
+    pub(crate) mod final_kpi;
     pub(crate) mod metrics;
     pub(crate) mod audit;
     pub(crate) mod verify;
@@ -93,6 +94,10 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::dispatch::*;
     pub(crate) use crate::app::tokens::*;
     pub(crate) use crate::app::families::*;
+    // The machine-computed `## Final Status` KPI block (#3593): the module NAME is
+    // re-exported (not globbed) so the one fold site calls
+    // `final_kpi::final_kpi_block(issue, &export)` by its explicit path.
+    pub(crate) use crate::app::final_kpi;
     pub(crate) use crate::app::metrics::*;
     pub(crate) use crate::app::audit::*;
     pub(crate) use crate::app::verify::*;
