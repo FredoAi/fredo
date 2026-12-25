@@ -5771,6 +5771,628 @@ Test-Script "C-13/AC4: the families verb's emitted leaves are ordered set-equal 
   }
 }
 
+# ============================================================================
+# #3593 ST-5 -- the machine-computed `## Final Status` KPI block.
+#
+# The DEVELOPER owns these PINS (`qa-expert`'s block denies `edit *` and grants no
+# `.opencode/scripts/**` path, G-517); the QA Expert OWNS the R-1..R-5 rows that
+# reference them by id. Subject: the block `app::final_kpi` folds into the ONE
+# `## Final Status` comment at `close-issue --to-phase done` (ST-1/ST-2 landed on
+# `spec/3593`).
+#
+# DRIVE SHAPE. Each pin mints a mock issue in the CLEANUP phase, authors its RECORD
+# (the `state/issues/<n>.jsonl` the `FREDO_MOCK_STORE` record redirect owns), posts
+# the TWO gate comments the done close requires -- a SUCCESS `## Audit Verdict` (the
+# cleanup exit guard) and a LIVE-policy `## Tests Runs` PASS carrying a
+# `telemetry_spans` receipt (the verification guard; the fixture declares no plan, so
+# the policy defaults to live) -- through the mock's own `issue comment` op, then runs
+# the close and reads the posted body back OUT OF THE STORE. Posting the gates
+# directly exercises the BLOCK without re-driving the whole audit/post-audit/maint-pr
+# chain; nothing under test is stubbed.
+#
+# READ SHAPE. `Mock-IssueComments` decodes the store through PS 5.1's ANSI default,
+# which turns the block's U+2014 em dash (`Family: none <dash> #N ...`) into three
+# mojibake characters, so the LITERAL-dash assertions read the store as UTF-8
+# (`Get-St5PostedBodies`) -- the encoding the machine actually wrote. Both reads see
+# the same bytes for ASCII, so every other assertion may use either.
+# ============================================================================
+
+# The repo root the pinned close records dispatch artefacts under. `app::dispatch::
+# dispatch_dir` is `project_root()`-anchored and the `FREDO_MOCK_STORE` RECORD
+# redirect does NOT cover it, so a fixture that plants ONLY the record reads zero
+# attributed sessions (the false negative the #3592 family fixture documents).
+function Get-St5RepoRoot {
+  return (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+}
+
+# A mock issue's posted comment bodies, decoded as UTF-8 (the encoding the mock and
+# the machine both write). See the em-dash note above.
+function Get-St5PostedBodies([int]$IssueNum) {
+  $f = Mock-StorePath "issues\$IssueNum.json"
+  if (-not (Test-Path -LiteralPath $f)) { return @() }
+  $raw = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
+  $p = $raw | ConvertFrom-Json
+  if ($null -eq $p.comments) { return @() }
+  return @($p.comments | ForEach-Object { $_.body })
+}
+
+# One `| <KPI> | <value> | <source> |` row of the per-spec table: its value cell and
+# its source cell. Throws when the row is absent -- a pin whose subject vanished must
+# be a FAILED instrument, never a clean bill (G-524).
+function Get-St5Row([string]$Body, [string]$Label) {
+  $m = [regex]::Match($Body, "(?m)^\| " + [regex]::Escape($Label) + " \| ([^|\r\n]+) \| ([^|\r\n]+) \|")
+  if (-not $m.Success) { throw "the posted block carries no `| $Label | value | source |` per-spec row" }
+  return [pscustomobject]@{ Value = $m.Groups[1].Value.Trim(); Source = $m.Groups[2].Value.Trim() }
+}
+
+# The fourteen per-spec row labels (the nine `metrics --issue` cells + the four
+# `event log` cells = THIRTEEN, plus the `token join` row), asserted present exactly
+# once each. Returns the count read.
+function Assert-St5PerSpecRows([string]$Body) {
+  $labels = @("events", "rework_loops", "blocked_count", "failures", "round",
+              "phase_durations_min", "rework_root_causes", "ad_hoc_scripts", "transitions",
+              "guards_fired", "story_points", "cycle_hrs", "audit_verdict", "tokens")
+  foreach ($l in $labels) { $null = Get-St5Row $Body $l }
+  $count = ([regex]::Matches($Body, "(?m)^\| (events|rework_loops|blocked_count|failures|round|phase_durations_min|rework_root_causes|ad_hoc_scripts|transitions|guards_fired|story_points|cycle_hrs|audit_verdict|tokens) \|")).Count
+  if ($count -ne $labels.Count) { throw "the per-spec KPI table must carry exactly $($labels.Count) rows, read $count" }
+  return $count
+}
+
+# The ONE family row, or `$null` when the block rendered the no-row form. The key is
+# one of the three documented forms (`feature:<slug>` / `revises:#<root>` /
+# `unlinked:#<id>`).
+function Get-St5FamilyRow([string]$Body) {
+  $m = [regex]::Match($Body, "(?m)^\| (feature:\S+|revises:#\d+|unlinked:#\d+) \| ([^|\r\n]*) \| ([^|\r\n]*) \| ([^|\r\n]*) \| ([^|\r\n]*) \| ([^|\r\n]*) \| ([^|\r\n]*) \| ([^|\r\n]*) \|")
+  if (-not $m.Success) { return $null }
+  return [pscustomobject]@{
+    Family         = $m.Groups[1].Value.Trim()
+    Slices         = $m.Groups[2].Value.Trim()
+    Sized          = $m.Groups[3].Value.Trim()
+    StoryPoints    = $m.Groups[4].Value.Trim()
+    Tokens         = $m.Groups[5].Value.Trim()
+    TokensPerSp    = $m.Groups[6].Value.Trim()
+    WallClock      = $m.Groups[7].Value.Trim()
+    PipelineActive = $m.Groups[8].Value.Trim()
+  }
+}
+
+# The four figures of the `| tokens | input <n|absent> / output .. / reasoning .. / cost .. |` cell.
+function Get-St5TokenFigures([string]$Body) {
+  $cell = (Get-St5Row $Body "tokens").Value
+  $m = [regex]::Match($cell, "^input (\S+) / output (\S+) / reasoning (\S+) / cost (\S+)$")
+  if (-not $m.Success) { throw "the per-spec `tokens` cell is not in the `input .. / output .. / reasoning .. / cost ..` shape: [$cell]" }
+  return [pscustomobject]@{ Input = $m.Groups[1].Value; Output = $m.Groups[2].Value; Reasoning = $m.Groups[3].Value; Cost = $m.Groups[4].Value }
+}
+
+# R5's defect world: an unmeasured MEASUREMENT rendered `0` instead of `absent`.
+function Assert-St5TokensAbsent([string]$Body) {
+  $t = Get-St5TokenFigures $Body
+  foreach ($k in @("Input", "Output", "Reasoning", "Cost")) {
+    if ($t.$k -ne "absent") { throw "the per-spec `tokens` figure `$k` reads '$($t.$k)', not the literal 'absent' -- an unmeasured MEASUREMENT must never print a fabricated 0" }
+  }
+}
+
+# R1-tokens' claim: the per-spec `tokens` figures are the sum over the spec's OWN
+# attributed sessions (exact session-id equality) -- a mismatch is a population leak
+# (an export row outside this spec's sessions) or a fabricated figure.
+function Assert-St5TokensEqual([string]$Body, [string]$In, [string]$Out, [string]$Reasoning, [string]$Cost) {
+  $t = Get-St5TokenFigures $Body
+  if ($t.Input -ne $In) { throw "tokens input '$($t.Input)' != the expected '$In' (a mismatch here is a population leak -- an export row outside this spec's own sessions, or a second derivation)" }
+  if ($t.Output -ne $Out) { throw "tokens output '$($t.Output)' != the expected '$Out'" }
+  if ($t.Reasoning -ne $Reasoning) { throw "tokens reasoning '$($t.Reasoning)' != the expected '$Reasoning'" }
+  if ($t.Cost -ne $Cost) { throw "tokens cost '$($t.Cost)' != the expected '$Cost'" }
+}
+
+# AC3: no pipeline-level figure may appear in the posted block.
+function Assert-St5NoPipelineKeys([string]$Body) {
+  foreach ($k in @("little_law", "throughput", "first_pass_rate")) {
+    if ($Body.ToLower().Contains($k)) { throw "the posted block carries the pipeline-level key `$k` -- those figures stay in health/improvement (AC3)" }
+  }
+}
+
+# AC4: a hand-recalled number from the Orchestrator's `## Metrics` draft must appear
+# NOWHERE in the posted body (the machine REPLACES the section, never substitutes).
+function Assert-St5NoRecalled([string]$Body, [string[]]$Recalled) {
+  foreach ($v in $Recalled) {
+    if ($Body.Contains($v)) { throw "the recalled figure `$v` survives in the posted body -- the machine must REPLACE the draft's `## Metrics` section" }
+  }
+}
+
+# Mint a mock issue with an EMPTY label. No phase label is ever written: the phase is
+# read from the RECORD anchor the caller authors (the #3590 rule).
+function New-St5Fixture([string]$Slug) {
+  $url = Mock-IssueCreate "temp: 3593 ST-5 $Slug" "3593 ST-5 pin fixture" ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $n = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  if ($n -le 0) { throw "could not parse the mock issue number from: $urlStr" }
+  return $n
+}
+
+# Author the issue's RECORD (overwrites the `Mock-IssueCreate` phase seed line).
+function Set-St5Record([int]$IssueNum, [string[]]$Lines) {
+  [System.IO.File]::WriteAllText((Mock-IssueLog $IssueNum), (($Lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+}
+
+# The `accepted_story_points` rule refuses `n == issue id`, and the mock allocator can
+# hand a fixture exactly that size -- pick a non-colliding one deterministically, so a
+# fixture id that happens to equal the preferred size cannot silently un-size the spec.
+function Get-St5StoryPoints([int]$IssueNum, [int]$Preferred) {
+  foreach ($cand in @($Preferred, ($Preferred + 1), ($Preferred + 2), ($Preferred + 3))) {
+    if ($cand -gt 0 -and $cand -le 100 -and $cand -ne $IssueNum) { return $cand }
+  }
+  throw "no non-colliding story-point size near $Preferred for issue #$IssueNum"
+}
+
+# Post ONE comment through the mock's own `issue comment` op (the machine's writer, so
+# the stored shape -- including `authorAssociation` -- is the real one).
+function Post-St5MockComment([int]$IssueNum, [string]$Body) {
+  $f = Join-Path $env:TEMP ("st5-comment-" + [Guid]::NewGuid().ToString("N") + ".md")
+  [System.IO.File]::WriteAllText($f, $Body, [System.Text.UTF8Encoding]::new($false))
+  try {
+    $r = Invoke-MachineUtf8 @("--action", "mock-gh", "--ghargs", "issue comment $IssueNum --body-file $f")
+    if ($r.Code -ne 0) { throw "mock gh issue comment exited $($r.Code): $($r.Out)" }
+  } finally {
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# The two gate comments the done close requires (see DRIVE SHAPE above).
+function Add-St5Gates([int]$IssueNum) {
+  Post-St5MockComment $IssueNum "## Audit Verdict`n`nVerdict: **SUCCESS**`n`n*Authored by Auditor*"
+  Post-St5MockComment $IssueNum "## Tests Runs`n`nVerdict: PASS`n`nSELECT count(*) FROM telemetry_spans; rows=1`n`n*Authored by Tester*"
+}
+
+# Run the done close with the caller's draft (and optional export); require success.
+function Invoke-St5Close([int]$IssueNum, [string]$DraftText, [string]$TokenExport = "") {
+  $f = Join-Path $env:TEMP ("st5-final-status-" + [Guid]::NewGuid().ToString("N") + ".md")
+  [System.IO.File]::WriteAllText($f, $DraftText, [System.Text.UTF8Encoding]::new($false))
+  $closeArgs = @("--issue", "$IssueNum", "--agent", "orchestrator", "--action", "close-issue", "--to-phase", "done", "--body-file", $f)
+  if (-not [string]::IsNullOrEmpty($TokenExport)) { $closeArgs += @("--token-export", $TokenExport) }
+  try {
+    $r = Invoke-MachineUtf8 $closeArgs
+  } finally {
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+  }
+  if ($r.Code -ne 0) { throw "close-issue --to-phase done exited $($r.Code): $($r.Out)" }
+  if ($r.Out -notmatch "CLEANUP -> DONE") { throw "the done close did not report CLEANUP -> DONE: $($r.Out)" }
+  return $r.Out
+}
+
+# Drop a fixture's planted scratch dir. The close prunes `.opencode/tmp/<n>` itself,
+# but a pin must not depend on the close reaching that line.
+function Remove-St5Scratch([int]$IssueNum) {
+  Remove-Item -LiteralPath (Join-Path (Get-St5RepoRoot) (".opencode\tmp\" + $IssueNum)) -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# P-3593-R1. The per-spec table's THIRTEEN cells each read what their own source read
+# says: the nine `metrics --issue` cells equal the SAME-store `metrics --issue <N>
+# --json` read (because both render the ONE `app::metrics::issue_kpis` derivation), and
+# the four `event log` cells equal the fixture record's own values.
+Test-Script "P-3593-R1: the per-spec KPI table's 13 cells each read what their own source read says (final-status-block-spec)" {
+  $n = New-St5Fixture "R1"
+  try {
+    $sp = Get-St5StoryPoints $n 7
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r1-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r1-p" -EventName "phase.started" -IssueId "$n" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r1-i" -EventName "phase.started" -IssueId "$n" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r1-t" -EventName "transition" -IssueId "$n" -Phase "testing" -Message "testing -> implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r1-rc" -EventName "rework.rootcause" -IssueId "$n" -Phase "implementation" -Attributes @{ rootCause = "defect" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r1-ah" -EventName "ad-hoc-scripts" -IssueId "$n" -Phase "implementation" -Attributes @{ count = "2" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r1-ic" -EventName "phase.completed" -IssueId "$n" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r1-g" -EventName "guard.fired" -IssueId "$n" -Phase "testing" -Outcome "blocked" -Attributes @{ guardId = "st5-r1" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "st5r1-a" -EventName "audit.verdict" -IssueId "$n" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$sp" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "st5r1-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    # The SAME-store read the table's nine `metrics --issue` cells must equal.
+    $mk = Invoke-MachineUtf8 @("--action", "metrics", "--issue", "$n", "--json")
+    if ($mk.Code -ne 0) { throw "metrics --issue --json exited $($mk.Code): $($mk.Out)" }
+    $j = ConvertFrom-MockHealthJson $mk.Out
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome prose for the R-1 fixture.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $n) -join "`n"
+    if (-not $body.Contains("**Per-spec KPIs (machine-computed):**")) { throw "the posted `## Final Status` carries no per-spec KPI table" }
+    $rows = Assert-St5PerSpecRows $body
+    # (1) the scalar `metrics --issue` cells
+    $scalar = @{ events = "$($j.events)"; rework_loops = "$($j.rework_loops)"; blocked_count = "$($j.blocked_count)"; failures = "$($j.failures)"; round = "$($j.round)"; ad_hoc_scripts = "$($j.ad_hoc_scripts)" }
+    foreach ($k in @("events", "rework_loops", "blocked_count", "failures", "round", "ad_hoc_scripts")) {
+      $r = Get-St5Row $body $k
+      if ($r.Source -ne "metrics --issue") { throw "the `$k` row's source cell reads '$($r.Source)', not 'metrics --issue'" }
+      if ($r.Value -ne $scalar[$k]) { throw "the `$k` cell reads '$($r.Value)' but the SAME-store `metrics --issue --json` read says '$($scalar[$k])' -- the table and the verb must consume ONE derivation" }
+    }
+    # (2) the phase-durations MAP (each named phase compared numerically)
+    $durCell = (Get-St5Row $body "phase_durations_min").Value
+    $durNames = @($j.phase_durations_min.PSObject.Properties.Name)
+    if ($durNames.Count -eq 0) {
+      if ($durCell -ne "absent") { throw "the phase_durations_min cell reads '$durCell' but the same-store read carries NO phase pair (must read 'absent')" }
+    } else {
+      foreach ($nm in $durNames) {
+        if ($durCell -notmatch ("(?<![0-9.])" + [regex]::Escape($nm) + ":(?<v>[0-9.]+)")) { throw "the phase_durations_min cell '$durCell' carries no `$nm:` pair" }
+        $expect = [double]$j.phase_durations_min.$nm
+        if ([Math]::Abs([double]$Matches['v'] - $expect) -gt 1e-9) { throw "phase_durations_min `$nm` reads $($Matches['v']) but the same-store read says $expect" }
+      }
+    }
+    # (3) the rework-root-cause mix, or the literal `none`
+    $rcCell = (Get-St5Row $body "rework_root_causes").Value
+    $rcNames = @($j.rework_root_causes.PSObject.Properties.Name)
+    if ($rcNames.Count -eq 0) {
+      if ($rcCell -ne "none") { throw "the rework_root_causes cell reads '$rcCell' but the same-store read carries no cause (must read 'none')" }
+    } else {
+      foreach ($nm in $rcNames) {
+        $needle = "$nm=$($j.rework_root_causes.$nm)"
+        if ($rcCell -ne $needle -and $rcCell -notlike "*$needle*") { throw "the rework_root_causes cell '$rcCell' does not carry the same-store read's '$needle'" }
+      }
+    }
+    # (4) the `transitions` cell is the COUNT, i.e. the array's LENGTH
+    $tl = if ($null -eq $j.transitions) { 0 } else { @($j.transitions).Count }
+    $r = Get-St5Row $body "transitions"
+    if ($r.Value -ne "$tl") { throw "the transitions cell reads '$($r.Value)' but the same-store read's `transitions` array has length $tl" }
+    # (5) the four `event log` cells, against the fixture RECORD
+    $guards = @(Get-Content -LiteralPath (Mock-IssueLog $n) -ErrorAction SilentlyContinue |
+      ForEach-Object { $_ | ConvertFrom-Json } |
+      Where-Object { $_.event_name -eq "guard.fired" }).Count
+    foreach ($pair in @(@("guards_fired", "$guards"), @("story_points", "$sp (self-reported)"), @("cycle_hrs", "4.0"), @("audit_verdict", "passed"))) {
+      $r = Get-St5Row $body $pair[0]
+      if ($r.Source -ne "event log") { throw "the `$($pair[0])` row's source cell reads '$($r.Source)', not 'event log'" }
+      if ($r.Value -ne $pair[1]) { throw "the `$($pair[0])` cell reads '$($r.Value)', expected '$($pair[1])' from the fixture record" }
+    }
+    if ((Get-St5Row $body "tokens").Source -ne "token join") { throw "the tokens row's source cell reads '$((Get-St5Row $body "tokens").Source)', not 'token join'" }
+    $fam = Get-St5FamilyRow $body
+    if ($null -eq $fam) { throw "the fixture is a population member, so the family table must render its row" }
+    return "R-1: $rows per-spec rows; the nine metrics --issue cells equal the same-store read; the four event-log cells equal the fixture record; family $($fam.Family)"
+  } finally {
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-R1-tokens. The MEASURED-token arm: with a `--token-export` whose rows match
+# the spec's OWN dispatch sessions (plus a NON-matching row), all four figures are
+# MEASURED and equal the sum over that spec's own sessions by exact session-id
+# equality -- the non-matching row is EXCLUDED (the population-leak control).
+Test-Script "P-3593-R1-tokens: the per-spec tokens row is MEASURED over the spec's OWN sessions (final-status-tokens-measured)" {
+  $n = New-St5Fixture "R1tokens"
+  $export = Join-Path $env:TEMP ("st5-export-" + [Guid]::NewGuid().ToString("N") + ".json")
+  $own = "ses_st5_r1t_own"
+  try {
+    $sp = Get-St5StoryPoints $n 2
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r1t-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r1t-p" -EventName "phase.started" -IssueId "$n" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r1t-a" -EventName "audit.verdict" -IssueId "$n" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$sp" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r1t-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    # The spec's OWN dispatch records, planted at the REAL dispatch root (the record
+    # redirect does NOT cover it). Removed in this pin's OWN finally (#3592 shape).
+    $dir = Join-Path (Get-St5RepoRoot) (".opencode\tmp\" + $n)
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $rec = '{"role":"developer","target":"fixture","branch":"spec/3593","phase":"implementation","round":1,"recordedAt":"2026-01-01T00:00:00+00:00","session":"' + $own + '"}'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.json"), $rec, [System.Text.UTF8Encoding]::new($false))
+    # The Recipe 18f export: this spec's OWN session PLUS a row for a session that is
+    # NOT this spec's -- parsed and counted, never summed (the population-leak control).
+    $rows = '[{"session_id":"' + $own + '","input_tokens":100,"output_tokens":50,"reasoning_tokens":10,"cost_usd":0.25},' +
+            '{"session_id":"ses_st5_someone_else","input_tokens":9999,"output_tokens":9999,"reasoning_tokens":9999,"cost_usd":9.99}]'
+    [System.IO.File]::WriteAllText($export, $rows, [System.Text.UTF8Encoding]::new($false))
+    # The exclusion control, read from the VERB before the close prunes the scratch dir.
+    $fj = Invoke-MachineUtf8 @("--action", "families", "--issue", "$n", "--json", "--token-export", $export)
+    if ($fj.Code -ne 0) { throw "families --issue --json exited $($fj.Code): $($fj.Out)" }
+    $ftok = @((ConvertFrom-MockHealthJson $fj.Out).families)[0].tokens
+    if ($ftok.sessions_matched -ne 1) { throw "the fixture's ONE own session must match, got sessions_matched=$($ftok.sessions_matched) -- the non-matching export row leaked into the join" }
+    if ($ftok.rows_contributed -ne 1) { throw "only this spec's OWN export row may be summed, got rows_contributed=$($ftok.rows_contributed)" }
+    if ($ftok.input_tokens -ne 100) { throw "input_tokens must be this spec's own 100 (not 100+9999), got $($ftok.input_tokens)" }
+    if ($ftok.state -ne "present") { throw "a matching session must render tokens.state 'present', got '$($ftok.state)'" }
+    if ($null -eq $ftok.per_story_point) { throw "the matching session must yield a per_story_point (160 tokens over $sp story points), got null" }
+    $expPerSp = ([double]$ftok.per_story_point).ToString("F3", [System.Globalization.CultureInfo]::InvariantCulture)
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*" $export
+    $body = (Get-St5PostedBodies $n) -join "`n"
+    Assert-St5TokensEqual $body "100" "50" "10" "0.2500"
+    $fam = Get-St5FamilyRow $body
+    if ($null -eq $fam) { throw "the family row must be present" }
+    if ($fam.Tokens -ne "input 100 / output 50 / reasoning 10 / cost 0.2500") { throw "the family Tokens cell reads '$($fam.Tokens)' -- it must be the SAME four figures the per-spec row renders (ONE compute_tokens seam)" }
+    if ($fam.TokensPerSp -ne $expPerSp) { throw "the close-path Tokens/SP '$($fam.TokensPerSp)' != the same-seam read's '$expPerSp' (per_story_point over $sp story points)" }
+    return "R-1 tokens (measured): input 100 / output 50 / reasoning 10 / cost 0.2500 over the spec's OWN session; the non-matching export row EXCLUDED (sessions_matched 1)"
+  } finally {
+    Remove-Item -LiteralPath $export -Force -ErrorAction SilentlyContinue
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-R2. The family row is the ONE `family_rollup`/`family_of` derivation. Leg 1:
+# a population member with NEITHER edge renders ONE `unlinked:#<id>` row (Slices 1,
+# Sized 0, every unmeasured MEASUREMENT absent). Leg 2 (the paired control): a
+# two-member `revises` chain renders `revises:#<root>` with Slices 2, and its stable
+# cells equal the `families --issue <N> --json` read (`Wall-clock` is deliberately NOT
+# cross-checked: the close APPENDS its own real-clock events after the block is built,
+# so a post-close verb read legitimately sees a longer envelope -- the cell's shape is
+# asserted in leg 1 instead).
+Test-Script "P-3593-R2: the family table is the ONE family_rollup derivation (final-status-family-rollup)" {
+  $n = New-St5Fixture "R2unlinked"
+  try {
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r2u-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r2u-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $n) -join "`n"
+    if (-not $body.Contains("**Feature family (machine-computed):**")) { throw "the posted body carries no feature-family table" }
+    $fam = Get-St5FamilyRow $body
+    if ($null -eq $fam) { throw "a population member must render ONE family ROW (`unlinked:#<id>`), not the no-row form" }
+    if ($fam.Family -ne "unlinked:#$n") { throw "an edge-less population member must key `unlinked:#$n`, got '$($fam.Family)'" }
+    if ($fam.Slices -ne "1") { throw "the unlinked singleton must read Slices 1, got $($fam.Slices)" }
+    if ($fam.Sized -ne "0") { throw "a spec whose record carries no accepted story points must read Sized 0, got $($fam.Sized)" }
+    if ($fam.StoryPoints -notlike "0 *") { throw "Story points must read the 0 total with its provenance literal, got '$($fam.StoryPoints)'" }
+    if ($fam.Tokens -ne "input absent / output absent / reasoning absent / cost absent") { throw "the unmeasured Tokens cell must read absent, got '$($fam.Tokens)'" }
+    if ($fam.TokensPerSp -ne "absent") { throw "the unmeasured Tokens/SP cell must read absent, got '$($fam.TokensPerSp)'" }
+    if ($fam.WallClock -ne "absent") { throw "the unmeasured Wall-clock cell must read absent, got '$($fam.WallClock)'" }
+    if ($fam.PipelineActive -ne "absent") { throw "the unmeasured Pipeline-active cell must read absent, got '$($fam.PipelineActive)'" }
+    $rows = Assert-St5PerSpecRows $body
+  } finally {
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+
+  # Leg 2 -- the paired control: a two-member `revises` chain.
+  $root = New-St5Fixture "R2root"
+  $child = New-St5Fixture "R2child"
+  try {
+    $spRoot = Get-St5StoryPoints $root 3
+    $spChild = Get-St5StoryPoints $child 2
+    $spTotal = $spRoot + $spChild
+    Set-St5Record $root @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r2r-c" -EventName "create-issue" -IssueId "$root" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r2r-p" -EventName "phase.started" -IssueId "$root" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r2r-a" -EventName "audit.verdict" -IssueId "$root" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$spRoot" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r2r-cl" -EventName "phase.started" -IssueId "$root" -Phase "cleanup")
+    )
+    Set-St5Record $child @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r2c-c" -EventName "create-issue" -IssueId "$child" -Actor "product-owner" -Attributes @{ revises = "$root" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r2c-p" -EventName "phase.started" -IssueId "$child" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r2c-a" -EventName "audit.verdict" -IssueId "$child" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$spChild" })
+    )
+    Add-St5Gates $root
+    $null = Invoke-St5Close $root "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $root) -join "`n"
+    $fam = Get-St5FamilyRow $body
+    if ($null -eq $fam) { throw "the chain fixture must render a family row" }
+    if ($fam.Family -ne "revises:#$root") { throw "a two-member revises chain must key `revises:#$root`, got '$($fam.Family)'" }
+    if ($fam.Slices -ne "2") { throw "the chain row must read Slices 2, got $($fam.Slices)" }
+    if ($fam.Sized -ne "2") { throw "both chain members are sized, got Sized $($fam.Sized)" }
+    if ($fam.StoryPoints -notlike "$spTotal *") { throw "the chain's Story points must total $spRoot+$spChild = $spTotal with its provenance literal, got '$($fam.StoryPoints)'" }
+    # The stable cells must EQUAL the `families --issue <N> --json` read (the same seam).
+    $fj = Invoke-MachineUtf8 @("--action", "families", "--issue", "$root", "--json")
+    if ($fj.Code -ne 0) { throw "families --issue --json exited $($fj.Code): $($fj.Out)" }
+    $jrow = @((ConvertFrom-MockHealthJson $fj.Out).families)[0]
+    if ("$($jrow.family)" -ne $fam.Family) { throw "the close-path family key '$($fam.Family)' != the verb's '$($jrow.family)' -- the signature of a SECOND derivation" }
+    if ("$($jrow.slices)" -ne $fam.Slices) { throw "the close-path Slices '$($fam.Slices)' != the verb's '$($jrow.slices)'" }
+    if ("$($jrow.sized_slices)" -ne $fam.Sized) { throw "the close-path Sized '$($fam.Sized)' != the verb's '$($jrow.sized_slices)'" }
+    $spPosted = ($fam.StoryPoints -replace " \(self-reported.*$", "")
+    if ("$($jrow.story_points_total)" -ne $spPosted) { throw "the close-path Story points '$spPosted' != the verb's '$($jrow.story_points_total)'" }
+    if ([Math]::Abs([double]$fam.PipelineActive - [double]$jrow.pipeline_active_hrs) -gt 1e-9) { throw "the close-path Pipeline-active '$($fam.PipelineActive)' != the verb's '$($jrow.pipeline_active_hrs)'" }
+    if ($jrow.tokens.state -eq "absent" -and $fam.Tokens -ne "input absent / output absent / reasoning absent / cost absent") { throw "the verb reads tokens.state absent but the close-path Tokens cell reads '$($fam.Tokens)'" }
+    return "R-2: unlinked singleton (`unlinked:#<id>`, Slices 1, absent token/time cells) and the paired revises chain $($fam.Family) Slices 2 = the families --issue read"
+  } finally {
+    Remove-St5Scratch $root
+    Remove-St5Scratch $child
+    Mock-Cleanup $root
+    Mock-Cleanup $child
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-R3. The per-spec block carries NO pipeline-level key (AC3): the body matches
+# none of `little_law`/`throughput`/`first_pass_rate`, because those figures stay in
+# `health` (their own verb) -- asserted to still render there.
+Test-Script "P-3593-R3: the per-spec block carries no pipeline-level figure (final-status-no-pipeline-keys)" {
+  $n = New-St5Fixture "R3"
+  try {
+    $sp = Get-St5StoryPoints $n 3
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r3-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r3-p" -EventName "phase.started" -IssueId "$n" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r3-a" -EventName "audit.verdict" -IssueId "$n" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$sp" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r3-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $n) -join "`n"
+    Assert-St5NoPipelineKeys $body
+    # ... and the three figures must REMAIN, only elsewhere: `health` owns all three.
+    $h = Invoke-MachineUtf8 @("--action", "health", "--json")
+    if ($h.Code -ne 0) { throw "health --json exited $($h.Code): $($h.Out)" }
+    $names = @((ConvertFrom-MockHealthJson $h.Out).PSObject.Properties.Name)
+    foreach ($k in @("little_law", "throughput_per_hr", "first_pass_rate")) {
+      if ($names -notcontains $k) { throw "health --json no longer emits `$k` -- AC3 keeps the pipeline-level figures, only OUT of the per-spec table" }
+    }
+    return "R-3: the posted block matches none of little_law/throughput/first_pass_rate; health still emits all three"
+  } finally {
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-R4. The machine block is emitted whether or not the Orchestrator draft carries
+# `## Metrics`: APPENDED when the draft omits it, and REPLACED in place when the draft
+# supplies one with hand-recalled numbers (the recalled numbers appear NOWHERE and
+# `## Metrics` appears exactly ONCE).
+Test-Script "P-3593-R4: the machine block is emitted whether or not the draft carries ## Metrics (final-status-metrics-fold)" {
+  $o = New-St5Fixture "R4omit"
+  try {
+    Set-St5Record $o @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r4o-c" -EventName "create-issue" -IssueId "$o" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r4o-cl" -EventName "phase.started" -IssueId "$o" -Phase "cleanup")
+    )
+    Add-St5Gates $o
+    $null = Invoke-St5Close $o "## Final Status`n`nOutcome prose with no metrics section.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $o) -join "`n"
+    foreach ($mk in @("**Per-spec KPIs (machine-computed):**", "**Feature family (machine-computed):**")) {
+      if (-not $body.Contains($mk)) { throw "R4 omit leg: the block marker '$mk' was not APPENDED to a draft that omits ## Metrics" }
+    }
+    $mc = ([regex]::Matches($body, "(?m)^## Metrics\r?$")).Count
+    if ($mc -ne 1) { throw "R4 omit leg: '## Metrics' must appear exactly ONCE, read $mc" }
+    if ($body -notmatch [regex]::Escape("Outcome prose with no metrics section.")) { throw "R4 omit leg: the draft's own prose must survive" }
+  } finally {
+    Remove-St5Scratch $o
+    Mock-Cleanup $o
+    $global:LASTEXITCODE = 0
+  }
+
+  $s = New-St5Fixture "R4supply"
+  try {
+    Set-St5Record $s @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r4s-c" -EventName "create-issue" -IssueId "$s" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r4s-cl" -EventName "phase.started" -IssueId "$s" -Phase "cleanup")
+    )
+    Add-St5Gates $s
+    $draft = "## Final Status`n`nOutcome.`n`n## Metrics`n`nHand-recalled: 9999 events, 8888 rework loops, 7777 guards fired.`n`n## Out of scope`n`nNothing else.`n`n*Authored by Orchestrator*"
+    $null = Invoke-St5Close $s $draft
+    $body = (Get-St5PostedBodies $s) -join "`n"
+    Assert-St5NoRecalled $body @("9999", "8888", "7777")
+    $mc = ([regex]::Matches($body, "(?m)^## Metrics\r?$")).Count
+    if ($mc -ne 1) { throw "R4 supply leg: '## Metrics' must appear exactly ONCE (the machine replaces the section IN PLACE), read $mc" }
+    if (-not $body.Contains("**Per-spec KPIs (machine-computed):**")) { throw "R4 supply leg: the machine block did not replace the draft's ## Metrics section" }
+    if ($body -notmatch [regex]::Escape("## Out of scope")) { throw "R4 supply leg: the machine must replace ONLY the ## Metrics section -- the draft's other sections must survive" }
+    if ($body -notmatch [regex]::Escape("Outcome.")) { throw "R4 supply leg: the draft's own prose must survive" }
+    return "R-4: omit leg APPENDS both markers with '## Metrics' once; supply leg REPLACES the recalled numbers (none survive) with '## Metrics' and other sections intact"
+  } finally {
+    Remove-St5Scratch $s
+    Mock-Cleanup $s
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-R5. The ABSENT-token arm (no `--token-export`): the close exits 0 and every
+# token cell reads `absent` (never `0`); plus arm B of AC5's family clause -- a spec
+# with NO `create-issue` event is not in the record population, so `family_of` resolves
+# to `None` and the block renders the named absence LINE with NO family row.
+Test-Script "P-3593-R5: no export -> every token cell absent and the close still succeeds; a non-population issue names why (final-status-tokens-absent)" {
+  $n = New-St5Fixture "R5noexport"
+  try {
+    $sp = Get-St5StoryPoints $n 3
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r5-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r5-p" -EventName "phase.started" -IssueId "$n" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r5-a" -EventName "audit.verdict" -IssueId "$n" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$sp" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "st5r5-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $n) -join "`n"
+    Assert-St5TokensAbsent $body
+    $st = Mock-IssueState $n
+    if ($st.State -ne "CLOSED") { throw "R5: with no --token-export the close must still succeed and CLOSE the issue, got state $($st.State)" }
+    $fam = Get-St5FamilyRow $body
+    if ($null -eq $fam) { throw "the fixture is a population member, so a family row must render" }
+    if ($fam.Tokens -ne "input absent / output absent / reasoning absent / cost absent") { throw "with no export the family Tokens cell must read absent, got '$($fam.Tokens)'" }
+  } finally {
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+
+  $b = New-St5Fixture "R5nopop"
+  try {
+    $spB = Get-St5StoryPoints $b 3
+    Set-St5Record $b @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5r5b-p" -EventName "phase.started" -IssueId "$b" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "st5r5b-a" -EventName "audit.verdict" -IssueId "$b" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "$spB" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "st5r5b-cl" -EventName "phase.started" -IssueId "$b" -Phase "cleanup")
+    )
+    Add-St5Gates $b
+    $null = Invoke-St5Close $b "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*"
+    $body = (Get-St5PostedBodies $b) -join "`n"
+    $rows = Assert-St5PerSpecRows $body
+    if ($body.Contains("unlinked:#")) { throw "R5 arm B: a NON-population issue must render NO family row, got an `unlinked:#` key" }
+    if ($null -ne (Get-St5FamilyRow $body)) { throw "R5 arm B: the family block must render NO row" }
+    $line = "Family: none " + [char]0x2014 + " #$b is not a spec in the record population (no create-issue event)"
+    if (-not $body.Contains($line)) { throw "R5 arm B: the block must carry the literal line [$line]. Family block read: $body" }
+    return "R-5: no-export arm -- all four token figures absent and the issue CLOSED; arm B -- the per-spec table survives and the family block names the non-population reason with no row"
+  } finally {
+    Remove-St5Scratch $b
+    Mock-Cleanup $b
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# P-3593-control. The non-vacuity control (G-509/G-520): a PLANTED defect must redden
+# the PINNED checkers, in BOTH directions (the unmutated body passes). Planted: a token
+# cell rendered `0` instead of `absent` (R5), a surviving hand-recalled number (R4), a
+# sum that INCLUDES the non-matching export row (R1-tokens), a pipeline-level key folded
+# into the block (R3), and a missing per-spec row (R1).
+Test-Script "P-3593-control: planted defects redden the ST-5 checkers (final-status-block-controls)" {
+  $n = New-St5Fixture "control"
+  $export = Join-Path $env:TEMP ("st5-ctrl-export-" + [Guid]::NewGuid().ToString("N") + ".json")
+  $own = "ses_st5_ctrl_own"
+  try {
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5ctl-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "st5ctl-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    $dir = Join-Path (Get-St5RepoRoot) (".opencode\tmp\" + $n)
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $rec = '{"role":"developer","target":"fixture","branch":"spec/3593","phase":"implementation","round":1,"recordedAt":"2026-01-01T00:00:00+00:00","session":"' + $own + '"}'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.json"), $rec, [System.Text.UTF8Encoding]::new($false))
+    $rows = '[{"session_id":"' + $own + '","input_tokens":100,"output_tokens":50,"reasoning_tokens":10,"cost_usd":0.25},' +
+            '{"session_id":"ses_st5_leak","input_tokens":9999,"output_tokens":9999,"reasoning_tokens":9999,"cost_usd":9.99}]'
+    [System.IO.File]::WriteAllText($export, $rows, [System.Text.UTF8Encoding]::new($false))
+    $null = Invoke-St5Close $n "## Final Status`n`nOutcome.`n`n*Authored by Orchestrator*" $export
+    $body = (Get-St5PostedBodies $n) -join "`n"
+
+    # (0) THE UNMUTATED BODY PASSES EVERY CHECKER -- a checker that refuses everything
+    # is not a checker, and its "reddening" would prove nothing.
+    $absentBody = $body -replace [regex]::Escape("input 100 / output 50 / reasoning 10 / cost 0.2500"), "input absent / output absent / reasoning absent / cost absent"
+    Assert-St5TokensAbsent $absentBody
+    Assert-St5TokensEqual $body "100" "50" "10" "0.2500"
+    Assert-St5NoPipelineKeys $body
+    Assert-St5NoRecalled $body @("9999")
+
+    # (1) R5's defect world: a token cell rendered `0` instead of `absent`.
+    $p1 = $body -replace [regex]::Escape("input 100 / output 50 / reasoning 10 / cost 0.2500"), "input 0 / output absent / reasoning absent / cost absent"
+    $reddened = $false
+    try { Assert-St5TokensAbsent $p1 } catch { $reddened = $true }
+    if (-not $reddened) { throw "control 1: a token cell rendered `0` instead of `absent` did NOT redden Assert-St5TokensAbsent" }
+
+    # (2) R4's defect world: a hand-recalled number surviving in the posted body.
+    $p2 = $body + "`n`nHand-recalled metrics: 9999 events."
+    $reddened = $false
+    try { Assert-St5NoRecalled $p2 @("9999") } catch { $reddened = $true }
+    if (-not $reddened) { throw "control 2: a surviving hand-recalled number did NOT redden Assert-St5NoRecalled" }
+
+    # (3) R1-tokens' defect world: the sum INCLUDES the non-matching export row
+    #     (input 100+9999, output 50+9999, reasoning 10+9999, cost 0.25+9.99).
+    $reddened = $false
+    try { Assert-St5TokensEqual $body "10099" "10049" "10009" "10.2400" } catch { $reddened = $true }
+    if (-not $reddened) { throw "control 3: a sum including the non-matching export row did NOT redden Assert-St5TokensEqual" }
+
+    # (4) R3's defect world: a pipeline-level key folded into the block.
+    $p4 = $body + "`n`nthroughput_per_hr: 1.75"
+    $reddened = $false
+    try { Assert-St5NoPipelineKeys $p4 } catch { $reddened = $true }
+    if (-not $reddened) { throw "control 4: a pipeline-level key folded into the block did NOT redden Assert-St5NoPipelineKeys" }
+
+    # (5) R1's defect world: a per-spec row missing from the table.
+    $p5 = $body -replace "(?m)^\| audit_verdict \|[^\r\n]*\r?\n", ""
+    $reddened = $false
+    try { $null = Assert-St5PerSpecRows $p5 } catch { $reddened = $true }
+    if (-not $reddened) { throw "control 5: a MISSING per-spec row did NOT redden Assert-St5PerSpecRows" }
+
+    return "control: 5 planted defects each REDDEN (token 0, surviving recalled number, leaked export sum, pipeline-level key, missing row) and the unmutated body passes"
+  } finally {
+    Remove-Item -LiteralPath $export -Force -ErrorAction SilentlyContinue
+    Remove-St5Scratch $n
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # C-7 (AC3a/R-3a). The First-pass rate human line states ONE population: the
 # percentage and the parenthetical are BOTH over spec_issues.len(). The pre-fix line
 # printed the percentage over spec_issues but the fraction over passed_issues (a
