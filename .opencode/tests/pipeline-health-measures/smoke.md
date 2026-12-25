@@ -1,6 +1,6 @@
 # pipeline-health-measures — Smoke
 
-Run these SIX before the functional set. Each is one command and one reading, chosen to fail loudly
+Run these SEVEN before the functional set. Each is one command and one reading, chosen to fail loudly
 rather than plausibly.
 
 > **Adaptation note (G-089):** the standard app-boot boilerplate (`tauri_webview_dom_snapshot`,
@@ -30,8 +30,9 @@ rather than plausibly.
 - [ ] **S-3: The offline harness is green.**
   `powershell -File .opencode/scripts/test-scripts.ps1` exits **0**, `Passed:` equals `Total:`,
   there is **no** `Failed:` line, and the total is **≥ the fork-point baseline**. The census count
-  constants read 102/145 (`health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8
-  total=145`).
+  constants read 102/159 (`health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16
+  families=14 human=8 total=159` — the `families=14`/`total=159` pair is Spec #3592's re-cut, made
+  in F-40's landing; `human` stays 8).
   **Reddens when:** a new health-measure pin is red, a pre-existing health / Little's Law pin
   moved, or the total drops.
 
@@ -65,8 +66,14 @@ rather than plausibly.
   byte-identical.
   **Reddens when:** any identity fails or two reads differ (full coverage is F-24).
 
+- [ ] **S-7: The `families` verb renders and is read-only (Spec #3592).**
+  `rust-script .opencode/scripts/pipeline-state.rs --action families --json` parses as JSON, carries
+  `families[]` and `population`, and exits **0**; run `--action verify`, which prints
+  `INTEGRITY: OK — record is append-only and unmodified`.
+  **Reddens when:** the new verb crashes, emits no population block, or appended an event.
+
 ---
 
 **Not a gate for this suite:** no `pnpm` build and no desktop app launch is required to run these
-six. A smoke PASS obtainable only from a running webview would be a false gate — this spec has no
+seven. A smoke PASS obtainable only from a running webview would be a false gate — this spec has no
 webview surface.
