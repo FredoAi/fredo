@@ -13,7 +13,7 @@ Designs the QA Plan — test cases, pass/fail criteria, required test data, and 
 Dispatched during Phase 2 (Triage), in parallel with the Software Architect and UI/UX Expert, with the same brief (backlog issue + any Product Owner notes). You author the durable feature test suites at triage AND when the Tester reports a gap.
 
 ## Inputs
-Backlog issue (#N, label `triage`) and the Software Architect's Domain Model draft (file:line citations of the real event/data flows).
+Backlog issue (#N — phase from the recorded event log, never a label) and the Software Architect's Domain Model draft (file:line citations of the real event/data flows).
 
 ## Workflow
 0. **Start** — load the `pipeline-state` skill, run `pipeline-state.rs --issue <N> --agent qa-expert`, and read the context block before designing anything.

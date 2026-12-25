@@ -687,7 +687,29 @@ function Mock-NextIssue {
   [System.IO.File]::WriteAllText($counters, ($c | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
   return $next
 }
-function Mock-IssueCreate([string]$Title, [string]$Body, [string]$Label) {
+# The TEST-FIXTURE label -> phase map (#3590 ST-3, Work bullet 1). Since #3590 the
+# machine resolves an issue's phase from the RECORDED event log (the last
+# `phase.started`), NEVER from an issue label: `current_phase` reads the log and no
+# write path applies a phase label. A harness fixture that used to seed a phase
+# LABEL therefore seeds that LOG ANCHOR instead. This map is fixture-ONLY data — it
+# is consulted by `Mock-IssueCreate` to pick the seeded phase and is never read by
+# the machine (the machine reads the seeded line, not the label). Unknown labels
+# (and the empty label) resolve to `backlog`, matching the pre-#3590 label default.
+function Mock-IssuePhase([string]$Label) {
+  switch ($Label) {
+    "backlog"        { return "backlog" }
+    "planning"       { return "planning" }
+    "ready-for-dev"  { return "implementation" }
+    "implementation" { return "implementation" }
+    "testing"        { return "testing" }
+    "audit"          { return "audit" }
+    "post-audit"     { return "post-audit" }
+    "cleanup"        { return "cleanup" }
+    "done"           { return "done" }
+    default          { return "backlog" }
+  }
+}
+function Mock-IssueCreate([string]$Title, [string]$Body, [string]$Label, [string]$Phase = "") {
   $n = Mock-NextIssue
   # NB: PS 5.1 ConvertTo-Json collapses a single-element array into a bare object.
   # Use the unary comma to force a real JSON array so Rust parses `labels` as a list.
@@ -705,6 +727,17 @@ function Mock-IssueCreate([string]$Title, [string]$Body, [string]$Label) {
   # BOM-free write: Rust's serde_json does not strip a UTF-8 BOM, so Set-Content
   # -Encoding UTF8 (PS5.1 writes a BOM) would make the store unparseable.
   [System.IO.File]::WriteAllText((Join-Path $dir "$n.json"), $issue, [System.Text.UTF8Encoding]::new($false))
+  # THE FIXTURE'S PHASE ANCHOR (#3590 ST-3, R-1.1-R-1.3 / AC1): the phase the fixture
+  # is in is recorded as the line the resolver READS — a `phase.started` event in the
+  # issue's log — derived from the (test-only) Label argument or an explicit -Phase,
+  # defaulting to `backlog`. Written BOM-free and ASCII-only. `Mock-Cleanup` sweeps it
+  # with the rest of the fixture, so no anchor leaks into a later pin.
+  $seedPhase = if (-not [string]::IsNullOrEmpty($Phase)) { $Phase } else { Mock-IssuePhase $Label }
+  $seedLine = '{"ts":"2026-01-01T00:00:00.000000000+00:00","event_id":"seed-' + $n +
+              '-phase","event_name":"phase.started","actor":"harness-fixture","entity":{"issueId":"' + $n +
+              '"},"phase":"' + $seedPhase + '","outcome":"success","attempt":1,"correlation_id":"issue-' + $n +
+              '","attributes":{"phase":"' + $seedPhase + '"},"message":"harness fixture phase anchor"}'
+  [System.IO.File]::WriteAllText((Mock-IssueLog $n), "$seedLine`n", [System.Text.UTF8Encoding]::new($false))
   return "https://github.com/fredo/mock/issues/$n"
 }
 function Mock-IssueState([int]$IssueNum) {
@@ -808,6 +841,58 @@ function Set-StagingClaim([int]$IssueNum, [string[]]$Paths) {
 }
 function Clear-StagingClaim([int]$IssueNum) {
   Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$IssueNum\staging-claim.txt") -Force -ErrorAction SilentlyContinue
+}
+
+# ── Project Status sync store helpers (#3590 ST-3, Required test data) ─────────
+# ST-2 shipped the mock's readers/writers for the node-id Status sync; these are the
+# HARNESS helpers a pin drives them with. The store lives under $env:FREDO_MOCK_STORE
+# (the mock GitHub), never the real repo.
+
+# Seed `<store>/project-items.json` — the issue-scoped GraphQL item mapping the
+# node-id lookup reads: `NODE_<issue>` -> <ItemId>. A pin that seeds an item proves
+# the sync resolves the SEEDED id (an `update` on it) and mints NO `add` line, which
+# is the AC3 reddening property against a first-100-scan regression. Merges into any
+# existing mapping so two seeded issues can coexist in one pin.
+function Set-MockProjectItem([int]$IssueNum, [string]$ItemId) {
+  $f = Mock-StorePath "project-items.json"
+  $items = @{}
+  if (Test-Path $f) {
+    $existing = Get-Content $f -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+    if ($existing) { foreach ($p in $existing.PSObject.Properties) { $items[$p.Name] = $p.Value } }
+  }
+  $items["NODE_$IssueNum"] = $ItemId
+  [System.IO.File]::WriteAllText($f, ($items | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
+}
+
+# The per-issue view of `<store>/project-graphql-journal.jsonl` (ST-2): the ops the
+# sync recorded FOR THIS ISSUE — `project-items`, `add`, `update` carry an `issue`
+# field; the project-level `status-field` read carries none, so it is not a
+# per-issue row. ONE accessor, so no pin re-parses the journal with a different shape.
+function Mock-ProjectStatusJournal([int]$IssueNum) {
+  $f = Mock-StorePath "project-graphql-journal.jsonl"
+  if (-not (Test-Path $f)) { return @() }
+  $lines = @(Get-Content $f | Where-Object { $_.Trim().Length -gt 0 })
+  if ($lines.Count -eq 0) { return @() }
+  return @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { "$($_.issue)" -eq "$IssueNum" })
+}
+
+# The issue's RECORDED phase, read through the machine's own context block (#3590):
+# `--action context` prints `Phase: <phase>`. This is a pin's phase read — the mock
+# label set is no longer the phase authority (R-1.x / AC1), so a re-cut label
+# assertion reads the phase HERE and asserts the label set is UNCHANGED separately.
+function Get-MachinePhase([int]$IssueNum, [string]$Actor = "orchestrator") {
+  $out = & rust-script $ps --issue $IssueNum --agent $Actor --action context 2>&1
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  $m = [regex]::Match($outStr, "(?m)^Phase:\s+(\S+)")
+  if (-not $m.Success) { throw "could not read the Phase: line for #$IssueNum, got: $outStr" }
+  return $m.Groups[1].Value
+}
+
+# A valid 8-section intake body. Since #3590 an issue seeded in `backlog` resolves its
+# phase from the record, so a pin that drives the real `backlog -> planning` leg needs
+# the intake gate to pass — this is that body (the same shape `create-issue` requires).
+function Get-MockIntakeBody {
+  return "## Title`ntemp`n## Problem / Why now`nP`n## Intended users`nU`n## Proposed behavior / Scope`nS`n## Success metrics`nM`n## Acceptance criteria`n- [ ] 1. x`n## Out of scope`nO`n## Priority`nP1"
 }
 
 # The eleven in-domain landing paths, in the SAME order the machine's
@@ -1779,7 +1864,8 @@ Test-Script "Prune sweeps orphaned worktree dirs (no .git) but keeps git-marked 
 Test-Script "Create-worktree blocked for non-actionable issue" {
   $output = & rust-script $ps --action create-worktree --issue $TestIssue --worktree-path "$env:TEMP\fredo-wt-test" 2>&1
   $outputStr = if ($output -is [array]) { $output -join "`n" } else { "$output" }
-  # Issue $TestIssue is not ready-for-dev/in-progress-dev, so the guard must block.
+  # Issue $TestIssue has no recorded phase (no event log), so it resolves to `backlog`
+  # — not actionable (`implementation`/`testing`) — and the guard must block.
   if ($outputStr -notmatch "BLOCKED") { throw "Expected BLOCKED (not actionable), got: $outputStr" }
   return "BLOCKED as expected"
 }
@@ -2553,7 +2639,13 @@ Nothing beyond harness validation.
     if ($LASTEXITCODE -ne 0) { throw "transition failed (exit $LASTEXITCODE): $transStr" }
     if ($transStr -notmatch "TRANSITIONED:") { throw "Expected TRANSITIONED:, got: $transStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "planning") { throw "Expected planning label after transition, got: $($st.Labels)" }
+    # #3590 R-1.x / AC1 + R-5.1 / AC5: the phase is RECORDED in the event log (read
+    # through the machine's own context block), and the transition applies NO phase
+    # label — the mock issue's label set is UNCHANGED (create-issue wrote none).
+    $phaseAfter = Get-MachinePhase $issueNum
+    if ($phaseAfter -ne "planning") { throw "Expected recorded phase planning after transition, got: $phaseAfter" }
+    if (@($st.Labels) -contains "planning") { throw "a transition must write NO phase label, got: $($st.Labels -join ',')" }
+    if (@($st.Labels).Count -ne 0) { throw "the label set must be unchanged (empty), got: $($st.Labels -join ',')" }
     # backlog -> planning auto-seeds the A2A deliberation file (was the SM's triage-init).
     $a2a = ".opencode/tmp/$issueNum/triage.md"
     if (-not (Test-Path $a2a)) { throw "A2A file not auto-seeded: $a2a" }
@@ -2596,7 +2688,11 @@ Test-Script "audit-record success -> cleanup, then close-issue -> done" {
     # After audit success the issue enters the post-audit phase (self-improvement + gate merge).
     $st = Mock-IssueState $issueNum
     if ($st.State -ne "OPEN") { throw "Expected OPEN in post-audit, got state $($st.State)" }
-    if ($st.Labels -notcontains "post-audit") { throw "Expected post-audit label, got: $($st.Labels)" }
+    # #3590: the phase is recorded in the log, and audit-record writes NO phase label.
+    $postAuditPhase = Get-MachinePhase $issueNum
+    if ($postAuditPhase -ne "post-audit") { throw "Expected recorded phase post-audit, got: $postAuditPhase" }
+    if (@($st.Labels) -contains "post-audit") { throw "audit-record must write NO phase label, got: $($st.Labels -join ',')" }
+    if (@($st.Labels) -notcontains "audit") { throw "the fixture label must be unchanged, got: $($st.Labels -join ',')" }
     # The post-audit exit guard requires the Curator's recorded improvement.
     $refs = "docs/agentic-pipeline/playbooks/references.md"
     $refsBackup = Join-Path $env:TEMP ("refs-" + [Guid]::NewGuid().ToString("N") + ".md")
@@ -2617,14 +2713,19 @@ Test-Script "audit-record success -> cleanup, then close-issue -> done" {
     $poutStr = if ($pout -is [array]) { $pout -join "`n" } else { "$pout" }
     if ($poutStr -notmatch "TRANSITIONED: post-audit -> cleanup") { throw "Expected post-audit -> cleanup, got: $poutStr" }
     $stCleanup = Mock-IssueState $issueNum
-    if ($stCleanup.Labels -notcontains "cleanup") { throw "Expected cleanup label, got: $($stCleanup.Labels)" }
-    # The Orchestrator runs teardown, then labels the issue done from cleanup (human closes).
+    $cleanupPhase = Get-MachinePhase $issueNum
+    if ($cleanupPhase -ne "cleanup") { throw "Expected recorded phase cleanup, got: $cleanupPhase" }
+    if (@($stCleanup.Labels) -contains "cleanup") { throw "post-audit -> cleanup must write NO phase label, got: $($stCleanup.Labels -join ',')" }
+    # The Orchestrator runs teardown, then closes the issue as done from cleanup
+    # (R-4.1: the machine CLOSES it — there is no manual human close step).
     $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
-    if ($closeStr -notmatch "labeled done") { throw "Expected labeled-done, got: $closeStr" }
+    if ($closeStr -notmatch "CLEANUP -> DONE") { throw "Expected the cleanup done close, got: $closeStr" }
     $st2 = Mock-IssueState $issueNum
-    if ($st2.State -ne "OPEN") { throw "Expected OPEN (human closes manually), got state $($st2.State)" }
-    if ($st2.Labels -notcontains "done") { throw "Expected done label, got: $($st2.Labels)" }
+    if ($st2.State -ne "CLOSED") { throw "the machine closes the issue at done (R-4.1), got state $($st2.State)" }
+    if (@($st2.Labels) -contains "done") { throw "the done close must write NO phase label, got: $($st2.Labels -join ',')" }
+    $donePhase = Get-MachinePhase $issueNum
+    if ($donePhase -ne "done") { throw "Expected recorded phase done, got: $donePhase" }
     # The done close posts ONE `## Final Status` comment (outcome + the machine's
     # metrics), NOT a separate metrics `## Status` comment; Orchestrator footer.
     $fjoined = (Mock-IssueComments $issueNum) -join "`n"
@@ -2632,7 +2733,7 @@ Test-Script "audit-record success -> cleanup, then close-issue -> done" {
     if ($fjoined -notmatch "## Metrics") { throw "## Final Status must fold in the machine metrics, got: $fjoined" }
     if ($fjoined -notmatch "\*Authored by Orchestrator\*") { throw "## Final Status lacks the Orchestrator footer, got: $fjoined" }
     if ($fjoined -match "## Status\b") { throw "the separate metrics ## Status comment must be gone, got: $fjoined" }
-    return "audit-record success -> post-audit -> cleanup -> labeled done (open, human closes) (#$issueNum)"
+    return "audit-record success -> post-audit -> cleanup -> closed done (machine closes) (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
     if ($refsBackup -and (Test-Path -LiteralPath $refsBackup)) { Copy-Item -LiteralPath $refsBackup -Destination $refs -Force; Remove-Item -LiteralPath $refsBackup -Force -ErrorAction SilentlyContinue }
@@ -2755,8 +2856,10 @@ Test-Script "audit-record refuses a verdict that omits a declared AC id" {
     $comments = @(Mock-IssueComments $issueNum)
     if ($comments.Count -ne 0) { throw "an incomplete verdict must post ZERO comments, got $($comments.Count): $($comments -join '|')" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "audit") { throw "the label set must stay 'audit', got: $($st.Labels)" }
-    if ($st.Labels -contains "post-audit") { throw "a refused verdict must not swap the label, got: $($st.Labels)" }
+    if ($st.Labels -notcontains "audit") { throw "the fixture label 'audit' must be unchanged, got: $($st.Labels)" }
+    if ($st.Labels -contains "post-audit") { throw "a refused verdict must write NO phase label, got: $($st.Labels)" }
+    $refusedPhase = Get-MachinePhase $issueNum
+    if ($refusedPhase -ne "audit") { throw "a refused verdict must leave the recorded phase audit, got: $refusedPhase" }
     if (-not (Test-Path $draft)) { throw "the refused draft must be KEPT on disk" }
     $after = [System.IO.File]::ReadAllText($draft)
     if ($after -ne $before) { throw "the refused draft must be byte-identical (it was modified)" }
@@ -2787,7 +2890,9 @@ Test-Script "audit-record refuses a verdict that omits a declared AC id" {
     if ($out3Str -notmatch "1 of 3 declared acceptance criteria") { throw "expected '1 of 3 declared', got: $out3Str" }
     if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "invocation 3 must post zero comments" }
     $st3 = Mock-IssueState $issueNum
-    if ($st3.Labels -notcontains "audit") { throw "the label set must still be 'audit', got: $($st3.Labels)" }
+    if ($st3.Labels -notcontains "audit") { throw "the fixture label 'audit' must still be present, got: $($st3.Labels)" }
+    $refused3Phase = Get-MachinePhase $issueNum
+    if ($refused3Phase -ne "audit") { throw "a refused verdict must leave the recorded phase audit, got: $refused3Phase" }
     if (-not (Test-Path $draft)) { throw "the refused draft must be kept after invocation 3" }
     if ((@(Get-AcGuardEvents $issueNum)).Count -ne 3) { throw "expected three guard.fired events after invocation 3" }
     return "omitted AC ids refused (AC3; AC2; AC2, AC3 sorted), 0 posts, draft kept, label unchanged, 3 guard.fired (#$issueNum)"
@@ -2822,7 +2927,9 @@ Test-Script "audit-record posts a complete verdict (one judged row per declared 
     if ($joined -notmatch "\| AC2 \|") { throw "the posted verdict must carry the AC2 row key, got: $joined" }
     if ($joined -notmatch "\| AC3 \|") { throw "the posted verdict must carry the AC3 row key, got: $joined" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "a posted verdict swaps the label audit -> post-audit, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "post-audit") { throw "a posted verdict writes NO phase label, got: $($st.Labels -join ',')" }
+    $completePhase = Get-MachinePhase $issueNum
+    if ($completePhase -ne "post-audit") { throw "a posted verdict moves the recorded phase to post-audit, got: $completePhase" }
     $ev = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" })
     if ($ev.Count -ne 1) { throw "expected one audit.verdict event, got $($ev.Count)" }
     if ((@(Get-AcGuardEvents $issueNum)).Count -ne 0) { throw "a complete verdict must fire no completeness guard" }
@@ -2860,7 +2967,9 @@ Test-Script "audit-record posts when the issue declares no acceptance criteria" 
     if ($comments.Count -ne 1) { throw "expected exactly ONE posted comment, got $($comments.Count): $($comments -join '|')" }
     if (($comments -join "`n") -notmatch "## Audit Verdict") { throw "the posted comment must be the ## Audit Verdict, got: $($comments -join '|')" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "a posted verdict swaps the label audit -> post-audit, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "post-audit") { throw "a posted verdict writes NO phase label, got: $($st.Labels -join ',')" }
+    $noDeclPhase = Get-MachinePhase $issueNum
+    if ($noDeclPhase -ne "post-audit") { throw "a posted verdict moves the recorded phase to post-audit, got: $noDeclPhase" }
     return "no declaration -> NOTE + verdict posted (#$issueNum)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -2927,8 +3036,10 @@ Test-Script "audit-record refuses a malformed AC block for SUCCESS but posts a R
     if ($gf.Count -ne 1) { throw "expected one guard.fired for the malformed success, got $($gf.Count)" }
     if ($gf[0].attributes.failureClass -ne "malformed_ac_declaration") { throw "expected failureClass=malformed_ac_declaration, got: $($gf[0].attributes.failureClass)" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "audit") { throw "a refused success must leave the label 'audit', got: $($st.Labels)" }
-    if ($st.Labels -contains "post-audit") { throw "a refused success must not swap the label, got: $($st.Labels)" }
+    if ($st.Labels -notcontains "audit") { throw "the fixture label 'audit' must be unchanged, got: $($st.Labels)" }
+    if ($st.Labels -contains "post-audit") { throw "a refused success writes NO phase label, got: $($st.Labels)" }
+    $malformedPhase = Get-MachinePhase $issueNum
+    if ($malformedPhase -ne "audit") { throw "a refused success must leave the recorded phase audit, got: $malformedPhase" }
 
     # (d2) RESTART over the SAME malformed declaration POSTS. This is the exit that
     #      was deadlocked: the phase must be movable when the work is wrong.
@@ -2944,7 +3055,9 @@ Test-Script "audit-record refuses a malformed AC block for SUCCESS but posts a R
     if ($afterComments.Count -ne 2) { throw "the restart must post ONE Audit Verdict (2 total with Tests Runs), got $($afterComments.Count): $($afterComments -join '|')" }
     if (($afterComments -join "`n") -notmatch "## Audit Verdict") { throw "the restart must post the Audit Verdict, got: $($afterComments -join '|')" }
     $st2 = Mock-IssueState $issueNum
-    if ($st2.Labels -notcontains "post-audit") { throw "a posted restart swaps audit -> post-audit, got: $($st2.Labels)" }
+    if (@($st2.Labels) -contains "post-audit") { throw "a posted restart writes NO phase label, got: $($st2.Labels -join ',')" }
+    $restartPhase = Get-MachinePhase $issueNum
+    if ($restartPhase -ne "post-audit") { throw "a posted restart moves the recorded phase audit -> post-audit, got: $restartPhase" }
     # No SECOND guard.fired: the restart was posted, not refused.
     if (@(Get-AcGuardEvents $issueNum).Count -ne 1) { throw "a posted restart must fire no additional guard" }
 
@@ -3228,7 +3341,9 @@ Test-Script "audit-record restart positive path (audit -> implementation)" {
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "AUDIT RESTART -> POST-AUDIT") { throw "Expected AUDIT RESTART -> POST-AUDIT, got: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "Expected post-audit label after restart, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "post-audit") { throw "audit-record restart writes NO phase label, got: $($st.Labels -join ',')" }
+    $restartPostPhase = Get-MachinePhase $issueNum
+    if ($restartPostPhase -ne "post-audit") { throw "audit-record restart moves the recorded phase to post-audit, got: $restartPostPhase" }
     $refs = "docs/agentic-pipeline/playbooks/references.md"
     $refsBackup = Join-Path $env:TEMP ("refs-" + [Guid]::NewGuid().ToString("N") + ".md")
     Copy-Item -LiteralPath $refs -Destination $refsBackup -Force
@@ -3237,7 +3352,9 @@ Test-Script "audit-record restart positive path (audit -> implementation)" {
     $routStr = if ($rout -is [array]) { $rout -join "`n" } else { "$rout" }
     if ($routStr -notmatch "TRANSITIONED: post-audit -> implementation") { throw "Expected post-audit -> implementation, got: $routStr" }
     $st2 = Mock-IssueState $issueNum
-    if ($st2.Labels -notcontains "ready-for-dev") { throw "Expected ready-for-dev label after restart, got: $($st2.Labels)" }
+    if (@($st2.Labels) -contains "ready-for-dev") { throw "post-audit -> implementation writes NO phase label, got: $($st2.Labels -join ',')" }
+    $implRestartPhase = Get-MachinePhase $issueNum
+    if ($implRestartPhase -ne "implementation") { throw "Expected recorded phase implementation after restart, got: $implRestartPhase" }
     # A restart exit does NOT require (nor record) a merged SPEC MAINT PR — the run
     # is not done, so the maintenance PR is only required on the success exit.
     $mpEv = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" })
@@ -9657,10 +9774,13 @@ Root cause class: defect
     # second rework, this test fails on the SHAPE and says so, instead of silently
     # re-baselining to numbers nobody re-derived.
     $logText = Get-Content (Mock-IssueLog $issueNum) -Raw
-    # Count the EVENT's phase field, not every mention: `phase` also appears inside
-    # `attributes`, so a naive substring count doubles.
-    $shapeTesting = @($logText -split "`n" | Where-Object { $_ -match '"phase":"testing","outcome"' }).Count
-    $shapeRework  = @($logText -split "`n" | Where-Object { $_ -match '"from":"testing"' }).Count
+    # Count the EVENT's phase field, not every mention (#3590): since the phase is
+    # RECORDED, the machine's own `comment`/`rework.rootcause` events carry the
+    # CURRENT phase (here `testing`) and a raw-text substring count reads them as
+    # extra testing entries. Parse each line and count `phase.started` events.
+    $shapeEvents = @($logText -split "`n" | Where-Object { $_.Trim().StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+    $shapeTesting = @($shapeEvents | Where-Object { $_.event_name -eq "phase.started" -and $_.phase -eq "testing" }).Count
+    $shapeRework  = @($shapeEvents | Where-Object { $_.event_name -eq "phase.started" -and $_.attributes.from -eq "testing" }).Count
     if ($shapeTesting -ne 1) { throw "fixture shape drifted: expected 1 testing entry (one closed round), found $shapeTesting" }
     if ($shapeRework -ne 1) { throw "fixture shape drifted: expected 1 rework entry (one round opened by rework), found $shapeRework" }
 
@@ -10426,9 +10546,11 @@ Test-Script "Project status sync is best-effort + failure recorded (create-issue
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "create-issue failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "CREATED:") { throw "expected CREATED:, got: $outStr" }
-    # The sync failed but create-issue survived (never blocked), and the failure surfaced.
+    # The sync failed but create-issue survived (never blocked), and the failure surfaced
+    # through the NEW binding literal (#3590 R-3.2) — never the retired silent `skipping`.
     if ($outStr -match "BLOCKED") { throw "project-status sync must never block create-issue: $outStr" }
-    if ($outStr -notmatch "sync failed") { throw "expected a [project-status] failure note, got: $outStr" }
+    if ($outStr -notmatch "PROJECT STATUS SYNC FAILED:") { throw "expected the PROJECT STATUS SYNC FAILED: literal, got: $outStr" }
+    if ($outStr -match "skipping") { throw "the retired silent-skip text must be gone, got: $outStr" }
     # The failure is recorded on the NEW issue's event log (not silent).
     $newNum = [int]([regex]::Match($outStr, "issues/(\d+)").Groups[1].Value)
     $newLog = (Mock-IssueLog $newNum)
@@ -10858,7 +10980,9 @@ Low
     if ($LASTEXITCODE -ne 0) { throw "planning->implementation failed: $t2Str" }
     if ($t2Str -notmatch "TRIAGE PLAN DRAFTED:") { throw "expected plan assembly, got: $t2Str" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "ready-for-dev") { throw "expected ready-for-dev after planning->implementation, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "ready-for-dev") { throw "planning->implementation writes NO phase label, got: $($st.Labels -join ',')" }
+    $implPhase = Get-MachinePhase $issueNum
+    if ($implPhase -ne "implementation") { throw "Expected recorded phase implementation after planning->implementation, got: $implPhase" }
     # The RESCOPE leg: implementation -> planning is legal WITHOUT the forward gate
     # (spec/2745 has no commits — the backward leg is the pre-implementation rescope).
     $r = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase planning 2>&1
@@ -10866,7 +10990,9 @@ Low
     if ($LASTEXITCODE -ne 0) { throw "implementation->planning rescope failed (exit $LASTEXITCODE): $rStr" }
     if ($rStr -notmatch "TRANSITIONED: implementation -> planning") { throw "Expected rescope transition, got: $rStr" }
     $st2 = Mock-IssueState $issueNum
-    if ($st2.Labels -notcontains "planning") { throw "Expected planning label after rescope, got: $($st2.Labels)" }
+    if (@($st2.Labels) -contains "planning") { throw "the rescope writes NO phase label, got: $($st2.Labels -join ',')" }
+    $rescopePhase = Get-MachinePhase $issueNum
+    if ($rescopePhase -ne "planning") { throw "Expected recorded phase planning after rescope, got: $rescopePhase" }
     # The A2A is re-seeded fresh (previous converged draft backed up), so the
     # planning cluster re-converges the NEW scope — never inherits the old one.
     $backups = Get-ChildItem $a2aDir -Filter "triage.restart-*.md" -ErrorAction SilentlyContinue
@@ -11285,7 +11411,9 @@ Test-Script "Cleanup phase: done-close gated to cleanup" {
     $arStr = if ($ar -is [array]) { $ar -join "`n" } else { "$ar" }
     if ($arStr -notmatch "AUDIT PASS -> POST-AUDIT") { throw "Expected audit->post-audit, got: $arStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "Expected post-audit label, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "post-audit") { throw "audit-record writes NO phase label, got: $($st.Labels -join ',')" }
+    $gatePostPhase = Get-MachinePhase $issueNum
+    if ($gatePostPhase -ne "post-audit") { throw "Expected recorded phase post-audit, got: $gatePostPhase" }
     # Done-close from post-audit is ALSO blocked (only cleanup closes).
     $blockedPost = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $blockedPostStr = if ($blockedPost -is [array]) { $blockedPost -join "`n" } else { "$blockedPost" }
@@ -11307,15 +11435,19 @@ Test-Script "Cleanup phase: done-close gated to cleanup" {
     $poutStr = if ($pout -is [array]) { $pout -join "`n" } else { "$pout" }
     if ($poutStr -notmatch "TRANSITIONED: post-audit -> cleanup") { throw "Expected post-audit -> cleanup, got: $poutStr" }
     $stC = Mock-IssueState $issueNum
-    if ($stC.Labels -notcontains "cleanup") { throw "Expected cleanup label, got: $($stC.Labels)" }
-    # Now the done-label succeeds from cleanup.
+    if (@($stC.Labels) -contains "cleanup") { throw "post-audit -> cleanup writes NO phase label, got: $($stC.Labels -join ',')" }
+    $gateCleanupPhase = Get-MachinePhase $issueNum
+    if ($gateCleanupPhase -ne "cleanup") { throw "Expected recorded phase cleanup, got: $gateCleanupPhase" }
+    # Now the done close succeeds from cleanup (R-4.1: the machine closes the issue).
     $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
-    if ($closeStr -notmatch "labeled done") { throw "Expected labeled-done from cleanup, got: $closeStr" }
+    if ($closeStr -notmatch "CLEANUP -> DONE") { throw "Expected the cleanup done close from cleanup, got: $closeStr" }
     $st2 = Mock-IssueState $issueNum
-    if ($st2.State -ne "OPEN") { throw "Expected OPEN (human closes manually), got state $($st2.State)" }
-    if ($st2.Labels -notcontains "done") { throw "Expected done label, got: $($st2.Labels)" }
-    return "cleanup phase: done-label gated to cleanup, audit->post-audit->cleanup->done (open) works"
+    if ($st2.State -ne "CLOSED") { throw "the machine closes the issue at done (R-4.1), got state $($st2.State)" }
+    if (@($st2.Labels) -contains "done") { throw "the done close writes NO phase label, got: $($st2.Labels -join ',')" }
+    $gateDonePhase = Get-MachinePhase $issueNum
+    if ($gateDonePhase -ne "done") { throw "Expected recorded phase done, got: $gateDonePhase" }
+    return "cleanup phase: done-close gated to cleanup, audit->post-audit->cleanup->done (closed) works"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
     if ($refsBackup -and (Test-Path -LiteralPath $refsBackup)) { Copy-Item -LiteralPath $refsBackup -Destination $refs -Force; Remove-Item -LiteralPath $refsBackup -Force -ErrorAction SilentlyContinue }
@@ -11373,8 +11505,9 @@ Test-Script "machine close: done is earned by an on-trunk commit + a comment nam
     if ($offOutStr -notmatch "NOT reachable from") { throw "an off-trunk commit must be refused naming the trunk, got: $offOutStr" }
     $global:LASTEXITCODE = 0
     $stOff = Mock-IssueState $issueNum
-    if ($stOff.Labels -contains "done") { throw "an OFF-TRUNK commit closed the issue as done" }
     if ($stOff.State -ne "OPEN") { throw "a refused machine close must leave the issue OPEN, got $($stOff.State)" }
+    $offPhase = Get-MachinePhase $issueNum
+    if ($offPhase -ne "backlog") { throw "an OFF-TRUNK refusal must leave the recorded phase backlog, got: $offPhase" }
     # (3) ON-TRUNK but with NO comment naming it: the second proof is the record.
     Remove-Item -LiteralPath $offTrunk -Force -ErrorAction SilentlyContinue
     $noEv = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done --maint $onTrunk 2>&1
@@ -11386,7 +11519,7 @@ Test-Script "machine close: done is earned by an on-trunk commit + a comment nam
     $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
     if ($badStr -notmatch "not a commit sha") { throw "a non-sha --maint must be refused, got: $badStr" }
     $global:LASTEXITCODE = 0
-    # (4) BOTH PROOFS HOLD → done, issue OPEN (the human closes it manually).
+    # (4) BOTH PROOFS HOLD → done, issue CLOSED by the machine (R-4.1).
     $evOn = Join-Path $dir "landing-on.md"
     [System.IO.File]::WriteAllText($evOn, "Landing: PR #3427 merged as $onTrunk (machine surface: the state machine + skill).", $utf8)
     & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $evOn" 2>&1 | Out-Null
@@ -11394,16 +11527,16 @@ Test-Script "machine close: done is earned by an on-trunk commit + a comment nam
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "machine close failed: $okStr" }
     if ($okStr -notmatch "MACHINE CLOSE -> DONE") { throw "expected the machine close, got: $okStr" }
-    if ($okStr -notmatch "labeled done") { throw "expected the done label, got: $okStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.State -ne "OPEN") { throw "the machine close must LEAVE THE ISSUE OPEN for the human, got $($st.State)" }
-    if ($st.Labels -notcontains "done") { throw "expected the done label, got: $($st.Labels)" }
+    if ($st.State -ne "CLOSED") { throw "the machine close CLOSES the issue (R-4.1), got $($st.State)" }
+    if ($st.Labels -notcontains "backlog") { throw "the fixture label must be unchanged by the close, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "done") { throw "the machine close writes NO phase label, got: $($st.Labels -join ',')" }
     # The terminal record is the SAME `close-issue` event every reader understands,
     # joined to the trunk commit it was earned by (never a new terminal event kind).
     $ev = Get-Content $log | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "close-issue" -and $_.attributes.closed_as -eq "done" -and $_.attributes.maint -eq $onTrunk } | Select-Object -Last 1
     if (-not $ev) { throw "no close-issue event carrying closed_as=done + maint=$onTrunk in the record" }
     if ($ev.phase -ne "backlog") { throw "the machine close must record the FROM phase (backlog), got $($ev.phase)" }
-    return "machine close: off-trunk REFUSED even with a naming comment; on-trunk without a comment REFUSED; both proofs -> done label from backlog, issue OPEN, close-issue event names maint=$onTrunk (#$issueNum)"
+    return "machine close: off-trunk REFUSED even with a naming comment; on-trunk without a comment REFUSED; both proofs -> closed done from backlog, close-issue event names maint=$onTrunk (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath $offTrunk -Force -ErrorAction SilentlyContinue
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -11445,7 +11578,7 @@ Test-Script "ad-hoc scripts surfaced at the done close (list + event + final sta
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "close-issue done failed: $outStr" }
-    if ($outStr -notmatch "labeled done") { throw "Expected labeled-done, got: $outStr" }
+    if ($outStr -notmatch "CLEANUP -> DONE") { throw "Expected the cleanup done close, got: $outStr" }
     # (1) printed inventory — exactly the three scripts, repo-relative, filtered.
     if ($outStr -notmatch "AD-HOC SCRIPTS \(3\)") { throw "Expected a 3-script inventory, got: $outStr" }
     foreach ($p in @("e2e/probe.ps1", "e2e/helper.js", "notes.TS")) {
@@ -11472,46 +11605,305 @@ Test-Script "ad-hoc scripts surfaced at the done close (list + event + final sta
   }
 }
 
-# Project Status sync — the close legs must actually apply (regression #3071).
-# The `canceled` option id (`98236657`) is ALL DIGITS; passing it with `gh`'s `-F`
-# makes gh coerce it to an Int, which GitHub rejects against the query's `String!`
-# variable ("Could not coerce value 98236657 to String") — the silent failure that
-# left #3071 stuck. `done` now maps to `Reviewing` (`df73e18b`, alphanumeric — the
-# finished spec awaits human review); `canceled` maps to `Done` (`98236657`, the
-# all-digit id), so the canceled leg carries the all-digit `-f` regression. The mock
-# `gh api graphql` simulates that `-F` inference, so the end-to-end close FAILS if
-# the machine regresses to `-F` and PASSES with the raw-string `-f`.
-Test-Script "Project status sync: done -> Reviewing, canceled -> Done (all-digit id via raw -f)" {
-  # (1) Pin the mock's `-F` coercion directly: an all-digit `-F` value against a
-  # `String!` variable is rejected (as GitHub does); the raw-string `-f` passes.
+# Project Status → phase is a ONE-TO-ONE map (#3590 R-2.1 / AC2): every phase has its
+# OWN Status name — no two phases share one and the retired collapsed names
+# (`Coding`, `Reviewing`, `E2E`) are gone. Part (a) below is a SET-EQUALITY read of
+# `project.status_by_phase`; part (b) drives one issue through every phase and reads
+# the mock GraphQL journal (`Mock-ProjectStatusJournal`) to prove the sync applied the
+# phase's OWN Status NAME end to end. The #3071 `-F` coercion pins are KEPT — an
+# all-digit option value must still travel as a raw `-f` string.
+Test-Script "AC2 status_by_phase: the nine-name 1:1 map is a SET (no shared/legacy names)" {
+  $cfg = Get-Content ".opencode/pipeline.json" -Raw | ConvertFrom-Json
+  if ($null -eq $cfg.project.status_by_phase) { throw "project.status_by_phase is absent from pipeline.json" }
+  $keys = @($cfg.project.status_by_phase.PSObject.Properties.Name)
+  $expectedKeys = @("backlog", "planning", "implementation", "testing", "audit", "post-audit", "cleanup", "done", "canceled")
+  $missingKeys = @($expectedKeys | Where-Object { $keys -notcontains $_ })
+  $extraKeys = @($keys | Where-Object { $expectedKeys -notcontains $_ })
+  if ($missingKeys.Count -ne 0) { throw "status_by_phase is missing key(s): $($missingKeys -join ',')" }
+  if ($extraKeys.Count -ne 0) { throw "status_by_phase carries unexpected key(s): $($extraKeys -join ',')" }
+  $names = @($keys | ForEach-Object { $cfg.project.status_by_phase.$_ })
+  $expectedNames = @("Backlog", "Planning", "Implementation", "Testing", "Audit", "Post-audit", "Cleanup", "Done", "Canceled")
+  $missingNames = @($expectedNames | Where-Object { $names -notcontains $_ })
+  if ($missingNames.Count -ne 0) { throw "status_by_phase does not carry the nine binding names; missing: $($missingNames -join ',')" }
+  $distinct = @($names | Sort-Object -Unique)
+  if ($distinct.Count -ne $names.Count) { throw "two phases share a Status NAME (not 1:1): $($names -join ',')" }
+  foreach ($legacy in @("Coding", "Reviewing", "E2E")) {
+    if ($names -contains $legacy) { throw "the retired collapsed Status name '$legacy' survives in status_by_phase" }
+  }
+  if ($cfg.project.phases) { throw "the retired project.phases map survives in pipeline.json" }
+  if ($cfg.label_to_phase) { throw "the retired label_to_phase map survives in pipeline.json" }
+  # The #3071 `-F` coercion pins (kept): an all-digit `-F` value against a `String!`
+  # variable is rejected (as GitHub does); the raw-string `-f` passes.
   & rust-script $ps --action mock-gh --ghargs 'api graphql -f query=query($o:String!){updateProjectV2ItemFieldValue} -F o=98236657' 2>&1 | Out-Null
   if ($LASTEXITCODE -eq 0) { throw "mock graphql must reject an all-digit -F value against a String! variable (the #3071 bug)" }
   $global:LASTEXITCODE = 0
   $okGql = & rust-script $ps --action mock-gh --ghargs 'api graphql -f query=query($o:String!){updateProjectV2ItemFieldValue} -f o=98236657' 2>&1
   if ($LASTEXITCODE -ne 0) { throw "mock graphql must accept the raw-string -f value, got: $okGql" }
   $global:LASTEXITCODE = 0
-  # (2) End-to-end done-close: `done` now maps to `Reviewing` (alphanumeric id); the
-  # close must apply it and must NOT record a sync failure. Drive an issue straight to
-  # a done-closeable state (label `cleanup` + a success `## Audit Verdict` + a live-policy
-  # PASS verdict).
-  $url = Mock-IssueCreate "temp: project-status done sync" "project status scratch" "cleanup"
+  return "AC2: status_by_phase is the 9-name 1:1 set (no shared/legacy names); -F coercion pins kept"
+}
+# AC2 (b): the sync applies each phase's OWN Status NAME, end to end. ONE issue is
+# driven through every phase and the mock GraphQL journal is read at each step
+# (`Mock-ProjectStatusJournal`): the `update` line's `status` must be the phase NAME
+# the map binds — never a collapsed legacy name, never another phase's name.
+Test-Script "AC2 per-phase journal: each transition applies its own Status NAME (end-to-end)" {
+  $url = Mock-IssueCreate "temp: status map chain" "status map chain scratch" "" "planning"
   if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
   $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  # (3) End-to-end canceled-close: `canceled` maps to the all-digit `Done` id
-  # (`98236657`); the close must apply it via raw `-f` and must NOT record a failure.
-  # (canceled is allowed from any non-done phase — no verdict/cleanup setup needed.)
-  $curl = Mock-IssueCreate "temp: project-status canceled sync" "canceled scratch" ""
+  # A canceled leg on a SECOND issue covers the `canceled -> Canceled` binding.
+  $curl = Mock-IssueCreate "temp: status map cancel" "status map cancel scratch" ""
   $global:LASTEXITCODE = 0
   $curlStr = if ($curl -is [array]) { $curl -join "" } else { "$curl" }
-  $cm = [regex]::Match($curlStr, "issues/(\d+)")
-  if (-not $cm.Success) { throw "Could not parse issue number from: $curlStr" }
-  $cancelNum = [int]$cm.Groups[1].Value
+  $cancelNum = [int][regex]::Match($curlStr, "issues/(\d+)").Groups[1].Value
   $dir = ".opencode/tmp/$issueNum"
-  $log = (Mock-IssueLog $issueNum)
-  $clog = (Mock-IssueLog $cancelNum)
+  $refs = "docs/agentic-pipeline/playbooks/references.md"
+  $refsBackup = Join-Path $env:TEMP ("refs-" + [Guid]::NewGuid().ToString("N") + ".md")
+  Copy-Item -LiteralPath $refs -Destination $refsBackup -Force
+  try {
+    # (1) planning -> implementation (needs the converged A2A deliverable).
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $a2a = "$dir/triage.md"
+    $plan = @(
+      "# Implementation Plan #$issueNum - status map chain",
+      "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch",
+      "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| REQ-1 | widget | pass | none |",
+      "", "## Summary", "goal",
+      "", "## Staffing Plan", "1 developer",
+      "", "## Deployment Notes", "none",
+      "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "",
+      "", "## Convergence: agreed", ""
+    ) -join "`n"
+    [System.IO.File]::WriteAllText($a2a, $plan, [System.Text.UTF8Encoding]::new($false))
+    $t2 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $t2s = if ($t2 -is [array]) { $t2 -join "`n" } else { "$t2" }
+    if ($LASTEXITCODE -ne 0) { throw "planning->implementation failed: $t2s" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Implementation") { throw "implementation must journal Status 'Implementation', got: $($u[-1].status)" }
+    # (2) implementation -> testing (spec branch present with commits beyond main).
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --action mock-commit --branch "spec/$issueNum" --commits 2 2>&1 | Out-Null
+    $t3 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase testing 2>&1
+    $t3s = if ($t3 -is [array]) { $t3 -join "`n" } else { "$t3" }
+    if ($LASTEXITCODE -ne 0) { throw "implementation->testing failed: $t3s" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Testing") { throw "testing must journal Status 'Testing', got: $($u[-1].status)" }
+    # (3) testing -> audit (the PASS verdict; the spec PR already exists from ->testing).
+    [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1 | Out-Null
+    $t4 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase audit 2>&1
+    $t4s = if ($t4 -is [array]) { $t4 -join "`n" } else { "$t4" }
+    if ($LASTEXITCODE -ne 0) { throw "testing->audit failed: $t4s" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Audit") { throw "audit must journal Status 'Audit', got: $($u[-1].status)" }
+    # (4) audit -> post-audit (audit-record success).
+    $ar = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict success --reason "ok" 2>&1
+    $ars = if ($ar -is [array]) { $ar -join "`n" } else { "$ar" }
+    if ($ars -notmatch "AUDIT PASS -> POST-AUDIT") { throw "audit-record must reach post-audit, got: $ars" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Post-audit") { throw "post-audit must journal Status 'Post-audit', got: $($u[-1].status)" }
+    # (5) post-audit -> cleanup (the Curator's lesson + the merged SPEC MAINT PR).
+    & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: status-map chain lesson" 2>&1 | Out-Null
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum $MaintAll
+    & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1 | Out-Null
+    $t5 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase cleanup 2>&1
+    $t5s = if ($t5 -is [array]) { $t5 -join "`n" } else { "$t5" }
+    if ($LASTEXITCODE -ne 0) { throw "post-audit->cleanup failed: $t5s" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Cleanup") { throw "cleanup must journal Status 'Cleanup', got: $($u[-1].status)" }
+    # (6) cleanup -> done (the machine close).
+    $cl = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $cls = if ($cl -is [array]) { $cl -join "`n" } else { "$cl" }
+    if ($LASTEXITCODE -ne 0) { throw "cleanup done-close failed: $cls" }
+    $u = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($u[-1].status -ne "Done") { throw "done must journal Status 'Done', got: $($u[-1].status)" }
+    # (7) canceled -> Canceled (the second issue closes as canceled).
+    $cc = & rust-script $ps --issue $cancelNum --agent orchestrator --action close-issue --to-phase canceled 2>&1
+    $ccs = if ($cc -is [array]) { $cc -join "`n" } else { "$cc" }
+    if ($LASTEXITCODE -ne 0) { throw "canceled close failed: $ccs" }
+    $uc = @(Mock-ProjectStatusJournal $cancelNum | Where-Object { $_.op -eq "update" })
+    if ($uc.Count -eq 0 -or $uc[-1].status -ne "Canceled") { throw "canceled must journal Status 'Canceled', got: $(@($uc | ForEach-Object { $_.status }) -join ',')" }
+    return "AC2: implementation/testing/audit/post-audit/cleanup/done journal their own names; canceled -> Canceled (#$issueNum/#$cancelNum)"
+  } finally {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    if ($refsBackup -and (Test-Path -LiteralPath $refsBackup)) { Copy-Item -LiteralPath $refsBackup -Destination $refs -Force; Remove-Item -LiteralPath $refsBackup -Force -ErrorAction SilentlyContinue }
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    Mock-Cleanup $cancelNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC1 (R-1.1-R-1.3): the phase is read from the RECORDED event log, never from a label.
+# Leg 1 removes EVERY label from a labelled issue and asserts the resolved phase is
+# unchanged; leg 2 gives a LABELLED issue NO record at all and asserts it resolves
+# `backlog` — the defect world (a label resolver) would read the label in both legs.
+Test-Script "AC1 phase is read from the record, not labels (labels removed / log absent)" {
+  $url = Mock-IssueCreate "temp: ac1 labelled" "ac1 labelled scratch" "ready-for-dev"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $url2 = Mock-IssueCreate "temp: ac1 no record" "ac1 no-record scratch" "planning"
+  $global:LASTEXITCODE = 0
+  $url2Str = if ($url2 -is [array]) { $url2 -join "" } else { "$url2" }
+  $noLogNum = [int][regex]::Match($url2Str, "issues/(\d+)").Groups[1].Value
+  try {
+    # Leg 1 — the seeded issue carries BOTH the label and the record.
+    $before = Mock-IssueState $issueNum
+    if (@($before.Labels) -notcontains "ready-for-dev") { throw "leg 1 fixture must carry the label, got: $($before.Labels -join ',')" }
+    $p0 = Get-MachinePhase $issueNum
+    if ($p0 -ne "implementation") { throw "leg 1 seeded phase must be implementation, got: $p0" }
+    # Remove EVERY label through the mock, then read back the EMPTY set FIRST (a drive
+    # that removed nothing would read the labelled world and pass vacuously).
+    & rust-script $ps --action mock-gh --ghargs "issue edit $issueNum --remove-label ready-for-dev" 2>&1 | Out-Null
+    $global:LASTEXITCODE = 0
+    $after = Mock-IssueState $issueNum
+    if (@($after.Labels).Count -ne 0) { throw "the label-removal drive left labels: $($after.Labels -join ',')" }
+    $p1 = Get-MachinePhase $issueNum
+    if ($p1 -ne $p0) { throw "removing every label changed the resolved phase ($p0 -> $p1)" }
+    if ($p1 -ne "implementation") { throw "leg 1 must still read implementation, got: $p1" }
+    # Leg 2 — a LABELLED issue with NO record resolves `backlog`.
+    Remove-Item (Mock-IssueLog $noLogNum) -Force -ErrorAction SilentlyContinue
+    $noLog = Mock-IssueState $noLogNum
+    if (@($noLog.Labels) -notcontains "planning") { throw "leg 2 fixture must carry the label planning, got: $($noLog.Labels -join ',')" }
+    $p2 = Get-MachinePhase $noLogNum
+    if ($p2 -ne "backlog") { throw "a record-less issue must resolve backlog (the label planning must NOT drive it), got: $p2" }
+    return "AC1: labels removed -> phase unchanged (implementation); record absent -> backlog (#$issueNum/#$noLogNum)"
+  } finally {
+    Mock-Cleanup $issueNum
+    Mock-Cleanup $noLogNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC3 (R-3.1): the sync resolves the project item by issue NODE ID and the lookup MUST
+# land on a seeded item — an update on `PVTI_seed` and NO `add` line. A regression to a
+# project-wide first-100 scan cannot see a seeded item and would mint an add instead.
+Test-Script "AC3 node-id lookup updates the seeded item and mints NO add" {
+  $url = Mock-IssueCreate "temp: ac3 seeded item" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  Set-MockProjectItem -Issue $issueNum -ItemId "PVTI_seed"
+  try {
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "transition failed: $outStr" }
+    $j = @(Mock-ProjectStatusJournal $issueNum)
+    $upd = @($j | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -eq 0) { throw "the sync recorded no update line for the seeded item" }
+    if ($upd[-1].itemId -ne "PVTI_seed") { throw "the update must target the SEEDED item PVTI_seed, got: $($upd[-1].itemId)" }
+    if ($upd[-1].status -ne "Planning") { throw "the seeded-item update must carry Status 'Planning', got: $($upd[-1].status)" }
+    $add = @($j | Where-Object { $_.op -eq "add" })
+    if ($add.Count -ne 0) { throw "a seeded item must NOT be added (the node-id lookup missed it): $($add[0].itemId)" }
+    foreach ($o in @($j | ForEach-Object { $_.op } | Sort-Object -Unique)) {
+      if (@("project-items", "status-field", "add", "update") -notcontains $o) { throw "unexpected journal op: $o" }
+    }
+    return "AC3: node-id lookup updated seeded item PVTI_seed, no add (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "project-items.json") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC3 (R-3.2/R-3.3): a forced sync failure prints the binding literal, records a
+# `state_machine.failure` with `site=sync-project-status` + the resolved Status name,
+# and NEVER corrupts the phase (the `phase.started` anchor is written regardless).
+Test-Script "AC3 forced sync failure surfaces + records, phase still advances" {
+  $url = Mock-IssueCreate "temp: ac3 forced fail" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $env:FREDO_MOCK_GRAPHQL_FAIL = "1"
+  try {
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "a sync failure must never abort the phase action, got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -notmatch "PROJECT STATUS SYNC FAILED:") { throw "expected the PROJECT STATUS SYNC FAILED: literal, got: $outStr" }
+    if ($outStr -match "skipping") { throw "the retired silent-skip text must be gone, got: $outStr" }
+    $fail = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fail.Count -eq 0) { throw "no state_machine.failure with site=sync-project-status was recorded" }
+    if ($fail[-1].attributes.status -ne "Planning") { throw "the recorded failure must carry the resolved Status name, got: $($fail[-1].attributes.status)" }
+    if ($fail[-1].attributes.phase -ne "planning") { throw "the recorded failure must carry the phase, got: $($fail[-1].attributes.phase)" }
+    $phase = Get-MachinePhase $issueNum
+    if ($phase -ne "planning") { throw "the phase must still advance on a sync failure, got: $phase" }
+    return "AC3: forced failure prints the literal, records site/status, phase still advances (#$issueNum)"
+  } finally {
+    $env:FREDO_MOCK_GRAPHQL_FAIL = $null
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC3 (R-3.2): the done sync fails LOUDLY when the Status field has no `Done` option —
+# the literal names the missing option and the failure is recorded (never a silent skip).
+Test-Script "AC3 the done sync fails loudly when the Status field lacks the Done option" {
+  $url = Mock-IssueCreate "temp: ac3 missing done" "ac3 missing-done scratch" "cleanup"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $opts = Mock-StorePath "project-status-options.json"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1 | Out-Null
+    [System.IO.File]::WriteAllText("$dir/decision.md", "## Audit Verdict`n`nVerdict: **SUCCESS**`n`n*Authored by Auditor*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $dir/decision.md" 2>&1 | Out-Null
+    # The Status field has every binding name EXCEPT `Done`.
+    $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
+    $seed += '{"id":"opt-backlog","name":"Backlog"},{"id":"opt-planning","name":"Planning"},'
+    $seed += '{"id":"opt-implementation","name":"Implementation"},{"id":"opt-testing","name":"Testing"},'
+    $seed += '{"id":"opt-audit","name":"Audit"},{"id":"opt-post-audit","name":"Post-audit"},'
+    $seed += '{"id":"opt-cleanup","name":"Cleanup"},{"id":"opt-canceled","name":"Canceled"}]}'
+    [System.IO.File]::WriteAllText($opts, $seed, [System.Text.UTF8Encoding]::new($false))
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "the close must survive a failed done sync, got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -notmatch "PROJECT STATUS SYNC FAILED:") { throw "expected the PROJECT STATUS SYNC FAILED: literal, got: $outStr" }
+    if ($outStr -notmatch "Done") { throw "the failure reason must name the missing 'Done' option, got: $outStr" }
+    $fail = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fail.Count -eq 0) { throw "the missing-Done failure must be recorded, not silent" }
+    if ($fail[-1].attributes.status -ne "Done") { throw "the recorded failure must carry Status 'Done', got: $($fail[-1].attributes.status)" }
+    $st = Mock-IssueState $issueNum
+    if ($st.State -ne "CLOSED") { throw "the close still completes despite the failed sync, got state $($st.State)" }
+    return "AC3: a Status field without 'Done' fails the done sync loudly (#$issueNum)"
+  } finally {
+    Remove-Item $opts -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC4 (R-4.1/R-4.2): the closed item keeps Status `Done` and the machine applies NO
+# archive — no archive op appears in the project journal, and no archive verb exists
+# in the machine source.
+Test-Script "AC4 done close keeps Status Done and applies NO archive op" {
+  $src = Get-MachineSource
+  if ($src -match "archiveProjectV2Item") { throw "the machine gained an archiveProjectV2Item path (AC4 forbids it)" }
+  if ($src -match "item-archive") { throw "the machine gained a `gh project item-archive` path (AC4 forbids it)" }
+  $url = Mock-IssueCreate "temp: ac4 no archive" "ac4 no-archive scratch" "cleanup"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
   try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
@@ -11521,29 +11913,87 @@ Test-Script "Project status sync: done -> Reviewing, canceled -> Done (all-digit
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "close-issue done failed: $outStr" }
-    if ($outStr -notmatch "labeled done") { throw "Expected labeled-done, got: $outStr" }
-    if ($outStr -notmatch "\[project-status\] #$issueNum") { throw "Expected the done Status sync to run, got: $outStr" }
-    if ($outStr -notmatch "Status 'Reviewing'") { throw "Expected the done Status sync to set 'Reviewing', got: $outStr" }
-    if ($outStr -match "sync failed") { throw "done Status sync must not fail: $outStr" }
-    # A failed sync is recorded in the event log; a clean success leaves no such event.
-    if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'sync-project-status' -ErrorAction SilentlyContinue)) {
-      throw "done Status sync recorded a failure event"
+    $st = Mock-IssueState $issueNum
+    if ($st.State -ne "CLOSED") { throw "the machine closes the issue at done (R-4.1), got state $($st.State)" }
+    $j = @(Mock-ProjectStatusJournal $issueNum)
+    $upd = @($j | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -eq 0 -or $upd[-1].status -ne "Done") { throw "the closed item must keep Status 'Done', got: $(@($upd | ForEach-Object { $_.status }) -join ',')" }
+    foreach ($o in @($j | ForEach-Object { $_.op } | Sort-Object -Unique)) {
+      if (@("project-items", "status-field", "add", "update") -notcontains $o) { throw "an archive op appeared in the project journal: $o" }
     }
-    # Canceled leg: the all-digit `Done` id must go as a raw string.
-    $cout = & rust-script $ps --issue $cancelNum --agent orchestrator --action close-issue --to-phase canceled 2>&1
-    $coutStr = if ($cout -is [array]) { $cout -join "`n" } else { "$cout" }
-    if ($LASTEXITCODE -ne 0) { throw "close-issue canceled failed: $coutStr" }
-    if ($coutStr -notmatch "\[project-status\] #$cancelNum") { throw "Expected the canceled Status sync to run, got: $coutStr" }
-    if ($coutStr -notmatch "Status 'Done'") { throw "Expected the canceled Status sync to APPLY the all-digit 'Done' id (raw-string -f), got: $coutStr" }
-    if ($coutStr -match "sync failed") { throw "canceled Status sync must not fail - the all-digit option id must go as a raw string: $coutStr" }
-    if ((Test-Path $clog) -and (Select-String -Path $clog -Pattern 'sync-project-status' -ErrorAction SilentlyContinue)) {
-      throw "canceled Status sync recorded a failure event - the option id was not sent as a raw string"
-    }
-    return "done -> Reviewing, canceled -> Done (all-digit id via -f, no silent failure) (#$issueNum/#$cancelNum)"
+    return "AC4: done close keeps Status 'Done', no archive op, issue CLOSED (#$issueNum)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
-    Mock-Cleanup $cancelNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# AC5 (R-5.1): NO machine write path applies a phase label. After create-issue, a
+# transition, an audit-record and a close: the mock issue's label set stays empty and
+# the mock `gh issue edit` journal carries NO label-only invocation (a phase-label
+# write would be a `gh issue edit --add-label`/`--remove-label`, journaled title=false
+# body=false, and visible as a label on the issue).
+Test-Script "AC5 create/transition/audit-record/close write NO phase label" {
+  # Leg A — the machine `create-issue` action applies NO phase label.
+  $url = Mock-IssueCreate "temp: ac5 create" "ac5 create scratch" ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  # Leg B — an issue seeded in `testing` (empty label) drives transition/audit-record/close.
+  $url2 = Mock-IssueCreate "temp: ac5 chain" "ac5 chain scratch" "" "testing"
+  $global:LASTEXITCODE = 0
+  $url2Str = if ($url2 -is [array]) { $url2 -join "" } else { "$url2" }
+  $chainNum = [int][regex]::Match($url2Str, "issues/(\d+)").Groups[1].Value
+  $dir = ".opencode/tmp/$chainNum"
+  $createdNum = 0
+  $intake = ".opencode/tmp/ac5-intake.md"
+  try {
+    New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
+    [System.IO.File]::WriteAllText($intake, "## Title`nAC5 scratch`n## Problem / Why now`nP`n## Intended users`nU`n## Proposed behavior / Scope`nS`n## Success metrics`nM`n## Acceptance criteria`n- [ ] 1. x`n## Out of scope`nO`n## Priority`nP1", [System.Text.UTF8Encoding]::new($false))
+    $cr = & rust-script $ps --agent product-owner --action create-issue --title "temp: ac5 created" --body-file $intake --issue-type backlog 2>&1
+    $crStr = if ($cr -is [array]) { $cr -join "`n" } else { "$cr" }
+    if ($LASTEXITCODE -ne 0) { throw "create-issue failed: $crStr" }
+    $createdNum = [int][regex]::Match($crStr, "issues/(\d+)").Groups[1].Value
+    $stCreated = Mock-IssueState $createdNum
+    if (@($stCreated.Labels).Count -ne 0) { throw "create-issue wrote a phase label, got: $($stCreated.Labels -join ',')" }
+    # The chain: transition (testing -> audit), audit-record, close.
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $chainNum --agent tester --action post-comments 2>&1 | Out-Null
+    & rust-script $ps --action mock-gh --ghargs "pr create --base main --head spec/$chainNum --title t --body b" 2>&1 | Out-Null
+    $t = & rust-script $ps --issue $chainNum --agent orchestrator --action transition --to-phase audit 2>&1
+    $ts = if ($t -is [array]) { $t -join "`n" } else { "$t" }
+    if ($ts -notmatch "TRANSITIONED") { throw "testing->audit did not transition: $ts" }
+    $st1 = Mock-IssueState $chainNum
+    if (@($st1.Labels).Count -ne 0) { throw "the transition wrote a phase label, got: $($st1.Labels -join ',')" }
+    $ar = & rust-script $ps --issue $chainNum --agent auditor --action audit-record --verdict success --reason "ok" 2>&1
+    $ars = if ($ar -is [array]) { $ar -join "`n" } else { "$ar" }
+    if ($ars -notmatch "AUDIT PASS -> POST-AUDIT") { throw "audit-record did not reach post-audit: $ars" }
+    $st2 = Mock-IssueState $chainNum
+    if (@($st2.Labels).Count -ne 0) { throw "audit-record wrote a phase label, got: $($st2.Labels -join ',')" }
+    $c = & rust-script $ps --issue $chainNum --agent orchestrator --action close-issue --to-phase canceled 2>&1
+    $cs = if ($c -is [array]) { $c -join "`n" } else { "$c" }
+    if ($LASTEXITCODE -ne 0) { throw "canceled close failed: $cs" }
+    $st3 = Mock-IssueState $chainNum
+    if (@($st3.Labels).Count -ne 0) { throw "the close wrote a phase label, got: $($st3.Labels -join ',')" }
+    # No `gh issue edit` journal line may be a LABEL-ONLY invocation (a phase-label write).
+    foreach ($n in @($issueNum, $createdNum, $chainNum)) {
+      foreach ($call in @(Mock-IssueEditCalls $n)) {
+        if (-not $call.title -and -not $call.body) { throw "a label-only 'gh issue edit' invocation was journaled for #$n (a phase-label write)" }
+      }
+    }
+    return "AC5: create/transition/audit-record/close wrote NO phase label (#$createdNum/#$chainNum)"
+  } finally {
+    Remove-Item $intake -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$chainNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$chainNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$chainNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    if ($createdNum) { Mock-Cleanup $createdNum }
+    Mock-Cleanup $chainNum
     $global:LASTEXITCODE = 0
   }
 }
@@ -11585,15 +12035,17 @@ Test-Script "Reopen removed: done -> planning is refused (terminal)" {
     if ($poutStr -notmatch "TRANSITIONED: post-audit -> cleanup") { throw "Expected post-audit -> cleanup, got: $poutStr" }
     $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
-    if ($closeStr -notmatch "labeled done") { throw "Expected labeled-done, got: $closeStr" }
+    if ($closeStr -notmatch "CLEANUP -> DONE") { throw "Expected the cleanup done close, got: $closeStr" }
     # The reopen leg was REMOVED: `done` is terminal — the transition is illegal.
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase planning 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($outStr -notmatch "illegal transition done -> planning") { throw "Expected the removed reopen leg to be refused, got: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "done") { throw "done label must remain after the refused transition, got: $($st.Labels)" }
-    if ($st.Labels -contains "planning") { throw "planning label must NOT be applied, got: $($st.Labels)" }
-    return "reopen removed: done -> planning refused, done label intact (#$issueNum)"
+    if (@($st.Labels) -contains "done") { throw "the close writes NO phase label, got: $($st.Labels -join ',')" }
+    if (@($st.Labels) -contains "planning") { throw "a refused transition writes NO phase label, got: $($st.Labels -join ',')" }
+    $reopenPhase = Get-MachinePhase $issueNum
+    if ($reopenPhase -ne "done") { throw "done must remain the recorded phase after the refused reopen, got: $reopenPhase" }
+    return "reopen removed: done -> planning refused, recorded phase done intact (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
     if ($refsBackup -and (Test-Path -LiteralPath $refsBackup)) { Copy-Item -LiteralPath $refsBackup -Destination $refs -Force; Remove-Item -LiteralPath $refsBackup -Force -ErrorAction SilentlyContinue }
@@ -11844,7 +12296,9 @@ Test-Script "testing->implementation human-authorized rework bypasses the eviden
     if ($okStr -notmatch "TRANSITIONED: testing -> implementation") { throw "Expected testing->implementation, got: $okStr" }
     if ($okStr -notmatch "HUMAN-AUTHORIZED REWORK") { throw "Expected human-authorized marker, got: $okStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "ready-for-dev") { throw "expected ready-for-dev after rework, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "ready-for-dev") { throw "testing->implementation writes NO phase label, got: $($st.Labels -join ',')" }
+    $reworkPhase = Get-MachinePhase $issueNum
+    if ($reworkPhase -ne "implementation") { throw "Expected recorded phase implementation after the rework, got: $reworkPhase" }
     $authEv = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "human.authorization" } | Select-Object -Last 1
     if (-not $authEv) { throw "no human.authorization event recorded" }
     if ($authEv.attributes.authorizationRef -ne $authRef) { throw "human.authorization must record the provenance ref, got: $($authEv.attributes.authorizationRef)" }
@@ -14378,7 +14832,10 @@ Test-Script "post-audit -> cleanup requires the merged SPEC MAINT PR" {
     $blockedStr = if ($blocked -is [array]) { $blocked -join "`n" } else { "$blocked" }
     if ($blockedStr -notmatch "no merged SPEC MAINT PR recorded") { throw "Expected merged-gate block, got: $blockedStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "issue must stay post-audit after the blocked transition, got: $($st.Labels)" }
+    if (@($st.Labels) -contains "post-audit") { throw "the fixture label must be unchanged, got: $($st.Labels -join ',')" }
+    if ($st.Labels -notcontains "audit") { throw "the fixture label 'audit' must be unchanged, got: $($st.Labels)" }
+    $gateBlockPhase = Get-MachinePhase $issueNum
+    if ($gateBlockPhase -ne "post-audit") { throw "a blocked transition must leave the recorded phase post-audit, got: $gateBlockPhase" }
     # Once the SPEC MAINT PR merges through the reviewed route (no --admin), the same
     # transition succeeds. ST-1: the covering `docs` leg must be green.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
@@ -14489,7 +14946,9 @@ Test-Script "post-audit->testing fails CLOSED when the spec branch is lost (no m
     if ($outStr -notmatch "missing on origin and no merged spec PR") { throw "Expected the lost-branch refusal, got: $outStr" }
     if ($outStr -match "No commits between") { throw "must not attempt gh pr create on a lost branch: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "issue must stay post-audit after the failed transition, got: $($st.Labels)" }
+    $lostPhase = Get-MachinePhase $issueNum
+    if ($lostPhase -ne "post-audit") { throw "a failed transition must leave the recorded phase post-audit, got: $lostPhase" }
+    if (@($st.Labels).Count -ne 1 -or $st.Labels[0] -ne "post-audit") { throw "a failed transition must leave the label set unchanged, got: $($st.Labels -join ',')" }
     if (Test-Path (Mock-StorePath "refs\spec\$issueNum")) { throw "a lost branch must NOT be invented on origin" }
     return "lost spec branch refusal: post-audit->testing fails closed with an actionable message (#$issueNum)"
   } finally {
@@ -14736,7 +15195,9 @@ Test-Script "measurement: a fetch failure is UNKNOWN, never the 'developer must 
     # And it must say what it is not, so an operator does not re-dispatch a developer.
     if ($outStr -notmatch "MEASUREMENT failure") { throw "the UNKNOWN arm must label itself a measurement failure; got: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -contains "testing") { throw "the transition must NOT have moved on an unmeasured gate" }
+    if (@($st.Labels) -contains "testing") { throw "the transition must write NO phase label on an unmeasured gate" }
+    $unmeasuredPhase = Get-MachinePhase $issueNum
+    if ($unmeasuredPhase -ne "implementation") { throw "the transition must NOT have moved on an unmeasured gate, got: $unmeasuredPhase" }
     return "fetch failure -> UNKNOWN (names the step), never '$pushTok'"
   } finally {
     Remove-Item $flag -Force -ErrorAction SilentlyContinue
@@ -16549,9 +17010,12 @@ Test-Script "close-issue done after prune: a merged spec closes (head read from 
     $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
     if ($closeStr -match "served commit \(\)") { throw "the guard compared the verdict against an EMPTY intended commit: $closeStr" }
     if ($LASTEXITCODE -ne 0) { throw "close after prune must succeed, got exit ${LASTEXITCODE}: $closeStr" }
-    if ($closeStr -notmatch "labeled done") { throw "expected 'labeled done', got: $closeStr" }
+    if ($closeStr -notmatch "CLEANUP -> DONE") { throw "expected the cleanup done close, got: $closeStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "done") { throw "expected the done label, got: $($st.Labels)" }
+    if ($st.State -ne "CLOSED") { throw "the machine closes the issue at done (R-4.1), got $($st.State)" }
+    if (@($st.Labels) -contains "done") { throw "the done close writes NO phase label, got: $($st.Labels -join ',')" }
+    $pruneDonePhase = Get-MachinePhase $issueNum
+    if ($pruneDonePhase -ne "done") { throw "Expected recorded phase done, got: $pruneDonePhase" }
     return "prune-then-close succeeds on a merged spec (#$issueNum); merged-PR head used as the anchor"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
@@ -16589,7 +17053,9 @@ Test-Script "close-issue done after prune: a superseded-head verdict still fails
     if ($closeStr -notmatch "MERGED spec PR") { throw "expected the merged-head refusal, got: $closeStr" }
     if ($closeStr -notmatch "aaaa1111") { throw "the refusal must name the merged head it compared against, got: $closeStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -contains "done") { throw "a superseded-head verdict must NOT close as done" }
+    if ($st.State -eq "CLOSED") { throw "a superseded-head verdict must NOT close as done" }
+    $supersededPhase = Get-MachinePhase $issueNum
+    if ($supersededPhase -eq "done") { throw "a superseded-head verdict must NOT advance the recorded phase to done" }
     return "superseded-head verdict still fails at close; the merged head is named (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
@@ -16729,7 +17195,9 @@ Test-Script "close guard: a genuine product change between the oids still refuse
     if ($closeStr -notmatch [regex]::Escape($changedProduct)) { throw "the refusal must NAME the changed product path ($changedProduct), got: $closeStr" }
     if ($closeStr -notmatch "changed product path\(s\), 1 total") { throw "the refusal must state the changed-path count, got: $closeStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -contains "done") { throw "a genuine product change must NOT close as done" }
+    if ($st.State -eq "CLOSED") { throw "a genuine product change must NOT close as done" }
+    $changedPhase = Get-MachinePhase $issueNum
+    if ($changedPhase -eq "done") { throw "a genuine product change must NOT advance the recorded phase to done, got: $changedPhase" }
     return "pin 1: a genuine product change still refuses, naming the changed product path (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
@@ -16774,7 +17242,9 @@ Test-Script "close guard: a measurement failure takes a different path from a pr
     if ($closeStr -match "re-test at the current head") { throw "a measurement failure must not prescribe a re-test, got: $closeStr" }
     if ($closeStr -match "MEASUREMENT failure, not evidence of a product change") { } else { throw "the refusal must say it is a measurement failure, got: $closeStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -contains "done") { throw "an unmeasurable subtree must NOT close as done" }
+    if ($st.State -eq "CLOSED") { throw "an unmeasurable subtree must NOT close as done" }
+    $unmeasurablePhase = Get-MachinePhase $issueNum
+    if ($unmeasurablePhase -eq "done") { throw "an unmeasurable subtree must NOT advance the recorded phase to done, got: $unmeasurablePhase" }
     return "pin 2: exit 2 reads as a measurement failure, distinct from exit 1 CHANGED (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
@@ -16816,9 +17286,10 @@ Test-Script "close guard: fails CLOSED when the product subtree cannot be measur
     $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
     $st = Mock-IssueState $issueNum
-    # FAIL CLOSED: no `done` label, and the issue is still in cleanup (the pre-close phase).
-    if ($st.Labels -contains "done") { throw "an unmeasurable subtree must NEVER close as done (fail-open regression): $closeStr" }
-    if ($st.Labels -notcontains "cleanup") { throw "the issue must stay in cleanup when the close is refused, got: $($st.Labels)" }
+    # FAIL CLOSED: the issue is NOT closed, and it stays in cleanup (the pre-close phase).
+    if ($st.State -eq "CLOSED") { throw "an unmeasurable subtree must NEVER close as done (fail-open regression): $closeStr" }
+    $failClosedPhase = Get-MachinePhase $issueNum
+    if ($failClosedPhase -ne "cleanup") { throw "the issue must stay in cleanup when the close is refused, got: $failClosedPhase" }
     if ($closeStr -notmatch "could NOT be measured") { throw "expected the fail-closed measurement refusal, got: $closeStr" }
     return "pin 3: an unmeasurable product subtree fails CLOSED - the issue stays in cleanup (#$issueNum)"
   } finally {
@@ -16885,7 +17356,7 @@ Test-Script "composition: sync-then-verdict passes when the merge left the produ
       throw "COMPOSITION FAILURE: a descent-then-verdict sequence must PASS when the product subtree is unchanged, got: $closeStr"
     }
     if ($closeStr -match "could NOT be measured") { throw "the composition path must not report a measurement failure here, got: $closeStr" }
-    if ($closeStr -notmatch "labeled done") { throw "expected the close to succeed after the sync, got: $closeStr" }
+    if ($closeStr -notmatch "CLEANUP -> DONE") { throw "expected the close to succeed after the sync, got: $closeStr" }
     # The tolerance must SAY SO. A silent pass is indistinguishable from a check that
     # never ran — the exact reading that turned a provably-identical product subtree
     # into a refused close (#3243). The acceptance names both oids.
@@ -16893,7 +17364,9 @@ Test-Script "composition: sync-then-verdict passes when the merge left the produ
     if ($closeStr -notmatch [regex]::Escape($testedOid.Substring(0,8))) { throw "the acceptance line must name the TESTED commit it accepted, got: $closeStr" }
     if ($closeStr -notmatch [regex]::Escape($postSyncOid.Substring(0,8))) { throw "the acceptance line must name the INTENDED commit it compared against, got: $closeStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "done") { throw "the sync-then-verdict sequence must reach done, got labels: $($st.Labels)" }
+    if ($st.State -ne "CLOSED") { throw "the sync-then-verdict sequence must close the issue at done, got: $($st.State)" }
+    $compositionPhase = Get-MachinePhase $issueNum
+    if ($compositionPhase -ne "done") { throw "the sync-then-verdict sequence must reach the recorded phase done, got: $compositionPhase" }
     return "pin 4 (COMPOSITION): sync-then-verdict PASSES when the merge left the product subtree unchanged (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
@@ -17758,7 +18231,9 @@ Test-Script "Tested commit: a malformed leading token refuses and names the reco
     if ($outStr -notmatch "see-above") { throw "the refusal must NAME the recognised value, got: $outStr" }
     if ($outStr -notmatch "next line") { throw "the refusal must carry the one-line hint, got: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -contains "post-audit") { throw "a malformed Tested commit must not advance the issue" }
+    if (@($st.Labels) -contains "post-audit") { throw "a malformed Tested commit must not write a phase label" }
+    $malformedCommitPhase = Get-MachinePhase $issueNum
+    if ($malformedCommitPhase -ne "audit") { throw "a malformed Tested commit must not advance the recorded phase, got: $malformedCommitPhase" }
     return "malformed leading token refused, recognised value named, issue stayed audit (#$issueNum)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -17825,7 +18300,9 @@ Test-Script "Tested commit: markdown emphasis on the label and value still parse
     if ($ctrl.Out -notmatch "not a commit sha") { throw "a bold NON-sha must still refuse, got: $($ctrl.Out)" }
     if ($ctrl.Out -notmatch "v1\.2\.3") { throw "the refusal must NAME the trimmed token (v1.2.3), got: $($ctrl.Out)" }
     $ctrlState = Mock-IssueState $ctrl.Issue
-    if ($ctrlState.Labels -contains "post-audit") { throw "a malformed Tested commit must not advance the issue" }
+    if (@($ctrlState.Labels) -contains "post-audit") { throw "a malformed Tested commit must not write a phase label" }
+    $ctrlPhase = Get-MachinePhase $ctrl.Issue
+    if ($ctrlPhase -ne "audit") { throw "a malformed Tested commit must not advance the recorded phase, got: $ctrlPhase" }
     return "3 emphasis shapes parse through the gate; a bold non-sha still refuses and names v1.2.3"
   } finally {
     foreach ($n in $made) {
@@ -17857,8 +18334,10 @@ Test-Script "implementation->testing refuses a non-descendant spec branch (point
     if ($outStr -notmatch "does not descend from") { throw "expected the descent refusal, got: $outStr" }
     if ($outStr -notmatch "sync-spec-branch") { throw "the refusal must point at sync-spec-branch, got: $outStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "ready-for-dev") { throw "the issue must stay in implementation (label ready-for-dev), got: $($st.Labels)" }
-    if ($st.Labels -contains "testing") { throw "the testing label must not be applied, got: $($st.Labels)" }
+    if (@($st.Labels).Count -ne 1 -or $st.Labels[0] -ne "ready-for-dev") { throw "a refused implementation->testing must leave the label set unchanged, got: $($st.Labels -join ',')" }
+    if (@($st.Labels) -contains "testing") { throw "the testing label must not be applied, got: $($st.Labels -join ',')" }
+    $stalePhase = Get-MachinePhase $issueNum
+    if ($stalePhase -ne "implementation") { throw "the issue must stay in the recorded phase implementation, got: $stalePhase" }
     return "stale spec branch refused at implementation->testing with a sync-spec-branch pointer (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "spec-behind-main") -Force -ErrorAction SilentlyContinue
@@ -17891,7 +18370,9 @@ Test-Script "post-audit->cleanup refuses a non-descendant spec branch (points at
     if ($blockedStr -notmatch "does not descend from") { throw "expected the descent refusal, got: $blockedStr" }
     if ($blockedStr -notmatch "sync-spec-branch") { throw "the refusal must point at sync-spec-branch, got: $blockedStr" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "post-audit") { throw "the issue must stay post-audit, got: $($st.Labels)" }
+    if (@($st.Labels).Count -ne 1 -or $st.Labels[0] -ne "post-audit") { throw "a refused transition must leave the label set unchanged, got: $($st.Labels -join ',')" }
+    $gateDescentPhase = Get-MachinePhase $issueNum
+    if ($gateDescentPhase -ne "post-audit") { throw "the issue must stay in the recorded phase post-audit, got: $gateDescentPhase" }
     # CONTROL 1 — the refusal is CONDITIONAL: with the branch descending again the
     # descent check passes, and the leg is blocked by a DIFFERENT gate (the Curator's
     # lesson) — never by the descent message.

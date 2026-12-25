@@ -194,7 +194,8 @@ pub(crate) fn interaction_limit(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
-/// `hardening-lock-open-issues` — lock every OPEN pipeline issue.
+/// `hardening-lock-open-issues` — lock every OPEN pipeline issue (an issue whose
+/// RECORDED phase is present in `.opencode/state/issues/<N>.jsonl`; never a label match).
 pub(crate) fn hardening_lock_open_issues(a: &ActionArgs) -> anyhow::Result<()> {
     let repo = gh_repo()?;
     let json = run_gh(&["issue", "list", "--state", "open", "--json", "number,labels,title"])?;
@@ -210,9 +211,10 @@ pub(crate) fn hardening_lock_open_issues(a: &ActionArgs) -> anyhow::Result<()> {
             // The validation harness creates scratch issues titled `temp: <test>`,
             // which must stay commentable (they need comment + close during a run).
             if title.trim_start().to_ascii_lowercase().starts_with("temp:") { skipped += 1; continue; }
-            let is_pipeline = item.get("labels").and_then(|l| l.as_array())
-                .map(|a| a.iter().filter_map(|x| x["name"].as_str()).any(|n| PIPELINE_ISSUE_LABELS.contains(&n)))
-                .unwrap_or(false);
+            // A "pipeline issue" is one that HAS A RECORDED PHASE (#3590 R-5.3): the
+            // enumeration predicate is a `.opencode/state/issues/<N>.jsonl` phase anchor,
+            // never a phase label (the retired labels are no longer consulted).
+            let is_pipeline = recorded_phase(number).is_some();
             if !is_pipeline { skipped += 1; continue; }
             match lock_issue(&repo, number) {
                 Ok(()) => {

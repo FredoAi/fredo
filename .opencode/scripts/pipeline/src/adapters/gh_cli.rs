@@ -84,15 +84,6 @@ pub(crate) fn gh_api_raw_opt(args: &[String]) -> anyhow::Result<Option<String>> 
 }
 
 
-/// Pipeline-enumeration label set. An issue the state machine tracks carries one of
-/// these phase labels; `temp:` harness issues (which also may carry a label) are
-/// excluded by title, never by this set.
-pub(crate) const PIPELINE_ISSUE_LABELS: &[&str] = &[
-    "backlog", "planning", "ready-for-dev",
-    "testing", "audit", "post-audit", "cleanup", "done",
-];
-
-
 /// Lock an issue's conversation (durable per-conversation comment restriction).
 /// `lock_reason: off-topic` is the triage-chosen value — informational metadata
 /// (it does NOT gate who may comment; the lock itself does). Reached through

@@ -123,8 +123,8 @@ Per-agent dispatch briefs — the role's mandate, its phases, its tools, and the
 | 4. Testing | Tester | Verdict posted with evidence; failures re-dispatched | Execute QA Plan → attach evidence → verdict | Test report, verdict comments |
 | **Gate** | Auditor | Verdict: success, or restart phase + root cause | Audit from the record → decide → record verdict | Audit verdict |
 | 5. Post-audit | Orchestrator | Self-improvement + gate merge ran: the Curator recorded a lesson, the SPEC MAINT PR (`maint/<N>`) opened and merged, product docs synced | Dispatch the Curator + specialists → gate doc-sync → `maint-pr` (reviewed squash merge, no `--admin`) → `post-audit → cleanup` (success, gated on the merge) or `→ <phase>` (restart) | Curator lesson, merged SPEC MAINT PR |
-| 6. Cleanup | Orchestrator | Teardown done, feature labeled `done`, human review | Cleanup → human review | Closed work, final status |
-| 7. Done | Orchestrator | Feature `done`, worktrees cleaned, human review | Status updates, human review | Closed work, final status |
+| 6. Cleanup | Orchestrator | Teardown done; `close-issue --to-phase done` posts `## Final Status`, sets Status `Done` and closes the issue | Cleanup → done close | Closed work, final status |
+| 7. Done | Orchestrator | Issue recorded `done` and closed by the machine, worktrees cleaned, human review (accept/reject via `human.review`) | Human review | Closed work, final status |
 
 ---
 

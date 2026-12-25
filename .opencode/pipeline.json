@@ -5,49 +5,41 @@
   "phases": {
     "backlog": {
       "order": 0,
-      "label": "backlog",
-      "exit_guard": "Backlog issue exists with the 8 required intake sections (Title, Problem / Why now, Intended users, Proposed behavior / Scope, Success metrics, Acceptance criteria, Out of scope, Priority), label `backlog`",
+      "exit_guard": "Backlog issue exists with the 8 required intake sections (Title, Problem / Why now, Intended users, Proposed behavior / Scope, Success metrics, Acceptance criteria, Out of scope, Priority)",
       "owner": "product-owner"
     },
     "planning": {
       "order": 1,
-      "label": "planning",
       "exit_guard": "The implementation plan deliverable exists and is converged (`.opencode/tmp/<issue>/triage.md` carries all required sections + `## Convergence: agreed`) — the plan, not a GitHub Decision comment, is the planning artifact",
       "owner": "orchestrator"
     },
     "implementation": {
       "order": 2,
-      "label": "ready-for-dev",
       "exit_guard": "Spec integration branch `spec/<N>` has commits beyond main (the developer pushed)",
       "owner": "developer"
     },
     "testing": {
       "order": 3,
-      "label": "testing",
       "exit_guard": "Tester verdict (`## Tests Runs`, PASS) with live evidence per the plan's Verification policy (a `telemetry_spans` reference for live-policy plans; `> Verification policy: static` drops the live requirement)",
       "owner": "tester"
     },
     "audit": {
       "order": 4,
-      "label": "audit",
       "exit_guard": "Auditor verdict posted: success, or restart phase + improvement",
       "owner": "auditor"
     },
     "post-audit": {
       "order": 5,
-      "label": "post-audit",
       "exit_guard": "The post-audit ran: the Curator recorded the durable lesson (record-improvement — a `pipeline.improvement` event), the specialists' pipeline edits AND the product docs are synced through ONE SPEC MAINT PR (`maint-pr` — a `maint/<N>` branch merged through the reviewed no-force route, `gh pr merge --squash` with no `--admin`), and (on the success exit only) that PR MERGED. A restart exit requires neither the lesson nor the merge — the Orchestrator may dispatch the rework immediately and run curation concurrently (B4)",
       "owner": "orchestrator"
     },
     "cleanup": {
       "order": 6,
-      "label": "cleanup",
       "exit_guard": "Teardown complete: worktrees removed, stale branches pruned (spec/* kept as evidence), gitignored scratch cleaned, evidence retained, no leftover dirty state; then the feature is closed as done",
       "owner": "orchestrator"
     },
     "done": {
       "order": 7,
-      "label": "done",
       "exit_guard": "Feature closed, branches cleaned, human review initiated",
       "owner": "orchestrator"
     }
@@ -68,20 +60,9 @@
     "post-audit:testing": true
   },
 
-  "label_to_phase": {
-    "backlog": "backlog",
-    "planning": "planning",
-    "ready-for-dev": "implementation",
-    "testing": "testing",
-    "audit": "audit",
-    "post-audit": "post-audit",
-    "cleanup": "cleanup",
-    "done": "done"
-  },
-
   "issue_types": {
-    "backlog":      { "label": "backlog" },
-    "impl-plan":    { "label": "planning" }
+    "backlog":      { "start_phase": "backlog" },
+    "impl-plan":    { "start_phase": "planning" }
   },
 
   "blocked": {
@@ -91,16 +72,16 @@
   "project": {
     "id": "PVT_kwDOERTI7c4BZqwr",
     "status_field_id": "PVTSSF_lADOERTI7c4BZqwrzhUn1e0",
-    "phases": {
-      "backlog":        { "status": "Backlog",   "option_id": "f75ad846" },
-      "planning":       { "status": "Planning",  "option_id": "47fc9ee4" },
-      "implementation": { "status": "Coding",    "option_id": "d1cb6829" },
-      "testing":        { "status": "E2E",       "option_id": "07ac1d28" },
-      "audit":          { "status": "Reviewing", "option_id": "df73e18b" },
-      "post-audit":     { "status": "Reviewing", "option_id": "df73e18b" },
-      "cleanup":        { "status": "Reviewing", "option_id": "df73e18b" },
-      "done":           { "status": "Reviewing", "option_id": "df73e18b" },
-      "canceled":       { "status": "Done",      "option_id": "98236657" }
+    "status_by_phase": {
+      "backlog":        "Backlog",
+      "planning":       "Planning",
+      "implementation": "Implementation",
+      "testing":        "Testing",
+      "audit":          "Audit",
+      "post-audit":     "Post-audit",
+      "cleanup":        "Cleanup",
+      "done":           "Done",
+      "canceled":       "Canceled"
     }
   },
 

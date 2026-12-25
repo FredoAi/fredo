@@ -56,6 +56,12 @@ $ErrorActionPreference = 'Stop'
 # The five RATCHET rows were re-verified at this re-cut against the served tree and every one
 # measures its recorded value exactly (curator 23274, machinist 36387, toolsmith 16562,
 # ui-ux-expert 24149, product-owner 15030) - so there is no ratchet drift to disclose.
+# Single-row re-cut (#3590 ST-4, the successor of the stamp above): the phase-state contract
+# rewrite of product-owner.md (G-398 doc co-land for AC2/AC5/R-5.3) moved the product-owner
+# RATCHET row past its recorded value, so it is re-cut here to its re-measured size. (The same
+# capsule's orchestrator.md growth was handled by a TRIM of that playbook - it is a #3415 trim
+# TARGET, so its ceiling is unchanged; the six lowered targets are untouched.)
+#   product-owner.md       15030 -> 15376  (+346; measured 15376 - phase-state contract rewrite)
 # The SIX trimmed rows record their TARGET (the AC), so a regrowth inside the target still
 # reddens nothing below it but any growth past it does; the five ratchets record their measured
 # size, so delta=0 at this stamp and any unrecorded edit reddens.
@@ -63,14 +69,14 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = 'c6b8958140754a8ac0974fef7bf8c54c32b8cbb9'
+$MeasuredAt = 'f8102f58d2f431e2ea16762db873adaa818aa524'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
   @{ Name = 'curator.md';            Bytes = 23274 },
   @{ Name = 'developer.md';          Bytes = 30000 },
   @{ Name = 'machinist.md';          Bytes = 36387 },
   @{ Name = 'orchestrator.md';       Bytes = 40000 },
-  @{ Name = 'product-owner.md';      Bytes = 15030 },
+  @{ Name = 'product-owner.md';      Bytes = 15376 },
   @{ Name = 'qa-expert.md';          Bytes = 40000 },
   @{ Name = 'software-architect.md'; Bytes = 40000 },
   @{ Name = 'tester.md';             Bytes = 40000 },
