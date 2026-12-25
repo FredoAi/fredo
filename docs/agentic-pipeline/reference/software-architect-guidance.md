@@ -106,4 +106,14 @@ Planning is done when the technical section is written under your `## Software A
   added a command module inside a directory a pin scans for a forbidden token, the briefs bounded
   verification to `cargo check` + `cargo test`, and the pin ran only as a side-effect of a SIBLING
   developer's whole-harness pre-flight — the catch was luck, not design.
+- **A capsule editing a served surface names that surface's READERS, not only its size budget (G-682).**
+  A playbook or a template is governed by more than a byte ceiling: this tree's harness also pins such
+  a file's own WORDS, and one of those served-surface pins asserts thirty-one clause sentences across
+  five of them. So enumerate the readers of every served path in a capsule's file set BY SEARCHING the
+  harness for that path, and give each hit a runner or a stated reason. A recalled list is complete
+  over the guards the author happens to know and empty over the one that reddens — and a compaction is
+  the worst possible author for that recall, because rewording quoted sentences is precisely what a
+  compaction is FOR. Worked case (#3596): a plan sent four capsules into governed playbooks behind a
+  brief set of ceiling, census and duplication pins, the clause pin was in none of them, and one
+  focused fix restored the four re-worded sentences it had caught.
 - **A reuse/equality clause names the shared DERIVATION, not the read's output keys (G-679).** When a criterion's observable is "these values equal that read's", bind the ONE function/struct and the FILE that both renderings consume, state that the verb itself renders from it, and name the read's emitted shape (its key set, its human text) as the regression control. Worked case (#3593): the plan bound nine KPI rows to the key list an existing per-spec read prints, while the aggregation that computes them lived inside the printing command module — a shape an app-layer block cannot call — so the clause was satisfiable only by writing the same loop a second time, and the equality would have held by two code paths agreeing rather than by one construction. Convergence returned it in a bounded correction pass and the plan named a new app-layer derivation both sides render; extracting it was a deliverable of the capsule that bound the claim, not an implementation detail. The same rule governs an EDGE ARM: a negative or boundary clause over an existing mechanism's output is written in that mechanism's own vocabulary (its key, its sentinel) and checked against the mechanism's own test — the plan's "a spec with no family link" had been mapped onto the read resolving to nothing, while the shipped join renders a real singleton row for an unlinked member, so the arm and the no-output case are two different worlds.
