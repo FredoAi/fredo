@@ -119,13 +119,21 @@ pub(crate) fn agent_title(agent: &str) -> String {
 }
 
 
+/// The ONE anti-spoofing footer predicate (G-223), shared by the timeline flush and
+/// the `comment` action so the two documented channels enforce the SAME rule (G-680):
+/// a machine-posted record must carry an `*Authored by <Agent>*` footer.
+pub(crate) fn has_author_footer(body: &str) -> bool {
+    body.to_lowercase().contains("*authored by")
+}
+
+
 /// Anti-spoofing (G-223): ensure a machine-posted comment carries its
 /// `*Authored by <Agent>*` footer. Idempotent — a body that already carries a
 /// footer is returned unchanged (the machine is the single writer; the footer
 /// attributes the post to the agent the machine posted it for, never the human
 /// whose `gh` auth was used).
 pub(crate) fn ensure_author_footer(body: &str, agent: &str) -> String {
-    if body.to_lowercase().contains("*authored by") {
+    if has_author_footer(body) {
         body.to_string()
     } else {
         format!("{}\n\n*Authored by {}*", body.trim_end(), agent_title(agent))
@@ -192,6 +200,26 @@ pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>, token_expor
     } else {
         content = format!("{}\n\n## Metrics\n\n{}", content.trim_end(), metrics);
     }
+    // AC-5/R-5a: fold the doc-sync summary (`.opencode/tmp/<issue>/doc-sync.md`) into the
+    // ONE `## Final Status` — replacing a draft-supplied `## Doc sync` section in place,
+    // appending the section when it is absent — so following the doc-sync skill produces
+    // exactly ONE closing comment. The draft is consumed; when it is absent the
+    // Orchestrator draft's own `## Doc sync` section stands and the arm taken is printed
+    // (never silent). The fold reuses the SAME `replace_section` helper as the metrics fold.
+    let doc_sync_path = project_root().ok()
+        .map(|r| r.join(".opencode").join("tmp").join(issue.to_string()).join("doc-sync.md"));
+    match doc_sync_fold(issue) {
+        Some(doc) => {
+            content = if content.lines().any(|l| l.trim() == "## Doc sync") {
+                replace_section(&content, "doc-sync", &doc)?
+            } else {
+                format!("{}\n\n## Doc sync\n\n{}", content.trim_end(), doc)
+            };
+            println!("DOC SYNC FOLDED: the `## Doc sync` section of `## Final Status` carries {} bytes from .opencode/tmp/{}/doc-sync.md (draft consumed)", doc.len(), issue);
+            if let Some(p) = &doc_sync_path { let _ = std::fs::remove_file(p); }
+        }
+        None => println!("DOC SYNC: no .opencode/tmp/{}/doc-sync.md — the draft's own `## Doc sync` section stands", issue),
+    }
     // Machine-computed ad-hoc-script inventory (#3077): a deterministic closing note
     // listing scripts improvised under the issue's scratch dir. Folded in place when
     // the Orchestrator's draft already carries the section, else appended.
@@ -214,6 +242,18 @@ pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>, token_expor
     }
     println!("FINAL STATUS POSTED: #{}", issue);
     Ok(())
+}
+
+
+/// The doc-sync summary as a machine-folded INPUT (AC-5/R-5a): the doc-sync skill
+/// drafts `.opencode/tmp/<issue>/doc-sync.md`, and the done close folds its bytes
+/// INTO the ONE `## Final Status` comment's `## Doc sync` section (mirroring the
+/// shipped `## Metrics` fold) rather than posting a separate `## Status`. `None` when
+/// the draft is absent — then the Orchestrator draft's own `## Doc sync` section stands.
+pub(crate) fn doc_sync_fold(issue: u32) -> Option<String> {
+    let path = project_root().ok()?
+        .join(".opencode").join("tmp").join(issue.to_string()).join("doc-sync.md");
+    std::fs::read_to_string(&path).ok()
 }
 
 
@@ -366,6 +406,15 @@ pub(crate) fn dev_verify_title(name: &str) -> Option<String> {
 }
 
 
+/// The `comment` path's refusal literal for a per-developer verification body that
+/// lacks the shared anti-spoofing footer (AC-4/R-4a). This channel's arm is FATAL —
+/// the caller asked for THIS post now and can re-author the draft — and the draft is
+/// NOT consumed on refusal.
+pub(crate) const DEV_VERIFY_FOOTER_REFUSAL: &str = "REFUSED: a per-developer verification body must \
+carry its `*Authored by Developer*` footer (the anti-spoofing rule the timeline flush also enforces). \
+Add the footer to the draft and re-run; the draft has NOT been consumed.";
+
+
 /// Discover the per-developer verification drafts
 /// (`.opencode/tmp/<issue>/dev-verify-<ST-id>.md`) for the timeline flush. The
 /// `<ST-id>` varies per developer, so the flush list cannot be a static const;
@@ -444,8 +493,11 @@ pub(crate) fn post_pending_comments(issue: u32, actor: &str, phase: &str, from: 
             Err(e) => { println!("WARNING: could not read {} ({}) — skipping", fname, e); continue; }
         };
         // Anti-spoofing: a timeline draft must carry the template's `*Authored by
-        // <Agent>*` footer, else it is never auto-posted as a bot comment.
-        if !body.to_lowercase().contains("*authored by") {
+        // <Agent>*` footer, else it is never auto-posted as a bot comment. Routed
+        // through the ONE shared predicate (`has_author_footer`) so the flush and the
+        // `comment` channel enforce the SAME rule (G-680); the flush's arm stays
+        // NON-FATAL and draft-preserving.
+        if !has_author_footer(&body) {
             let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", &format!("anti-spoofing: {} lacks an '*Authored by <Agent>*' footer — not posting", fname), &[("guardId", "G-223"), ("guardKey", "draft_author_footer_absent"), ("failureClass", "unattributed_draft_posted"), ("site", "post-comments")]);
             println!("WARNING: {} lacks an '*Authored by <Agent>*' footer — not posting (anti-spoofing)", fname);
             continue;
@@ -806,6 +858,19 @@ pub(crate) fn comment_flow(a: &ActionArgs) -> anyhow::Result<()> {
             );
         }
     }
+    // G-680 footer parity (AC-4/R-4a): the `comment` channel and the timeline flush
+    // are ONE documented channel pair, so a per-developer verification body must carry
+    // the SAME `*Authored by <Agent>*` footer on BOTH. The subject is the SAME shape
+    // that earns the documented header below (`:826-837`): a `dev-verify-*.md` body
+    // file OR a body already carrying a `## Developer ` heading. This channel's arm is
+    // FATAL (unlike the flush's non-fatal skip): the caller asked for THIS post now and
+    // can re-author the draft, and the draft is NOT consumed on refusal.
+    let has_dev_header = body.lines().any(|l| l.trim_start().starts_with("## Developer "));
+    let is_dev_verification = dev_verify_title(&body_file_name).is_some() || has_dev_header;
+    if is_dev_verification && !has_author_footer(&body) {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", "anti-spoofing: a per-developer verification body lacks an '*Authored by <Agent>*' footer — refused", &[("guardId", "G-223"), ("guardKey", "dev_verify_footer_absent"), ("failureClass", "unattributed_verification_posted"), ("site", "comment")]);
+        anyhow::bail!("{}", DEV_VERIFY_FOOTER_REFUSAL);
+    }
     let tmp = project_root()?.join(".opencode").join("tmp").join(format!("comment-{}.md", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(tmp.parent().unwrap())?;
     // Header selection. Normally the machine owns the `## <prefix>` heading
@@ -823,12 +888,12 @@ pub(crate) fn comment_flow(a: &ActionArgs) -> anyhow::Result<()> {
     // already be present — at the body start (the developer authored it)
     // OR nested (a legacy draft whose top line is `## Status`). Detect it
     // on ANY line so the machine never prepends a second copy.
-    let has_dev_header = body.lines().any(|l| l.trim_start().starts_with("## Developer "));
+    // (`has_dev_header` is computed above, at the footer-parity gate.)
     let starts_status = body.trim_start().starts_with(&header);
     let dev_title = dev_verify_title(&body_file_name);
     let content = if has_dev_header {
         body
-    } else if let Some(t) = dev_title {
+    } else if let Some(ref t) = dev_title {
         format!("## {}\n\n{}", t, body)
     } else if starts_status {
         body
@@ -839,6 +904,19 @@ pub(crate) fn comment_flow(a: &ActionArgs) -> anyhow::Result<()> {
     run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
 clear_comment_cache(issue);
     let _ = std::fs::remove_file(&tmp);
+    // AC-4/R-4: a `dev-verify-<ST-id>.md` body posted through `comment` is CONSUMED,
+    // so the later `implementation → testing` timeline flush finds no draft to re-post
+    // (the documented channel pair posts ONE Developer record, never two). The key is
+    // `dev_verify_title` — the flush's OWN discovery predicate — so the consume side
+    // and the re-post side agree by construction. A `## Developer …` heading in some
+    // OTHER body file (e.g. a `status.md`) is NOT consumed: only the dev-verify draft
+    // convention is.
+    if dev_title.is_some() {
+        match std::fs::remove_file(&body_file) {
+            Ok(()) => println!("CONSUMED: {} — posted as the Developer record; the timeline flush cannot re-post it", body_file),
+            Err(e) => println!("WARNING: could not consume {} ({}) — a later flush may re-post it", body_file, e),
+        }
+    }
     println!("COMMENTED: {} on #{}", prefix, issue);
     append_event(issue, "comment", &a.actor, phase.as_str(), "success", &format!("posted {} comment from {}", prefix, body_file))?;
     Ok(())

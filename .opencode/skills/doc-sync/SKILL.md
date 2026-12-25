@@ -92,13 +92,11 @@ rust-script .opencode/scripts/pipeline-state.rs --issue <N> --agent orchestrator
 - If the working tree has **no** changes to any of those paths it prints `NO-OP: no post-audit changes for #<N>` and opens no PR — but a no-op does **not** satisfy the success gate (a real post-audit is never empty: the Curator authors a `### G-NNN` record).
 - If the PR cannot merge (it closes unmerged / the bounded verification times out) the action **errors** — the run cannot leave `post-audit` for `cleanup`, so `done` is unreachable until the SPEC MAINT PR lands.
 
-### Step 5 — Summary comment
+### Step 5 — Draft the doc-sync summary (an INPUT, never a comment)
 
-Draft the summary to `.opencode/tmp/<N>/doc-sync.md` — the classified categories, the SPEC MAINT PR URL (merged), and the pipeline edits included — and post it through the state machine (the only agent-facing prefix):
+Draft the summary to `.opencode/tmp/<N>/doc-sync.md` — the classified categories, the SPEC MAINT PR URL (merged), and the pipeline edits included.
 
-```
-rust-script .opencode/scripts/pipeline-state.rs --issue <N> --agent orchestrator --action comment --prefix Status --body-file .opencode/tmp/<N>/doc-sync.md
-```
+This draft is an **INPUT to the ONE closing comment**, not a comment of its own: the machine **folds** it into the `## Doc sync` section of `## Final Status` at the done close (`close-issue --to-phase done`) — the same replace-in-place / append fold as `## Metrics`. **Do NOT post a separate doc-sync `## Status` comment** — there is exactly ONE closing comment and the doc-sync summary belongs inside it.
 
 Then continue the phase: `transition post-audit → cleanup`.
 
@@ -127,7 +125,10 @@ git status --short
 rust-script .opencode/scripts/pipeline-state.rs --issue 3100 --agent orchestrator --action maint-pr
 # → SPEC MAINT PR MERGED: https://github.com/.../pull/41 (maint/3100)
 
-rust-script .opencode/scripts/pipeline-state.rs --issue 3100 --agent orchestrator --action comment --prefix Status --body-file .opencode/tmp/3100/doc-sync.md
+# draft the doc-sync summary to .opencode/tmp/3100/doc-sync.md — an INPUT to
+# `## Final Status`, NOT a comment: the machine folds it into that comment's
+# `## Doc sync` section at the done close (`close-issue --to-phase done`).
+# Do NOT post a separate doc-sync `## Status`.
 ```
 
 ## Failure modes
@@ -139,7 +140,7 @@ rust-script .opencode/scripts/pipeline-state.rs --issue 3100 --agent orchestrato
 | The action errored on the merge | the merge did not land (the PR closed unmerged / the bounded verification timed out) | re-run `maint-pr`; the gate blocks `cleanup` until the PR is MERGED |
 | A run edit never reached the PR | a forced checkout discarded it before `maint-pr` ran (G-1976) | preserve pending in-domain edits under `.opencode/tmp/<N>/` (or commit) before the checkout, then re-apply |
 | You hand-committed/hand-pushed to `main` | the Orchestrator has no direct `main` write | stop — the machine opens + merges the PR; the only push exception is the developer's `spec/<N>` push |
-| The summary comment is missing | skipped the state-machine `comment` action | post it via `--action comment --prefix Status` — never a direct `gh` call |
+| No doc-sync summary in `## Final Status` | the draft `.opencode/tmp/<N>/doc-sync.md` was never written | write the draft under `.opencode/tmp/<N>/` — the machine folds it into the `## Doc sync` section of `## Final Status` at the done close. A separate doc-sync `## Status` comment is **not** the channel and must never be posted (there is exactly ONE closing comment) |
 | Stale or missing product docs remain | classification missed an affected category | re-run the classification against the full merged diff; a missed doc is an audit failure |
 
 ## Resources

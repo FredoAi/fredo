@@ -9,6 +9,7 @@
 
 ## Doc sync
 
+- **This section is machine-folded when a doc-sync draft exists.** The doc-sync summary is drafted to `.opencode/tmp/<N>/doc-sync.md` and folded into this section by the machine at the `close-issue --to-phase done` close — the same replace-in-place / append rule as `## Metrics`: when that draft exists the machine **replaces** this section in place (appending the section when the draft omits it), and when the draft is absent this section's text **stands** (the machine prints which arm it took, never silent). Do **not** post a separate doc-sync `## Status` comment — there is exactly ONE closing comment and the doc-sync summary belongs here.
 - <the doc-sync classification summary: which product docs the merged diff touched — `ARCHITECTURE.md` / `CLI_GUIDE.md` / `SETUP.md` / `SECURITY.md` / `FAQ.md` — and that they merged in the SPEC MAINT PR `maint/<N>`. If no product docs were affected, say "no product docs affected".>
 
 ## Metrics
