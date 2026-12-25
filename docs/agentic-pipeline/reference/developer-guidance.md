@@ -323,3 +323,17 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   signal while keeping prior success terminal. Pin a beacon inside each window with a swapped-constant
   control, and drive the error arm by reverting the callback wiring. Round 2 took the act leg to
   6 000 ms under the 8 000 ms backstop and wired the declared signal.
+- **G-676 (a claim about a tree is answered by a reading taken IN that tree).** Worked case (#3591): a
+  capsule's rewrite pushed a governed playbook over a ceiling held in a DIFFERENT committed file, and
+  the first attempt to explain that red read the ceiling table's measurement stamp as though it were
+  an observation of the branch point, decided the trouble predated the branch, and would have let a
+  genuine regression leave the round labelled as inherited. One command settled it: the diff of the
+  measured playbook between the stamp commit and the branch point came back EMPTY, so the guard's
+  stamped tree and that branch point are the same bytes and every byte of the delta was the round's.
+  Before you write "pre-existing", either run the predicate in that tree yourself or demonstrate that
+  the measured paths are unchanged between the stamp and it, and say which of the two you did. A stamp,
+  a census row and a prior round's count are all PROVENANCE: each is true of the tree it names and
+  silent about the tree you are judging. Distinct from G-443 (the tree condition a receipt belongs to -
+  a red named pre-existing without a base reading of the SAME predicate is an assertion) and G-606
+  (which commit a stamp may name): this rule owns the readership of a provenance record, and the
+  referent of a row's own phrase.
