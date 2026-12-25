@@ -519,6 +519,13 @@ not consume — move it aside in the same step as the supersede. The Fix Plan ch
 DESTINATION-gated: a `fix-plan.md` posts only on a leg INTO implementation, so read the destination
 before deciding whether a draft may flush.
 
+**A verdict has ONE channel, and it is the flush (G-405).** The `comment` action derives exactly two
+headings — a `## Developer …` header from a `dev-verify-*.md` body, and `## Status` otherwise — so a
+`tests-runs.md` body posted through `comment` lands under `## Status` and NEVER as the round-stamped
+`## Tests Runs`. A tester brief names the transition flush (or the sanctioned manual `post-comments`)
+and must not offer `--prefix Status` for a verdict; #3611's round-1 brief offered it, the tester
+refused it, and the round-2 brief carries the correction as the worked case.
+
 **Clear a content gate BEFORE the consuming transition (G-020, G-104, G-013, G-223).** The machine
 flushes before it evaluates its guard: a draft refused for a content rule does not stop the transition,
 which advances the round under an unposted verdict and deadlocks the leg. Pre-flight the draft against
