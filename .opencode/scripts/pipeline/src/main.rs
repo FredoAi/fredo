@@ -22,6 +22,7 @@ mod app {
     pub(crate) mod transitions;
     pub(crate) mod branches;
     pub(crate) mod comments;
+    pub(crate) mod currency;
     pub(crate) mod issues;
     pub(crate) mod worktree;
     pub(crate) mod landing;
@@ -85,6 +86,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::transitions::*;
     pub(crate) use crate::app::branches::*;
     pub(crate) use crate::app::comments::*;
+    pub(crate) use crate::app::currency::*;
     pub(crate) use crate::app::issues::*;
     pub(crate) use crate::app::worktree::*;
     pub(crate) use crate::app::landing::*;

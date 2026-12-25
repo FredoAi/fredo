@@ -211,6 +211,31 @@ pub(crate) fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
         "rev-list" => {
             // git rev-list --count origin/main..FETCH_HEAD
             if args.iter().any(|a| *a == "--count") {
+                // ── root/trunk currency probes (AC-1, #3611) ──────────────────
+                // A range-DISCRIMINATED branch keyed on the EXACT range token, so a
+                // currency drive can never answer for `commits_beyond_main`'s
+                // `origin/main..FETCH_HEAD` probe (G-524's dimension rule):
+                //   `HEAD..origin/main`  -> `root-behind-trunk` (content = the behind
+                //                           count; default 0)
+                //   `origin/main..HEAD`  -> `root-ahead-trunk` (content = the ahead
+                //                           count; default 0)
+                //   any range, when `root-currency-fail` is present -> the probe BAILS
+                //                           (drives R-1b's unmeasured arm)
+                if mock_file(&["root-currency-fail"]).exists() {
+                    anyhow::bail!("git rev-list --count failed: fatal: bad object origin/main (mock root-currency-fail)");
+                }
+                if args.contains(&"HEAD..origin/main") {
+                    let n = mock_read(&mock_file(&["root-behind-trunk"]))
+                        .and_then(|c| c.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    return Ok(n.to_string());
+                }
+                if args.contains(&"origin/main..HEAD") {
+                    let n = mock_read(&mock_file(&["root-ahead-trunk"]))
+                        .and_then(|c| c.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    return Ok(n.to_string());
+                }
                 // MEASUREMENT-FAILURE MODEL (#3241): `rev-list-fail` makes the count
                 // itself fail (a corrupt object store / a ref that will not resolve),
                 // and `rev-list-garbage` makes it succeed with an unparseable value —

@@ -5,6 +5,7 @@ use crate::prelude::*;
 
 /// `metrics` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
 pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    assert_root_trunk_currency(a)?;
     if a.by_build {
         // R-5: the segmentation read's population is the WHOLE window — both sinks —
         // so narrowing it to one issue's log would silently measure something else.
