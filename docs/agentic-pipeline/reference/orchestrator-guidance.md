@@ -117,6 +117,19 @@ match before escalating it as a missing grant.
 set, the verification step names the committed assertion that encodes the set plus its expected
 executed count. A report measures the text a constant was copied from, not the rule's coverage of it.
 
+**A brief for a capsule that touches a SERVED surface carries a SEARCHED guard set (G-682).** A
+playbook or a template is read by more than its ceiling, so do not list its guards from memory. Search
+the harness for the surface's own path, print every hit, and give each one a runner or a stated
+reason. Three kinds appear. One names the value you are changing. One freezes a file's bytes. The last
+pins the file's own words as exact literals — a clause list, an id set, an anchor — and that one names
+no value and no size, so neither of the first two sweeps reaches it; it is also the one a COMPACTION
+breaks, since a compaction is re-wording the very sentences the pin quotes. Then keep two duties
+apart, because one sentence usually fuses them: the harness VERDICT is the Tester's, while the RUN
+belongs to the capsule whose own edit is the suspect. "Not your receipt" is not "do not run it"; a
+capsule that skips the run has skipped the only reader of the guard its brief left out. #3596: four
+capsules compacted governed playbooks behind a brief list of ceiling, census and duplication pins, a
+31-clause-literal pin was in none of them, and one focused fix restored four re-worded clauses.
+
 **Route the chronic, don't re-disclose it (G-180).** The same instrument failure with the same cause
 in a second consecutive round is an ownerless standing defect: name its owner, route it with the
 exact failing command and the string it emitted, and record the round count in the observations log.
