@@ -85,6 +85,23 @@ is deliberately conservative and asymmetric — a false split costs one extra is
 split costs a rework round — so an over-read on a documentation-heavy slice is the intended
 direction, and it is disclosed rather than hidden.
 
+### Family Inheritance
+
+<the continuation record. Write it ONLY when this slice continues a feature family — a member of a
+multi-member family per `families --issue <N>`. An ABSENT record is the no-inheritance case (a slice
+with no family link behaves exactly as today), so OMIT this whole subsection when there is nothing to
+inherit; it is an optional `###` subsection and adds no `##`-level heading.>
+
+- **Family:** <the key `families --issue <N>` renders — `revises:#<root>` | `feature:<slug>` | `unlinked:#<id>`>
+- **Inherited from:** <exactly one `#<id>`, a member of that family>
+- **Inherited:** <comma list drawn from the closed vocabulary `plan`, `case-law`, `qa-suite`>
+- **Changed:** <comma list drawn from `plan`, `case-law`, `qa-suite`, `contract`, `invariant`, or the literal `none`>
+- **Coverage delta:** <one `AC<n> -> inherited (#<src>)` or `AC<n> -> new` clause per declared AC id, `;`-separated>
+
+The decline form — legal ONLY for a single-member family (`families --issue <N>` reports one member):
+
+- **No family link:** <non-empty reason; mutually exclusive with the six fields above>
+
 ### Domain Model (file:line)
 
 <affected systems + event/data flow, every claim cited `file:line`>
