@@ -2,6 +2,7 @@
 //! and the final record.
 
 use crate::prelude::*;
+use std::collections::BTreeSet;
 
 
 /// Fetch the issue's comments carrying `authorAssociation` and partition them into
@@ -929,6 +930,13 @@ clear_comment_cache(issue);
 /// `record-improvement` — moved VERBATIM out of the dispatcher (ST-4 / AC2).
 pub(crate) fn record_improvement_flow(a: &ActionArgs) -> anyhow::Result<()> {
     let issue = req_issue(a)?;
+    // The BATCHED family pass (#3596 ST-5 / R-3) diverges BEFORE the single-spec
+    // path: `record-improvement --family-pass <key>` records ONE improvement over
+    // the whole family. With NO `--family-pass` the code below is byte-for-byte
+    // today's single-spec behaviour (C3) — the branch is purely ADDITIVE.
+    if let Some(key) = a.family_pass.as_deref() {
+        return family_pass_flow(a, issue, key);
+    }
     let reason = a.reason.as_deref().unwrap_or("").trim().to_string();
     let body_file = a.body_file.as_deref();
     // The structured body source: `--body-file`, else the conventional
@@ -971,14 +979,231 @@ clear_comment_cache(issue);
     //    Curator authors the `### G-` record in the same pass.
     let guard_id = allocate_guardrail_id(issue).ok().flatten();
     // 3) Record the metric event (with guardrailId when an id was allocated).
-    let round_s = round.to_string();
-    let gid = guard_id.map(|g| format!("G-{:03}", g)).unwrap_or_default();
-    let mut attrs: Vec<(&str, &str)> = vec![("round", round_s.as_str())];
-    if !gid.is_empty() { attrs.push(("guardrailId", gid.as_str())); }
+    //    The single-spec event carries NO `familyKey`/`familyPass` (C3/F-13).
+    let owned = improvement_event_attrs(round, guard_id, None);
+    let attrs: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let msg = if reason.is_empty() { "pipeline improvement (structured body)".to_string() } else { reason };
     append_event_attrs(issue, "pipeline.improvement", &a.actor, &phase, "success", &msg, &attrs)?;
     Ok(())
 }
+
+
+// ── The batched family pass (#3596 ST-5 / R-3, C3) ───────────────────────────
+//
+// `record-improvement --family-pass <family-key>` records ONE improvement over a
+// whole feature family: ONE `### G-NNN` id, ONE `## Pipeline Improvement` comment
+// on the family's HOME member, and ONE `pipeline.improvement` event per ADDRESSED
+// member (each stamped the ONE shared `guardrailId` plus the additive `familyKey`
+// and `familyPass`). The single-spec path above is unchanged. The R-3.2 refusal
+// arms post NOTHING and append NO event.
+
+/// The refusal-key tokens the batched pass PRINTS (G-419): ST-6's pins carry
+/// these in their PRINTED names, so a tester can quote the receipt without
+/// reading the pin body. Each is embedded in its refusal message below.
+pub(crate) const FAMILY_PASS_REFUSAL_KEY_MISMATCH: &str = "family_pass_key_mismatch";
+pub(crate) const FAMILY_PASS_REFUSAL_TOO_FEW_MEMBERS: &str = "family_pass_too_few_members";
+pub(crate) const FAMILY_PASS_REFUSAL_UNRESOLVED: &str = "family_pass_family_unresolved";
+
+/// The verdict of evaluating `record-improvement --family-pass <key>` against the
+/// issue's COMPUTED family (the shipped `family_rollup`/`family_of` row) and the
+/// set of members whose recorded phase is `post-audit`. PURE — no IO — so both
+/// refusal arms (R-3.2) and the success shape (R-3) are unit-testable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FamilyPassVerdict {
+    /// Proceed: ONE comment on `home`, ONE event per id in `addressed` (ascending).
+    Proceed { key: String, home: u32, addressed: Vec<u32> },
+    /// R-3.2(a): the requested key is not the issue's computed family key.
+    KeyMismatch { requested: String, computed: String },
+    /// R-3.2(b): fewer than two addressed members sit in the recorded `post-audit` phase.
+    TooFew { addressed: Vec<u32> },
+    /// Fail closed: the issue's family could not be computed from the record.
+    Unresolvable { reason: String },
+}
+
+/// The family's HOME member: the id a `revises:#<root>` key names (its lineage
+/// root — the member with no `revises` parent), else the LOWEST member id
+/// (`FamilyRow.members` is ascending numeric). Derived from the SHIPPED row's own
+/// `family` key + `members` — no new accessor on `FamilyRow` (NFR-2).
+pub(crate) fn family_home_member(key: &str, members: &[String]) -> Option<u32> {
+    if let Some(root) = key.strip_prefix("revises:#").and_then(|s| s.trim().parse::<u32>().ok()) {
+        if members.iter().any(|m| m == &root.to_string()) {
+            return Some(root);
+        }
+    }
+    members.iter().filter_map(|m| m.parse::<u32>().ok()).min()
+}
+
+/// The comment's machine-readable summary line (C3): `**Family pass:** <key>
+/// (<n> slices: #<a>, #<b>, …)`. Its literal token `**Family pass:**` is pinned (P7).
+pub(crate) fn family_pass_summary_line(key: &str, addressed: &[u32]) -> String {
+    let ids: Vec<String> = addressed.iter().map(|i| format!("#{}", i)).collect();
+    format!("**Family pass:** {} ({} slices: {})", key, addressed.len(), ids.join(", "))
+}
+
+/// Evaluate the batched-pass request against the computed family. PURE.
+///
+/// `computed` is `family_of(issue).family` for the INVOKED issue (the ONE shipped
+/// family key); `members` is that row's members (ascending numeric); `post_audit`
+/// holds the member ids whose RECORDED phase is `post-audit`.
+pub(crate) fn family_pass_verdict(
+    requested: &str,
+    computed: Option<&str>,
+    members: &[String],
+    post_audit: &BTreeSet<u32>,
+) -> FamilyPassVerdict {
+    let Some(computed) = computed else {
+        return FamilyPassVerdict::Unresolvable {
+            reason: format!(
+                "this issue's family could not be computed from the record, so `--family-pass {}` has no family to cover",
+                requested
+            ),
+        };
+    };
+    if requested != computed {
+        return FamilyPassVerdict::KeyMismatch {
+            requested: requested.to_string(),
+            computed: computed.to_string(),
+        };
+    }
+    let addressed: Vec<u32> = members
+        .iter()
+        .filter_map(|m| m.parse::<u32>().ok())
+        .filter(|m| post_audit.contains(m))
+        .collect();
+    if addressed.len() < 2 {
+        return FamilyPassVerdict::TooFew { addressed };
+    }
+    match family_home_member(computed, members) {
+        Some(home) => FamilyPassVerdict::Proceed { key: computed.to_string(), home, addressed },
+        None => FamilyPassVerdict::Unresolvable {
+            reason: format!("the family `{}` carries no parseable member id to use as its home member", computed),
+        },
+    }
+}
+
+/// The `pipeline.improvement` event's attributes, built by ONE function so the
+/// single-spec event and the batched event cannot drift: `round` is always
+/// present (C3 "the existing `round`"), `guardrailId` when an id was allocated,
+/// and the two ADDITIVE attributes `familyKey` + `familyPass` = `true` are added
+/// ONLY for a batched pass (a single-spec event carries neither — F-13).
+pub(crate) fn improvement_event_attrs(round: u32, guard_id: Option<u32>, family_key: Option<&str>) -> Vec<(String, String)> {
+    let mut attrs: Vec<(String, String)> = vec![("round".to_string(), round.to_string())];
+    if let Some(g) = guard_id {
+        attrs.push(("guardrailId".to_string(), format!("G-{:03}", g)));
+    }
+    if let Some(k) = family_key {
+        attrs.push(("familyKey".to_string(), k.to_string()));
+        attrs.push(("familyPass".to_string(), "true".to_string()));
+    }
+    attrs
+}
+
+/// The batched family pass (R-3, C3). Resolves the issue's family through the
+/// SHIPPED computation (no second join/key grammar/population rule — NFR-2), then
+/// either refuses (posting nothing, appending no event) or executes the pass.
+fn family_pass_flow(a: &ActionArgs, issue: u32, requested: &str) -> anyhow::Result<()> {
+    // 1) The issue's family, through the ONE shipped computation.
+    let events = read_record_events()?;
+    let export: Measured<TokenExport> = Measured::Unknown("no --token-export supplied".to_string());
+    let roll = family_rollup(FamilyInput { events: &events, export: &export, scope: FamilyScope::Issue(issue) });
+    let row = roll.family_of(issue);
+    let computed = row.map(|r| r.family.clone());
+    let members: Vec<String> = row.map(|r| r.members.clone()).unwrap_or_default();
+    // 2) The addressed set: family members whose RECORDED phase is `post-audit`.
+    let post_audit: BTreeSet<u32> = members
+        .iter()
+        .filter_map(|m| m.parse::<u32>().ok())
+        .filter(|m| current_phase(*m).map(|p| p == Phase::PostAudit).unwrap_or(false))
+        .collect();
+    // 3) The ONE verdict. Both refusal arms (R-3.2) print a NAMED token and post
+    //    NOTHING / append NO event — return Ok so the caller records no failure.
+    match family_pass_verdict(requested, computed.as_deref(), &members, &post_audit) {
+        FamilyPassVerdict::KeyMismatch { requested, computed } => {
+            println!(
+                "BLOCKED: record-improvement --family-pass refused ({}): the requested key `{}` is not this issue's computed family key `{}` — NOTHING posted, NO event appended (R-3.2)",
+                FAMILY_PASS_REFUSAL_KEY_MISMATCH, requested, computed
+            );
+            Ok(())
+        }
+        FamilyPassVerdict::TooFew { addressed } => {
+            let ids: Vec<String> = addressed.iter().map(|i| format!("#{}", i)).collect();
+            println!(
+                "BLOCKED: record-improvement --family-pass refused ({}): only {} addressed member(s) sit in the recorded `post-audit` phase (need >= 2) — [{}] — NOTHING posted, NO event appended (R-3.2)",
+                FAMILY_PASS_REFUSAL_TOO_FEW_MEMBERS, addressed.len(), ids.join(", ")
+            );
+            Ok(())
+        }
+        FamilyPassVerdict::Unresolvable { reason } => {
+            println!(
+                "BLOCKED: record-improvement --family-pass refused ({}): {} — NOTHING posted, NO event appended (R-3.2)",
+                FAMILY_PASS_REFUSAL_UNRESOLVED, reason
+            );
+            Ok(())
+        }
+        FamilyPassVerdict::Proceed { key, home, addressed } => execute_family_pass(a, issue, &key, home, &addressed),
+    }
+}
+
+/// Execute a PROCEED verdict: ONE guardrail id, ONE comment on the family's home
+/// member, ONE `pipeline.improvement` event per addressed member.
+fn execute_family_pass(a: &ActionArgs, issue: u32, key: &str, home: u32, addressed: &[u32]) -> anyhow::Result<()> {
+    let reason = a.reason.as_deref().unwrap_or("").trim().to_string();
+    // The Curator's structured body: `--body-file`, else the conventional
+    // `.opencode/tmp/<issue>/pipeline-improvement.md` draft, else `--reason`.
+    let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("pipeline-improvement.md");
+    if reason.is_empty() && a.body_file.is_none() && !conventional.exists() {
+        anyhow::bail!("record-improvement --family-pass requires --reason \"<what was improved>\" or --body-file <structured draft>");
+    }
+    let (raw_body, from_conventional) = match a.body_file.as_deref() {
+        Some(f) => (std::fs::read_to_string(f)
+            .map_err(|e| anyhow::anyhow!("cannot read --body-file {}: {}", f, e))?, false),
+        None if conventional.exists() => (std::fs::read_to_string(&conventional)?, true),
+        None => (reason.clone(), false),
+    };
+    // ONE guardrail id for the WHOLE pass — `allocate_guardrail_id` is called
+    // EXACTLY ONCE here, never once per member (R-3).
+    let guard_id = allocate_guardrail_id(issue).ok().flatten();
+    // ONE `## Pipeline Improvement` comment on the family's HOME member, carrying
+    // the machine-readable `**Family pass:**` summary line.
+    let summary = family_pass_summary_line(key, addressed);
+    let content = format!(
+        "## Pipeline Improvement\n\n{}\n\n{}",
+        summary,
+        strip_leading_heading(&raw_body, "## Pipeline Improvement")
+    );
+    let body = ensure_author_footer(&content, "curator");
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("improvement-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, &body)?;
+    run_gh(&["issue", "comment", &home.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+    clear_comment_cache(home);
+    let _ = std::fs::remove_file(&tmp);
+    if from_conventional {
+        let _ = std::fs::remove_file(&conventional);
+    }
+    let ids: Vec<String> = addressed.iter().map(|i| format!("#{}", i)).collect();
+    println!(
+        "FAMILY PASS COMMENTED: ONE `## Pipeline Improvement` on the home member #{} ({} slices: {})",
+        home, addressed.len(), ids.join(", ")
+    );
+    // ONE `pipeline.improvement` event per addressed member, each stamped the ONE
+    // shared `guardrailId` + `familyKey` + `familyPass` = `true`. The attributes
+    // are built ONCE (the id is shared by construction, never re-allocated).
+    let (round, _) = retry_state(issue);
+    let owned = improvement_event_attrs(round, guard_id, Some(key));
+    let attrs: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let msg = if reason.is_empty() { "family pass (batched improvement)".to_string() } else { reason };
+    for m in addressed {
+        let phase = current_phase(*m)?.as_str().to_string();
+        append_event_attrs(*m, "pipeline.improvement", &a.actor, &phase, "success", &msg, &attrs)?;
+    }
+    println!(
+        "FAMILY PASS RECORDED: ONE `pipeline.improvement` event on each of {} addressed member(s) [{}]",
+        addressed.len(), ids.join(", ")
+    );
+    Ok(())
+}
+
 
 
 /// Does `body` name the commit `commit`?
@@ -1252,4 +1477,122 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     // not a phase — it would pollute the per-phase aggregates otherwise).
     append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("closed as {}", to_str), &[("closed_as", to_str)])?;
     Ok(())
+}
+
+
+// ── The batched family pass — CLOSED unit tests (#3596 ST-5) ─────────────────
+
+#[cfg(test)]
+mod family_pass_tests {
+    use super::*;
+
+    fn evt(id: u32, name: &str, phase: &str, ts: &str, attrs: &[(&str, &str)]) -> ReadEvent {
+        ReadEvent {
+            ts: ts.to_string(),
+            event_name: name.to_string(),
+            actor: "test".to_string(),
+            phase: phase.to_string(),
+            outcome: "success".to_string(),
+            message: String::new(),
+            entity: Some(EntityRef { issue_id: Some(id.to_string()) }),
+            attributes: attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        }
+    }
+
+    /// A two-member `revises` family through the SHIPPED computation: #900001 is
+    /// the lineage root, #900002 revises it. Returns the scoped rollup and
+    /// #900002's ascending member list.
+    fn two_member_family() -> (FamilyRollup, Vec<String>) {
+        let events = vec![
+            evt(900001, "create-issue", "backlog", "2026-01-01T00:00:00Z", &[("revises", "none")]),
+            evt(900001, "phase.started", "post-audit", "2026-01-01T01:00:00Z", &[]),
+            evt(900002, "create-issue", "backlog", "2026-01-01T02:00:00Z", &[("revises", "900001")]),
+            evt(900002, "phase.started", "post-audit", "2026-01-01T03:00:00Z", &[]),
+        ];
+        let export: Measured<TokenExport> = Measured::Unknown("no --token-export supplied".to_string());
+        let roll = family_rollup(FamilyInput { events: &events, export: &export, scope: FamilyScope::Issue(900002) });
+        let members = roll.family_of(900002).expect("a family row for 900002").members.clone();
+        (roll, members)
+    }
+
+    #[test]
+    fn batched_pass_covers_two_post_audit_members_one_key_and_the_home_root() {
+        let (roll, members) = two_member_family();
+        let row = roll.family_of(900002).expect("row");
+        assert_eq!(row.family, "revises:#900001");
+        let post_audit: BTreeSet<u32> = BTreeSet::from([900001u32, 900002]);
+        let verdict = family_pass_verdict("revises:#900001", Some(&row.family), &members, &post_audit);
+        assert_eq!(verdict, FamilyPassVerdict::Proceed {
+            key: "revises:#900001".to_string(),
+            home: 900001,
+            addressed: vec![900001, 900002],
+        });
+    }
+
+    #[test]
+    fn refusal_a_wrong_key_names_both_requested_and_computed() {
+        let members = vec!["900001".to_string(), "900002".to_string()];
+        let post_audit: BTreeSet<u32> = BTreeSet::from([900001u32, 900002]);
+        let verdict = family_pass_verdict("revises:#999999", Some("revises:#900001"), &members, &post_audit);
+        assert_eq!(verdict, FamilyPassVerdict::KeyMismatch {
+            requested: "revises:#999999".to_string(),
+            computed: "revises:#900001".to_string(),
+        });
+        // The printed refusal token is the one the arm carries (G-419).
+        assert!(FAMILY_PASS_REFUSAL_KEY_MISMATCH.contains("key_mismatch"));
+    }
+
+    #[test]
+    fn refusal_b_fewer_than_two_post_audit_members() {
+        let members = vec!["900001".to_string(), "900002".to_string()];
+        // Only ONE member sits in the recorded post-audit phase.
+        let post_audit: BTreeSet<u32> = BTreeSet::from([900001u32]);
+        let verdict = family_pass_verdict("revises:#900001", Some("revises:#900001"), &members, &post_audit);
+        assert_eq!(verdict, FamilyPassVerdict::TooFew { addressed: vec![900001] });
+        assert!(FAMILY_PASS_REFUSAL_TOO_FEW_MEMBERS.contains("too_few"));
+    }
+
+    #[test]
+    fn an_uncomputable_family_is_unresolvable() {
+        let verdict = family_pass_verdict("revises:#900001", None, &[], &BTreeSet::new());
+        assert!(matches!(verdict, FamilyPassVerdict::Unresolvable { .. }));
+        assert!(FAMILY_PASS_REFUSAL_UNRESOLVED.contains("unresolved"));
+    }
+
+    #[test]
+    fn home_is_the_revises_root_else_the_lowest_member() {
+        // A `revises:#<root>` key names its root.
+        assert_eq!(family_home_member("revises:#900002", &["900002".to_string(), "900003".to_string()]), Some(900002));
+        // A feature-label / unlinked key falls back to the LOWEST member id.
+        assert_eq!(family_home_member("feature:alfa", &["900010".to_string(), "900011".to_string()]), Some(900010));
+        assert_eq!(family_home_member("unlinked:#900050", &["900050".to_string()]), Some(900050));
+    }
+
+    #[test]
+    fn summary_line_names_the_key_the_count_and_every_member() {
+        assert_eq!(
+            family_pass_summary_line("revises:#900001", &[900001, 900002]),
+            "**Family pass:** revises:#900001 (2 slices: #900001, #900002)"
+        );
+    }
+
+    #[test]
+    fn batched_attrs_add_family_keys_while_single_spec_attrs_omit_them() {
+        // The single-spec shape: `round` + `guardrailId`, NO family attributes.
+        let single = improvement_event_attrs(1, Some(7), None);
+        assert_eq!(single, vec![
+            ("round".to_string(), "1".to_string()),
+            ("guardrailId".to_string(), "G-007".to_string()),
+        ]);
+        // The batched shape: the SAME id is shared, plus `familyKey` + `familyPass`.
+        let batched = improvement_event_attrs(1, Some(7), Some("revises:#900001"));
+        assert_eq!(batched, vec![
+            ("round".to_string(), "1".to_string()),
+            ("guardrailId".to_string(), "G-007".to_string()),
+            ("familyKey".to_string(), "revises:#900001".to_string()),
+            ("familyPass".to_string(), "true".to_string()),
+        ]);
+        // An absent id (the ledger could not be read) omits `guardrailId` on BOTH paths.
+        assert_eq!(improvement_event_attrs(2, None, None), vec![("round".to_string(), "2".to_string())]);
+    }
 }

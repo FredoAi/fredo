@@ -84,6 +84,12 @@ $ErrorActionPreference = 'Stop'
 # delta=0 at this stamp - holds again. No row was added or removed, so the 21 derived controls are
 # unchanged.
 #   curator.md             23274 -> 23157  (-117; measured 23157 - inherited-row refresh)
+# Single-row re-cut (#3596 ST-6, the successor of the stamp above): the batched family-pass dispatch
+# guidance added to curator.md (ST-4) moved its RATCHET row past its recorded value, so it is re-cut
+# here to its re-measured size. The SAME round's orchestrator.md growth was handled by a TRIM of that
+# playbook (it is a #3415 trim TARGET, so its ceiling is unchanged; the six lowered targets are
+# untouched).
+#   curator.md             23157 -> 24102  (+945; measured 24102 - batched family-pass dispatch guidance)
 # THE STAMP MOVED IN THE SAME COMMIT AS THE PLAYBOOK EDIT (G-675: the check reads the table and the
 # tree together). The documented rule stamps the commit that carried the playbook change; a commit
 # cannot name itself, so where the edit and the re-cut are ONE commit the stamp names this landing's
@@ -96,10 +102,10 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '00807b05608e5c6410c9266fe444797f31de671e'
+$MeasuredAt = '5dfdfac9347c80c3e764929fc5d41d905f19feee'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
-  @{ Name = 'curator.md';            Bytes = 23157 },
+  @{ Name = 'curator.md';            Bytes = 24102 },
   @{ Name = 'developer.md';          Bytes = 30000 },
   @{ Name = 'machinist.md';          Bytes = 36387 },
   @{ Name = 'orchestrator.md';       Bytes = 40000 },

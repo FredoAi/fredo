@@ -278,6 +278,15 @@ pub(crate) struct ActionArgs {
     /// is REFUSED BY NAME (`token_export_argv`), because a flag accepted and
     /// discarded would let a caller believe it had supplied the token input.
     pub(crate) token_export: Option<String>,
+    /// `record-improvement --family-pass <family-key>` (#3596 ST-5 / AC3): the
+    /// BATCHED family pass — the Curator records ONE improvement over a whole
+    /// feature family: ONE `### G-NNN` id, ONE `## Pipeline Improvement` comment on
+    /// the family's HOME member, and ONE `pipeline.improvement` event per addressed
+    /// member (each stamped the ONE shared `guardrailId` plus `familyKey` /
+    /// `familyPass`). It is a `record-improvement`-only flag — the SAME action, not
+    /// a second one (`commands/kpi.rs` keeps ONE spelling) — so supplied to any
+    /// other verb it is REFUSED BY NAME (`family_pass_argv`).
+    pub(crate) family_pass: Option<String>,
 }
 
 
@@ -343,6 +352,7 @@ pub(crate) fn parse_args() -> ActionArgs {
         since: val("--since"),
         k: val("--k"),
         token_export: val("--token-export"),
+        family_pass: val("--family-pass"),
     }
 }
 
@@ -376,6 +386,8 @@ pub(crate) fn main() {
     } else if let Err(e) = maint_argv(&a) {
         Err(e)
     } else if let Err(e) = token_export_argv(&a) {
+        Err(e)
+    } else if let Err(e) = family_pass_argv(&a) {
         Err(e)
     } else {
         match a.action.as_str() {
@@ -541,6 +553,29 @@ fn token_export_argv(a: &ActionArgs) -> anyhow::Result<()> {
             "--token-export is a {}-only flag (the Recipe 18f export consumed by that verb): \
              it was supplied with action `{}`, which does not consume it",
             allowed.join(", "),
+            a.action
+        );
+    }
+    Ok(())
+}
+
+
+/// Validate `--family-pass` at the entry point that owns the CLI surface (#3596
+/// ST-5 / AC3).
+///
+/// It is a **`record-improvement`-only** flag (the batched family pass — the SAME
+/// action, never a second one). Supplied to any other verb it is REFUSED BY NAME,
+/// because an accepted-and-discarded flag would let a caller believe it had asked
+/// for a batched pass when the verb never read it — the same fabricated-input
+/// shape `--k` / `--maint` / `--token-export` refuse. This runs in `main` BEFORE
+/// `run_action`, so a verb-body check can never shadow it.
+fn family_pass_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    if a.family_pass.is_some() && a.action != "record-improvement" {
+        anyhow::bail!(
+            "--family-pass is a `record-improvement`-only flag (the batched family pass — ONE \
+             allocated `### G-NNN` id, ONE `## Pipeline Improvement` comment on the family's home \
+             member, ONE `pipeline.improvement` event per addressed member): it was supplied with \
+             action `{}`, which does not consume it",
             a.action
         );
     }

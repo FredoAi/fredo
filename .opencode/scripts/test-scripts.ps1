@@ -22344,6 +22344,427 @@ Test-Script "split-policy pin: override route (PO template section + guard body-
   }
 }
 
+# ==============================================================================
+# Spec #3596 ST-6 - the `### Family Inheritance` planning-exit worlds (P1-P5) and
+# the batched family pass (P7).
+#
+# Each pin drives the REAL machine (a `transition` or `record-improvement`
+# invocation) on an ISOLATED mock store: the planning-exit arm
+# (`domain/guards.rs::family_inheritance_verdict`) and the family pass
+# (`app/comments.rs::family_pass_flow`) both read the family POPULATION from
+# `<FREDO_MOCK_STORE>/state/issues/*.jsonl` (`app::families::read_record_events`),
+# so an isolated store makes the population exactly this fixture's `create-issue`
+# events and never a leftover from another pin (G-222 determinism). Each pin
+# restores `FREDO_MOCK_STORE` and removes the store in its own `finally` (the
+# harness's per-invocation idiom, :3615); the A2A plan file is repo-root anchored
+# (`.opencode/tmp/<n>/triage.md`, `commands/triage_init.rs:18`) and is swept there.
+# Every pin carries its SUBJECT in its printed NAME (G-419): the four refusal-key
+# tokens and the two-member / ONE-id subject. Each is proved failable by the
+# ROUND TRIP (G-476/G-520): a refusal leg that must print the named key and a
+# positive leg on the SAME fixture with ONE field corrected that must be ADMITTED,
+# so dropping the check reddens the refusal leg while the positive leg stays green.
+# ==============================================================================
+
+# A `- [ ] <n>. ...` acceptance-criteria body the SHIPPED `declared_ac_ids` reads
+# as AC1..AC<count> (the declared-id population P4's coverage rule is measured
+# over).
+function New-FamilyAcBody([int]$AcCount) {
+  $b = @("## Acceptance criteria", "")
+  for ($i = 1; $i -le $AcCount; $i++) { $b += "- [ ] $i. acceptance criterion $i" }
+  $b += @("", "## Out of scope", "none")
+  return ($b -join "`n")
+}
+
+# A converged A2A plan file (the planning-exit deliverable) for a family world.
+# Every required `##` heading is present; effort 3 SP (<= the A1 cap 15, so no
+# `## Scope Override` is owed); the QA section carries no A3 placeholder. The
+# optional `### Family Inheritance` record subsection ($RecordLines) sits inside
+# `## Software Architect`, after `### Sub-issue Decomposition`.
+function New-FamilyPlan([int]$IssueNum, [string]$RecordLines) {
+  $lines = @(
+    "# Implementation Plan #$IssueNum - family-inheritance fixture",
+    "",
+    "## Software Architect",
+    "",
+    "### Domain Model (file:line)",
+    "scratch",
+    "",
+    "### Requirements",
+    "scratch",
+    "",
+    "### Sub-issue Decomposition + Effort Estimates",
+    "",
+    "- [ ] Sub-task 1: fixture widget"
+  )
+  if (-not [string]::IsNullOrEmpty($RecordLines)) {
+    $lines += @("", "### Family Inheritance", $RecordLines)
+  }
+  $lines += @(
+    "",
+    "## UI/UX Expert",
+    "",
+    "### Design Assets (or N/A)",
+    "N/A",
+    "",
+    "## QA Expert",
+    "",
+    "### QA Plan",
+    "",
+    "| REQ | Test case | Expected | Edge cases |",
+    "|-----|-----------|----------|------------|",
+    "| R-1 | widget | pass | none |",
+    "",
+    "## Summary",
+    "goal",
+    "",
+    "## Staffing Plan",
+    "- **Effort:** 3 story points",
+    "",
+    "## Deployment Notes",
+    "none",
+    "",
+    "## Risks & Mitigations",
+    "none",
+    "",
+    "## Discussion",
+    "",
+    "## Convergence: agreed",
+    ""
+  )
+  return ($lines -join "`n")
+}
+
+# Plant a mock gh issue (the body the arm reads for `declared_ac_ids`) AND its
+# record log (a `create-issue` event carrying the `revises` edge + a
+# `phase.started` anchor at $Phase) into the store the CALLER has pointed
+# FREDO_MOCK_STORE at.
+function Add-FamilyMember {
+  param(
+    [string]$Store,
+    [int]$IssueNum,
+    [string]$Revises,
+    [int]$AcCount = 5,
+    [string]$Phase = "planning"
+  )
+  $issue = @{
+    number   = $IssueNum
+    title    = "temp: family-inheritance fixture #$IssueNum"
+    body     = (New-FamilyAcBody $AcCount)
+    state    = "OPEN"
+    labels   = @()
+    comments = @()
+  } | ConvertTo-Json -Depth 6
+  $dir = Join-Path $Store "issues"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $dir "$IssueNum.json"), $issue, [System.Text.UTF8Encoding]::new($false))
+  $events = @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fi-$IssueNum-c" -EventName "create-issue" -IssueId "$IssueNum" -Actor "product-owner" -Attributes @{ revises = $Revises }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fi-$IssueNum-p" -EventName "phase.started" -IssueId "$IssueNum" -Phase $Phase)
+  )
+  Add-MockHealthLog $Store "$IssueNum" $events
+  return $IssueNum
+}
+
+# Write the converged A2A plan file for $IssueNum (repo-root anchored) and return
+# its directory so the pin sweeps it.
+function Set-FamilyPlan([int]$IssueNum, [string]$RecordLines) {
+  $dir = ".opencode/tmp/$IssueNum"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllText("$dir/triage.md", (New-FamilyPlan $IssueNum $RecordLines), [System.Text.UTF8Encoding]::new($false))
+  return $dir
+}
+
+# Drive the planning exit (`planning -> implementation`) on $IssueNum and return
+# the machine's output. The caller has pointed FREDO_MOCK_STORE at the fixture
+# store and written the plan file.
+function Invoke-FamilyPlanningExit([int]$IssueNum) {
+  $r = Invoke-MachineUtf8 @("--issue", "$IssueNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+  if ($r.Code -ne 0) { throw "the planning exit exited $($r.Code) on #$($IssueNum) : $($r.Out)" }
+  return $r.Out
+}
+
+Test-Script "family-inheritance P1 non-vacuity: well-formed record ADMITTED and the no-record world passes the SAME gate" {
+  $store = New-MockHealthStore "fi-p1"
+  $prev = $env:FREDO_MOCK_STORE
+  $dirs = @()
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    # A two-member family: root 81001 (revises none), member 81002 revises 81001.
+    Add-FamilyMember -Store $store -IssueNum 81001 -Revises "none" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81002 -Revises "81001" | Out-Null
+    # An UNLINKED issue (its own ONE-member family) for the no-record leg.
+    Add-FamilyMember -Store $store -IssueNum 81003 -Revises "none" | Out-Null
+
+    # (a) a WELL-FORMED record whose `Family:` byte-equals the computed key.
+    $record = @(
+      "- **Family:** revises:#81001",
+      "- **Inherited from:** #81001",
+      "- **Inherited:** plan, case-law, qa-suite",
+      "- **Changed:** none",
+      "- **Coverage delta:** AC1 -> inherited (#81001); AC2 -> new; AC3 -> inherited (#81001); AC4 -> new; AC5 -> inherited (#81001)"
+    ) -join "`n"
+    $dirs += (Set-FamilyPlan 81002 $record)
+    $outA = Invoke-FamilyPlanningExit 81002
+    if ($outA.Contains("BLOCKED:")) { throw "P1(a): a well-formed record must be ADMITTED, got a BLOCKED line: $outA" }
+    if (-not $outA.Contains("TRIAGE PLAN DRAFTED:")) { throw "P1(a): expected the plan assembly line on #81002, got: $outA" }
+
+    # (b) NO record at all -> the SAME gate, byte-for-byte today's: no
+    # family_inheritance token, and the plan still assembles.
+    $dirs += (Set-FamilyPlan 81003 "")
+    $outB = Invoke-FamilyPlanningExit 81003
+    if ($outB.Contains("BLOCKED:")) { throw "P1(b): a plan with NO record must pass the gate unchanged, got: $outB" }
+    if ($outB.Contains("family_inheritance")) { throw "P1(b): the arm added a check for a plan with NO record: $outB" }
+    if (-not $outB.Contains("TRIAGE PLAN DRAFTED:")) { throw "P1(b): expected the plan assembly line on #81003, got: $outB" }
+
+    return "P1: well-formed record ADMITTED (TRIAGE PLAN DRAFTED, no BLOCKED); the no-record world passes the SAME gate with no family_inheritance token"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "family-inheritance P2 family_inheritance_key_mismatch: declared Family != computed key refused, both named" {
+  $store = New-MockHealthStore "fi-p2"
+  $prev = $env:FREDO_MOCK_STORE
+  $dirs = @()
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    Add-FamilyMember -Store $store -IssueNum 81011 -Revises "none" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81012 -Revises "81011" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81013 -Revises "none" | Out-Null
+    $cov = "- **Coverage delta:** AC1 -> new; AC2 -> new; AC3 -> new; AC4 -> new; AC5 -> new"
+
+    # Leg (a): a member of a two-member chain declaring a DIFFERENT key.
+    $mismatch = (@("- **Family:** revises:#999999", $cov) -join "`n")
+    $dirs += (Set-FamilyPlan 81012 $mismatch)
+    $outA = Invoke-FamilyPlanningExit 81012
+    if (-not $outA.Contains("family_inheritance_key_mismatch")) { throw "P2(a): expected family_inheritance_key_mismatch, got: $outA" }
+    if (-not $outA.Contains("revises:#999999")) { throw "P2(a): the refusal must name the DECLARED key, got: $outA" }
+    if (-not $outA.Contains("revises:#81011")) { throw "P2(a): the refusal must name the COMPUTED key, got: $outA" }
+    if ($outA.Contains("TRIAGE PLAN DRAFTED:")) { throw "P2(a): a key mismatch must NOT assemble the plan, got: $outA" }
+
+    # Leg (b): an issue with NO family edge declaring a revises key.
+    $dirs += (Set-FamilyPlan 81013 $mismatch)
+    $outB = Invoke-FamilyPlanningExit 81013
+    if (-not $outB.Contains("family_inheritance_key_mismatch")) { throw "P2(b): expected family_inheritance_key_mismatch, got: $outB" }
+    if (-not $outB.Contains("unlinked:#81013")) { throw "P2(b): the refusal must name the computed unlinked key, got: $outB" }
+
+    # Leg (c) positive (the round trip): the SAME fixture declaring its TRUE
+    # computed key is admitted -- so dropping the byte-equality check reddens
+    # (a)/(b) while (c) stays green.
+    $correct = (@("- **Family:** revises:#81011", $cov) -join "`n")
+    $dirs += (Set-FamilyPlan 81012 $correct)
+    $outC = Invoke-FamilyPlanningExit 81012
+    if ($outC.Contains("BLOCKED:")) { throw "P2(c): the correct key must be ADMITTED, got: $outC" }
+    if (-not $outC.Contains("TRIAGE PLAN DRAFTED:")) { throw "P2(c): expected the plan assembly line, got: $outC" }
+
+    return "P2: family_inheritance_key_mismatch refused for (a) a wrong revises key and (b) an unlinked issue; both declared + computed named; the correct key is ADMITTED"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "family-inheritance P3 family_inheritance_foreign_source: Inherited from outside the computed member set refused" {
+  $store = New-MockHealthStore "fi-p3"
+  $prev = $env:FREDO_MOCK_STORE
+  $dirs = @()
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    # Family one: root 81021, member 81022.
+    Add-FamilyMember -Store $store -IssueNum 81021 -Revises "none" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81022 -Revises "81021" | Out-Null
+    # Family two in the SAME population: root 81023, member 81024.
+    Add-FamilyMember -Store $store -IssueNum 81023 -Revises "none" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81024 -Revises "81023" | Out-Null
+    $cov = "- **Coverage delta:** AC1 -> new; AC2 -> new; AC3 -> new; AC4 -> new; AC5 -> new"
+
+    # Leg (a): Inherited from names 81023, a member of a DIFFERENT family.
+    $foreign = (@("- **Family:** revises:#81021", "- **Inherited from:** #81023", $cov) -join "`n")
+    $dirs += (Set-FamilyPlan 81022 $foreign)
+    $outA = Invoke-FamilyPlanningExit 81022
+    if (-not $outA.Contains("family_inheritance_foreign_source")) { throw "P3(a): expected family_inheritance_foreign_source, got: $outA" }
+    if (-not $outA.Contains("#81021, #81022")) { throw "P3(a): the refusal must name the computed member set [ #81021, #81022 ], got: $outA" }
+    if ($outA.Contains("TRIAGE PLAN DRAFTED:")) { throw "P3(a): a foreign source must NOT assemble the plan, got: $outA" }
+
+    # Leg (b) positive (the round trip): the TRUE sibling id is admitted.
+    $trueSrc = (@("- **Family:** revises:#81021", "- **Inherited from:** #81021", $cov) -join "`n")
+    $dirs += (Set-FamilyPlan 81022 $trueSrc)
+    $outB = Invoke-FamilyPlanningExit 81022
+    if ($outB.Contains("BLOCKED:")) { throw "P3(b): the true sibling must be ADMITTED, got: $outB" }
+    if (-not $outB.Contains("TRIAGE PLAN DRAFTED:")) { throw "P3(b): expected the plan assembly line, got: $outB" }
+
+    return "P3: family_inheritance_foreign_source refused for a cross-family id, naming the member set [#81021, #81022]; the true sibling is ADMITTED"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "family-inheritance P4 family_inheritance_ac_coverage: Coverage delta missing/duplicate declared AC id refused" {
+  $store = New-MockHealthStore "fi-p4"
+  $prev = $env:FREDO_MOCK_STORE
+  $dirs = @()
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    # A two-member family whose member body declares FIVE numbered AC bullets.
+    Add-FamilyMember -Store $store -IssueNum 81031 -Revises "none" -AcCount 5 | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81032 -Revises "81031" -AcCount 5 | Out-Null
+
+    # Leg (a): four clauses for five declared ids -> AC5 missing.
+    $missing = (@("- **Family:** revises:#81031", "- **Coverage delta:** AC1 -> new; AC2 -> new; AC3 -> new; AC4 -> new") -join "`n")
+    $dirs += (Set-FamilyPlan 81032 $missing)
+    $outA = Invoke-FamilyPlanningExit 81032
+    if (-not $outA.Contains("family_inheritance_ac_coverage")) { throw "P4(a): expected family_inheritance_ac_coverage, got: $outA" }
+    if (-not $outA.Contains("AC5 (0 clause(s))")) { throw "P4(a): the refusal must name the MISSING id AC5 with its clause count, got: $outA" }
+    if ($outA.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(a): a missing clause must NOT assemble the plan, got: $outA" }
+
+    # Leg (b): five clauses but AC2 DUPLICATED (the "more than once" branch).
+    $dup = (@("- **Family:** revises:#81031", "- **Coverage delta:** AC1 -> new; AC2 -> new; AC2 -> inherited (#81031); AC3 -> new; AC4 -> new; AC5 -> new") -join "`n")
+    $dirs += (Set-FamilyPlan 81032 $dup)
+    $outB = Invoke-FamilyPlanningExit 81032
+    if (-not $outB.Contains("family_inheritance_ac_coverage")) { throw "P4(b): expected family_inheritance_ac_coverage, got: $outB" }
+    if (-not $outB.Contains("AC2 (2 clause(s))")) { throw "P4(b): the refusal must name the DUPLICATED id AC2 with its clause count, got: $outB" }
+
+    # Leg (c) positive (the round trip): exactly one clause per declared id.
+    $ok = (@("- **Family:** revises:#81031", "- **Coverage delta:** AC1 -> new; AC2 -> new; AC3 -> new; AC4 -> new; AC5 -> new") -join "`n")
+    $dirs += (Set-FamilyPlan 81032 $ok)
+    $outC = Invoke-FamilyPlanningExit 81032
+    if ($outC.Contains("BLOCKED:")) { throw "P4(c): exactly one clause per declared id must be ADMITTED, got: $outC" }
+    if (-not $outC.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(c): expected the plan assembly line, got: $outC" }
+
+    return "P4: family_inheritance_ac_coverage refused for a missing id (AC5 0 clause(s)) and a duplicated id (AC2 2 clause(s)); a one-clause-per-id record is ADMITTED"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "family-inheritance P5 family_inheritance_false_decline: multi-member decline refused, one-member accepted" {
+  $store = New-MockHealthStore "fi-p5"
+  $prev = $env:FREDO_MOCK_STORE
+  $dirs = @()
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    Add-FamilyMember -Store $store -IssueNum 81041 -Revises "none" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81042 -Revises "81041" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81043 -Revises "none" | Out-Null
+    $decline = "- **No family link:** families reports a one-member family"
+    $decline = [string]$decline
+
+    # Leg (a): the decline on a MULTI-member family is a FALSE decline.
+    $dirs += (Set-FamilyPlan 81042 $decline)
+    $outA = Invoke-FamilyPlanningExit 81042
+    if (-not $outA.Contains("family_inheritance_false_decline")) { throw "P5(a): expected family_inheritance_false_decline, got: $outA" }
+    if (-not $outA.Contains("#81041, #81042")) { throw "P5(a): the refusal must name the computed member set [#81041, #81042], got: $outA" }
+    if ($outA.Contains("TRIAGE PLAN DRAFTED:")) { throw "P5(a): a false decline must NOT assemble the plan, got: $outA" }
+
+    # Leg (b) (the round trip): the SAME decline on a ONE-member family is admitted.
+    $dirs += (Set-FamilyPlan 81043 $decline)
+    $outB = Invoke-FamilyPlanningExit 81043
+    if ($outB.Contains("BLOCKED:")) { throw "P5(b): a one-member decline must be ACCEPTED, got: $outB" }
+    if (-not $outB.Contains("TRIAGE PLAN DRAFTED:")) { throw "P5(b): expected the plan assembly line, got: $outB" }
+
+    return "P5: family_inheritance_false_decline refused for a multi-member decline naming [#81041, #81042]; the SAME decline on a ONE-member family is ADMITTED"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "family-inheritance P7 family-pass (two members, ONE G-id, ONE comment on the home): success + key-mismatch + too-few refusals" {
+  $store = New-MockHealthStore "fi-p7"
+  $prev = $env:FREDO_MOCK_STORE
+  try {
+    $env:FREDO_MOCK_STORE = $store
+    # Two linked members, BOTH recorded in post-audit: home root 81051, sibling 81052.
+    Add-FamilyMember -Store $store -IssueNum 81051 -Revises "none" -Phase "post-audit" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81052 -Revises "81051" -Phase "post-audit" | Out-Null
+    # A second family: root 81053 is post-audit, sibling 81054 is NOT (the too-few world).
+    Add-FamilyMember -Store $store -IssueNum 81053 -Revises "none" -Phase "post-audit" | Out-Null
+    Add-FamilyMember -Store $store -IssueNum 81054 -Revises "81053" -Phase "audit" | Out-Null
+    $logHome = Mock-IssueLog 81051
+    $logSib = Mock-IssueLog 81052
+
+    # --- Success arm: ONE id, ONE comment on the home (#81051), TWO events. ---
+    $r = Invoke-MachineUtf8 @("--issue", "81052", "--agent", "curator", "--action", "record-improvement", "--family-pass", "revises:#81051", "--reason", "family pass fixture")
+    if ($r.Code -ne 0) { throw "P7: the family pass exited $($r.Code): $($r.Out)" }
+    $alloc = @([regex]::Matches($r.Out, 'GUARDRAIL ID ALLOCATED: G-')).Count
+    if ($alloc -ne 1) { throw "P7: expected exactly ONE GUARDRAIL ID ALLOCATED line, got $alloc : $($r.Out)" }
+    if (-not $r.Out.Contains('FAMILY PASS COMMENTED: ONE `## Pipeline Improvement` on the home member #81051')) {
+      throw "P7: expected the ONE comment on the HOME member #81051, got: $($r.Out)"
+    }
+    if (-not $r.Out.Contains('FAMILY PASS RECORDED: ONE `pipeline.improvement` event on each of 2 addressed member(s) [#81051, #81052]')) {
+      throw "P7: expected TWO addressed members [#81051, #81052], got: $($r.Out)"
+    }
+    $gid = [regex]::Match($r.Out, 'GUARDRAIL ID ALLOCATED: (G-\d+)').Groups[1].Value
+    if ([string]::IsNullOrEmpty($gid)) { throw "P7: could not read the allocated guardrail id from: $($r.Out)" }
+
+    # ONE comment on the home, carrying the `**Family pass:**` summary line; NONE on the sibling.
+    $homeCmts = @(Mock-IssueComments 81051)
+    $homeJoined = $homeCmts -join "`n"
+    if (-not $homeJoined.Contains('**Family pass:** revises:#81051 (2 slices: #81051, #81052)')) {
+      throw "P7: the home comment must carry the Family-pass summary line, got: $homeJoined"
+    }
+    $homeImpr = @($homeCmts | Where-Object { $_ -match 'Pipeline Improvement' }).Count
+    if ($homeImpr -ne 1) { throw "P7: expected exactly ONE Pipeline Improvement comment on the home, got $homeImpr : $($homeCmts -join ' | ')" }
+    $sibImpr = @(Mock-IssueComments 81052 | Where-Object { $_ -match 'Pipeline Improvement' }).Count
+    if ($sibImpr -ne 0) { throw "P7: the sibling must receive NO comment, got $sibImpr : $((Mock-IssueComments 81052) -join ' | ')" }
+
+    # ONE event per addressed member, the SAME shared guardrailId, familyKey + familyPass = true.
+    $homeEv = @(Select-String -Path $logHome -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line })
+    $sibEv = @(Select-String -Path $logSib -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line })
+    if ($homeEv.Count -ne 1) { throw "P7: expected ONE pipeline.improvement event on the home, got $($homeEv.Count)" }
+    if ($sibEv.Count -ne 1) { throw "P7: expected ONE pipeline.improvement event on the sibling, got $($sibEv.Count)" }
+    foreach ($e in @($homeEv[0], $sibEv[0])) {
+      if (-not $e.Contains('"familyKey":"revises:#81051"')) { throw "P7: event missing familyKey: $e" }
+      if (-not $e.Contains('"familyPass":"true"')) { throw "P7: event missing familyPass: $e" }
+      if (-not $e.Contains('"guardrailId":"' + $gid + '"')) { throw "P7: event missing the shared guardrailId $gid : $e" }
+    }
+
+    # --- Refusal (a): a WRONG key posts nothing, appends no event, allocates no id. ---
+    $beforeH = @(Mock-IssueComments 81051).Count
+    $beforeS = @(Mock-IssueComments 81052).Count
+    $ra = Invoke-MachineUtf8 @("--issue", "81052", "--agent", "curator", "--action", "record-improvement", "--family-pass", "unlinked:#1", "--reason", "x")
+    if (-not $ra.Out.Contains("family_pass_key_mismatch")) { throw "P7(a): expected family_pass_key_mismatch, got: $($ra.Out)" }
+    if (-not $ra.Out.Contains("revises:#81051")) { throw "P7(a): the refusal must name the computed key, got: $($ra.Out)" }
+    if (@([regex]::Matches($ra.Out, 'GUARDRAIL ID ALLOCATED: G-')).Count -ne 0) { throw "P7(a): NO id must be allocated, got: $($ra.Out)" }
+    if (@(Mock-IssueComments 81051).Count -ne $beforeH) { throw "P7(a): a comment was posted on the home" }
+    if (@(Mock-IssueComments 81052).Count -ne $beforeS) { throw "P7(a): a comment was posted on the sibling" }
+    if (@(Select-String -Path $logHome -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue).Count -ne 1) { throw "P7(a): the home event count changed" }
+    if (@(Select-String -Path $logSib -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue).Count -ne 1) { throw "P7(a): the sibling event count changed" }
+
+    # --- Refusal (b): fewer than two addressed members in post-audit. ---
+    $log53 = Mock-IssueLog 81053
+    $log54 = Mock-IssueLog 81054
+    $b53 = @(Mock-IssueComments 81053).Count
+    $b54 = @(Mock-IssueComments 81054).Count
+    $rb = Invoke-MachineUtf8 @("--issue", "81053", "--agent", "curator", "--action", "record-improvement", "--family-pass", "revises:#81053", "--reason", "x")
+    if (-not $rb.Out.Contains("family_pass_too_few_members")) { throw "P7(b): expected family_pass_too_few_members, got: $($rb.Out)" }
+    if (@([regex]::Matches($rb.Out, 'GUARDRAIL ID ALLOCATED: G-')).Count -ne 0) { throw "P7(b): NO id must be allocated, got: $($rb.Out)" }
+    if (@(Mock-IssueComments 81053).Count -ne $b53) { throw "P7(b): a comment was posted on 81053" }
+    if (@(Mock-IssueComments 81054).Count -ne $b54) { throw "P7(b): a comment was posted on the non-addressed sibling 81054" }
+    if (@(Select-String -Path $log53 -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue).Count -ne 0) { throw "P7(b): an event was appended on 81053" }
+    if (@(Select-String -Path $log54 -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue).Count -ne 0) { throw "P7(b): an event was appended on 81054" }
+
+    return "P7: family-pass on two post-audit members recorded ONE $gid, ONE comment on the home #81051 and TWO events sharing the id; family_pass_key_mismatch and family_pass_too_few_members refused posting NOTHING"
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+    Remove-MockHealthStore $store
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # --- Summary ---
 Write-Host ""
 Write-Host "=== Results ===" -ForegroundColor Cyan
