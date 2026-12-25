@@ -115,7 +115,11 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm
   target dir OUTSIDE the worktree explicitly and check the wrapper's printed `TARGET_DIR` before the
   build proceeds (#3468; the wrapper-default lever is M-CARGO-TARGET-WORKTREE-DEFAULT in the `#3468`
-  machine batch note).
+  machine batch note). A RELATIVE spelling of that shared path does NOT name it (#3593): the wrapper
+  script itself is resolved from your worktree's own copy, so `-TargetDir .opencode/state/cargo-target`
+  is anchored at the worktree root and the printed line read a path inside `.worktrees/3593-e/`. The
+  brief that wrote the relative form looked compliant and still re-paid the cold build. Pass an
+  ABSOLUTE path, or read the printed line and stop when it resolves inside the worktree.
 - **G-282 (local runner differs from the CI test runner).** Local `cargo-nextest` may be absent;
   `cargo test --locked` runs all tests in ONE process, so the `applications::llm_server::engine`
   integration tests fail with `BackendAlreadyInitialized` on an unchanged tree while CI's
@@ -345,3 +349,4 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   a red named pre-existing without a base reading of the SAME predicate is an assertion) and G-606
   (which commit a stamp may name): this rule owns the readership of a provenance record, and the
   referent of a row's own phrase.
+- **G-680 (two channels documented as equivalent are gated differently).** A `dev-verify-<ST-id>.md` draft is publishable two ways and the two are NOT equivalent in what they ENFORCE: the `implementation → testing` flush refuses a body carrying no `*Authored by …*` footer, while `comment --prefix Status --body-file` posted the same bodies unchanged. Measured on #3593: the flush refused two footer-less drafts, and three verification comments on the timeline end at the draft's own last line with no footer at all — so a footer-less draft is postable through `comment` and not through the flush, and a re-post through the gating channel DUPLICATES rather than repairs. Until the machine arms the same rule on the `comment` path (M-COMMENT-FOOTER-PARITY, Machinist, `#3593` batch note), write the footer on every draft you author and never read a flush refusal as "the body was fine".
