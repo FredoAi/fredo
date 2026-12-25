@@ -746,6 +746,40 @@ function Mock-IssueState([int]$IssueNum) {
   $p = Get-Content $f -Raw | ConvertFrom-Json
   return @{ State = $p.state; Labels = @($p.labels | ForEach-Object { $_.name }) }
 }
+# The created mock issue's STORED native Issue Type NAME (#3591 ST-9a). The mock persists
+# the REST `IssueType` object (`{"name":"<name>"}`, ST-8), so this reads what the machine
+# actually SENT on create - never a projection of it. An absent `type` key (or no issue)
+# reads `$null`, so a caller can distinguish "no native type was written" from a name.
+function Mock-IssueType([int]$IssueNum) {
+  $f = Mock-StorePath "issues\$IssueNum.json"
+  if (-not (Test-Path $f)) { return $null }
+  $p = Get-Content $f -Raw | ConvertFrom-Json
+  if ($null -eq $p.type) { return $null }
+  return $p.type.name
+}
+# The created mock issue's WHOLE stored label-name array (#3591 ST-9a), read from the store
+# the mock writes. The pre-#3591 mock kept only the LAST `--label` (it overwrote its single
+# `label` variable), so a two-label drive reads ONE on that shape and TWO here - that reading
+# is the control which reddens the former single-`label` overwrite (R-2.4).
+function Mock-IssueLabels([int]$IssueNum) {
+  $f = Mock-StorePath "issues\$IssueNum.json"
+  if (-not (Test-Path $f)) { return @() }
+  $p = Get-Content $f -Raw | ConvertFrom-Json
+  if ($null -eq $p.labels) { return @() }
+  return @($p.labels | ForEach-Object { $_.name })
+}
+# The mock store's ISSUE ALLOCATOR (#3591 ST-9a): the last issue number the mock handed
+# out, or the literal `none` when no `gh issue create` has happened yet. This is a PIN
+# instrument over the mock's own store, not a mock-contract lever: it is the differential
+# that turns "the refusal minted nothing" into a MEASURED reading (G-520) - only a
+# `gh issue create` advances the counter, and it is immune to the fixture cleanup that
+# makes a file COUNT non-comparable across pins. ONE spelling, so no pin can re-derive the
+# differential with a different reader and disagree with its siblings (G-524).
+function Get-MockAllocator {
+  $f = Mock-StorePath "counters.json"
+  if (-not (Test-Path $f)) { return "none" }
+  return "$((Get-Content $f -Raw | ConvertFrom-Json).issue)"
+}
 function Mock-IssueComments([int]$IssueNum) {
   $f = Mock-StorePath "issues\$IssueNum.json"
   if (-not (Test-Path $f)) { return @() }
@@ -2356,7 +2390,7 @@ $badDraft = Join-Path $env:TEMP "fredo-bad-draft.md"
 Set-Content -Path $badDraft -Value "## Title`nAs a user I want stuff." -Encoding UTF8
 
 Test-Script "Create-issue rejects invalid draft"  {
-  $output = & rust-script $ps --agent product-owner --action create-issue --title "validation-test" --body-file $badDraft --issue-type backlog 2>&1
+  $output = & rust-script $ps --agent product-owner --action create-issue --title "validation-test" --body-file $badDraft --issue-type Feature --area pipeline 2>&1
   $outputStr = if ($output -is [array]) { $output -join "`n" } else { "$output" }
   if ($LASTEXITCODE -eq 0) { throw "Expected failure, got exit 0" }
   if ($outputStr -notmatch "INTAKE INVALID") { throw "Expected INTAKE INVALID, got: $outputStr" }
@@ -2373,7 +2407,7 @@ Test-Script "Write actions are role-gated" {
     if ($s -notmatch "not allowed to") { throw "Expected role-gate block, got: $s" }
   }
   # product-owner may create-issue (intake-role); validate it gets PAST the role gate to intake validation
-  $poCreate = & rust-script $ps --agent product-owner --action create-issue --title "x" --body-file $badDraft --issue-type backlog 2>&1
+  $poCreate = & rust-script $ps --agent product-owner --action create-issue --title "x" --body-file $badDraft --issue-type Feature --area pipeline 2>&1
   $poStr = if ($poCreate -is [array]) { $poCreate -join "`n" } else { "$poCreate" }
   if ($poStr -notmatch "INTAKE INVALID" -or $poStr -match "not allowed to") { throw "PO should pass role gate to intake validation, got: $poStr" }
   return "role gating verified"
@@ -2626,13 +2660,19 @@ Nothing beyond harness validation.
   Set-Content -Path $draft -Value $draftBody -Encoding UTF8
   $issueNum = $null
   try {
-    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: transition positive-path" --body-file $draft --issue-type backlog 2>&1
+    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: transition positive-path" --body-file $draft --issue-type Feature --area pipeline 2>&1
     if ($LASTEXITCODE -ne 0) { throw "create-issue failed: $create" }
     $createStr = if ($create -is [array]) { $create -join "`n" } else { "$create" }
     if ($createStr -notmatch "CREATED:") { throw "Expected CREATED:, got: $createStr" }
     $m = [regex]::Match($createStr, "issues/(\d+)")
     if (-not $m.Success) { throw "Could not parse issue number from: $createStr" }
     $issueNum = [int]$m.Groups[1].Value
+    # #3591 R-2.1/AC2: `create-issue` applies exactly ONE `area:*` label, so the fixture's
+    # label set is no longer empty. Captured HERE (at create) so the transition's own claim
+    # - "the label set is UNCHANGED" - is a DIFFERENTIAL reading against what create wrote
+    # (G-444: the pin is re-cut BY MEANING, never deleted and never blindly substituted).
+    $createdLabels = @(Mock-IssueLabels $issueNum)
+    if ($createdLabels -notcontains "area:pipeline") { throw "create-issue must apply area:pipeline, got: $($createdLabels -join ',')" }
 
     $trans = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
     $transStr = if ($trans -is [array]) { $trans -join "`n" } else { "$trans" }
@@ -2641,11 +2681,15 @@ Nothing beyond harness validation.
     $st = Mock-IssueState $issueNum
     # #3590 R-1.x / AC1 + R-5.1 / AC5: the phase is RECORDED in the event log (read
     # through the machine's own context block), and the transition applies NO phase
-    # label — the mock issue's label set is UNCHANGED (create-issue wrote none).
+    # label - so the label set is UNCHANGED across the transition. Since #3591 the set
+    # carries the CLASSIFICATION label(s) create wrote (one `area:*`), so the re-cut
+    # claim is the PHASE-label absence AND the classification-label presence.
     $phaseAfter = Get-MachinePhase $issueNum
     if ($phaseAfter -ne "planning") { throw "Expected recorded phase planning after transition, got: $phaseAfter" }
-    if (@($st.Labels) -contains "planning") { throw "a transition must write NO phase label, got: $($st.Labels -join ',')" }
-    if (@($st.Labels).Count -ne 0) { throw "the label set must be unchanged (empty), got: $($st.Labels -join ',')" }
+    foreach ($phaseName in @("backlog", "planning", "ready-for-dev", "implementation", "testing", "audit", "post-audit", "cleanup", "done")) {
+      if (@($st.Labels) -contains $phaseName) { throw "a transition must write NO phase label, got: $($st.Labels -join ',')" }
+    }
+    if (@($st.Labels).Count -ne $createdLabels.Count) { throw "the label set must be UNCHANGED by the transition, got: $($st.Labels -join ',') (created: $($createdLabels -join ','))" }
     # backlog -> planning auto-seeds the A2A deliberation file (was the SM's triage-init).
     $a2a = ".opencode/tmp/$issueNum/triage.md"
     if (-not (Test-Path $a2a)) { throw "A2A file not auto-seeded: $a2a" }
@@ -3368,8 +3412,13 @@ Test-Script "audit-record restart positive path (audit -> implementation)" {
   }
 }
 
-Test-Script "generate-work is pruned (unknown action)" {
-  $draft = Join-Path $env:TEMP "fredo-impl-plan.md"
+# `--issue-type impl-plan` is a RETIRED VALUE (#3591 ST-3): the create drive that used to
+# mint a plan issue is re-cut into a REFUSAL pin (G-444 - a re-cut is a REWRITE of the
+# falsified pin, never a deletion and never a blind substitution). The `generate-work`
+# PRUNE claim the pin also carried is KEPT, driven against a machine-created issue of a
+# native Issue Type.
+Test-Script "generate-work is pruned (unknown action); --issue-type impl-plan is refused (retired value)" {
+  $draft = Join-Path $env:TEMP "fredo-plan-body.md"
   $planBody = @"
 ## Title
 generate-work removed-path Implementation Plan
@@ -3384,10 +3433,30 @@ generate-work removed-path Implementation Plan
 | A | Run widget A | Renders without error |
 "@
   Set-Content -Path $draft -Value $planBody -Encoding UTF8
+  # The native-type create leg needs a body that passes the PO intake template (the retired
+  # `impl-plan` start phase `planning` was the only type that skipped that gate, and it is
+  # gone), so the harness's own valid 8-section intake body is used for it.
+  $intakeDraft = Join-Path $env:TEMP "fredo-plan-body-intake.md"
+  [System.IO.File]::WriteAllText($intakeDraft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
   $planNum = $null
   try {
-    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: generate-work removed-path" --body-file $draft --issue-type impl-plan 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "create-issue (impl-plan) failed: $create" }
+    # Leg 1 - the RETIRED value is refused, NAMING the allowed set, and mints nothing. The
+    # mock allocator is the differential instrument here: only a `gh issue create` advances
+    # it, so an unchanged reading is a MEASURED "no tracker write" (G-520), never an
+    # absence of evidence.
+    $allocBefore = Get-MockAllocator
+    $refused = & rust-script $ps --agent product-owner --action create-issue --title "temp: retired type" --body-file $draft --issue-type impl-plan --area pipeline 2>&1
+    $refusedStr = if ($refused -is [array]) { $refused -join "`n" } else { "$refused" }
+    if ($refusedStr -notmatch [regex]::Escape("invalid --issue-type: impl-plan (allowed: Feature, Bug, Task)")) {
+      throw "the retired 'impl-plan' issue-type value must be refused naming the allowed set, got: $refusedStr"
+    }
+    if ($refusedStr -match "CREATED:") { throw "the refused create minted an issue: $refusedStr" }
+    $allocAfter = Get-MockAllocator
+    if ($allocBefore -ne $allocAfter) { throw "the refused create advanced the mock allocator ($allocBefore -> $allocAfter)" }
+
+    # Leg 2 - the PRUNE claim, driven against a native-type issue.
+    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: generate-work removed-path" --body-file $intakeDraft --issue-type Feature --area pipeline 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "create-issue (Feature) failed: $create" }
     $createStr = if ($create -is [array]) { $create -join "`n" } else { "$create" }
     if ($createStr -notmatch "CREATED:") { throw "Expected CREATED:, got: $createStr" }
     $m = [regex]::Match($createStr, "issues/(\d+)")
@@ -3413,9 +3482,10 @@ generate-work removed-path Implementation Plan
       }
     }
     if ($refs.Count -ne 0) { throw "generate-work leaked issues: $($refs.Count)" }
-    return "generate-work removed: no sub-issues/tester created"
+    return "generate-work removed: no sub-issues/tester created; the 'impl-plan' value refused naming the allowed set"
   } finally {
     Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $intakeDraft -Force -ErrorAction SilentlyContinue
     if ($planNum) {
       Mock-Cleanup $planNum
     }
@@ -6534,12 +6604,12 @@ nothing
 P3
 "@
   [System.IO.File]::WriteAllText($draft, $body, [System.Text.UTF8Encoding]::new($false))
-  $baseOut = & rust-script $ps --agent product-owner --action create-issue --title "temp: revise base" --body-file $draft --issue-type backlog 2>&1
+  $baseOut = & rust-script $ps --agent product-owner --action create-issue --title "temp: revise base" --body-file $draft --issue-type Feature --area pipeline 2>&1
   $baseStr = if ($baseOut -is [array]) { $baseOut -join "`n" } else { "$baseOut" }
   $mB = [regex]::Match($baseStr, "issues/(\d+)")
   if (-not $mB.Success) { throw "could not parse base issue: $baseStr" }
   $base = [int]$mB.Groups[1].Value
-  $followOut = & rust-script $ps --agent product-owner --action create-issue --title "temp: revise follow" --body-file $draft --issue-type backlog --revises $base --intent fix 2>&1
+  $followOut = & rust-script $ps --agent product-owner --action create-issue --title "temp: revise follow" --body-file $draft --issue-type Bug --area telemetry --revises $base --intent fix 2>&1
   $followStr = if ($followOut -is [array]) { $followOut -join "`n" } else { "$followOut" }
   $mF = [regex]::Match($followStr, "issues/(\d+)")
   if (-not $mF.Success) { throw "could not parse follow issue: $followStr" }
@@ -6551,11 +6621,328 @@ P3
     if ($content -notmatch "`"revises`":`"$base`"") { throw "feature.revised missing revises=$base" }
     if ($content -notmatch '"intent":"fix"') { throw "feature.revised missing intent" }
     if ($content -notmatch "`"revises`":`"$base`"") { throw "create-issue attribute missing revises" }
-    return "revision link recorded on #$follow"
+    # #3591 AC3/R-3.1: the intent is ALSO visible as a label on the created issue (the
+    # at-a-glance half of the requirement), and the event-attribute contract records it.
+    $followLabels = @(Mock-IssueLabels $follow)
+    if ($followLabels -notcontains "revision:fix") { throw "AC3: --revises/--intent fix must apply revision:fix, got: $($followLabels -join ',')" }
+    if ($content -notmatch '"revisionLabel":"revision:fix"') { throw "the create event must record revisionLabel=revision:fix: $content" }
+    return "revision link recorded on #$follow (revision:fix applied + recorded on the event)"
   } finally {
     Mock-Cleanup $base
     Mock-Cleanup $follow
     Remove-Item $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ── #3591 AC1/AC2/AC3: the create-seam CLASSIFICATION (ST-9a) ────────────────────────
+# The taxonomy is set by the MACHINE at creation and is read back from the mock's own
+# throwaway STORE (the fixtures ARE that store - no shared fixture file). Every literal
+# below is bound BY VALUE from the posted plan's `### API Contracts & Data Models`
+# (G-214): the three native names, the area/feature vocabularies, the refusal templates
+# in their FIXED order, the event-attribute names, and the `FREDO_MOCK_ISSUE_TYPE_READ`
+# arm contract.
+$ClassAreaList = "area:pipeline, area:telemetry, area:companion, area:database, area:terminal, area:settings, area:desktop-shell, area:apps, area:build, area:tscircuit"
+$ClassFeatureList = "feature:backlog-classification"
+
+Test-Script "AC1: --issue-type sets the NATIVE Issue Type (case-insensitive accept, CANONICAL store)" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac1.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  $nums = @()
+  try {
+    foreach ($arm in @(
+      @{ Token = "Feature"; Native = "Feature" },
+      @{ Token = "feature"; Native = "Feature" },
+      @{ Token = "BUG";     Native = "Bug" },
+      @{ Token = "Task";    Native = "Task" }
+    )) {
+      $out = & rust-script $ps --agent product-owner --action create-issue --title "temp: class type" --body-file $draft --issue-type $arm.Token --area pipeline 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($LASTEXITCODE -ne 0) { throw "create-issue --issue-type $($arm.Token) failed: $outStr" }
+      $m = [regex]::Match($outStr, "issues/(\d+)")
+      if (-not $m.Success) { throw "could not parse the created issue from: $outStr" }
+      $n = [int]$m.Groups[1].Value
+      $nums += $n
+      # R-1.1: the CANONICAL name is what is STORED, whatever the token's case.
+      $stored = Mock-IssueType $n
+      if ("$stored" -ne $arm.Native) { throw "--issue-type $($arm.Token) must store the canonical native name $($arm.Native), got: '$stored'" }
+      # R-1.5: the OBSERVED name is recorded on the create event, so the classification is
+      # readable from the record without a GitHub read.
+      $log = [System.IO.File]::ReadAllText((Mock-IssueLog $n))
+      if ($log -notmatch ('"issueType":"' + $arm.Native + '"')) { throw "the create event must record issueType=$($arm.Native): $log" }
+      # R-2.6: the native type is never carried as a `type:*` label.
+      foreach ($l in @(Mock-IssueLabels $n)) { if ($l -like "type:*") { throw "type is a NATIVE Issue Type, never a label - got: $l" } }
+    }
+    return "Feature/feature/BUG/Task all store the canonical native name + record issueType= (4 creates)"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "AC1 refusals: absent and retired/invalid values are verbatim, type BEFORE area, minting nothing" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac1r.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  try {
+    $before = Get-MockAllocator
+    # (i) ABSENT: the presence refusal names the allowed set.
+    $noType = & rust-script $ps --agent product-owner --action create-issue --title "temp: class notype" --body-file $draft --area pipeline 2>&1
+    $noTypeStr = if ($noType -is [array]) { $noType -join "`n" } else { "$noType" }
+    if ($noTypeStr -notmatch [regex]::Escape("create-issue requires --issue-type (allowed: Feature, Bug, Task)")) {
+      throw "the absent --issue-type refusal must be verbatim, got: $noTypeStr"
+    }
+    # (ii) the RETIRED values (`backlog`, `impl-plan`) and any unknown token: the validity
+    # refusal, raised before any tracker write.
+    foreach ($bad in @("backlog", "impl-plan", "Epic")) {
+      $r = & rust-script $ps --agent product-owner --action create-issue --title "temp: class badtype" --body-file $draft --issue-type $bad --area pipeline 2>&1
+      $rStr = if ($r -is [array]) { $r -join "`n" } else { "$r" }
+      if ($rStr -notmatch [regex]::Escape("invalid --issue-type: $bad (allowed: Feature, Bug, Task)")) {
+        throw "the invalid --issue-type '$bad' refusal must be verbatim, got: $rStr"
+      }
+      if ($rStr -match "CREATED:") { throw "the refused create minted an issue: $rStr" }
+    }
+    # (iii) THE ORDER (the plan's fixed refusal chain): the type is validated BEFORE the
+    # area, so a call wrong in BOTH names the TYPE.
+    $both = & rust-script $ps --agent product-owner --action create-issue --title "temp: class both" --body-file $draft --issue-type impl-plan --area widgets 2>&1
+    $bothStr = if ($both -is [array]) { $both -join "`n" } else { "$both" }
+    if ($bothStr -notmatch [regex]::Escape("invalid --issue-type: impl-plan (allowed: Feature, Bug, Task)")) { throw "the type must be validated before the area, got: $bothStr" }
+    if ($bothStr -match "invalid --area") { throw "the area refusal must not pre-empt the type refusal, got: $bothStr" }
+    # Every refusal was raised BEFORE any tracker write: the allocator differential is the
+    # MEASURED reading (only a `gh issue create` advances it).
+    $after = Get-MockAllocator
+    if ($before -ne $after) { throw "a refused create advanced the mock allocator ($before -> $after)" }
+    return "absent/backlog/impl-plan/Epic refused verbatim; type precedes area; allocator unmoved"
+  } finally {
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "AC2: exactly ONE area:* on the create call (never via gh issue edit) + the TWO-label drive" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac2.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  $nums = @()
+  try {
+    $one = & rust-script $ps --agent product-owner --action create-issue --title "temp: class onearea" --body-file $draft --issue-type Feature --area pipeline 2>&1
+    $oneStr = if ($one -is [array]) { $one -join "`n" } else { "$one" }
+    if ($LASTEXITCODE -ne 0) { throw "create-issue (single area) failed: $oneStr" }
+    $m1 = [regex]::Match($oneStr, "issues/(\d+)")
+    if (-not $m1.Success) { throw "could not parse the created issue from: $oneStr" }
+    $n1 = [int]$m1.Groups[1].Value
+    $nums += $n1
+    $labels1 = @(Mock-IssueLabels $n1)
+    if ($labels1.Count -ne 1 -or $labels1[0] -ne "area:pipeline") { throw "exactly one area:pipeline label is expected, got: $($labels1 -join ',')" }
+    # R-2.4's census discriminator: the pre-#3591 mock kept only the LAST `--label` (it
+    # overwrote its single `label` variable), so THIS reading is ONE on that shape and TWO
+    # on the shipped one - the control that reddens the single-`label` overwrite.
+    $two = & rust-script $ps --agent product-owner --action create-issue --title "temp: class two" --body-file $draft --issue-type Bug --area pipeline --feature-label backlog-classification 2>&1
+    $twoStr = if ($two -is [array]) { $two -join "`n" } else { "$two" }
+    if ($LASTEXITCODE -ne 0) { throw "create-issue (two labels) failed: $twoStr" }
+    $m2 = [regex]::Match($twoStr, "issues/(\d+)")
+    if (-not $m2.Success) { throw "could not parse the created issue from: $twoStr" }
+    $n2 = [int]$m2.Groups[1].Value
+    $nums += $n2
+    $labels2 = @(Mock-IssueLabels $n2)
+    if ($labels2.Count -ne 2) { throw "the two-label drive must store TWO labels, got: $($labels2 -join ',') (the pre-#3591 single-`label` overwrite reads ONE here)" }
+    if ($labels2 -notcontains "area:pipeline" -or $labels2 -notcontains "feature:backlog-classification") { throw "the two-label drive must store area:pipeline AND feature:backlog-classification, got: $($labels2 -join ',')" }
+    # R-2.1/R-2.4: the labels arrive in the ONE create call. A follow-up `gh issue edit`
+    # applying them would be a SECOND write path, and the issue is named as the population
+    # so an absent store can never read as "no edits" (G-524).
+    foreach ($n in @($n1, $n2)) {
+      if (-not (Test-Path (Mock-StorePath "issues\$n.json"))) { throw "the mock store has no issue #$n - the label reading would be over nothing" }
+      $edits = @(Mock-IssueEditCalls $n)
+      if ($edits.Count -ne 0) { throw "the classification must arrive ON CREATE, but $($edits.Count) 'gh issue edit' invocation(s) were journaled for #$n" }
+    }
+    # R-2.6 at its named scope (the labels the machine APPLIED), scanned at the STORE layer
+    # - the bytes the mock wrote - with a same-pass NON-VACUITY control: the `area:` needle
+    # is present in the very same text, so a scan that found nothing would be an empty
+    # instrument, never a clean bill (G-524/G-539).
+    foreach ($n in @($n1, $n2)) {
+      $raw = [System.IO.File]::ReadAllText((Mock-StorePath "issues\$n.json"))
+      if ($raw -match '"name":"type:') { throw "#$n carries a type:* label - type is a NATIVE Issue Type, never a label: $raw" }
+      if ($raw -notmatch '"name":"area:') { throw "the store scan found no area:* label on #$n - the absence claim would rest on an empty instrument: $raw" }
+    }
+    return "one area:*; the two-label drive stores TWO (not the last-one-wins ONE); no gh issue edit; no type:* label with the area:* control live"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "AC2 refusals: --area/--feature-label verbatim in CONFIG ORDER, area before feature, minting nothing" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac2r.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  try {
+    $before = Get-MockAllocator
+    # (i) ABSENT area.
+    $noArea = & rust-script $ps --agent product-owner --action create-issue --title "temp: class noarea" --body-file $draft --issue-type Feature 2>&1
+    $noAreaStr = if ($noArea -is [array]) { $noArea -join "`n" } else { "$noArea" }
+    if ($noAreaStr -notmatch [regex]::Escape("create-issue requires --area (one area per issue; allowed: $ClassAreaList)")) {
+      throw "the absent --area refusal must be verbatim in config order, got: $noAreaStr"
+    }
+    # (ii) INVALID area: the allowed set is rendered FROM config, in CONFIG ORDER.
+    $badArea = & rust-script $ps --agent product-owner --action create-issue --title "temp: class badarea" --body-file $draft --issue-type Feature --area widgets 2>&1
+    $badAreaStr = if ($badArea -is [array]) { $badArea -join "`n" } else { "$badArea" }
+    if ($badAreaStr -notmatch [regex]::Escape("invalid --area: widgets (allowed: $ClassAreaList)")) {
+      throw "the invalid --area refusal must be verbatim in config order, got: $badAreaStr"
+    }
+    # (iii) INVALID feature slug.
+    $badFeature = & rust-script $ps --agent product-owner --action create-issue --title "temp: class badfeature" --body-file $draft --issue-type Feature --area pipeline --feature-label widgets 2>&1
+    $badFeatureStr = if ($badFeature -is [array]) { $badFeature -join "`n" } else { "$badFeature" }
+    if ($badFeatureStr -notmatch [regex]::Escape("invalid --feature-label: widgets (allowed: $ClassFeatureList)")) {
+      throw "the invalid --feature-label refusal must be verbatim, got: $badFeatureStr"
+    }
+    # (iv) THE ORDER: area is validated BEFORE feature, so a call wrong in BOTH names the
+    # AREA (the fixed refusal chain type -> area -> feature -> intent -> revises -> body).
+    $both = & rust-script $ps --agent product-owner --action create-issue --title "temp: class areafeat" --body-file $draft --issue-type Feature --area widgets --feature-label widgets 2>&1
+    $bothStr = if ($both -is [array]) { $both -join "`n" } else { "$both" }
+    if ($bothStr -notmatch [regex]::Escape("invalid --area: widgets (allowed: $ClassAreaList)")) { throw "the area must be validated before the feature, got: $bothStr" }
+    if ($bothStr -match "invalid --feature-label") { throw "the feature refusal must not pre-empt the area refusal, got: $bothStr" }
+    # (v) every refusal was raised BEFORE any tracker write: the allocator differential is
+    # the MEASURED reading (only a `gh issue create` advances it).
+    $after = Get-MockAllocator
+    if ($before -ne $after) { throw "a refused create advanced the mock allocator ($before -> $after)" }
+    return "absent/invalid area + invalid feature refused verbatim in config order; area precedes feature; allocator unmoved"
+  } finally {
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "AC3: --revises/--intent applies the matching revision:* label; no --revises applies NEITHER" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac3.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  $nums = @()
+  try {
+    # (i) NO --revises: neither revision:* label is applied (the negative arm).
+    $plain = & rust-script $ps --agent product-owner --action create-issue --title "temp: class plain" --body-file $draft --issue-type Feature --area pipeline 2>&1
+    $plainStr = if ($plain -is [array]) { $plain -join "`n" } else { "$plain" }
+    if ($LASTEXITCODE -ne 0) { throw "the no-revises create failed: $plainStr" }
+    $mp = [regex]::Match($plainStr, "issues/(\d+)")
+    if (-not $mp.Success) { throw "could not parse the created issue from: $plainStr" }
+    $base = [int]$mp.Groups[1].Value
+    $nums += $base
+    if (@(Mock-IssueLabels $base) -match "^revision:") { throw "no --revises must apply NEITHER revision:* label, got: $(@(Mock-IssueLabels $base) -join ',')" }
+    # (ii) --intent fix -> revision:fix, and its own event attribute.
+    $fix = & rust-script $ps --agent product-owner --action create-issue --title "temp: class fix" --body-file $draft --issue-type Feature --area pipeline --revises $base --intent fix 2>&1
+    $fixStr = if ($fix -is [array]) { $fix -join "`n" } else { "$fix" }
+    if ($LASTEXITCODE -ne 0) { throw "the --intent fix create failed: $fixStr" }
+    $mf = [regex]::Match($fixStr, "issues/(\d+)")
+    if (-not $mf.Success) { throw "could not parse the created issue from: $fixStr" }
+    $fixNum = [int]$mf.Groups[1].Value
+    $nums += $fixNum
+    $fixLabels = @(Mock-IssueLabels $fixNum)
+    if ($fixLabels -notcontains "revision:fix") { throw "--revises/--intent fix must apply revision:fix, got: $($fixLabels -join ',')" }
+    if ($fixLabels -contains "revision:enhancement") { throw "only the MATCHING revision label may be applied, got: $($fixLabels -join ',')" }
+    if ([System.IO.File]::ReadAllText((Mock-IssueLog $fixNum)) -notmatch '"revisionLabel":"revision:fix"') { throw "the create event must record revisionLabel=revision:fix" }
+    # (iii) --intent enhancement -> revision:enhancement, and the link contract is unchanged.
+    $enh = & rust-script $ps --agent product-owner --action create-issue --title "temp: class enh" --body-file $draft --issue-type Task --area build --revises $base --intent enhancement 2>&1
+    $enhStr = if ($enh -is [array]) { $enh -join "`n" } else { "$enh" }
+    if ($LASTEXITCODE -ne 0) { throw "the --intent enhancement create failed: $enhStr" }
+    $me = [regex]::Match($enhStr, "issues/(\d+)")
+    if (-not $me.Success) { throw "could not parse the created issue from: $enhStr" }
+    $enhNum = [int]$me.Groups[1].Value
+    $nums += $enhNum
+    $enhLabels = @(Mock-IssueLabels $enhNum)
+    if ($enhLabels -notcontains "revision:enhancement") { throw "--revises/--intent enhancement must apply revision:enhancement, got: $($enhLabels -join ',')" }
+    if ($enhLabels -contains "revision:fix") { throw "only the MATCHING revision label may be applied, got: $($enhLabels -join ',')" }
+    $enhLog = [System.IO.File]::ReadAllText((Mock-IssueLog $enhNum))
+    if ($enhLog -notmatch '"revisionLabel":"revision:enhancement"') { throw "the create event must record revisionLabel=revision:enhancement" }
+    if ($enhLog -notmatch ('"revises":"' + $base + '"')) { throw "the revises link attribute must be unchanged by the label work" }
+    if ($enhLog -notmatch '"event_name":"feature\.revised"') { throw "the feature.revised event must be unchanged by the label work" }
+    return "no --revises applies neither; fix -> revision:fix; enhancement -> revision:enhancement (link + event unchanged)"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "AC3 refusals: the --intent value and --intent-without---revises refusals are verbatim, minting nothing" {
+  $draft = Join-Path $env:TEMP "fredo-class-ac3r.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  try {
+    $before = Get-MockAllocator
+    # (i) the VALUE refusal (checked before the revises-coherence arm).
+    $bad = & rust-script $ps --agent product-owner --action create-issue --title "temp: class badintent" --body-file $draft --issue-type Feature --area pipeline --intent patch 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($badStr -notmatch [regex]::Escape("invalid --intent: patch (allowed: fix, enhancement)")) {
+      throw "the invalid --intent refusal must be verbatim, got: $badStr"
+    }
+    # (ii) a VALID intent with NO --revises: the coherence refusal, naming the flag it needs.
+    $orphan = & rust-script $ps --agent product-owner --action create-issue --title "temp: class orphan" --body-file $draft --issue-type Feature --area pipeline --intent fix 2>&1
+    $orphanStr = if ($orphan -is [array]) { $orphan -join "`n" } else { "$orphan" }
+    if ($orphanStr -notmatch [regex]::Escape("create-issue --intent requires --revises <N>")) {
+      throw "the --intent-without---revises refusal must be verbatim, got: $orphanStr"
+    }
+    if ($orphanStr -match "CREATED:") { throw "the refused create minted an issue: $orphanStr" }
+    $after = Get-MockAllocator
+    if ($before -ne $after) { throw "a refused create advanced the mock allocator ($before -> $after)" }
+    return "invalid --intent + --intent-without---revises refused verbatim; allocator unmoved"
+  } finally {
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# R-1.4 (the convergence-added arm, owned by ST-8's mock and pinned HERE): the read-back
+# DISAGREEMENT arms and their control, driven through the SHIPPED fault-injection lever
+# `FREDO_MOCK_ISSUE_TYPE_READ`. The lever plants the `type` payload the mock's
+# `gh api repos/<owner>/<repo>/issues/<n>` GET returns, so the machine's read-back
+# disagrees with the canonical name it ASKED for while the mock issue's STORED type stays
+# exactly what the machine sent. ONE pin per arm proves BOTH halves from one reading.
+Test-Script "AC1/R-1.4: the read-back mismatch arms + their control (FREDO_MOCK_ISSUE_TYPE_READ)" {
+  $draft = Join-Path $env:TEMP "fredo-class-r14.md"
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  $nums = @()
+  try {
+    # The CONTROL arms run FIRST (G-529: the inactive control before the active ones), and
+    # the lever's contract names TWO control inputs - unset AND empty - which must not
+    # collapse into a mismatch.
+    foreach ($arm in @(
+      @{ Lever = "unset"; Raw = "";       Mismatch = $false },
+      @{ Lever = "empty"; Raw = "";       Mismatch = $false },
+      @{ Lever = "Bug";   Raw = "Bug";    Mismatch = $true },
+      @{ Lever = "null";  Raw = "null";   Mismatch = $true },
+      @{ Lever = "none";  Raw = "absent"; Mismatch = $true }
+    )) {
+      if ($arm.Lever -eq "unset") { Remove-Item Env:FREDO_MOCK_ISSUE_TYPE_READ -ErrorAction SilentlyContinue }
+      elseif ($arm.Lever -eq "empty") { $env:FREDO_MOCK_ISSUE_TYPE_READ = "" }
+      else { $env:FREDO_MOCK_ISSUE_TYPE_READ = $arm.Lever }
+      $out = & rust-script $ps --agent product-owner --action create-issue --title "temp: class readback" --body-file $draft --issue-type Feature --area pipeline 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($LASTEXITCODE -ne 0) { throw "create-issue failed under lever '$($arm.Lever)': $outStr" }
+      $m = [regex]::Match($outStr, "issues/(\d+)")
+      if (-not $m.Success) { throw "could not parse the created issue under lever '$($arm.Lever)': $outStr" }
+      $n = [int]$m.Groups[1].Value
+      $nums += $n
+      $logText = [System.IO.File]::ReadAllText((Mock-IssueLog $n))
+      $failLines = @(([System.IO.File]::ReadAllLines((Mock-IssueLog $n))) | Where-Object { $_ -match '"event_name":"state_machine\.failure"' -and $_ -match '"site":"create-issue-classification"' })
+      if ($arm.Mismatch) {
+        $expected = "CLASSIFICATION MISMATCH: #$n expected Feature, read $($arm.Raw)"
+        if ($outStr -notmatch [regex]::Escape($expected)) { throw "lever '$($arm.Lever)' must print '$expected', got: $outStr" }
+        if ($failLines.Count -ne 1) { throw "lever '$($arm.Lever)' must record exactly ONE state_machine.failure with site=create-issue-classification, got: $($failLines.Count)" }
+        if ($failLines[0] -notmatch ('"read":"' + [regex]::Escape($arm.Raw) + '"')) { throw "the failure event must carry read=$($arm.Raw): $($failLines[0])" }
+        if ($logText -match '"issueType":"Feature"') { throw "a DISAGREEING read-back must not record issueType=Feature: $logText" }
+      } else {
+        if ($outStr -match "CLASSIFICATION MISMATCH") { throw "the CONTROL arm (lever '$($arm.Lever)') must print NO mismatch line, got: $outStr" }
+        if ($failLines.Count -ne 0) { throw "the CONTROL arm (lever '$($arm.Lever)') must record NO create-issue-classification failure, got: $($failLines.Count)" }
+        if ($logText -notmatch '"issueType":"Feature"') { throw "the CONTROL arm (lever '$($arm.Lever)') must record issueType=Feature: $logText" }
+      }
+      # ONE reading proves BOTH halves: the created issue still EXISTS, and the STORE still
+      # reads the REQUESTED canonical name - a lever that leaked into the create path is
+      # caught by this same reading.
+      if ("$(Mock-IssueType $n)" -ne "Feature") { throw "the STORE must still read the requested name 'Feature' under lever '$($arm.Lever)', got: '$(Mock-IssueType $n)'" }
+      $st = Mock-IssueState $n
+      if ($st.State -ne "OPEN") { throw "the created issue must still exist under lever '$($arm.Lever)', state: $($st.State)" }
+    }
+    return "unset/empty -> NO mismatch (control); Bug/null/none -> the three literals + ONE classification failure each; store reads Feature in all five"
+  } finally {
+    Remove-Item Env:FREDO_MOCK_ISSUE_TYPE_READ -ErrorAction SilentlyContinue
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
     $global:LASTEXITCODE = 0
   }
 }
@@ -10542,7 +10929,7 @@ Test-Script "Project status sync is best-effort + failure recorded (create-issue
     $body = ".opencode/tmp/intake.md"
     New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
     [System.IO.File]::WriteAllText($body, "## Title`nT`n## Problem / Why now`nP`n## Intended users`nU`n## Proposed behavior / Scope`nS`n## Success metrics`nM`n## Acceptance criteria`n- [ ] 1. x`n## Out of scope`nO`n## Priority`nP1", [System.Text.UTF8Encoding]::new($false))
-    $out = & rust-script $ps --agent product-owner --action create-issue --title "temp: project-status" --body-file $body --issue-type backlog 2>&1
+    $out = & rust-script $ps --agent product-owner --action create-issue --title "temp: project-status" --body-file $body --issue-type Feature --area pipeline 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "create-issue failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "CREATED:") { throw "expected CREATED:, got: $outStr" }
@@ -11951,12 +12338,21 @@ Test-Script "AC5 create/transition/audit-record/close write NO phase label" {
   try {
     New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
     [System.IO.File]::WriteAllText($intake, "## Title`nAC5 scratch`n## Problem / Why now`nP`n## Intended users`nU`n## Proposed behavior / Scope`nS`n## Success metrics`nM`n## Acceptance criteria`n- [ ] 1. x`n## Out of scope`nO`n## Priority`nP1", [System.Text.UTF8Encoding]::new($false))
-    $cr = & rust-script $ps --agent product-owner --action create-issue --title "temp: ac5 created" --body-file $intake --issue-type backlog 2>&1
+    $cr = & rust-script $ps --agent product-owner --action create-issue --title "temp: ac5 created" --body-file $intake --issue-type Feature --area pipeline 2>&1
     $crStr = if ($cr -is [array]) { $cr -join "`n" } else { "$cr" }
     if ($LASTEXITCODE -ne 0) { throw "create-issue failed: $crStr" }
     $createdNum = [int][regex]::Match($crStr, "issues/(\d+)").Groups[1].Value
     $stCreated = Mock-IssueState $createdNum
-    if (@($stCreated.Labels).Count -ne 0) { throw "create-issue wrote a phase label, got: $($stCreated.Labels -join ',')" }
+    # #3591 R-2.6/R-5: `create-issue` writes NO PHASE label. Since #3591 it DOES write the
+    # CLASSIFICATION label(s) (one `area:*`), so the re-cut claim is the PHASE-label
+    # absence PLUS the classification-label presence - a count-0 assertion here would
+    # redden a CORRECT implementation (G-444: re-cut BY MEANING, never deleted, never
+    # blindly substituted).
+    $createdLabels = @($stCreated.Labels)
+    foreach ($phaseName in @("backlog", "planning", "ready-for-dev", "implementation", "testing", "audit", "post-audit", "cleanup", "done")) {
+      if ($createdLabels -contains $phaseName) { throw "create-issue wrote a phase label, got: $($createdLabels -join ',')" }
+    }
+    if (($createdLabels | Where-Object { $_ -like "area:*" }).Count -ne 1) { throw "create-issue must apply exactly one area:* label, got: $($createdLabels -join ',')" }
     # The chain: transition (testing -> audit), audit-record, close.
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
@@ -20556,7 +20952,7 @@ Test-Script "split-policy gate control: create-issue is PO-only (orchestrator re
   $expectedRefusal = "BLOCKED: actor orchestrator not allowed to create-issue: issue creation belongs to the Product Owner - the one role that shapes and sizes a backlog at intake"
   try {
     # Leg 1 - the Orchestrator is REFUSED, exit 0, nothing minted.
-    $orch = & rust-script $ps --agent orchestrator --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type backlog 2>&1
+    $orch = & rust-script $ps --agent orchestrator --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type Feature --area pipeline 2>&1
     $orchCode = $LASTEXITCODE
     $orchStr = if ($orch -is [array]) { $orch -join "`n" } else { "$orch" }
     if ($orchCode -ne 0) { throw "the refusal must exit 0, got $orchCode`: $orchStr" }
@@ -20565,7 +20961,7 @@ Test-Script "split-policy gate control: create-issue is PO-only (orchestrator re
     if ($orchStr -match "CREATED:") { throw "the refused create-issue minted an issue: $orchStr" }
 
     # Leg 2 - the SAME call as the Product Owner is ADMITTED to the template gate.
-    $po = & rust-script $ps --agent product-owner --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type backlog 2>&1
+    $po = & rust-script $ps --agent product-owner --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type Feature --area pipeline 2>&1
     $poStr = if ($po -is [array]) { $po -join "`n" } else { "$po" }
     if ($poStr -notmatch "INTAKE INVALID") { throw "the Product Owner must be admitted to the intake gate, got: $poStr" }
     if ($poStr -match "not allowed to") { throw "the Product Owner was role-refused: $poStr" }
