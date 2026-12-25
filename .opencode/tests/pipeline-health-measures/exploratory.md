@@ -79,3 +79,69 @@ cases.
   the fixture count matches (G-024).
 - **Known hazard.** If a dev env is up, the `prune` family may hit `os error 32` (harness lock);
   count distinct causes, never failure counts, and do not record it as this measure's failure.
+
+---
+
+## The family join (Spec #3592)
+
+- **Cycle in the lineage edge.** Plant `revises` edges forming a cycle (A -> B -> A) and a self-edge
+  (C -> C). Does the union-find terminate, and do the members land in ONE family keyed by a root that
+  is actually a root? A read that recurses without a visited set hangs; one that picks the wrong root
+  emits two families.
+- **A member whose parent is dangling.** `revises` naming an id with no `create-issue` event: is the
+  child keyed `revises:#<itself>` or `unlinked:#<itself>`? Read which the shipped rule takes and
+  check the id is surfaced in `population.dangling_refs` and in NO `members` array. (The plan does not
+  pin the child's own key — record what you read rather than asserting one.)
+- **Two unlinked specs, one key?** Plant two unlinked specs whose ids differ only in digit count
+  (e.g. `90040` and `900040`): the keys must differ and the ordering must be numeric, not
+  lexicographic.
+- **A shared slug with different case.** `featureLabels:"Alfa"` on one member and `"alfa"` on another:
+  do they join? The rule is exact-string equality on the bare slug — record whether case is folded
+  (it should not be) and whether the `feature:` key preserves the recorded case.
+- **The lexicographic tie, hard.** Two shared slugs where code-unit order and locale order DISAGREE
+  (e.g. `"Zeta"` vs `"alpha"` — code-unit puts `Z` before `a`, a locale compare does not). The rule is
+  code-unit (`#3509`'s `no locale compare`); a locale-sensitive sort reads the other key.
+
+## The token join and the export
+
+- **The `dispatch-<role>.json` root.** Point `FREDO_MOCK_STORE` at a fixture store and plant ONLY the
+  record (no `.opencode/tmp/<id>/dispatch-<role>.json`): the token figures must read `absent`, because
+  `dispatch_dir` is NOT redirected (`app/dispatch.rs:139-141`). Then plant the dispatch file and watch
+  the same read turn `present` — a fixture that only plants the record is a false negative, not a
+  finding.
+- **Duplicate export rows for one session.** Two rows naming the same `session_id`: are they summed
+  twice, or deduped? The contract sums "the export's per-session figures"; two rows for one session is
+  a producer defect — record the reading and whether the population counts agree
+  (`rows_contributed` vs `sessions_matched`).
+- **A negative or non-numeric token figure.** `{"session_id":"x","input_tokens":-5}` and
+  `"input_tokens":"100"`: does the parse refuse, coerce, or drop the row? A coerced `0` is the failure
+  mode the whole absent vocabulary exists to prevent.
+- **`cost_usd` with no token figures.** A matched session carrying only `cost_usd`: `state` must be
+  `present` (a figure WAS read) while the three token sums are `null` — so `per_story_point` stays
+  `null`. Check the `state` rule is "any figure read", not "all figures read", and that `per_story_point`
+  is not computed with a `null` operand.
+- **An export with a BOM / CRLF / trailing whitespace.** `ConvertFrom-Json` on a hand-authored file is
+  not what the machine sees; check the machine's own parser tolerates what the wrapper's `-Format json`
+  emits (a UTF-8 bare array).
+
+## The read-only and determinism face
+
+- **Two reads with an agent turn between them.** Re-run `--action families --json` after an unrelated
+  command: only record-derived figures may move, and only if the record changed. A figure that moves
+  with the clock (a "since"/"now" window) is a defect — `token_window` must stay the literal
+  `undeclared`.
+- **Read order stability.** Family rows sorted `slices` descending then smallest member id ascending;
+  a run whose row order changes between two reads against an unchanged record is a determinism defect
+  (`read_dir` order leaking in).
+- **A family with 500 members.** The join is capped? The relationship registry's 10,000-entry cap is
+  the classifier's, not this read's — check a large fixture does not silently truncate a family and
+  that `population.slices` still equals the record's `create-issue` count.
+
+## Documentation polarity (G-477/G-478)
+
+- **The action-table row, both directions.** Read the `families` row in `state-machine.md` and
+  `SKILL.md`: does it state the join rule, the two scopes and `--token-export` — or merely name the
+  verb? A row that names the verb and nothing else leaves the reader to re-derive the join.
+- **Recipe 18f's `GROUP BY`.** Does the shipped Recipe 18f group to the SESSION (`GROUP BY
+  s.session_id`), or did it land as a copy of Recipe 18's (role, phase) grouping? The machine folds
+  sessions, so a role/phase-grouped export cannot join.
