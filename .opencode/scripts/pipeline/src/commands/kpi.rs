@@ -54,13 +54,14 @@ pub(crate) const FAILURE_TOKENS: &[&str] = &["blocked", "failed"];
 /// against `ACTION_SPECS`, so a new action without a row reddens and a reorder
 /// reddens (a set comparison would let a silent re-key pass).
 ///
-/// **Recount: 12 `Alias` + 1 `AliasToken` + 11 `None` + 17 `Same` = 41.**
+/// **Recount: 12 `Alias` + 1 `AliasToken` + 12 `None` + 17 `Same` = 42.**
 ///
-/// `None` rows (11): `context` records only `state_machine.call`, which AC1
+/// `None` rows (12): `context` records only `state_machine.call`, which AC1
 /// excludes from both sides; `prune` / `metrics` / `build-identity` / `health` /
-/// `trunk-bypass` / `improvement` / `verify` / `tokens` are read or hygiene verbs
-/// that append no success event; `audit` emits only a `blocked` arm; `human.review`
-/// records the OPERATOR'S DECISION as its outcome, not a machine verdict.
+/// `trunk-bypass` / `improvement` / `verify` / `tokens` / `families` are read or
+/// hygiene verbs that append no success event; `audit` emits only a `blocked` arm;
+/// `human.review` records the OPERATOR'S DECISION as its outcome, not a machine
+/// verdict.
 ///
 /// `audit-record` is the one `AliasToken`: `app/audit.rs:351-353` writes
 /// `outcome:"passed"` on a passing verdict and `"failed"` on a restart, so a global
@@ -103,6 +104,7 @@ pub(crate) const OUTCOME_EVENT_MAP: &[(&str, OutcomeEvent)] = &[
     ("dispatch-superseded", OutcomeEvent::Alias("dispatch.superseded")),
     ("dispatch-session", OutcomeEvent::Alias("dispatch.session")),
     ("tokens", OutcomeEvent::None),
+    ("families", OutcomeEvent::None),
     ("maint-pr-waive", OutcomeEvent::Alias("maint-pr.waived")),
     ("maint-pr", OutcomeEvent::Same),
     ("land-machine-pr", OutcomeEvent::Same),
@@ -894,8 +896,8 @@ mod tests {
         let none = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::None)).count();
         let same = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::Same)).count();
         assert_eq!(
-            (alias, alias_token, none, same), (12, 1, 11, 17),
-            "recount of the map must be 12 Alias + 1 AliasToken + 11 None + 17 Same"
+            (alias, alias_token, none, same), (12, 1, 12, 17),
+            "recount of the map must be 12 Alias + 1 AliasToken + 12 None + 17 Same"
         );
         assert_eq!(alias + alias_token + none + same, OUTCOME_EVENT_MAP.len());
         // The failure vocabulary is DECLARED, so widening it is a visible edit.

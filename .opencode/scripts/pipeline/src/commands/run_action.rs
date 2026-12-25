@@ -48,6 +48,7 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
         "dispatch-superseded" => dispatch::run_superseded(a)?,
         "dispatch-session" => dispatch::run_session(a)?,
         "tokens" => tokens::run(a)?,
+        "families" => families::run(a)?,
         "maint-pr-waive" => maint_pr::run_waive(a)?,
         "maint-pr" => maint_pr::run(a)?,
         "land-machine-pr" => land_machine_pr::run(a)?,
