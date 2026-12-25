@@ -1048,8 +1048,12 @@ UNVERIFIED, never PASS. Ids continue from F-54.
   `close-issue --to-phase done` legs, `close-issue --to-phase canceled`. **Expected:** every path
   leaves an `update` line with its Status NAME — `audit-record` included (the pre-change flow at
   `app/audit.rs:371-374` swaps a label and calls no sync). **Mutation:** an `audit-record` with no
-  journal op reddens. **Edge:** both done legs journal `Done`; canceled journals `Canceled`; an
-  `impl-plan` create starts at `Planning`.
+  journal op reddens. **Edge:** both done legs journal `Done`; canceled journals `Canceled`; a
+  create of EACH native type (`Feature` / `Bug` / `Task`) starts at `backlog` — its journal
+  `update` reads `Backlog`, never the retired `impl-plan` start phase `Planning` — AND records its
+  native name (`issueType=` on the `create-issue` event, read back from the store as
+  `Mock-IssueType <N>`), never the raw slug (`feature`), an empty value (a dropped `--type`), or
+  the retired `backlog`.
 - [ ] F-66 (R-4.1 — done posts Final Status, syncs `Done`, closes the issue) The done/close pins on
   BOTH legs: `Mock-IssueState <N>`, the `## Final Status` comment, the journal's `Done` update,
   the printed line, the `close-issue` event count. **Expected:** state `CLOSED`; `## Final Status`
@@ -1078,10 +1082,18 @@ UNVERIFIED, never PASS. Ids continue from F-54.
   `issue edit` journal shows no phase-label add/remove) plus the re-cut label-swap pins (now
   asserting the recorded phase via `--action context` and an UNCHANGED label set); `read`
   `app/transitions.rs`, `app/issues.rs`, `app/comments.rs`. **Expected:** every re-cut pin asserts
-  `Phase:` AND an unchanged label set (an inversion, not a blind substitution); no phase label is
-  written; `create-issue` builds no `--label` argv; `swap_phase_label` is absent.
-  **Mutation:** the pre-change `create-issue --label` and `transition --add-label/--remove-label`
-  change the label set and leave add/remove journal lines.
+  `Phase:` AND an unchanged label set (an inversion, not a blind substitution); **no PHASE label
+  is ever written** — no `--add-label`/`--remove-label` carrying a phase name on ANY create,
+  transition, `audit-record` or close path, and the mock's label set (`Mock-IssueLabels <N>`)
+  carries no phase name at any point — **and the classification labels ARE written, on the ONE
+  `create-issue` invocation**: one `--label area:<slug>`, plus one `--label feature:<slug>` per
+  value and `--label revision:fix|revision:enhancement` when applicable, never arriving through
+  `gh issue edit` (zero `issue edit` label invocations journaled); `swap_phase_label` is absent.
+  **Mutation:** the pre-change `create-issue --label <phase>` and
+  `transition --add-label/--remove-label` leave a phase name in the label set and add/remove
+  journal lines; a create that applies NO classification label — or applies it through
+  `gh issue edit` rather than the create argv — reddens the PRESENCE half (the reading the old
+  count-0 `--label` pin would have scored as a false green).
 - [ ] F-70 (R-5.2 — the `blocked` modifier still toggles) The kept `block`, `unblock`, `entry_ok`
   and `hardening-lock-open-issues` pins. **Expected:** all print PASS; `block` adds `blocked`,
   `unblock` removes it; `entry_ok` still refuses a blocked issue with `issue is blocked — see the

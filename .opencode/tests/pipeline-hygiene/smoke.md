@@ -122,9 +122,16 @@ here, no new runner and no new grant. Ids continue from S-18.
   `rust-script .opencode/scripts/pipeline-state.rs --issue 3590 --agent tester` prints the
   `=== PIPELINE STATE ===` context block with its closing `====================` rule, a
   `Phase:` line and a `Validation:` line. This is the cheapest proof that `load_config`
-  deserializes the new `project.status_by_phase` / `issue_types.<type>.start_phase` shape (a serde
-  mismatch fails every action). **Reddens when:** the config keeps a retired key
-  (`label_to_phase`, `phases.<p>.label`, `project.phases`) or the structs were not updated.
+  deserializes the shipped config shape — the retained `project.status_by_phase` /
+  `issue_types.<slug>.start_phase` pair TOGETHER WITH this slice's additions,
+  `issue_types.<slug>.native` (the canonical `Feature` / `Bug` / `Task` name) and the top-level
+  `labels` object (`areas` and `features` as BARE slugs, and `revision_intent` mapping `fix` to
+  `revision:fix` and `enhancement` to `revision:enhancement`) — because a serde mismatch fails
+  every action. **Reddens when:** the config keeps a retired key
+  (`label_to_phase`, `phases.<p>.label`, `project.phases`), the structs were not updated, or a
+  config is missing `issue_types.<slug>.native` or the `labels` object: both are required,
+  non-`serde(default)` fields, so their absence is the loud
+  `invalid pipeline.json: <serde err>` with a non-zero exit, never a silently empty vocabulary.
 - [ ] S-20: The harness runs green and the record is intact —
   `powershell -File .opencode/scripts/test-scripts.ps1` exits **0**, its `=== Results ===` block
   reads `Passed:` equal to `Total:` with **no `Failed:` line** and **no `Skipped:` line**; then
