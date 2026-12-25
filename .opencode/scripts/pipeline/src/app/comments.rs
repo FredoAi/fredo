@@ -164,9 +164,23 @@ pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>, token_expor
     // feature-family cost table) from the ONE `issue_kpis` derivation and the ONE
     // `family_rollup`/`family_of` computation. The optional token-export path (the
     // widened `close-issue --token-export`) lets a spec close render measured token
-    // cells; absent, every token cell reads `absent`. A supplied-but-malformed export
-    // is a caller error and propagates (the `let _ =` caller never blocks the close on it).
-    let export = load_token_export(token_export)?;
+    // cells; absent, every token cell reads `absent`.
+    //
+    // The close is TERMINAL, so the export read must NEVER abort the fold: a MISSING
+    // flag / UNREADABLE path already reads `absent` (`load_token_export` returns
+    // `Measured::Unknown`), and a readable-but-MALFORMED artifact — the ONLY arm
+    // `load_token_export` refuses — also falls back to `absent` HERE. The failure is
+    // printed to stdout ONLY (never folded into the comment, whose `## Metrics` shape
+    // the QA rows assert), so `## Final Status` and its AC1/AC4 per-spec table are
+    // ALWAYS posted. `load_token_export` and the `families` verb keep the strict
+    // refusal for a READ (a read may fail loudly; a terminal close may not).
+    let export = match load_token_export(token_export) {
+        Ok(e) => e,
+        Err(e) => {
+            println!("WARNING: --token-export could not be read ({e}); token cells will read `absent`");
+            Measured::Unknown(format!("--token-export unreadable: {e}"))
+        }
+    };
     let metrics = final_kpi::final_kpi_block(issue, &export);
     // Fold the machine metrics into the single `## Metrics` section: replace the
     // Orchestrator's (template) section in place when present, else append it.

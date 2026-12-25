@@ -21,9 +21,10 @@
 //! `improvement`.
 //!
 //! Best-effort and read-only: the record read and the token-export read never fail
-//! the close (a missing record is an empty population, a missing export is
-//! `absent`); this module appends no event, writes no file and spawns nothing
-//! (SM-2). The `## Metrics` heading is owned by the caller
+//! the close (a missing record is an empty population; a missing, unreadable OR
+//! malformed export is `absent` — the caller degrades a malformed export to the
+//! absent reading and warns on stdout, never losing the closing comment); this
+//! module appends no event, writes no file and spawns nothing (SM-2). The `## Metrics` heading is owned by the caller
 //! (`app::comments::post_final_status`); this returns the BODY under it.
 
 use crate::prelude::*;
