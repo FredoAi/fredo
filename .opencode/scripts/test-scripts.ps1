@@ -866,6 +866,14 @@ function Mock-Cleanup([int]$IssueNum) {
   # by issue), so a pin that seeds a MISSING-FIELD arm would leak it into every later
   # pin's field lookups. Sweep it in the same per-test teardown hook (G-565).
   Remove-Item (Join-Path $env:FREDO_MOCK_STORE "project-fields.json") -Force -ErrorAction SilentlyContinue
+  # The AC-1 root/trunk-currency markers (#3611) are GLOBAL to the store too: the mock
+  # `rev-list` arm keys on them, not on an issue, so a pin that plants one must not leak
+  # a stale-root world into a later pin's currency read. Swept here, the one per-test
+  # teardown hook (G-565). A currency pin that plants a marker inside its own drive
+  # re-plants it per leg, so this sweep cannot strand one mid-pin.
+  foreach ($currencyMarker in @("root-behind-trunk", "root-ahead-trunk", "root-currency-fail")) {
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE $currencyMarker) -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
@@ -22761,6 +22769,605 @@ Test-Script "family-inheritance P7 family-pass (two members, ONE G-id, ONE comme
   } finally {
     $env:FREDO_MOCK_STORE = $prev
     Remove-MockHealthStore $store
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- Root/trunk currency + the closing channels (#3611) -----------------------
+#
+# AC-1's currency guard refuses, fail-closed and by name, when the repo root's HEAD
+# is BEHIND `origin/main` — the stale-root trap in which the machine (which builds
+# from the LOCAL tree) resolves an action whose OUTPUT then reads as current
+# evidence. These pins are the ONLY shipped home for that machine behaviour (the
+# crate's `#[cfg(test)]` modules are run by no gate and no workflow), and the
+# mutation control PROVES the guard is LOAD-BEARING rather than a green that cannot
+# fail (the #3352 lesson: a restore without a REBUILD leaves a stale artefact, so
+# both legs would read the mutated binary).
+#
+# The offline world for the guard is the mock `rev-list --count` arm (ST-1): markers
+# `root-behind-trunk` / `root-ahead-trunk` (content = the drift count) and
+# `root-currency-fail` (present => the probe BAILS). They are swept in the shared
+# `Mock-Cleanup` teardown (G-565); every currency leg plants the world it needs and
+# clears it in its own `finally`, so no world leaks into a later pin.
+Write-Host ""
+Write-Host "Root/trunk currency + closing gates (#3611):" -ForegroundColor Cyan
+
+# The five CURRENCY_GUARDED_ACTIONS members and the args each is driven with: the
+# consuming role (the guard is called AFTER the actor gate) and the channel the
+# guard APPLIES to. The pin asserts this set EQUALS the shipped table (the
+# population receipt, G-524) BEFORE it drives anything, so a table that gains a
+# member the pin cannot drive reddens HERE rather than passing over a partial
+# population.
+$CurrencyMembers = @{
+  "close-issue"        = @("--agent", "orchestrator", "--to-phase", "done")
+  "audit-record"       = @("--agent", "auditor", "--verdict", "success")
+  "record-improvement" = @("--agent", "curator", "--reason", "currency fixture")
+  "metrics"            = @("--agent", "orchestrator")
+  "transition"         = @("--agent", "orchestrator", "--to-phase", "implementation")
+}
+# The fixture's RECORDED phase per member. `transition` is guarded ONLY on the
+# plan-assembly leg (R-1c), so its fixture must be in `planning`; every other
+# member's guard applies from any phase.
+$CurrencyPhase = @{ "transition" = "planning" }
+
+function Set-CurrencyWorld([string]$Marker, [string]$Count) {
+  [System.IO.File]::WriteAllText((Mock-StorePath $Marker), $Count, [System.Text.UTF8Encoding]::new($false))
+}
+function Clear-CurrencyWorld {
+  foreach ($m in @("root-behind-trunk", "root-ahead-trunk", "root-currency-fail")) {
+    Remove-Item (Mock-StorePath $m) -Force -ErrorAction SilentlyContinue
+  }
+}
+# The fixture for one member. The RECORDED phase anchor is the one the guard reads.
+function New-CurrencyFixture([string]$Member, [string]$PhaseOverride = "") {
+  $phase = if (-not [string]::IsNullOrEmpty($PhaseOverride)) { $PhaseOverride }
+           elseif ($CurrencyPhase.ContainsKey($Member)) { $CurrencyPhase[$Member] }
+           else { "" }
+  $u = Mock-IssueCreate "temp: currency $Member" "currency scratch" $phase
+  $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+  $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+  if ($n -le 0) { throw "could not parse the mock issue number from: $uStr" }
+  return $n
+}
+# The shipped table, read from the TREE (never a hand-copied list): the pin's driven
+# set must EQUAL it, so the pin cannot assert a population it does not drive.
+function Get-ShippedCurrencyMembers {
+  $src = Get-MachineSource
+  $m = [regex]::Match($src, 'CURRENCY_GUARDED_ACTIONS\s*:\s*&\[&str\]\s*=\s*&\[([^\]]*)\]')
+  if (-not $m.Success) { throw "could not read CURRENCY_GUARDED_ACTIONS from the machine tree - the population receipt would be reading nothing (G-524)" }
+  return @([regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+}
+# The ONE root_currency guard.fired read, so no leg re-parses the record differently.
+function Get-CurrencyGuardEvents([int]$IssueNum) {
+  return @(Get-Content (Mock-IssueLog $IssueNum) -ErrorAction SilentlyContinue |
+    ForEach-Object { $_ | ConvertFrom-Json } |
+    Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardId -eq "root_currency" })
+}
+
+# (a) The currency suite (R-1, R-1a, R-1b, R-1c). EVERY member of the constant is
+# driven on a stale-root world and must refuse; the non-refusing worlds prove the
+# guard does not refuse everything; the exemption legs prove the per-invocation
+# scoping. The population receipt is set-equality over the WHOLE table (G-524).
+Test-Script "currency guard: every CURRENCY_GUARDED_ACTIONS member refuses a stale root (AC-1; R-1, R-1a, R-1b, R-1c)" {
+  $shipped = @(Get-ShippedCurrencyMembers)
+  if ($shipped.Count -eq 0) { throw "the shipped CURRENCY_GUARDED_ACTIONS table is EMPTY - the population receipt would pass over nothing (G-524)" }
+  $shippedSorted = @($shipped | Sort-Object -Unique)
+  $drivable = @($CurrencyMembers.Keys | Sort-Object)
+  if (($drivable -join ",") -ne ($shippedSorted -join ",")) {
+    throw "the population receipt does not cover the WHOLE table: the pin drives [$($drivable -join ', ')] but CURRENCY_GUARDED_ACTIONS is [$($shippedSorted -join ', ')] (G-524)"
+  }
+  $driven = @()
+  try {
+    # ---- R-1: the BEHIND world refuses EVERY member (the population drive). ----
+    foreach ($member in $shippedSorted) {
+      $n = New-CurrencyFixture $member
+      try {
+        Set-CurrencyWorld "root-behind-trunk" "1"
+        $dargs = @("--issue", "$n", "--action", $member) + $CurrencyMembers[$member]
+        $o = & rust-script $ps @dargs 2>&1
+        $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+        if ($LASTEXITCODE -eq 0) { throw "member '$member' must REFUSE on a stale root, got exit 0: $oStr" }
+        if ($oStr -notmatch "REFUSED: the repo root is BEHIND origin/main by ") { throw "member '$member': expected the byte-literal refusal, got: $oStr" }
+        if ($oStr -notmatch "BEHIND origin/main by 1 commit") { throw "member '$member': the refusal must name the drift count, got: $oStr" }
+        if ($oStr -notmatch [regex]::Escape("--action $member")) { throw "member '$member': the refusal must name the action, got: $oStr" }
+        if ($oStr -notmatch "git checkout -B main origin/main") { throw "member '$member': the refusal must name the remedy, got: $oStr" }
+        if ($oStr -notmatch "This is a precondition, not a sync") { throw "member '$member': the refusal must state its limit, got: $oStr" }
+        $gf = @(Get-CurrencyGuardEvents $n)
+        if ($gf.Count -ne 1) { throw "member '$member': expected exactly ONE root_currency guard.fired, got $($gf.Count)" }
+        if ($gf[0].attributes.guardKey -ne "root_behind_trunk") { throw "member '$member': guardKey reads '$($gf[0].attributes.guardKey)'" }
+        if ($gf[0].attributes.failureClass -ne "stale_machine_evidence") { throw "member '$member': failureClass reads '$($gf[0].attributes.failureClass)'" }
+        if ($gf[0].attributes.site -ne "root-currency") { throw "member '$member': site reads '$($gf[0].attributes.site)'" }
+        $driven += $member
+      } finally {
+        Clear-CurrencyWorld
+        Mock-Cleanup $n
+        $global:LASTEXITCODE = 0
+      }
+    }
+    # The set-equality receipt: the executed set EQUALS the member set.
+    if ($driven.Count -ne $shippedSorted.Count) { throw "the population drive executed $($driven.Count) of $($shippedSorted.Count) member(s)" }
+    if ((@($driven | Sort-Object) -join ",") -ne ($shippedSorted -join ",")) { throw "the driven set is not set-equal to CURRENCY_GUARDED_ACTIONS" }
+
+    # ---- R-1a: the non-refusing worlds (current / ahead / diverged). ----
+    # A guard that refuses on ANY state that is not exactly `Current` (the
+    # refuse-everything implementation) reddens here; read as a PAIR with R-1, this
+    # is what makes R-1's green mean "refuses the behind world specifically".
+    foreach ($world in @("current", "ahead", "diverged")) {
+      foreach ($member in $shippedSorted) {
+        $n = New-CurrencyFixture $member
+        try {
+          Clear-CurrencyWorld
+          if ($world -eq "ahead") { Set-CurrencyWorld "root-ahead-trunk" "1" }
+          if ($world -eq "diverged") {
+            Set-CurrencyWorld "root-ahead-trunk" "1"
+            Set-CurrencyWorld "root-behind-trunk" "1"
+          }
+          $dargs = @("--issue", "$n", "--action", $member) + $CurrencyMembers[$member]
+          $o = & rust-script $ps @dargs 2>&1
+          $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+          if ($LASTEXITCODE -ne 0) { throw "member '$member' on the $world world must PROCEED (exit 0), got exit ${LASTEXITCODE}: $oStr" }
+          if ($oStr -match "REFUSED: the repo root is BEHIND origin/main by ") { throw "member '$member' on the $world world must NOT carry the currency refusal: $oStr" }
+          $gf = @(Get-CurrencyGuardEvents $n)
+          if ($gf.Count -ne 0) { throw "member '$member' on the $world world recorded a root_currency guard.fired" }
+        } finally {
+          Clear-CurrencyWorld
+          Mock-Cleanup $n
+          $global:LASTEXITCODE = 0
+        }
+      }
+    }
+
+    # ---- R-1b: an UNMEASURED probe refuses fail-closed, with its OWN key. ----
+    $n = New-CurrencyFixture "metrics"
+    try {
+      Clear-CurrencyWorld
+      Set-CurrencyWorld "root-currency-fail" "1"
+      $o = & rust-script $ps --issue $n --agent orchestrator --action metrics 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($LASTEXITCODE -eq 0) { throw "an unmeasured root currency must REFUSE (fail-closed), got exit 0: $oStr" }
+      if ($oStr -notmatch "could not be MEASURED") { throw "the unmeasured refusal must name the read, got: $oStr" }
+      $gf = @(Get-CurrencyGuardEvents $n)
+      if ($gf.Count -ne 1) { throw "expected exactly ONE root_currency guard.fired for the unmeasured arm, got $($gf.Count)" }
+      if ($gf[0].attributes.guardKey -ne "root_currency_unmeasured") { throw "the unmeasured arm must stamp guardKey=root_currency_unmeasured, got '$($gf[0].attributes.guardKey)' (two causes must not share one token, G-500)" }
+      if ($gf[0].attributes.failureClass -ne "stale_machine_evidence") { throw "the unmeasured arm's failureClass reads '$($gf[0].attributes.failureClass)'" }
+      if ($gf[0].attributes.site -ne "root-currency") { throw "the unmeasured arm's site reads '$($gf[0].attributes.site)'" }
+    } finally {
+      Clear-CurrencyWorld
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+
+    # ---- R-1c: the per-invocation exemptions on the BEHIND world. ----
+    # (i) the MACHINE close (`--maint`) computes no plan/metric evidence.
+    $n = New-CurrencyFixture "close-issue"
+    try {
+      Set-CurrencyWorld "root-behind-trunk" "1"
+      $o = & rust-script $ps --issue $n --agent machinist --action close-issue --to-phase done --maint "0123456789abcdef0123456789abcdef01234567" 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($oStr -match "REFUSED: the repo root is BEHIND origin/main by ") { throw "close-issue --maint must be EXEMPT from the currency guard, got: $oStr" }
+      if ($LASTEXITCODE -ne 0) { throw "the machine-close exemption must exit 0, got ${LASTEXITCODE}: $oStr" }
+    } finally { Clear-CurrencyWorld; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+    # (ii) the cancel channel.
+    $n = New-CurrencyFixture "close-issue"
+    try {
+      Set-CurrencyWorld "root-behind-trunk" "1"
+      $o = & rust-script $ps --issue $n --agent orchestrator --action close-issue --to-phase canceled 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($oStr -match "REFUSED: the repo root is BEHIND origin/main by ") { throw "close-issue --to-phase canceled must be EXEMPT, got: $oStr" }
+      if ($LASTEXITCODE -ne 0) { throw "the cancel channel must exit 0, got ${LASTEXITCODE}: $oStr" }
+    } finally { Clear-CurrencyWorld; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+    # (iii) a transition from a NON-planning recorded phase: the guard is scoped to the
+    # plan-assembly leg, so this leg exercises the transition's OWN (intake) gate.
+    $n = New-CurrencyFixture "transition" "backlog"
+    try {
+      Set-CurrencyWorld "root-behind-trunk" "1"
+      $o = & rust-script $ps --issue $n --agent orchestrator --action transition --to-phase planning 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($oStr -match "REFUSED: the repo root is BEHIND origin/main by ") { throw "a transition from a non-planning phase must be EXEMPT, got: $oStr" }
+      if ($LASTEXITCODE -ne 0) { throw "the non-planning transition must exit 0, got ${LASTEXITCODE}: $oStr" }
+    } finally { Clear-CurrencyWorld; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+    # (iv) the plan-assembly leg (recorded phase planning) REFUSES — the discriminator
+    # no unconditional guard can pass, paired with (i)-(iii) so it is not satisfied by
+    # refusing everything.
+    $n = New-CurrencyFixture "transition"
+    try {
+      Set-CurrencyWorld "root-behind-trunk" "1"
+      $o = & rust-script $ps --issue $n --agent orchestrator --action transition --to-phase implementation 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($LASTEXITCODE -eq 0) { throw "a planning-phase transition must REFUSE on a stale root, got exit 0: $oStr" }
+      if ($oStr -notmatch [regex]::Escape("--action transition")) { throw "the plan-assembly refusal must name the action, got: $oStr" }
+      $gf = @(Get-CurrencyGuardEvents $n)
+      if ($gf.Count -ne 1) { throw "the plan-assembly refusal must record ONE root_currency guard.fired, got $($gf.Count)" }
+    } finally { Clear-CurrencyWorld; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+
+    return "currency guard: $($driven.Count) of $($shippedSorted.Count) members refused the stale root (driven set == CURRENCY_GUARDED_ACTIONS); current/ahead/diverged proceed (15 legs); unmeasured refuses with its own key; the --maint / canceled / non-planning-transition exemptions hold and the planning transition refuses"
+  } finally {
+    Clear-CurrencyWorld
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (b) The AC-1 LOAD-BEARING mutation control (R-1), in the shipped #3352 shape
+# (`test-scripts.ps1` G-104 control): rewrite the ONE `CURRENCY_ARM_ENABLED` line to
+# `false`, re-drive the SAME stale-root fixture (the refusal must VANISH), restore
+# the file BYTE-FOR-BYTE (sha256 equal), REBUILD (the rebuild output MUST carry
+# `Compiling pipeline`; a bare `Finished` means cargo considered the crate FRESH and
+# the "returns" leg would read the MUTATED binary), and observe the refusal RETURN.
+Test-Script "currency guard is LOAD-BEARING: the CURRENCY_ARM_ENABLED mutation control (AC-1)" {
+  $src = ".opencode/scripts/pipeline/src/app/currency.rs"
+  $manifest = ".opencode/scripts/pipeline/Cargo.toml"
+  if (-not (Test-Path $src)) { throw "mutation target not found: $src" }
+  if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "the mutation control needs cargo on PATH to PROVE the post-restore rebuild (#3352); it is not resolvable here" }
+  $original = [System.IO.File]::ReadAllBytes($src)
+  $hashBefore = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+  $marker = Join-Path $env:FREDO_MOCK_STORE "root-behind-trunk"
+  $made = @()
+  function Invoke-CurrencyMutationFixture {
+    $u = Mock-IssueCreate "temp: currency mutation fixture" "mutation scratch" ""
+    $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+    $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+    $o = & rust-script $ps --issue $n --agent orchestrator --action close-issue --to-phase done 2>&1
+    $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+    return @{ Issue = $n; Code = $LASTEXITCODE; Out = $oStr }
+  }
+  try {
+    # Plant the stale-root world ONCE: both legs must read the SAME fixture.
+    Set-CurrencyWorld "root-behind-trunk" "1"
+    # ---- MUTATE: rewrite the ONE anchor line to a disarmed arm. Done OUTSIDE the
+    # restore's try/finally on purpose: a failed anchor lookup must fail the pin on
+    # its own message, not be replaced by a rebuild failure for a file never written. ----
+    $text = [System.Text.Encoding]::UTF8.GetString($original)
+    $lines = $text -split "`n"
+    $anchor = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i].StartsWith("pub(crate) const CURRENCY_ARM_ENABLED:")) { $anchor = $i; break }
+    }
+    if ($anchor -lt 0) { throw "mutation anchor NOT FOUND in ${src}: no line starts with 'pub(crate) const CURRENCY_ARM_ENABLED:' - the AC-1 control would be measuring nothing" }
+    $lines[$anchor] = "pub(crate) const CURRENCY_ARM_ENABLED: bool = false; // MUTATED BY THE AC-1 CONTROL"
+    [System.IO.File]::WriteAllText($src, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+    try {
+      # ---- MUTATED leg: the refusal must be GONE (the action proceeds to its own gate). ----
+      $mut = Invoke-CurrencyMutationFixture
+      $made += $mut.Issue
+      if ($mut.Out -match "REFUSED: the repo root is BEHIND origin/main by ") { throw "MUTATED arm: the currency refusal must be GONE, but the run still refused: $($mut.Out)" }
+      if ($mut.Code -ne 0) { throw "MUTATED arm: the action must proceed on the stale root once the arm is disarmed, got exit $($mut.Code): $($mut.Out)" }
+    } finally {
+      # ---- RESTORE byte-for-byte, then PROVE the artifact was rebuilt. ----
+      [System.IO.File]::WriteAllBytes($src, $original)
+      $hashAfter = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+      if ($hashAfter -ne $hashBefore) { throw "the AC-1 control FAILED TO RESTORE ${src} byte-for-byte (sha256 $hashAfter != $hashBefore) - THE TREE IS MUTATED; restore it before anything else" }
+      $buildOut = & cargo build --manifest-path $manifest 2>&1
+      $buildStr = if ($buildOut -is [array]) { $buildOut -join "`n" } else { "$buildOut" }
+      if ($LASTEXITCODE -ne 0) { throw "the post-restore rebuild FAILED (exit $LASTEXITCODE): $buildStr" }
+      if ($buildStr -notmatch "Compiling pipeline") { throw "the restore did NOT rebuild the artifact: the rebuild output carries no 'Compiling pipeline' (a bare 'Finished' means cargo considered it FRESH, so the next leg would run the MUTATED binary - #3352). Rebuild output: $buildStr" }
+    }
+    # ---- RESTORED leg: valid ONLY because the finally above PROVED a rebuild. ----
+    $res = Invoke-CurrencyMutationFixture
+    $made += $res.Issue
+    if ($res.Out -notmatch "REFUSED: the repo root is BEHIND origin/main by ") { throw "RESTORED arm: the currency refusal must RETURN, got: $($res.Out)" }
+    return "arm disarmed -> refusal GONE (the action proceeded); restored byte-for-byte + REBUILT (Compiling pipeline) -> refusal BACK"
+  } finally {
+    Clear-CurrencyWorld
+    foreach ($n in $made) {
+      Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (c) The AC-3 pair (R-3, R-3a): `maint-pr --path` (repeatable) declares the landing
+# set, unioned with the claim file. The declared set is SET-EQUAL to the dirty
+# in-domain paths — a dirty path named by neither route refuses BY NAME, and a
+# declaration that does not describe the tree refuses too. The covering leg
+# `docs-validate` must have RUN and SUCCEEDED (`validate-check=success`), or the run
+# refuses on the absent covering leg BEFORE the declared-set check (the F-1 note).
+# The dirty set is modelled by `dirty-content` (a FULL-status marker the mock reports
+# for ANY pathspec), so a leg controls EXACTLY which paths are dirty. Path B is
+# registered on the CLOSING spec's own tip, so it is ATTRIBUTED and the arm under
+# test is the DECLARATION gate, never the ownership gate.
+Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $A = "docs/agentic-pipeline/zz-path-a.md"
+  $B = "docs/agentic-pipeline/zz-path-b.md"
+  $made = @()
+  function Set-Ac3Issue {
+    $u = Mock-IssueCreate "temp: maint-pr --path" "maint-pr --path scratch" "post-audit"
+    $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+    $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+    if ($n -le 0) { throw "could not parse the mock issue number from: $uStr" }
+    # The CLOSING spec's own tip carries B (own-tip ATTRIBUTION) and a remote head
+    # exists so `closing_spec_tip` resolves it.
+    [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath "branch-paths\spec\$n"))) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\$n"), $B, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$n") -Force | Out-Null
+    return $n
+  }
+  function Clear-Ac3MergeState([int]$n) {
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\$n") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\$n") -Force -ErrorAction SilentlyContinue
+  }
+  try {
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+
+    # ---- Leg A0: ONE path dirty, `--path A`, claim file ABSENT -> declared 1. ----
+    $n = Set-Ac3Issue
+    $made += $n
+    try {
+      Clear-StagingClaim $n
+      Clear-Ac3MergeState $n
+      [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+      [System.IO.File]::WriteAllText($dirtyContent, $A, [System.Text.UTF8Encoding]::new($false))
+      $a0 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A 2>&1
+      $a0Str = if ($a0 -is [array]) { $a0 -join "`n" } else { "$a0" }
+      if ($LASTEXITCODE -ne 0) { throw "A0: --path A must declare the set, got exit ${LASTEXITCODE}: $a0Str" }
+      if ($a0Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "A0: expected 'STAGING SET DECLARED: 1 path(s)', got: $a0Str" }
+    } finally {
+      Clear-Ac3MergeState $n
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+
+    # ---- Leg A: paths A and B dirty, `--path A` -> REFUSES naming B (the undeclared arm). ----
+    $n = Set-Ac3Issue
+    $made += $n
+    try {
+      Clear-StagingClaim $n
+      Clear-Ac3MergeState $n
+      [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
+      $a = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A 2>&1
+      $aStr = if ($a -is [array]) { $a -join "`n" } else { "$a" }
+      if ($LASTEXITCODE -eq 0) { throw "A: a dirty path B not named by --path must REFUSE, got exit 0: $aStr" }
+      if ($aStr -notmatch "SET-EQUAL") { throw "A: expected the set-equality refusal, got: $aStr" }
+      if ($aStr -notmatch "undeclared \(dirty, would ride along") { throw "A: the refusal must name the undeclared arm, got: $aStr" }
+      if ($aStr -notmatch [regex]::Escape($B)) { throw "A: the refusal must NAME B, got: $aStr" }
+      if ($aStr -match "belonging to ANOTHER live") { throw "A: tip attribution must stay SILENT; the declaration gate is under test, got: $aStr" }
+      $rf = Get-Content (Mock-IssueLog $n) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" } | Select-Object -Last 1
+      if (-not $rf) { throw "A: a refused landing must record staging.refused" }
+      if ($rf.attributes.reason -notmatch "undeclared") { throw "A: staging.refused reason must name the undeclared arm, got '$($rf.attributes.reason)'" }
+    } finally {
+      Clear-Ac3MergeState $n
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+
+    # ---- Leg B: paths A and B dirty, `--path A --path B` -> declared 2. ----
+    $n = Set-Ac3Issue
+    $made += $n
+    try {
+      Clear-StagingClaim $n
+      Clear-Ac3MergeState $n
+      [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
+      $b = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A --path $B 2>&1
+      $bStr = if ($b -is [array]) { $b -join "`n" } else { "$b" }
+      if ($LASTEXITCODE -ne 0) { throw "B: --path A --path B must declare both paths, got exit ${LASTEXITCODE}: $bStr" }
+      if ($bStr -notmatch "STAGING SET DECLARED: 2 path\(s\)") { throw "B: expected 'STAGING SET DECLARED: 2 path(s)', got: $bStr" }
+    } finally {
+      Clear-Ac3MergeState $n
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+
+    # ---- R-3a: no `--path` -> the claim file is the SOLE declaration. ----
+    # Leg 1: only A dirty.
+    $n = Set-Ac3Issue
+    $made += $n
+    try {
+      Clear-Ac3MergeState $n
+      [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+      [System.IO.File]::WriteAllText($dirtyContent, $A, [System.Text.UTF8Encoding]::new($false))
+      Set-StagingClaim $n @($A)
+      $c1 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
+      $c1Str = if ($c1 -is [array]) { $c1 -join "`n" } else { "$c1" }
+      if ($LASTEXITCODE -ne 0) { throw "R-3a leg 1: the claim file must declare the set, got exit ${LASTEXITCODE}: $c1Str" }
+      if ($c1Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "R-3a leg 1: expected 'STAGING SET DECLARED: 1 path(s)', got: $c1Str" }
+    } finally {
+      Clear-Ac3MergeState $n
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+    # Leg 2: A and B dirty, claim names only A -> refuses naming B.
+    $n = Set-Ac3Issue
+    $made += $n
+    try {
+      Clear-Ac3MergeState $n
+      [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
+      Set-StagingClaim $n @($A)
+      $c2 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
+      $c2Str = if ($c2 -is [array]) { $c2 -join "`n" } else { "$c2" }
+      if ($LASTEXITCODE -eq 0) { throw "R-3a leg 2: a dirty B not named by the claim must REFUSE, got exit 0: $c2Str" }
+      if ($c2Str -notmatch "SET-EQUAL") { throw "R-3a leg 2: expected the set-equality refusal, got: $c2Str" }
+      if ($c2Str -notmatch [regex]::Escape($B)) { throw "R-3a leg 2: the refusal must NAME B, got: $c2Str" }
+    } finally {
+      Clear-Ac3MergeState $n
+      Mock-Cleanup $n
+      $global:LASTEXITCODE = 0
+    }
+
+    return "maint-pr --path: A0 (1 dirty, --path A) -> 1 path(s); (A,B dirty, --path A) REFUSED naming B (undeclared); (--path A --path B) -> 2 path(s); the claim-file route declares 1 and refuses the undeclared B when no --path is given"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths\spec") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    foreach ($n in $made) {
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\maint\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\maint\$n") -Force -ErrorAction SilentlyContinue
+      Clear-StagingClaim $n
+      Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (d) The AC-4 pins (R-4, R-4a, R-4b): the `comment` path CONSUMES a `dev-verify-*.md`
+# draft (so a later flush cannot re-post it), and BOTH documented channels refuse the
+# SAME footer-less body — the `comment` arm FATALLY (the draft is KEPT), the flush arm
+# non-fatally at exit 0 (the draft is KEPT).
+Test-Script "comment consumes a dev-verify draft; both channels refuse a footer-less body (AC-4; R-4, R-4a, R-4b)" {
+  $dash = [char]0x2014
+  $url = Mock-IssueCreate "temp: dev-verify consume" "ac4 scratch" ""
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # ---- Leg 1 (R-4): an ATTRIBUTED dev-verify draft is consumed by `comment`. ----
+    $d1 = "$dir/dev-verify-ST-9.md"
+    [System.IO.File]::WriteAllText($d1, "Files changed: query.rs`n`n*Authored by Developer*", [System.Text.UTF8Encoding]::new($false))
+    $out = & rust-script $ps --issue $issueNum --agent developer --action comment --prefix Status --body-file $d1 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "leg 1: comment failed: $outStr" }
+    # CONSUMED BEFORE any flush runs: assert the file is GONE immediately.
+    if (Test-Path $d1) { throw "leg 1: the dev-verify draft must be CONSUMED by `comment`, immediately (before any flush runs)" }
+    if ($outStr -notmatch "CONSUMED: ") { throw "leg 1: expected the CONSUMED receipt, got: $outStr" }
+    if ($outStr -notmatch "the timeline flush cannot re-post it") { throw "leg 1: expected the consume rationale, got: $outStr" }
+    # The flush finds no draft to re-post -> exactly ONE Developer record.
+    $flush = & rust-script $ps --issue $issueNum --agent orchestrator --action post-comments 2>&1
+    $flushStr = if ($flush -is [array]) { $flush -join "`n" } else { "$flush" }
+    if ($LASTEXITCODE -ne 0) { throw "leg 1: post-comments failed: $flushStr" }
+    $p1 = [System.IO.File]::ReadAllText((Mock-StorePath "issues\$issueNum.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $joined1 = @($p1.comments | ForEach-Object { $_.body }) -join "`n"
+    $n9 = ([regex]::Matches($joined1, "(?m)^## Developer ST-9 $dash verification")).Count
+    if ($n9 -ne 1) { throw "leg 1: expected exactly ONE '## Developer ST-9 -- verification' comment, got $n9" }
+    $global:LASTEXITCODE = 0
+
+    # ---- Leg 2 (R-4a): a FOOTER-LESS dev-verify body via `comment` -> FATAL refusal, draft KEPT. ----
+    $d2 = "$dir/dev-verify-ST-10.md"
+    [System.IO.File]::WriteAllText($d2, "No footer here.", [System.Text.UTF8Encoding]::new($false))
+    $out2 = & rust-script $ps --issue $issueNum --agent developer --action comment --prefix Status --body-file $d2 2>&1
+    $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -eq 0) { throw "leg 2: a footer-less dev-verify `comment` must REFUSE, got exit 0: $out2Str" }
+    if ($out2Str -notmatch [regex]::Escape('must carry its `*Authored by Developer*` footer')) { throw "leg 2: expected the footer refusal literal, got: $out2Str" }
+    if ($out2Str -notmatch "the draft has NOT been consumed") { throw "leg 2: expected the not-consumed clause, got: $out2Str" }
+    if (-not (Test-Path $d2)) { throw "leg 2: the refused draft must be KEPT" }
+    $p2 = [System.IO.File]::ReadAllText((Mock-StorePath "issues\$issueNum.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    if (@($p2.comments | Where-Object { $_.body -like "## Developer ST-10*" }).Count -ne 0) { throw "leg 2: a spoofed body must NOT post" }
+    $global:LASTEXITCODE = 0
+
+    # ---- Leg 3 (R-4b): the SAME footer-less shape through the FLUSH -> non-fatal, draft KEPT. ----
+    $d3 = "$dir/dev-verify-ST-11.md"
+    [System.IO.File]::WriteAllText($d3, "No footer here either.", [System.Text.UTF8Encoding]::new($false))
+    $flush3 = & rust-script $ps --issue $issueNum --agent orchestrator --action post-comments 2>&1
+    $flush3Str = if ($flush3 -is [array]) { $flush3 -join "`n" } else { "$flush3" }
+    if ($LASTEXITCODE -ne 0) { throw "leg 3: the flush must stay non-fatal (exit 0), got ${LASTEXITCODE}: $flush3Str" }
+    if ($flush3Str -notmatch [regex]::Escape("lacks an '*Authored by <Agent>*' footer")) { throw "leg 3: expected the flush footer refusal, got: $flush3Str" }
+    if ($flush3Str -notmatch "anti-spoofing") { throw "leg 3: expected the anti-spoofing marker, got: $flush3Str" }
+    if (-not (Test-Path $d3)) { throw "leg 3: the flush must KEEP the refused draft" }
+    if ($flush3Str -match "Developer ST-11") { throw "leg 3: a footer-less draft must NOT post: $flush3Str" }
+    $p3 = [System.IO.File]::ReadAllText((Mock-StorePath "issues\$issueNum.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    if (@($p3.comments | Where-Object { $_.body -like "## Developer ST-11*" }).Count -ne 0) { throw "leg 3: the flush must not post it" }
+    return "AC-4: the comment path CONSUMED the draft immediately (one Developer ST-9 record, no flush duplicate); the footer-less body was REFUSED on BOTH channels and KEPT each time"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (d) structural (R-4b leg 4): the two channels enforce the SAME rule through the ONE
+# predicate — exactly ONE `has_author_footer` definition, referenced from BOTH
+# `post_pending_comments` (the flush) and `comment_flow` (the comment path). Two
+# predicates is the G-680 asymmetry this guards.
+Test-Script "the flush and the comment channel route through ONE has_author_footer predicate (AC-4; R-4b)" {
+  $psSrc = Get-MachineSource
+  $defs = [regex]::Matches($psSrc, 'fn\s+has_author_footer\s*\(')
+  if ($defs.Count -ne 1) { throw "expected exactly ONE definition of has_author_footer, found $($defs.Count) - a second predicate is the G-680 asymmetry this guards" }
+  foreach ($consumer in @("post_pending_comments", "comment_flow")) {
+    $m = [regex]::Match($psSrc, "(?s)fn\s+$consumer\b.*?(?=\n(?:pub\(crate\)\s+)?fn\s|\z)")
+    if (-not $m.Success) { throw "could not locate fn $consumer in the machine tree" }
+    if ($m.Value -notmatch 'has_author_footer') { throw "$consumer does not route through the ONE has_author_footer predicate" }
+  }
+  return "one has_author_footer definition; both post_pending_comments and comment_flow reference it"
+}
+
+# (e) The AC-5 pin (R-5a, R-5b): the machine FOLDS `.opencode/tmp/<n>/doc-sync.md`
+# into the ONE `## Final Status` comment's `## Doc sync` section (replacing a
+# draft-supplied section in place, appending when absent) and consumes the draft;
+# when the draft is absent the Orchestrator draft's own section stands and the arm
+# taken is printed (never silent). A bare emitted count is paired with the content
+# assertion, because the defect can satisfy the count alone (G-520).
+Test-Script "doc-sync.md folds into ONE ## Final Status at the done close (AC-5; R-5a, R-5b)" {
+  function New-Ac5Fixture([string]$Slug) {
+    $n = New-St5Fixture $Slug
+    Set-St5Record $n @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$Slug-c" -EventName "create-issue" -IssueId "$n" -Actor "product-owner" -Attributes @{ revises = "none" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$Slug-cl" -EventName "phase.started" -IssueId "$n" -Phase "cleanup")
+    )
+    Add-St5Gates $n
+    return $n
+  }
+  function Get-Ac5FinalStatus([int]$n) {
+    $finals = @(Get-St5PostedBodies $n | Where-Object { $_.TrimStart().StartsWith("## Final Status") })
+    if ($finals.Count -ne 1) { throw "expected exactly ONE '## Final Status' comment, got $($finals.Count)" }
+    return $finals[0]
+  }
+  function Get-Ac5ScratchDir([int]$n) { return (".opencode/tmp/$n") }
+  try {
+    # ---- Leg (i): doc-sync.md present AND the draft carries its OWN ## Doc sync section. ----
+    $n = New-Ac5Fixture "Ac5a-i"
+    try {
+      $d = Get-Ac5ScratchDir $n
+      New-Item -ItemType Directory -Path $d -Force | Out-Null
+      [System.IO.File]::WriteAllText("$d/doc-sync.md", "DOCSYNC-BODY-ALPHA", [System.Text.UTF8Encoding]::new($false))
+      $draft = "## Final Status`n`nOutcome prose.`n`n## Doc sync`n`nSTALE-DOCSYNC-PLACEHOLDER`n`n*Authored by Orchestrator*"
+      $out = Invoke-St5Close $n $draft
+      if ($out -notmatch "DOC SYNC FOLDED: ") { throw "leg i: expected the DOC SYNC FOLDED receipt, got: $out" }
+      $fb = Get-Ac5FinalStatus $n
+      $sections = ([regex]::Matches($fb, "(?m)^## Doc sync")).Count
+      if ($sections -ne 1) { throw "leg i: expected exactly ONE '## Doc sync' section, got $sections" }
+      if ($fb -notmatch [regex]::Escape("DOCSYNC-BODY-ALPHA")) { throw "leg i: the folded section must carry the doc-sync draft's bytes" }
+      if ($fb -match "STALE-DOCSYNC-PLACEHOLDER") { throw "leg i: the draft-supplied ## Doc sync section must be REPLACED, not kept" }
+      if (@(Get-St5PostedBodies $n | Where-Object { $_.TrimStart().StartsWith("## Status") }).Count -ne 0) { throw "leg i: a separate doc-sync ## Status comment must NOT exist" }
+      if (Test-Path "$d/doc-sync.md") { throw "leg i: the doc-sync draft must be CONSUMED" }
+    } finally { Remove-St5Scratch $n; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+
+    # ---- Leg (ii): doc-sync.md present, the draft has NO ## Doc sync section -> APPENDED. ----
+    $n = New-Ac5Fixture "Ac5a-ii"
+    try {
+      $d = Get-Ac5ScratchDir $n
+      New-Item -ItemType Directory -Path $d -Force | Out-Null
+      [System.IO.File]::WriteAllText("$d/doc-sync.md", "DOCSYNC-BODY-BETA", [System.Text.UTF8Encoding]::new($false))
+      $draft = "## Final Status`n`nOutcome prose two.`n`n*Authored by Orchestrator*"
+      $out = Invoke-St5Close $n $draft
+      if ($out -notmatch "DOC SYNC FOLDED: ") { throw "leg ii: expected the DOC SYNC FOLDED receipt, got: $out" }
+      $fb = Get-Ac5FinalStatus $n
+      $sections = ([regex]::Matches($fb, "(?m)^## Doc sync")).Count
+      if ($sections -ne 1) { throw "leg ii: expected exactly ONE '## Doc sync' section, got $sections" }
+      if ($fb -notmatch [regex]::Escape("DOCSYNC-BODY-BETA")) { throw "leg ii: the appended section must carry the doc-sync draft's bytes" }
+      if (@(Get-St5PostedBodies $n | Where-Object { $_.TrimStart().StartsWith("## Status") }).Count -ne 0) { throw "leg ii: a separate doc-sync ## Status comment must NOT exist" }
+      if (Test-Path "$d/doc-sync.md") { throw "leg ii: the doc-sync draft must be CONSUMED" }
+    } finally { Remove-St5Scratch $n; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+
+    # ---- Leg (iii) (R-5b): doc-sync.md ABSENT -> the draft's own section STANDS, arm printed. ----
+    $n = New-Ac5Fixture "Ac5a-iii"
+    try {
+      $d = Get-Ac5ScratchDir $n
+      New-Item -ItemType Directory -Path $d -Force | Out-Null
+      $draft = "## Final Status`n`nOutcome prose three.`n`n## Doc sync`n`nDOCSYNC-BODY-GAMMA`n`n*Authored by Orchestrator*"
+      $out = Invoke-St5Close $n $draft
+      if ($out -notmatch "DOC SYNC: no ") { throw "leg iii: expected the DOC SYNC: no receipt (never silent), got: $out" }
+      $fb = Get-Ac5FinalStatus $n
+      $sections = ([regex]::Matches($fb, "(?m)^## Doc sync")).Count
+      if ($sections -ne 1) { throw "leg iii: expected exactly ONE '## Doc sync' section, got $sections" }
+      if ($fb -notmatch [regex]::Escape("DOCSYNC-BODY-GAMMA")) { throw "leg iii: the draft's own ## Doc sync section must STAND byte-identically" }
+    } finally { Remove-St5Scratch $n; Mock-Cleanup $n; $global:LASTEXITCODE = 0 }
+
+    return "AC-5: doc-sync.md folded into ONE ## Final Status (REPLACED leg i / APPENDED leg ii), draft consumed, no separate ## Status; absent draft leaves the Orchestrator section standing (DOC SYNC: no receipt)"
+  } finally {
     $global:LASTEXITCODE = 0
   }
 }
