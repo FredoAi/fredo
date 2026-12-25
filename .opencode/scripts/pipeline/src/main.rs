@@ -30,6 +30,7 @@ mod app {
     pub(crate) mod measured;
     pub(crate) mod dispatch;
     pub(crate) mod tokens;
+    pub(crate) mod families;
     pub(crate) mod metrics;
     pub(crate) mod audit;
     pub(crate) mod verify;
@@ -91,6 +92,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::measured::*;
     pub(crate) use crate::app::dispatch::*;
     pub(crate) use crate::app::tokens::*;
+    pub(crate) use crate::app::families::*;
     pub(crate) use crate::app::metrics::*;
     pub(crate) use crate::app::audit::*;
     pub(crate) use crate::app::verify::*;
@@ -264,6 +266,12 @@ pub(crate) struct ActionArgs {
     /// parsing to `None` (a defaulted `--k abc` is an accepted-and-discarded flag).
     /// Validated `1..=20` and refused on every action other than `health`.
     pub(crate) k: Option<String>,
+    /// `families --token-export <path>` (#3592): the optional Recipe 18f export —
+    /// a bare JSON array of per-session token figures. Consumed by the verbs in
+    /// `commands::families::TOKEN_EXPORT_VERBS` ONLY; supplied to any other verb it
+    /// is REFUSED BY NAME (`token_export_argv`), because a flag accepted and
+    /// discarded would let a caller believe it had supplied the token input.
+    pub(crate) token_export: Option<String>,
 }
 
 
@@ -328,6 +336,7 @@ pub(crate) fn parse_args() -> ActionArgs {
         by_build: args.iter().any(|a| a == "--by-build"),
         since: val("--since"),
         k: val("--k"),
+        token_export: val("--token-export"),
     }
 }
 
@@ -359,6 +368,8 @@ pub(crate) fn main() {
     } else if let Err(e) = k_argv(&a) {
         Err(e)
     } else if let Err(e) = maint_argv(&a) {
+        Err(e)
+    } else if let Err(e) = token_export_argv(&a) {
         Err(e)
     } else {
         match a.action.as_str() {
@@ -497,6 +508,32 @@ fn maint_argv(a: &ActionArgs) -> anyhow::Result<()> {
         anyhow::bail!(
             "--maint is a `close-issue`-only flag (the landed-commit proof for a machine close): \
              it was supplied with action `{}`, which does not consume it",
+            a.action
+        );
+    }
+    Ok(())
+}
+
+
+/// Validate `--token-export` at the entry point that owns the CLI surface (#3592).
+///
+/// It is consumed by the verbs in [`crate::commands::families::TOKEN_EXPORT_VERBS`]
+/// (`families` today). Supplied to any other verb it is REFUSED BY NAME — naming
+/// both the flag, the allowed verbs and the offending verb — because an
+/// accepted-and-discarded flag is the trap the same `--k`/`--maint` shapes refuse.
+/// This runs in `main` BEFORE `run_action`, so it can never be shadowed by a
+/// verb-body check on the same command line.
+fn token_export_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    if a.token_export.is_none() {
+        return Ok(());
+    }
+    let verbs = crate::commands::families::TOKEN_EXPORT_VERBS;
+    if !verbs.contains(&a.action.as_str()) {
+        let allowed: Vec<String> = verbs.iter().map(|v| format!("{:?}", v)).collect();
+        anyhow::bail!(
+            "--token-export is a {}-only flag (the Recipe 18f export consumed by that verb): \
+             it was supplied with action `{}`, which does not consume it",
+            allowed.join(", "),
             a.action
         );
     }

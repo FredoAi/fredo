@@ -1,16 +1,16 @@
 # KPI Census — every emitted leaf key, its population, and its pin
 
-**Census counts:** health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8 total=145
+**Census counts:** health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 families=14 human=8 total=159
 
 This is the registry the `C-1`..`C-6` harness pins compare against (`test-scripts.ps1`). It covers
-every leaf key emitted by `health --json`, `metrics --all --json`, `metrics --issue <N> --json` and
-`metrics --by-build --json`, plus every human-only printed figure. Each row states (a) the datum the
-key measures, the population it is computed over, in one line, and (b) the pin that proves it — or
-`RETIRED`.
+every leaf key emitted by `health --json`, `metrics --all --json`, `metrics --issue <N> --json`,
+`metrics --by-build --json` and `families --json`, plus every human-only printed figure. Each row
+states (a) the datum the key measures, the population it is computed over, in one line, and (b) the
+pin that proves it — or `RETIRED`.
 
 **Row format (the parser contract):** exactly five `|`-delimited cells per row, one row per physical
 line, no `|` inside a cell: `| verb | dotted-key | population | pin | disposition |`. Cell 1 is one
-of the eight verb / human arms below. Cell 2 is the dotted key EXACTLY as the flattener emits it
+of the nine verb / human arms below. Cell 2 is the dotted key EXACTLY as the flattener emits it
 (arrays end in `[]`). Cell 5 is one of `PINNED`, `CORRECTED`, `RETIRED`.
 
 **Flatten rule:** objects recurse depth-first in DOCUMENT order; a last-segment in the `$CONTAINER`
@@ -22,7 +22,7 @@ that document order, so this column's order is the executed emitted order and a 
 reddens the comparator (ordered, not set, equality).
 
 **`$CONTAINER` map:** `by_agent`, `by_phase`, `root_cause_mix_on_restarts`, `rework_cause_mix_on_rounds`, `phase_durations_min`, `rework_root_causes`.
-**`$CONTAINER` array:** `integrity_problems`, `overdue_blockers`, `transitions`, `excluded`, `kpis`, `commits`, `segments`, `in_flight`.
+**`$CONTAINER` array:** `integrity_problems`, `overdue_blockers`, `transitions`, `excluded`, `kpis`, `commits`, `segments`, `in_flight`, `families`.
 
 **Dispositions:** `PINNED` (a key whose value/population this spec did not change; proven by the
 named pin), `CORRECTED` (a figure or label this spec changed; the pin proves the corrected form),
@@ -188,6 +188,25 @@ it stays retired and is not re-added.
 | metrics-by-build | window.since | the resolved lower bound | C-4 | PINNED |
 | metrics-by-build | window.until | the resolved upper bound | C-4 | PINNED |
 
+## families — `--action families --json`
+
+| verb | key | population | pin | disposition |
+|---|---|---|---|---|
+| families | families[] | one family row per connected component (the two-edge join), ordered slices descending then smallest member id ascending; members ascending numeric; the whole row is ONE leaf (a `$CONTAINER` array member) | C-13 | PINNED |
+| families | population.dangling_refs | one id named by a `revises` edge that is not itself a spec in the population (surfaced, never merged) | C-13 | PINNED |
+| families | population.family_rows | the scoped family rows (`families[]` length under `--issue <N>`), including the `unlinked` singletons | C-13 | PINNED |
+| families | population.join_rule | the JOIN_RULE literal; byte-equal to the human `Join:` line | C-13 | PINNED |
+| families | population.pipeline_active_meaning | the PIPELINE_ACTIVE_MEANING literal; byte-equal to the human `Pipeline-active:` line | C-13 | PINNED |
+| families | population.slices | the spec population: every issue with a create-issue event, fixtures 0/633 excluded (the ONE population filter) | C-13 | PINNED |
+| families | population.source | the literal RECORD_SOURCE (.opencode/state/issues/*.jsonl) | C-13 | PINNED |
+| families | population.token_export | the `--token-export` value as given, or the literal absent when none was supplied | C-13 | PINNED |
+| families | population.token_export_matched | the family sessions matched by an export row (exact session-id equality) | C-13 | PINNED |
+| families | population.token_export_rows | the export's parsed rows carrying a usable session_id | C-13 | PINNED |
+| families | population.token_export_unreadable | the export's rows carrying no usable session_id (surfaced, never dropped) | C-13 | PINNED |
+| families | population.token_window | the literal undeclared (an external export carries no window) | C-13 | PINNED |
+| families | population.tokens_meaning | the TOKENS_MEANING literal; byte-equal to the human `Tokens:` line | C-13 | PINNED |
+| families | population.wall_clock_meaning | the WALL_CLOCK_MEANING literal; byte-equal to the human `Wall-clock:` line | C-13 | PINNED |
+
 ## human-only printed figures
 
 | verb | key | population | pin | disposition |
@@ -205,10 +224,10 @@ it stays retired and is not re-added.
 
 `improvement --json` also emits two copies of figures this registry owns elsewhere, and they sit
 **outside the registry boundary**: the registry covers `health`, the three `metrics` renderings
-(`--all`, `--issue <N>`, `--by-build`) and the eight human-only figures, while `improvement` has no
-arm among them (the verb set the pins compare against is frozen at `test-scripts.ps1:5106` and
-`:5311`). They are recorded here as an **out-of-boundary residual** — named with a disposition, not
-dropped and not given a row, because a row would break the parser contract and the 145-row count.
+(`--all`, `--issue <N>`, `--by-build`), `families` and the eight human-only figures, while `improvement`
+has no arm among them (the verb set the pins compare against is frozen at `test-scripts.ps1:5401` and
+`:5611`). They are recorded here as an **out-of-boundary residual** — named with a disposition, not
+dropped and not given a row, because a row would break the parser contract and the 159-row count.
 
 - `improvement --json`'s `raw.spec_rework_total` and `raw.throughput_per_hr` (`improvement.rs:190-194`)
   are **NOT edited** — `improvement.rs` is byte-identical to `main`. The copies are frozen evidence,

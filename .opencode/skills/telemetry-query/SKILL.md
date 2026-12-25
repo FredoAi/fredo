@@ -450,6 +450,70 @@ A remainder of `0` is a legitimate measured reading **only** when the joined cou
 window's total `fredo.llm` span count — otherwise it is a coverage gap, and the machine's
 `unattributed` bucket (records, with `reason=declared`/`reason=legacy`) is what names it.
 
+### Recipe 18f: per-session token sums (the `--token-export` input for `--action families`)
+
+The `families` read (#3592) rolls token spend up per **feature family**, but the machine holds no
+PostgreSQL client and never contacts the store — so it takes the token figures as an INPUT artifact:
+**this recipe's own `-Format json` output, passed via `--token-export <path>`**. Recipe 18 sums the
+same four figures per (`role`, `phase`) by joining the dispatch session; this recipe sums them
+**ungrouped from the dispatch join and grouped by the span's own session** (`GROUP BY s.session_id`),
+so the machine can fold each session into the family that owns it — a family's attributed sessions are
+the ones its members' dispatch records name, matched by **exact session-id equality**.
+
+```sql
+SELECT s.session_id,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.input_tokens')::bigint)            AS input_tokens,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.output_tokens')::bigint)           AS output_tokens,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.reasoning.output_tokens')::bigint) AS reasoning_tokens,
+       SUM((s.attributes_json::jsonb ->> 'cost_usd')::numeric)                            AS cost_usd
+FROM telemetry_spans s
+WHERE s.span_name = 'fredo.llm'
+  AND s.start_time_ns > (EXTRACT(EPOCH FROM now()) - 86400 * <days>) * 1000000000
+GROUP BY s.session_id
+```
+
+Run it through the wrapper with `-Format json` into a file, then **pass that output file to
+`--token-export`**:
+
+```
+powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
+  -Query "<the SELECT above>" `
+  -Format json | Set-Content -Path <export.json>
+
+rust-script .opencode/scripts/pipeline-state.rs --action families --issue <N> --token-export <export.json>
+```
+
+→ The rules that make this read honest, carried from Recipe 18:
+
+- **No `COALESCE(…, 0)` on any token sum.** The plugin omits a zero token count, so a `SUM` over an
+  all-`NULL` group **is** the reading "no token-bearing span in this session" — the export emits `null`
+  for that column and `families` renders it `absent`. Coalescing it to `0` (Recipe 17's shape, correct
+  for ITS per-turn total) would make "we measured nothing" and "nothing was spent" the same bytes. A
+  `0` in a token column is a fabricated reading; a `NULL` is the honest one.
+- **`output_billed = output + reasoning`.** Reasoning tokens bill as output, so the three sums
+  (`input + output + reasoning`) ARE the token total `families` divides by story points — reported
+  separately, never folded silently into `output`.
+- **`cost_usd` is read straight from the span** (the provider-reported per-turn cost) with **no
+  arithmetic** on it; it sums to `NULL` when no span carries the attribute, and that `NULL` is the
+  honest `absent` — there is no price literal, no per-token rate and no currency conversion.
+
+**The export's shape (`-Format json`).** A bare **JSON array** of row objects (see "Output Formats"),
+each object's keys matching the SELECT columns above:
+
+| key | required | meaning |
+|---|---|---|
+| `session_id` | **yes** (non-empty string) | the join key; matched to a dispatch record's `session` by exact string equality |
+| `input_tokens` | no | `SUM(gen_ai.usage.input_tokens)` for that session |
+| `output_tokens` | no | `SUM(gen_ai.usage.output_tokens)` |
+| `reasoning_tokens` | no | `SUM(gen_ai.usage.reasoning.output_tokens)` |
+| `cost_usd` | no | `SUM(cost_usd)` — provider-reported, no arithmetic on it |
+
+An absent optional key or a JSON `null` is the honest NULL (`absent` for that column); extra keys are
+ignored; a row missing or blank `session_id` is surfaced (counted `unreadable`, never dropped). The
+path is read as given (relative to the process CWD). Widen the window by editing the `86400 * <days>`
+factor (seconds) — `start_time_ns` is nanoseconds, so the window's epoch bound is multiplied by
+`1000000000`.
+
 ---
 
 ## Output Formats
