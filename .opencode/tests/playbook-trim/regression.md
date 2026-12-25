@@ -7,15 +7,30 @@ These are the pre-existing committed guards this slice can break by ACCIDENT. Ea
 names the instrument that already owns the property - the trim is not allowed to weaken
 it, and a red here is a regression in this round, not a new finding.
 
-- [ ] R-1 The `split-policy` pin still reads 24/24 - `powershell -File
+- [ ] R-1 The `split-policy` pin still reads 31/31 - `powershell -File
   .opencode/scripts/test-scripts.ps1` prints `PASS` for
-  `split-policy pin: playbook clauses (24) present in the served playbooks`.
-  **Why it can break here:** the pin reads 24 VERBATIM clause literals from
-  `docs/agentic-pipeline/playbooks/orchestrator.md` and `product-owner.md`, two of which
-  live in lines a trim is tempted to rewrite: the whole `## Actions` row
+  `split-policy pin: playbook clauses (31) present in the served playbooks`, its printed
+  verdict is `RESULT: CLEAN (31 clauses)` and **31** per-clause controls run.
+  **Re-cut by #3595 ST-5:** the override policy added seven clauses to the #3403 table,
+  so the count, the pin name and the route row below moved with it.
+  **Why it can break here:** the pin reads 31 VERBATIM clause literals - the 24 retained
+  #3403 ids plus the seven added by #3595: `ONE-ISSUE-REMEDY`, `OVERRIDE-BODY-HOME` and
+  `CENSUS-NOT-SKIPPED` from `product-owner.md`, `GUARD-READS-BODY` from
+  `orchestrator.md`, `SA-ONE-ISSUE-REMEDY` from `software-architect.md`,
+  `TPL-ONE-ISSUE-REMEDY` from the triage-plan template and `TEMPLATE-OVERRIDE-SECTION`
+  from the PO issue template. The pin therefore covers the ONE split rule on ALL FOUR
+  policy surfaces (`product-owner.md`, `orchestrator.md`, `software-architect.md`,
+  `triage-plan-template.md`) plus the override's template home
+  (`PO-issue-template.md`) - not two playbooks. Two of the retained literals live in
+  lines a trim is tempted to rewrite: the whole `## Actions` row
   `| Route an issue creation to the Product Owner (you never create) | three buckets
-  only: ... |` (`FULL-ROUTE-ROW`, pinned WHOLE) and the clause
-  `A plan over the 15 SP A1 cap is reported, never filed`. **Reddens when:** either line
+  only: a mid-pipeline size split (the plan's honest total over the 15 SP A1 cap - a
+  coherent feature's remedy is ONE issue with sub-tasks on one spec branch under a
+  recorded scope override, not a split, so report the breach, file nothing), ... |`
+  (`FULL-ROUTE-ROW`, RE-CUT by #3595 and still pinned WHOLE - its own control appends a
+  fourth bucket) and the clause
+  `A plan over the 15 SP A1 cap is reported, never filed` (retained byte-identical; this
+  round's control). **Reddens when:** either line
   is reflowed, reworded, shortened or split - the pin throws naming the missing clause
   id. A trim that edits those lines is out of bounds even though they are in this
   spec's trim set.
