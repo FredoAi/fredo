@@ -95,6 +95,12 @@ Boundary: a **script/machine** lever is the Machinist's; a **skill/script** leve
 - **Name your body file on every `comment` call — now enforced by the machine.** `comment` REFUSES a call with no explicit `--body-file` (the implicit `.opencode/tmp/<issue>/status.md` default is retired), so the #3198 hazard — a withdrawn amendment left at the default path and republished as a live `## Status` by a later pass — is machine-closed. The habit stands: pass a file you authored for THIS call, and move retracted text to its own file in the same step you retract it (the timeline is append-only, so a republish is repaired by a correction comment, never by deletion).
 - **A timeline draft has exactly ONE publisher.** The `comment` channel and the transition flush are NOT idempotent across channels (G-339): a plan or verdict published by `comment` leaves its draft unmarked and a later flush re-posts the identical body. Improvement comments go through `record-improvement`; plan and verdict artifacts belong to their transitions.
 
+## The family pass - one record for a family's siblings
+
+A continuation slice's post-audit curation is batched across its family in ONE pass: invoke `record-improvement --family-pass <family-key>` so the machine allocates ONE `### G-NNN` id for the whole pass, posts ONE `## Pipeline Improvement` comment on the family's HOME member (its body carries the line `**Family pass:** <key> (<n> slices: #<a>, #<b>, …)`), and appends ONE `pipeline.improvement` event per addressed member, each stamped with the shared `guardrailId` plus `familyKey` and `familyPass`. You remain the ONLY actor: author the ONE guardrail record under the allocated id in the same pass.
+
+Two arms post NOTHING and append no event: a `<family-key>` that differs from the issue's computed family key, and a pass addressing fewer than two members in the recorded `post-audit` phase. Without `--family-pass`, `record-improvement` is byte-for-byte today's single-spec call.
+
 ## References
 
 - docs/agentic-pipeline/principles.md (rule 6 — durable lessons (text); rules 4, 5, 8)
