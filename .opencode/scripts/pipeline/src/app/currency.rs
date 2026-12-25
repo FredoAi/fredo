@@ -11,7 +11,7 @@
 //! It is a PRECONDITION, never a sync: it measures `git rev-list --count` against
 //! the two refs, refuses a BEHIND or UNMEASURED root, and never fetches, aligns
 //! or merges. Reaching git goes ONLY through `run_git_in` (the `git -C <dir>`
-//! form) — no raw spawn, no `mock_mode()` (check-ports-seam.ps1 AC4/SM-2).
+//! form) — no raw spawn and no simulated-world predicate (check-ports-seam.ps1 AC4/SM-2).
 
 use crate::prelude::*;
 
