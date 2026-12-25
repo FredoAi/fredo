@@ -862,6 +862,10 @@ function Mock-Cleanup([int]$IssueNum) {
   # synthesize a green rollup the next pin never set. Sweep it here, the one
   # per-test teardown hook, so fixture isolation is durable for every seed site.
   Remove-Item (Join-Path $env:FREDO_MOCK_STORE "validate-check") -Force -ErrorAction SilentlyContinue
+  # The #3600 Project-field store override is ALSO global to the store (not namespaced
+  # by issue), so a pin that seeds a MISSING-FIELD arm would leak it into every later
+  # pin's field lookups. Sweep it in the same per-test teardown hook (G-565).
+  Remove-Item (Join-Path $env:FREDO_MOCK_STORE "project-fields.json") -Force -ErrorAction SilentlyContinue
 }
 
 # THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
@@ -898,6 +902,17 @@ function Set-MockProjectItem([int]$IssueNum, [string]$ItemId) {
   [System.IO.File]::WriteAllText($f, ($items | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
 }
 
+# Seed `<store>/project-fields.json` — the #3600 Project-field store the mock's
+# field-by-name arm answers from: field NAME -> `{ id, name, dataType, options? }`.
+# The ONE seeding spelling (mirrors the inline `project-status-options.json` write):
+# an override written here is the two-world lever — a store OMITTING a field is the
+# MISSING-FIELD arm (the human prerequisite UNMET). `Mock-Cleanup` sweeps it, so an
+# override never leaks into a later pin.
+function Set-MockProjectFields([string]$Json) {
+  $f = Mock-StorePath "project-fields.json"
+  [System.IO.File]::WriteAllText($f, $Json, [System.Text.UTF8Encoding]::new($false))
+}
+
 # The per-issue view of `<store>/project-graphql-journal.jsonl` (ST-2): the ops the
 # sync recorded FOR THIS ISSUE — `project-items`, `add`, `update` carry an `issue`
 # field; the project-level `status-field` read carries none, so it is not a
@@ -927,6 +942,39 @@ function Get-MachinePhase([int]$IssueNum, [string]$Actor = "orchestrator") {
 # the intake gate to pass — this is that body (the same shape `create-issue` requires).
 function Get-MockIntakeBody {
   return "## Title`ntemp`n## Problem / Why now`nP`n## Intended users`nU`n## Proposed behavior / Scope`nS`n## Success metrics`nM`n## Acceptance criteria`n- [ ] 1. x`n## Out of scope`nO`n## Priority`nP1"
+}
+
+# A valid 8-section intake body whose `## Priority` section carries the given line(s)
+# VERBATIM — the fixture builder for the #3600 Project-field Priority pins. It mirrors
+# `Get-MockIntakeBody`'s exact section vocabulary (so the `create-issue` intake gate
+# passes) and lets a pin drive each accepted/rejected recorded form independently.
+function New-PfIntakeBody([string[]]$PriorityLines) {
+  $head = @(
+    "## Title", "temp", "## Problem / Why now", "P", "## Intended users", "U",
+    "## Proposed behavior / Scope", "S", "## Success metrics", "M",
+    "## Acceptance criteria", "- [ ] 1. x", "## Out of scope", "O", "## Priority"
+  )
+  return (($head + $PriorityLines) -join "`n")
+}
+
+# Capture a machine invocation's merged output with UTF-8 decoding (#3452 pattern).
+# Windows PowerShell 5.1 decodes a native child's stdout through
+# `[Console]::OutputEncoding` (the OEM code page on this host), so a U+2014 EM DASH
+# printed by the machine arrives as mojibake and a pin comparing against
+# `[char]0x2014` reddens on the ENCODING, not on the text. The encoding is set for the
+# capture ONLY and restored in `finally`, so no other pin's decoding changes. Returns
+# `@{ Code = <exit>; Out = <string> }`; an empty `Out`/`Code` is never a pass.
+function Invoke-MachineUtf8([string[]]$MachineArgs) {
+  $prev = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $out = & rust-script $ps @MachineArgs 2>&1
+    $code = $LASTEXITCODE
+    $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    return @{ Code = $code; Out = $text }
+  } finally {
+    [Console]::OutputEncoding = $prev
+  }
 }
 
 # The eleven in-domain landing paths, in the SAME order the machine's
@@ -12199,7 +12247,7 @@ Test-Script "AC3 node-id lookup updates the seeded item and mints NO add" {
     $add = @($j | Where-Object { $_.op -eq "add" })
     if ($add.Count -ne 0) { throw "a seeded item must NOT be added (the node-id lookup missed it): $($add[0].itemId)" }
     foreach ($o in @($j | ForEach-Object { $_.op } | Sort-Object -Unique)) {
-      if (@("project-items", "status-field", "add", "update") -notcontains $o) { throw "unexpected journal op: $o" }
+      if (@("project-items", "status-field", "field-lookup", "add", "update", "field-update") -notcontains $o) { throw "unexpected journal op: $o" }
     }
     return "AC3: node-id lookup updated seeded item PVTI_seed, no add (#$issueNum)"
   } finally {
@@ -12306,13 +12354,434 @@ Test-Script "AC4 done close keeps Status Done and applies NO archive op" {
     $upd = @($j | Where-Object { $_.op -eq "update" })
     if ($upd.Count -eq 0 -or $upd[-1].status -ne "Done") { throw "the closed item must keep Status 'Done', got: $(@($upd | ForEach-Object { $_.status }) -join ',')" }
     foreach ($o in @($j | ForEach-Object { $_.op } | Sort-Object -Unique)) {
-      if (@("project-items", "status-field", "add", "update") -notcontains $o) { throw "an archive op appeared in the project journal: $o" }
+      if (@("project-items", "status-field", "field-lookup", "add", "update", "field-update") -notcontains $o) { throw "an archive op appeared in the project journal: $o" }
     }
     return "AC4: done close keeps Status 'Done', no archive op, issue CLOSED (#$issueNum)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
+  }
+}
+
+# --- Project-field pins (#3600 ST-5) -----------------------------------------
+# The Project `Priority` mirror (R-1.1/R-1.4) and the `Size`/`Estimate` mirror
+# (R-1.2/R-3.1) as committed pins. Each reads the mock GraphQL journal through the ONE
+# per-issue accessor `Mock-ProjectStatusJournal`; every receipt is drivable OFFLINE
+# (FREDO_MOCK_GH=1). TWO new journal ops exist: `field-lookup` (project-level, no
+# `issue` field) and `field-update` (per-issue, keyed by `field`/`value`).
+
+# QA-01 + QA-03 (R-1.1/R-1.4): `create-issue` on a body recording `- **Priority:** P2`
+# journals a `field-update` row whose FIELD is the literal `Priority` and whose value is
+# `P2`, and that row comes AFTER the phase Status `update` for the same issue, with no
+# second `add` (the Priority write must not mint the project item). FAILS in the broken
+# world where the mock's field-by-name arm is swallowed by the Status arm: the lookup is
+# answered with the STATUS field id/options, `P2` resolves to nothing, the run prints the
+# failure literal and NO `field-update` row appears - so asserting only "a field-update
+# happened" would pass there, which is exactly why the field NAME is asserted here.
+Test-Script "PF QA-01/03: create-issue journals field-update Priority=P2 AFTER the Status update, one add" {
+  $body = ".opencode/tmp/pf-priority-green.md"
+  $newNum = 0
+  try {
+    New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
+    [System.IO.File]::WriteAllText($body, (New-PfIntakeBody @("- **Priority:** P2")), [System.Text.UTF8Encoding]::new($false))
+    $ma = @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: pf priority green", "--body-file", $body, "--issue-type", "Feature", "--area", "pipeline")
+    $r = Invoke-MachineUtf8 $ma
+    if ($r.Code -ne 0) { throw "create-issue failed (exit $($r.Code)): $($r.Out)" }
+    if ($r.Out -notmatch "CREATED:") { throw "expected CREATED:, got: $($r.Out)" }
+    $newNum = [int]([regex]::Match($r.Out, "issues/(\d+)").Groups[1].Value)
+    $j = @(Mock-ProjectStatusJournal $newNum)
+    $fu = @($j | Where-Object { $_.op -eq "field-update" })
+    if ($fu.Count -ne 1) { throw "expected exactly ONE field-update row, got $($fu.Count); ops: $(@($j | ForEach-Object { $_.op }) -join ',')" }
+    if ($fu[0].field -ne "Priority") { throw "the field-update row's FIELD must be the literal 'Priority' (a swallowed-arm lookup answers with the STATUS field), got: '$($fu[0].field)'" }
+    if ("$($fu[0].value)" -ne "P2") { throw "the field-update value must be 'P2', got: '$($fu[0].value)'" }
+    $upIdx = -1; $fuIdx = -1
+    for ($i = 0; $i -lt $j.Count; $i++) {
+      if ($j[$i].op -eq "update") { $upIdx = $i }
+      if ($j[$i].op -eq "field-update" -and $fuIdx -lt 0) { $fuIdx = $i }
+    }
+    if ($upIdx -lt 0) { throw "no Status 'update' row was journaled for the created issue" }
+    if ($fuIdx -le $upIdx) { throw "the Priority field-update must come AFTER the Status update (fu=$fuIdx, update=$upIdx); ops: $(@($j | ForEach-Object { $_.op }) -join ',')" }
+    $upd = @($j | Where-Object { $_.op -eq "update" })
+    $add = @($j | Where-Object { $_.op -eq "add" })
+    if ($add.Count -ne 1) { throw "exactly ONE add op is expected (a Priority write running FIRST would mint a second item), got $($add.Count)" }
+    if ($fu[0].itemId -ne $upd[-1].itemId) { throw "the field-update must target the SAME item as the Status update ($($fu[0].itemId) vs $($upd[-1].itemId))" }
+    return "PF QA-01/03: Priority=P2 field-update after the Status update, one add, same item (#$newNum)"
+  } finally {
+    Remove-Item $body -Force -ErrorAction SilentlyContinue
+    if ($newNum) { Mock-Cleanup $newNum }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-02 (R-1.2): the plan-assembly seam journals BOTH `Size` (the band NAME) and
+# `Estimate` (the total) for every band boundary. SIZE_BAND_MAX_POINTS = [2,5,8,13,max]:
+# 2->XS, 3->S, 5->S, 6->M, 8->M, 9->L, 13->L, 14->XL. A mutation swapping two bounds
+# reddens the differing boundary case. FAILS if `Size` carries the numeric total, if
+# `Estimate` is absent, or if the band is the wrong label.
+Test-Script "PF QA-02: the assembly seam journals the Size band + Estimate for every band boundary" {
+  $cases = @(
+    @{ Points = 2;  Band = "XS" },
+    @{ Points = 3;  Band = "S" },
+    @{ Points = 5;  Band = "S" },
+    @{ Points = 6;  Band = "M" },
+    @{ Points = 8;  Band = "M" },
+    @{ Points = 9;  Band = "L" },
+    @{ Points = 13; Band = "L" },
+    @{ Points = 14; Band = "XL" }
+  )
+  $nums = @()
+  try {
+    foreach ($c in $cases) {
+      $url = Mock-IssueCreate "temp: pf size $($c.Points)" "pf size scratch" "" "planning"
+      $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+      $m = [regex]::Match($urlStr, "issues/(\d+)")
+      if (-not $m.Success) { throw "could not parse the issue number from: $urlStr" }
+      $n = [int]$m.Groups[1].Value
+      $nums += $n
+      $dir = ".opencode/tmp/$n"
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      $plan = @(
+        "# Implementation Plan #$n - pf size",
+        "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+        "", "### Requirements", "scratch",
+        "", "### API Contracts & Data Models", "scratch",
+        "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+        "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+        "", "## QA Expert", "", "### QA Plan", "",
+        "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+        "| REQ-1 | widget | pass | none |",
+        "", "## Summary", "goal",
+        "", "## Staffing Plan", "- **Effort:** $($c.Points) story points",
+        "", "## Deployment Notes", "none",
+        "", "## Risks & Mitigations", "none",
+        "", "## Discussion", "",
+        "", "## Convergence: agreed", ""
+      ) -join "`n"
+      [System.IO.File]::WriteAllText("$dir/triage.md", $plan, [System.Text.UTF8Encoding]::new($false))
+      $ma = @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+      $r = Invoke-MachineUtf8 $ma
+      if ($r.Code -ne 0) { throw "planning->implementation failed for total $($c.Points): $($r.Out)" }
+      $j = @(Mock-ProjectStatusJournal $n)
+      $size = @($j | Where-Object { $_.op -eq "field-update" -and $_.field -eq "Size" })
+      $est  = @($j | Where-Object { $_.op -eq "field-update" -and $_.field -eq "Estimate" })
+      if ($size.Count -ne 1) { throw "total $($c.Points): expected ONE Size field-update, got $($size.Count); ops: $(@($j | ForEach-Object { $_.op }) -join ',')" }
+      if ($size[0].value -ne $c.Band) { throw "total $($c.Points) must map to Size '$($c.Band)', got '$($size[0].value)'" }
+      if ($est.Count -ne 1) { throw "total $($c.Points): expected ONE Estimate field-update, got $($est.Count)" }
+      if ("$($est[0].value)" -ne "$($c.Points)") { throw "total $($c.Points): Estimate must be $($c.Points), got '$($est[0].value)'" }
+    }
+    return "PF QA-02: Size/Estimate journaled for all 8 band boundaries (2,3,5,6,8,9,13,14)"
+  } finally {
+    foreach ($n in $nums) {
+      Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$n") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-04 + QA-05 (R-2.1/R-2.2): in ONE pin the accepted recorded forms yield their value
+# and the rejected ones yield NONE, so the two worlds are discriminated side by side.
+# ACCEPTED: a marker line whose remainder is exactly `P<n>`, and a whole-line bare `P<n>`
+# (the shipped `Get-MockIntakeBody` form, used as the control). REJECTED, each with a
+# MEASURED ZERO field-update and the byte-exact absence line (`PRIORITY NOT RECORDED:
+# #<n> <EM DASH> no P0<EN DASH>P3 value in the body`, U+2014 / U+2013): the template's
+# range line, a bare `P4`/`P9`, a suffix-bearing `- **Priority:** P1 <EM DASH> urgent`,
+# and a body with no value at all. A line printed while a write also happened REDDENS it.
+Test-Script "PF QA-04/05: accepted Priority forms yield a value; rejected forms and none yield none (zero field-update)" {
+  $emDash = [char]0x2014
+  $enDash = [char]0x2013
+  $rangeLine = "- **Priority:** P0${enDash}P3 (or Urgent / High / Medium / Low). No more granular ${emDash} diminishing returns."
+  $body = ".opencode/tmp/pf-priority-forms.md"
+  $cases = @(
+    @{ Name = "no-value";    Lines = @("(none)");          Value = $null },
+    @{ Name = "range-line";  Lines = @($rangeLine);        Value = $null },
+    @{ Name = "bare-P4";     Lines = @("P4");              Value = $null },
+    @{ Name = "bare-P9";     Lines = @("P9");              Value = $null },
+    @{ Name = "suffix-P1";   Lines = @("- **Priority:** P1 ${emDash} urgent"); Value = $null },
+    @{ Name = "bare-P1";     Lines = @("P1");              Value = "P1" },
+    @{ Name = "first-match"; Lines = @("P1", "- **Priority:** P3"); Value = "P1" },
+    @{ Name = "shipped";     Body = (Get-MockIntakeBody);  Value = "P1" }
+  )
+  $nums = @()
+  try {
+    New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
+    foreach ($c in $cases) {
+      $bodyText = if ($c.ContainsKey("Body")) { $c.Body } else { New-PfIntakeBody $c.Lines }
+      [System.IO.File]::WriteAllText($body, $bodyText, [System.Text.UTF8Encoding]::new($false))
+      $ma = @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: pf forms $($c.Name)", "--body-file", $body, "--issue-type", "Feature", "--area", "pipeline")
+      $r = Invoke-MachineUtf8 $ma
+      if ($r.Code -ne 0) { throw "create-issue ($($c.Name)) failed (exit $($r.Code)): $($r.Out)" }
+      $n = [int]([regex]::Match($r.Out, "issues/(\d+)").Groups[1].Value)
+      $nums += $n
+      $fucount = @(@(Mock-ProjectStatusJournal $n) | Where-Object { $_.op -eq "field-update" }).Count
+      $absence = "PRIORITY NOT RECORDED: #$n ${emDash} no P0${enDash}P3 value in the body"
+      $printedAbsence = ($r.Out -match [regex]::Escape($absence))
+      if ($null -eq $c.Value) {
+        if (-not $printedAbsence) { throw "case '$($c.Name)' must print the byte-exact absence line, got: $($r.Out)" }
+        if ($fucount -ne 0) { throw "case '$($c.Name)' yields NO value, so it must write ZERO field-update rows, got $fucount" }
+      } else {
+        if ($printedAbsence) { throw "case '$($c.Name)' yields a value, so it must NOT print the absence line: $($r.Out)" }
+        if ($fucount -ne 1) { throw "case '$($c.Name)' must write exactly ONE field-update row, got $fucount" }
+        $fu = @(@(Mock-ProjectStatusJournal $n) | Where-Object { $_.op -eq "field-update" })
+        if ($fu[0].field -ne "Priority" -or "$($fu[0].value)" -ne $c.Value) { throw "case '$($c.Name)' must record field=Priority value=$($c.Value), got field='$($fu[0].field)' value='$($fu[0].value)'" }
+      }
+    }
+    return "PF QA-04/05: 8 forms discriminated (5 no-value: none/range/P4/P9/suffix; 3 value: bare/shipped/first-match)"
+  } finally {
+    Remove-Item $body -Force -ErrorAction SilentlyContinue
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-06 (R-3.1): the plan-absence arm prints the BYTE-EXACT shared note and writes ZERO
+# field rows. The fixture is the existing no-size A2A (`## Staffing Plan` + `1 developer`,
+# no effort line). FAILS if `Size`/`Estimate` are written or a different note prints; a
+# line printed while a write also happened reddens it (the absence arm issues NO write).
+Test-Script "PF QA-06: a plan with no size line prints the byte-exact NOTE and writes ZERO field rows" {
+  $emDash = [char]0x2014
+  $url = Mock-IssueCreate "temp: pf no size" "pf no-size scratch" "" "planning"
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse the issue number from: $urlStr" }
+  $n = [int]$m.Groups[1].Value
+  $dir = ".opencode/tmp/$n"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $plan = @(
+      "# Implementation Plan #$n - pf no size",
+      "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch",
+      "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| REQ-1 | widget | pass | none |",
+      "", "## Summary", "goal",
+      "", "## Staffing Plan", "1 developer",
+      "", "## Deployment Notes", "none",
+      "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "",
+      "", "## Convergence: agreed", ""
+    ) -join "`n"
+    [System.IO.File]::WriteAllText("$dir/triage.md", $plan, [System.Text.UTF8Encoding]::new($false))
+    $ma = @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    $r = Invoke-MachineUtf8 $ma
+    if ($r.Code -ne 0) { throw "planning->implementation failed: $($r.Out)" }
+    $note = "NOTE: no 'Effort: N story points' line found in the ## Triage Plan comment ${emDash} spec size not recorded for trend normalization"
+    if ($r.Out -notmatch [regex]::Escape($note)) { throw "expected the byte-exact NO_EFFORT_NOTE, got: $($r.Out)" }
+    $fucount = @(@(Mock-ProjectStatusJournal $n) | Where-Object { $_.op -eq "field-update" }).Count
+    if ($fucount -ne 0) { throw "the absence arm must issue NO project write (ZERO field-update), got $fucount" }
+    return "PF QA-06: no-size plan prints the byte-exact NOTE and writes ZERO field rows (#$n)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$n") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $n
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-08 (R-4.1/R-4.2/R-4.3): with the EXISTING lever `FREDO_MOCK_GRAPHQL_FAIL=1` (no new
+# env var) the project-field writes fail LOUDLY and NON-FATALLY. Leg A (create seam) =>
+# ONE line + ONE event for `Priority`. Leg B (assembly seam) => ONE line + ONE event PER
+# FIELD (`Size` and `Estimate`) - a failure of one must not suppress the other. Each
+# event carries `field`/`value`/`phase`/`reason` and NO `action` (so it lands in
+# tool_call_accuracy.unmeasured, never unknown_action - the K1 pin asserts that shape).
+Test-Script "PF QA-08: forced graphql failure surfaces + records site=project-fields (no action), exit 0, one line+event per field" {
+  $env:FREDO_MOCK_GRAPHQL_FAIL = "1"
+  $body = ".opencode/tmp/pf-fail-create.md"
+  $createNum = 0
+  $asmNum = 0
+  try {
+    New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
+    # Leg A - the create seam: only the Priority write fails here (the assembly seam never
+    # runs on create), so exactly ONE line + ONE event for `Priority`.
+    [System.IO.File]::WriteAllText($body, (New-PfIntakeBody @("- **Priority:** P2")), [System.Text.UTF8Encoding]::new($false))
+    $ma = @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: pf fail create", "--body-file", $body, "--issue-type", "Feature", "--area", "pipeline")
+    $r = Invoke-MachineUtf8 $ma
+    if ($r.Code -ne 0) { throw "a field-write failure must never abort create-issue (exit $($r.Code)): $($r.Out)" }
+    if ($r.Out -notmatch "CREATED:") { throw "create-issue must still record its own success (CREATED:), got: $($r.Out)" }
+    $createNum = [int]([regex]::Match($r.Out, "issues/(\d+)").Groups[1].Value)
+    $pfPrefix = "PROJECT FIELDS SYNC FAILED: #$createNum Priority -> P2: "
+    if ($r.Out -notmatch [regex]::Escape($pfPrefix)) { throw "expected the byte-exact PROJECT FIELDS SYNC FAILED prefix, got: $($r.Out)" }
+    if ($r.Out -notmatch ([regex]::Escape($pfPrefix) + '\S')) { throw "the failure line must carry a NON-EMPTY reason tail, got: $($r.Out)" }
+    $log = @(Get-Content (Mock-IssueLog $createNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $pfFail = @($log | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "project-fields" })
+    if ($pfFail.Count -ne 1) { throw "expected exactly ONE site=project-fields failure for the create seam, got $($pfFail.Count)" }
+    if ($pfFail[-1].attributes.field -ne "Priority") { throw "the event must carry field=Priority, got '$($pfFail[-1].attributes.field)'" }
+    if ("$($pfFail[-1].attributes.value)" -ne "P2") { throw "the event must carry value=P2, got '$($pfFail[-1].attributes.value)'" }
+    if ($pfFail[-1].attributes.phase -ne "backlog") { throw "the event must carry phase=backlog, got '$($pfFail[-1].attributes.phase)'" }
+    if ([string]::IsNullOrEmpty("$($pfFail[-1].attributes.reason)")) { throw "the event must carry a NON-EMPTY reason" }
+    $raw = (Get-Content (Mock-IssueLog $createNum) | Where-Object { $_ -match '"site":"project-fields"' } | Select-Object -Last 1)
+    if ($raw -match '"action"') { throw "a project-fields failure must carry NO 'action' attribute, got: $raw" }
+    if (@($log | Where-Object { $_.event_name -eq "create-issue" }).Count -eq 0) { throw "create-issue must record its own success event" }
+    # Leg B - the assembly seam: BOTH Size and Estimate fail -> ONE line + ONE event EACH.
+    $url = Mock-IssueCreate "temp: pf fail assembly" "pf fail asm scratch" "" "planning"
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $m = [regex]::Match($urlStr, "issues/(\d+)")
+    if (-not $m.Success) { throw "could not parse the issue number from: $urlStr" }
+    $asmNum = [int]$m.Groups[1].Value
+    $dir = ".opencode/tmp/$asmNum"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $plan = @(
+      "# Implementation Plan #$asmNum - pf fail asm",
+      "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch",
+      "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| REQ-1 | widget | pass | none |",
+      "", "## Summary", "goal",
+      "", "## Staffing Plan", "- **Effort:** 7 story points",
+      "", "## Deployment Notes", "none",
+      "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "",
+      "", "## Convergence: agreed", ""
+    ) -join "`n"
+    [System.IO.File]::WriteAllText("$dir/triage.md", $plan, [System.Text.UTF8Encoding]::new($false))
+    $ma2 = @("--issue", "$asmNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    $r2 = Invoke-MachineUtf8 $ma2
+    if ($r2.Code -ne 0) { throw "a field-write failure must never abort the transition (exit $($r2.Code)): $($r2.Out)" }
+    if (([regex]::Matches($r2.Out, "PROJECT FIELDS SYNC FAILED:")).Count -ne 2) { throw "BOTH Size and Estimate must fail with ONE line each (2 lines), got: $($r2.Out)" }
+    $sizePrefix = "PROJECT FIELDS SYNC FAILED: #$asmNum Size -> M: "
+    $estPrefix  = "PROJECT FIELDS SYNC FAILED: #$asmNum Estimate -> 7: "
+    if ($r2.Out -notmatch [regex]::Escape($sizePrefix)) { throw "expected the Size failure line, got: $($r2.Out)" }
+    if ($r2.Out -notmatch ([regex]::Escape($sizePrefix) + '\S')) { throw "the Size failure line must carry a NON-EMPTY reason tail, got: $($r2.Out)" }
+    if ($r2.Out -notmatch [regex]::Escape($estPrefix)) { throw "expected the Estimate failure line, got: $($r2.Out)" }
+    if ($r2.Out -notmatch ([regex]::Escape($estPrefix) + '\S')) { throw "the Estimate failure line must carry a NON-EMPTY reason tail, got: $($r2.Out)" }
+    $log2 = @(Get-Content (Mock-IssueLog $asmNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $pfFail2 = @($log2 | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "project-fields" })
+    if ($pfFail2.Count -ne 2) { throw "expected TWO site=project-fields events (one per field), got $($pfFail2.Count)" }
+    $fields = @($pfFail2 | ForEach-Object { $_.attributes.field } | Sort-Object)
+    if (($fields -join ",") -ne "Estimate,Size") { throw "expected one event each for Size and Estimate, got: $($fields -join ',')" }
+    return "PF QA-08: forced failure -> 1 line+event (Priority) at create, 2 lines+events (Size,Estimate) at assembly, exit 0"
+  } finally {
+    $env:FREDO_MOCK_GRAPHQL_FAIL = $null
+    Remove-Item $body -Force -ErrorAction SilentlyContinue
+    if ($asmNum) {
+      Remove-Item ".opencode/tmp/$asmNum" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $asmNum
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    if ($createNum) { Mock-Cleanup $createNum }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-09 (R-4.1): an override field store OMITTING a field (the human prerequisite UNMET)
+# makes the machine fail LOUDLY by NAME - the reason names the missing field, the failure
+# literal prints, a site=project-fields event is recorded, and the action still exits 0.
+# The PARTIAL case is included: a store where `Size` resolves and `Estimate` does not must
+# WRITE `Size` AND fail `Estimate` (a store that yields no failure at all reddens the pin).
+Test-Script "PF QA-09: a field store omitting a field fails loudly by NAME (partial store writes the resolving field)" {
+  $storeNoPriority = '{"Size":{"id":"PVTSSF_mock_size","name":"Size","dataType":"SINGLE_SELECT","options":[{"id":"opt-xs","name":"XS"},{"id":"opt-s","name":"S"},{"id":"opt-m","name":"M"},{"id":"opt-l","name":"L"},{"id":"opt-xl","name":"XL"}]},"Estimate":{"id":"PVTF_mock_estimate","name":"Estimate","dataType":"NUMBER"}}'
+  $storeNoEstimate = '{"Priority":{"id":"PVTSSF_mock_priority","name":"Priority","dataType":"SINGLE_SELECT","options":[{"id":"opt-p0","name":"P0"},{"id":"opt-p1","name":"P1"},{"id":"opt-p2","name":"P2"},{"id":"opt-p3","name":"P3"}]},"Size":{"id":"PVTSSF_mock_size","name":"Size","dataType":"SINGLE_SELECT","options":[{"id":"opt-xs","name":"XS"},{"id":"opt-s","name":"S"},{"id":"opt-m","name":"M"},{"id":"opt-l","name":"L"},{"id":"opt-xl","name":"XL"}]}}'
+  $body = ".opencode/tmp/pf-missing-field.md"
+  $createNum = 0
+  $asmNum = 0
+  try {
+    New-Item -ItemType Directory -Path ".opencode/tmp" -Force | Out-Null
+    # Leg A - the create seam, with the store OMITTING `Priority`.
+    Set-MockProjectFields $storeNoPriority
+    [System.IO.File]::WriteAllText($body, (New-PfIntakeBody @("- **Priority:** P2")), [System.Text.UTF8Encoding]::new($false))
+    $ma = @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: pf missing field", "--body-file", $body, "--issue-type", "Feature", "--area", "pipeline")
+    $r = Invoke-MachineUtf8 $ma
+    if ($r.Code -ne 0) { throw "a missing field must never abort create-issue (exit $($r.Code)): $($r.Out)" }
+    $createNum = [int]([regex]::Match($r.Out, "issues/(\d+)").Groups[1].Value)
+    if ($r.Out -notmatch [regex]::Escape("PROJECT FIELDS SYNC FAILED: #$createNum Priority -> P2: ")) { throw "expected the named failure for the omitted Priority field, got: $($r.Out)" }
+    if ($r.Out -notmatch [regex]::Escape("field 'Priority' not found in the project fields")) { throw "the failure reason must NAME the missing field, got: $($r.Out)" }
+    $logA = @(Get-Content (Mock-IssueLog $createNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    if (@($logA | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "project-fields" -and $_.attributes.field -eq "Priority" }).Count -ne 1) { throw "the omitted-field failure must be recorded for Priority" }
+    # Leg B - the assembly seam, PARTIAL store: `Size` resolves, `Estimate` does not.
+    Set-MockProjectFields $storeNoEstimate
+    $url = Mock-IssueCreate "temp: pf partial store" "pf partial scratch" "" "planning"
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $m = [regex]::Match($urlStr, "issues/(\d+)")
+    if (-not $m.Success) { throw "could not parse the issue number from: $urlStr" }
+    $asmNum = [int]$m.Groups[1].Value
+    $dir = ".opencode/tmp/$asmNum"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $plan = @(
+      "# Implementation Plan #$asmNum - pf partial store",
+      "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch",
+      "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| REQ-1 | widget | pass | none |",
+      "", "## Summary", "goal",
+      "", "## Staffing Plan", "- **Effort:** 7 story points",
+      "", "## Deployment Notes", "none",
+      "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "",
+      "", "## Convergence: agreed", ""
+    ) -join "`n"
+    [System.IO.File]::WriteAllText("$dir/triage.md", $plan, [System.Text.UTF8Encoding]::new($false))
+    $ma2 = @("--issue", "$asmNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    $r2 = Invoke-MachineUtf8 $ma2
+    if ($r2.Code -ne 0) { throw "a missing field must never abort the transition (exit $($r2.Code)): $($r2.Out)" }
+    $j = @(Mock-ProjectStatusJournal $asmNum)
+    $size = @($j | Where-Object { $_.op -eq "field-update" -and $_.field -eq "Size" })
+    if ($size.Count -ne 1 -or $size[0].value -ne "M") { throw "the resolving Size field must still be WRITTEN (value M), got: $(@($j | ForEach-Object { "$($_.op):$($_.field)=$($_.value)" }) -join '; ')" }
+    if (@($j | Where-Object { $_.op -eq "field-update" -and $_.field -eq "Estimate" }).Count -ne 0) { throw "the omitted Estimate field must not be written" }
+    if ($r2.Out -notmatch [regex]::Escape("PROJECT FIELDS SYNC FAILED: #$asmNum Estimate -> 7: ")) { throw "expected the named failure for the omitted Estimate field, got: $($r2.Out)" }
+    if ($r2.Out -notmatch [regex]::Escape("field 'Estimate' not found in the project fields")) { throw "the failure reason must NAME the missing Estimate field, got: $($r2.Out)" }
+    $logB = @(Get-Content (Mock-IssueLog $asmNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    if (@($logB | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "project-fields" -and $_.attributes.field -eq "Estimate" }).Count -ne 1) { throw "the omitted-Estimate failure must be recorded" }
+    return "PF QA-09: omitted field fails loudly by NAME (create: Priority; assembly partial: Size written, Estimate failed)"
+  } finally {
+    Remove-Item (Mock-StorePath "project-fields.json") -Force -ErrorAction SilentlyContinue
+    Remove-Item $body -Force -ErrorAction SilentlyContinue
+    if ($asmNum) {
+      Remove-Item ".opencode/tmp/$asmNum" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$asmNum") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $asmNum
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    if ($createNum) { Mock-Cleanup $createNum }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# QA-08 disposition (R-4.3), mirroring the K1-10 pin (`k1-sync-status`): a
+# `state_machine.failure` from the `project-fields` site carries NO `action`, so it is
+# `Unmeasured` - not an unknown action and not in the denominator. A row asserting only
+# "an event was recorded" would pass even when the event wrongly carries `action`.
+Test-Script "PF K1: a site=project-fields failure is unmeasured, not unknown (k1-project-fields)" {
+  $store = New-MockHealthStore "k1-project-fields"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 10; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "pf-c$i" -EventName "comment" -IssueId "910802")
+    }
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "pf-f1" -EventName "state_machine.failure" -IssueId "910802" -Outcome "failure" -Attributes @{ site = "project-fields"; field = "Priority"; value = "P2"; phase = "backlog"; reason = "boom" })
+    Add-MockHealthLog $store "910802" $events
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $k1 = $j.tool_call_accuracy
+    if ($k1.denominator -ne 10) { throw "the action-less project-fields failure must not enter the denominator (10), got $($k1.denominator)" }
+    if ($k1.unmeasured -ne 1) { throw "unmeasured must be 1, got $($k1.unmeasured)" }
+    if ($k1.unknown_action -ne 0) { throw "a project-fields side-effect failure must NOT read as an unknown action, got $($k1.unknown_action)" }
+    return "PF K1: site=project-fields -> unmeasured 1, unknown_action 0 (denominator 10)"
+  } finally {
+    Remove-MockHealthStore $store
   }
 }
 
