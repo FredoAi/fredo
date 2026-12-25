@@ -153,7 +153,7 @@ Every sub-task line carries: intent (goal + why), non-goals / regression invaria
 (what must NOT change — mandatory for refactor/perf/infra), the EARS requirement IDs
 it satisfies, and the files it owns. Developers work these checklist items on the spec branch.>
 
-- [ ] Sub-task 1: <intent → why; non-goals; EARS #; files>
+- [ ] Sub-task 1: <intent → why; non-goals; EARS #; **Files owned:** `<path>`, `<path>`>
 
 ---
 
@@ -403,6 +403,21 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 ## Summary
 
 <goal + acceptance criteria>
+
+- **Landing set:** `<path>`, `<path>` — every path this plan edits or creates, backticked and comma-separated; one or more rows, and the union of their paths is the declared landing set
+- **Zero-diff:** `<tree>/` — include this row ONLY when the plan declares a tree unchanged; the backticked tree/glob is the one this plan asserts carries no diff
+
+> **The landing set is DECLARED here, and the planning-exit gate reads it (L1 / L2 / L2b / L3).** The
+> gate reads a marker only when it begins an ORDINARY body line — one leading `- ` bullet and
+> surrounding whitespace allowed — so the same phrase written mid-line, inside a blockquote, or in
+> prose is NOT a declaration. **L1 (membership, plan-time, ENFORCED):** if any capsule's `Files owned:`
+> list names a path governed by a recording table, that table's own path MUST appear in that capsule's
+> list OR in at least one `**Landing set:**` row. **L2 (no closed-world exclusion, plan-time,
+> ENFORCED):** while L1 holds, no `**Landing set:**` row and no `**Zero-diff:**` row may state the set
+> in a form that excludes the table's path. **L2b (vocabulary boundary):** the gate reads ONLY these two
+> markers — an exclusion phrased without them is out of the instrument's coverage, and the gate says so
+> in its own report. **L3 (full equality of the row with the union of every capsule list): NOT asserted
+> at plan time** — it is the architect's convergence duty, and the gate's boundary states that limit.
 
 ## Staffing Plan
 
