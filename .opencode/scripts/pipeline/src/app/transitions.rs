@@ -53,6 +53,13 @@ pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Opti
     if !body.to_lowercase().contains("*authored by") {
         body.push_str("\n\n*Authored by Orchestrator*");
     }
+    // Mirror the assembled plan's story-point total onto the Project `Size` and
+    // `Estimate` fields (#3600 ST-3, R-1.2 / R-3.1). Placement is load-bearing: the
+    // write runs AFTER the assembled `body` is complete — so it parses the IN-MEMORY
+    // body, never the posted comment, which does not exist yet — and strictly BEFORE
+    // `post_pending_comments` posts the `## Triage Plan`. The absence arm (no canonical
+    // effort line) prints the shared `NO_EFFORT_NOTE` and issues NO project write.
+    let _ = sync_project_size_estimate(issue, Phase::Implementation.as_str(), &body);
     let draft_dir = project_root()?.join(".opencode").join("tmp").join(issue.to_string());
     std::fs::create_dir_all(&draft_dir)?;
     let draft = draft_dir.join("triage-plan.md");

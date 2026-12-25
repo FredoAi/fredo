@@ -367,6 +367,7 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     // `backlog` phase, so the PO intake template is validated for each of them.
     let body_path = a.body_file.as_deref()
         .ok_or_else(|| anyhow::anyhow!("create-issue requires --body-file"))?;
+    let mut intake_body = String::new();
     if start_phase == "backlog" {
         let body = std::fs::read_to_string(body_path)
             .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", body_path, e))?;
@@ -374,6 +375,7 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
         if !missing.is_empty() {
             anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
         }
+        intake_body = body;
     }
 
     // ── The classification label set: one `area:*`, 0..n `feature:*`, 0..1 `revision:*` ─
@@ -479,6 +481,13 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
             // Mirror the start phase onto the GitHub project Status field
             // (best-effort; adds the issue to the project on first sync).
             let _ = sync_project_status(n, &start_phase);
+            // Mirror the issue's RECORDED Priority onto the Project `Priority` field
+            // (#3600 ST-3, R-1.1 / R-1.4). Placement AFTER the Status sync is
+            // load-bearing: that sync mints the project ITEM
+            // (`addProjectV2ItemById`), so a Priority write running first would have
+            // to mint it itself. An absent P0–P3 value prints the byte-exact absence
+            // line and issues NO project write.
+            let _ = sync_project_priority(n, &start_phase, &intake_body);
             // The agent now has an issue number; print its context block so it
             // can proceed without a second --issue invocation. This is how Intake
             // bridges the "no issue at wake" gap at the machine level.
