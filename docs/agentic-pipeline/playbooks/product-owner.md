@@ -54,6 +54,21 @@ Three prohibitions, each with its route:
 - Labels: applies the **classification** through `create-issue` — one `area:*` label (required), any `feature:*` label(s), and a `revision:fix` / `revision:enhancement` label only with `--revises`/`--intent` — and **no `type:*` label**; the issue is created with no phase label, and its phase comes from the recorded event log (the only pipeline modifier label is the `blocked` modifier, which the PO never applies)
 - Comments: `Status` for state changes and PO amendments (the only agent-facing prefix)
 
+## Project-field taxonomy (Priority / Size / Estimate)
+
+The board mirrors three **derived** fields so a reader never has to open the issue — each resolved by
+exact field NAME at write time, never a stored id:
+
+- **Priority** — the issue's RECORDED value, one of `P0`, `P1`, `P2`, `P3` (the recorded-form rule
+  lives in the [PO issue template](../templates/PO-issue-template.md#priority--value).
+- **Size** — a band NAME from the plan's story-point total: `XS` (≤ 2), `S` (≤ 5), `M` (≤ 8),
+  `L` (≤ 13), `XL` (otherwise).
+- **Estimate** — that same story-point total, as a number.
+
+When a value is **absent** — no recorded Priority, or a plan with no canonical effort line — its
+field is left **EMPTY**: the machine never invents a value to fill it. So write the recorded Priority
+precisely; a value the machine cannot read is a value the board will not show.
+
 ## Verification (definition of done)
 - Backlog issue exists with every template section filled and its start phase `backlog` recorded in the event log (no phase label)
 - The human explicitly confirmed the design summary before dispatch

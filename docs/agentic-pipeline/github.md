@@ -82,7 +82,26 @@ Every phase maps **1:1** onto a GitHub Project Status option of the same name �
 
 The sync **resolves the option id by exact option NAME** at sync time (asserting the configured `status_field_id`), so no option-id handoff is needed. The retired legacy options `Coding`, `Reviewing`, `E2E` are deleted (human prerequisite H-1). The machine syncs Status on every phase-change path (`create-issue`, `transition`, `audit-record`, both `close-issue` done legs, and `canceled`); a sync failure is recorded (`state_machine.failure`) **and** printed (`PROJECT STATUS SYNC FAILED: #<N> <phase> -> <Status>: <reason>`) and never changes the phase. At `done` both close legs set Status `Done` and the machine **closes the issue** (`gh issue close <N> --reason completed`); `canceled` sets Status `Canceled` and closes with `--reason "not planned"`. No auto-archive is applied, so closed Done work stays in the Done view.
 
-### Human-applied GitHub UI prerequisites (H-1..H-7)
+### Project field taxonomy (Priority, Size, Estimate — the board's other three fields)
+
+Beside Status, the board carries three **derived** fields so it answers *"how urgent, how big?"*
+without opening the issue. Each is resolved by **exact field NAME at write time** — no field id and
+no option id is ever stored:
+
+| Field | Kind | Value | Written by |
+|-------|------|-------|------------|
+| `Priority` | single-select | the issue's RECORDED `P0`/`P1`/`P2`/`P3` | `create-issue` (AFTER the Status sync, which mints the item) |
+| `Size` | single-select | the band NAME for the plan's story-point total: `XS` (≤2), `S` (≤5), `M` (≤8), `L` (≤13), `XL` otherwise | the `planning → implementation` transition (plan assembly) |
+| `Estimate` | number | that same story-point total | the `planning → implementation` transition (plan assembly) |
+
+An **absent** value leaves its field EMPTY — the machine never invents one: an unrecorded Priority
+prints `PRIORITY NOT RECORDED: #<N> — no P0–P3 value in the body`, and a plan with no canonical
+effort line leaves `Size`/`Estimate` unset — neither issues any field write. A failed write is a
+one-way, non-fatal mirror: it is recorded (`state_machine.failure`, `site=project-fields`) and
+printed (`PROJECT FIELDS SYNC FAILED: #<N> <field> -> <value>: <reason>`) and never aborts the
+action or changes the phase.
+
+### Human-applied GitHub UI prerequisites (H-1..H-8)
 
 These are the human half — applied in the GitHub UI, never an automated pipeline step:
 
@@ -93,6 +112,7 @@ These are the human half — applied in the GitHub UI, never an automated pipeli
 - **H-5** One-time manual archive of the historical Done items.
 - **H-6** Delete the retired labels (the removal list above); keep `blocked`; sequence AFTER the label-free machine change is merged to `main`.
 - **H-7** (optional, recorded) If the project has a built-in workflow that archives items on close, disable it (same as H-4).
+- **H-8** Project-field taxonomy: `FredoAi/projects/1` ("Fredo") carries the fields the machine mirrors — a `Priority` single-select with options `P0`, `P1`, `P2`, `P3`; a `Size` single-select with options `XS`, `S`, `M`, `L`, `XL`; and an `Estimate` number field. While any is unmet the corresponding write **fails loudly by NAME** — recorded (`state_machine.failure`, `site=project-fields`) and printed (`PROJECT FIELDS SYNC FAILED: #<N> <field> -> <value>: <reason>`) — and **neither the issue nor the plan is affected** (the create/plan action still succeeds). Option ids need no handoff — the machine resolves each option id by exact NAME at write time.
 
 ---
 
