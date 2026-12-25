@@ -264,58 +264,149 @@ pub(crate) fn prune_logs() {
 }
 
 
-/// `create-issue` — moved VERBATIM out of the dispatcher (ST-4 / AC2). The command
-/// module applies the actor gate; this is the flow body.
+/// Render a config-ORDER, `prefix:`-prefixed allowed list for a refusal message —
+/// e.g. `area:pipeline, area:telemetry, …` / `feature:backlog-classification`. The
+/// message renders FROM config, so it can never drift from the predicate that
+/// enforces it (the closed-vocabulary NFR of #3591).
+fn render_label_list(prefix: &str, slugs: &[String]) -> String {
+    slugs.iter().map(|s| format!("{}:{}", prefix, s)).collect::<Vec<_>>().join(", ")
+}
+
+
+/// Read the created issue's NATIVE Issue Type back through `gh api` (R-1.4/R-1.5)
+/// and render the observed value for the mismatch literal: the native name, the
+/// literal `null` (a present-but-null `type`), or the literal `absent` (the `type`
+/// key is missing). Any failure to perform the read renders `unreadable` — an
+/// extension beyond R-1.4's three arms, kept LOUD rather than silent.
+fn read_issued_native_type(repo: &str, n: u32) -> String {
+    let raw = match run_gh(&["api", &format!("repos/{}/issues/{}", repo, n)]) {
+        Ok(s) => s,
+        Err(_) => return "unreadable".to_string(),
+    };
+    let v: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return "unreadable".to_string(),
+    };
+    match v.get("type") {
+        None => "absent".to_string(),
+        Some(serde_json::Value::Null) => "null".to_string(),
+        Some(t) => t.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()).unwrap_or_else(|| "absent".to_string()),
+    }
+}
+
+
+/// `create-issue` — the Product Owner's intake seam. Sets the created issue's NATIVE
+/// GitHub Issue Type (#3591 AC1), applies exactly one `area:*` label plus any
+/// supplied `feature:*` labels (AC2) and the `revision:fix`/`revision:enhancement`
+/// label when the create names a revision intent (AC3). The command module applies
+/// the actor gate; this is the flow body.
+///
+/// Refusals are raised BEFORE any tracker write, in the FIXED order the plan binds:
+/// `--issue-type` presence/validity → `--area` presence/validity →
+/// `--feature-label` validity → `--intent`/`--revises` coherence → `--revises`
+/// target existence → body intake. Type precedes area (R-1.2/R-1.3 edge) and the
+/// intent coherence precedes the `--revises` target read (R-3.4/R-3.5 edge).
 pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     let title = a.title.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --title"))?;
-    let issue_type = a.issue_type.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --issue-type"))?;
-    // The issue type's START PHASE (R-5.1: `create-issue` applies NO phase label —
-    // the phase is recorded in the event log, never on the issue's labels).
-    let start_phase = load_config()?
-        .issue_types
-        .get(issue_type)
-        .map(|t| t.start_phase.clone())
-        .ok_or_else(|| anyhow::anyhow!("invalid --issue-type: {}", issue_type))?;
-    // Body source: an explicit --body-file, or (impl-plan only) the machine-
-    // seeded triage template when none is given. The template carries an
-    // `<issue>` placeholder that is patched with the real number post-create.
-    let seeded = if a.body_file.is_none() && issue_type == "impl-plan" {
-        Some(seed_triage_plan_body(title)?)
-    } else {
-        None
-    };
-    let body_path: String = match a.body_file.as_deref() {
-        Some(f) => f.to_string(),
-        None => match &seeded {
-            Some(body) => {
-                let tmp = project_root()?.join(".opencode").join("tmp").join(format!("impl-plan-seed-{}.md", uuid::Uuid::new_v4()));
-                std::fs::create_dir_all(tmp.parent().unwrap())?;
-                std::fs::write(&tmp, body)?;
-                tmp.to_str().unwrap().to_string()
-            }
-            None => anyhow::bail!("create-issue requires --body-file (impl-plan accepts the machine-seeded triage template)"),
-        },
-    };
-    // Fold-in of po-intake: for backlog intakes, validate required sections.
-    if issue_type == "backlog" {
-        let body = std::fs::read_to_string(&body_path)
+    let cfg = load_config()?;
+
+    // ── 1. `--issue-type`: presence + validity (native Issue Types; legacy retired) ─
+    let raw_type = a.issue_type.as_deref().ok_or_else(|| {
+        anyhow::anyhow!("create-issue requires --issue-type (allowed: Feature, Bug, Task)")
+    })?;
+    // Case-insensitive accept, CANONICAL store: the token selects the config entry,
+    // the entry's `native` name is what is written and recorded. `backlog`/`impl-plan`
+    // no longer resolve, so they fall to the invalid arm below (retired VALUES).
+    let (native, start_phase) = cfg.issue_types
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(raw_type))
+        .map(|(_, t)| (t.native.clone(), t.start_phase.clone()))
+        .ok_or_else(|| anyhow::anyhow!("invalid --issue-type: {} (allowed: Feature, Bug, Task)", raw_type))?;
+
+    // ── 2. `--area`: presence + validity (exactly ONE area per item) ───────────────
+    let area_allowed = render_label_list("area", &cfg.labels.areas);
+    let area = a.area.as_deref().ok_or_else(|| anyhow::anyhow!(
+        "create-issue requires --area (one area per issue; allowed: {})", area_allowed))?;
+    if !cfg.labels.areas.iter().any(|s| s == area) {
+        anyhow::bail!("invalid --area: {} (allowed: {})", area, area_allowed);
+    }
+
+    // ── 3. `--feature-label`: validity (repeatable; a repeated value is not duplicated) ─
+    let features_allowed = render_label_list("feature", &cfg.labels.features);
+    let mut feature_slugs: Vec<&str> = Vec::new();
+    for f in &a.feature_labels {
+        if !cfg.labels.features.iter().any(|s| s == f) {
+            anyhow::bail!("invalid --feature-label: {} (allowed: {})", f, features_allowed);
+        }
+        let s = f.as_str();
+        if !feature_slugs.contains(&s) {
+            feature_slugs.push(s);
+        }
+    }
+
+    // ── 4. `--intent` / `--revises` coherence ─────────────────────────────────────
+    if let Some(intent) = a.intent.as_deref() {
+        if intent != "fix" && intent != "enhancement" {
+            anyhow::bail!("invalid --intent: {} (allowed: fix, enhancement)", intent);
+        }
+        if a.revises.is_none() {
+            anyhow::bail!("create-issue --intent requires --revises <N>");
+        }
+    }
+
+    // ── 5. `--revises` target existence (pre-create; a bad link never mints one) ────
+    if let Some(rev) = a.revises {
+        if !issue_exists(rev) {
+            anyhow::bail!("create-issue --revises {}: target issue does not exist or is unreadable", rev);
+        }
+    }
+
+    // ── 6. Body source + intake validation (backlog-phase bodies) ──────────────────
+    // `--body-file` is required for EVERY type (the `impl-plan` seeded-template path
+    // was retired with the legacy value). Every accepted native type maps to the
+    // `backlog` phase, so the PO intake template is validated for each of them.
+    let body_path = a.body_file.as_deref()
+        .ok_or_else(|| anyhow::anyhow!("create-issue requires --body-file"))?;
+    if start_phase == "backlog" {
+        let body = std::fs::read_to_string(body_path)
             .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", body_path, e))?;
         let missing = intake_missing_sections(&body);
         if !missing.is_empty() {
             anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
         }
     }
-    // Revision linkage: validate the target BEFORE creating so a bad link
-    // cannot mint a new issue. The link is stored FORWARD on the new issue;
-    // the revised issue is never reopened or kept open.
-    if let Some(rev) = a.revises {
-        if !issue_exists(rev) {
-            anyhow::bail!("create-issue --revises {}: target issue does not exist or is unreadable", rev);
-        }
+
+    // ── The classification label set: one `area:*`, 0..n `feature:*`, 0..1 `revision:*` ─
+    let mut labels: Vec<String> = vec![format!("area:{}", area)];
+    for s in &feature_slugs {
+        labels.push(format!("feature:{}", s));
     }
-    let out = run_gh(&[
-        "issue", "create", "--title", title, "--body-file", &body_path,
-    ])?;
+    let revision_label: Option<String> = match (a.revises, a.intent.as_deref()) {
+        (Some(_), Some(intent)) => cfg.labels.revision_intent.get(intent).cloned(),
+        _ => None,
+    };
+    if let Some(r) = &revision_label {
+        labels.push(r.clone());
+    }
+    // R-2.6 — type is a NATIVE Issue Type, never a `type:*` label. The set above can
+    // only ever hold the three families, so a `type:*` here is a code defect: fail
+    // loudly rather than write it.
+    if let Some(bad) = labels.iter().find(|l| l.starts_with("type:")) {
+        anyhow::bail!(
+            "internal error: create-issue would apply a `type:*` label ({}) — type is a native Issue Type, never a label",
+            bad
+        );
+    }
+
+    // ── The ONE create invocation: native type + classification labels ─────────────
+    let mut argv: Vec<&str> = vec![
+        "issue", "create", "--title", title, "--body-file", body_path, "--type", native.as_str(),
+    ];
+    for l in &labels {
+        argv.push("--label");
+        argv.push(l.as_str());
+    }
+    let out = run_gh(&argv)?;
     println!("CREATED: {}", out);
     // Log the metric event under the real new issue number (from the created
     // issue URL's trailing id), not phantom issue 0.
@@ -326,6 +417,12 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
         .and_then(|seg| seg.parse::<u32>().ok());
     match new_issue {
         Some(n) => {
+            let repo = gh_repo()?;
+            // Read the created issue's native type back BEFORE the events, so a
+            // matching read-back can be recorded as `issueType=<native>` on the
+            // create event (R-1.5). A disagreement is LOUD and non-fatal (R-1.4).
+            let observed = read_issued_native_type(&repo, n);
+            let matched = observed == native;
             // ST-2 lock-on-create (AC4 / REQ-04): a newly created pipeline issue is
             // comment-safe at birth without a manual follow-up. NON-GOALS:
             //   - do NOT lock `temp:` harness issues (they need comment + close
@@ -335,7 +432,7 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
             //     reconciling path).
             // Reuses the issue number already parsed from the create URL.
             if !title.trim_start().to_ascii_lowercase().starts_with("temp:") {
-                match lock_issue(&gh_repo()?, n) {
+                match lock_issue(&repo, n) {
                     Ok(()) => println!("LOCKED ON CREATE: #{}", n),
                     Err(e) => {
                         let _ = append_event_attrs(n, "guard.fired", &a.actor, "unknown", "blocked",
@@ -347,34 +444,41 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
             }
             // Record the create under the issue type's START PHASE so every pipeline
             // issue gets a correct phase anchor (the event log is the phase authority).
-            // Coverage: EVERY create records the linkage decision (`--revises N`
-            // or `none`), so "what share of specs declared a revision or new"
-            // is measurable instead of silently missing.
+            // Coverage: EVERY create records the linkage decision (`--revises N` or
+            // `none`) AND the classification (type, area, feature labels, and the
+            // revision label when applied), so the taxonomy is readable from the
+            // record without a GitHub read.
             let revises_attr = a.revises.map(|r| r.to_string()).unwrap_or_else(|| "none".into());
-            append_event_attrs(n, "create-issue", &a.actor, &start_phase, "success", &format!("created {} {}", issue_type, out), &[("revises", revises_attr.as_str())])?;
+            let feature_attr = feature_slugs.join(",");
+            let mut attrs: Vec<(&str, &str)> = vec![("revises", revises_attr.as_str())];
+            if matched {
+                attrs.push(("issueType", native.as_str()));
+            }
+            attrs.push(("area", area));
+            if !feature_attr.is_empty() {
+                attrs.push(("featureLabels", feature_attr.as_str()));
+            }
+            if let Some(r) = &revision_label {
+                attrs.push(("revisionLabel", r.as_str()));
+            }
+            append_event_attrs(n, "create-issue", &a.actor, &start_phase, "success", &format!("created {} {}", native, out), &attrs)?;
             append_event(n, "phase.started", &a.actor, &start_phase, "success", &format!("started {}", start_phase))?;
             if let Some(rev) = a.revises {
                 let intent = a.intent.as_deref().unwrap_or("unspecified");
                 append_event_attrs(n, "feature.revised", &a.actor, &start_phase, "success", &format!("revises #{}", rev), &[("revises", &rev.to_string()), ("intent", intent)])?;
                 println!("REVISES: #{} (intent {})", rev, intent);
             }
+            // The read-back disagreement arm (R-1.4): LOUD, non-fatal — the issue was
+            // created, and the failure is recorded with the site for the record.
+            if !matched {
+                let msg = format!("CLASSIFICATION MISMATCH: #{} expected {}, read {}", n, native, observed);
+                println!("{}", msg);
+                let _ = append_event_attrs(n, "state_machine.failure", "pipeline-state", &start_phase, "failure", &msg,
+                    &[("site", "create-issue-classification"), ("expected", native.as_str()), ("read", observed.as_str())]);
+            }
             // Mirror the start phase onto the GitHub project Status field
             // (best-effort; adds the issue to the project on first sync).
             let _ = sync_project_status(n, &start_phase);
-            // The template cannot know its own issue number at seed time;
-            // patch the `<issue>` placeholder with the real number now.
-            if let Some(body) = &seeded {
-                if body.contains("<issue>") || body.contains("{{issue}}") {
-                    let patched = body
-                        .replace("{{issue}}", &n.to_string())
-                        .replace("<issue>", &n.to_string());
-                    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("impl-plan-issue-{}.md", uuid::Uuid::new_v4()));
-                    std::fs::create_dir_all(tmp.parent().unwrap())?;
-                    std::fs::write(&tmp, &patched)?;
-                    run_gh(&["issue", "edit", &n.to_string(), "--body-file", tmp.to_str().unwrap()])?;
-                    let _ = std::fs::remove_file(&tmp);
-                }
-            }
             // The agent now has an issue number; print its context block so it
             // can proceed without a second --issue invocation. This is how Intake
             // bridges the "no issue at wake" gap at the machine level.
@@ -387,10 +491,6 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
         None => {
             println!("WARNING: could not parse new issue number from '{}'; create-issue metric event skipped", out);
         }
-    }
-    // The seeded body lives in a temp file; drop it after creation.
-    if seeded.is_some() {
-        let _ = std::fs::remove_file(&body_path);
     }
     Ok(())
 }

@@ -164,6 +164,14 @@ pub(crate) struct ActionArgs {
     /// so a path containing a comma or a space needs no quoting convention.
     pub(crate) paths: Vec<String>,
     pub(crate) issue_type: Option<String>,
+    /// `create-issue --area <slug>` (#3591): the ONE classification area, a BARE
+    /// slug (`pipeline`, not `area:pipeline`). Required on every create; validated
+    /// against `pipeline.json`'s `labels.areas` in config order.
+    pub(crate) area: Option<String>,
+    /// `create-issue --feature-label <slug>` (REPEATABLE, #3591): the feature
+    /// family/families this item belongs to, BARE slugs. Distinct from
+    /// `--feature` (bound below to `tests-commit`'s suite folder name).
+    pub(crate) feature_labels: Vec<String>,
     pub(crate) prefix: Option<String>,
     pub(crate) reason: Option<String>,
     pub(crate) verdict: Option<String>,
@@ -283,6 +291,8 @@ pub(crate) fn parse_args() -> ActionArgs {
         title: val("--title"),
         paths: vals("--path"),
         issue_type: val("--issue-type"),
+        area: val("--area"),
+        feature_labels: vals("--feature-label"),
         prefix: val("--prefix"),
         reason: val("--reason"),
         verdict: val("--verdict"),

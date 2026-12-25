@@ -109,7 +109,9 @@ As a <specific role>, I can <outcome>, so that <value>
 <reference the shared Definition of Done>
 
 ## Item type
-<user story | business story | technical story/task | spike | bug | NFR>
+<native GitHub Issue Type: Feature | Bug | Task — passed as --issue-type (Feature/Bug/Task only; backlog/impl-plan refused)>
+<intake kind: user story | business story | technical story/task | spike | bug | NFR>
+<classification applied by create-issue: one area:* label via --area; optional feature:* label(s) via --feature-label; revision:fix | revision:enhancement via --revises/--intent; no type:* label>
 ```
 
 ### Implementation Plan (`## Triage Plan` comment)

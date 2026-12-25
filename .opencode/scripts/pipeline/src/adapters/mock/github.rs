@@ -390,7 +390,14 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
         "create" => {
             let mut title = String::new();
             let mut body = String::new();
-            let mut label = String::new();
+            // The label surface is REPEATABLE (#3591 ST-8): the machine applies one
+            // `--label area:<slug>` plus one `--label <family>:<slug>` per value, so
+            // every occurrence is KEPT. The single `label` variable this arm used to
+            // carry silently overwrote each earlier `--label` with the next, dropping
+            // every label but the last — a one-entry reading is a FAILED INSTRUMENT,
+            // not a pass (the R-2.4 two-label drive reddens on exactly this shape).
+            let mut labels: Vec<String> = Vec::new();
+            let mut issue_type: Option<String> = None;
             let mut i = 2;
             while i < args.len() {
                 match args[i] {
@@ -401,20 +408,47 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
                         }
                         i += 2;
                     }
-                    "--label" => { label = args.get(i + 1).copied().unwrap_or("").to_string(); i += 2; }
-                    _ => { i += 1; }
+                    "--label" => {
+                        if let Some(l) = args.get(i + 1) {
+                            labels.push(l.to_string());
+                        }
+                        i += 2;
+                    }
+                    // The native Issue Type (#3591 ST-3): `gh issue create --type
+                    // <canonical name>`. Stored in the REST `IssueType` object shape
+                    // so the `gh api repos/<r>/issues/<n>` read, the `view --json
+                    // issueType` projection and `Mock-IssueType <N>` all resolve the
+                    // SAME `type.name` the machine asked for.
+                    "--type" => {
+                        if let Some(t) = args.get(i + 1) {
+                            issue_type = Some(t.to_string());
+                        }
+                        i += 2;
+                    }
+                    // The caller set is CLOSED: `--title`, `--body-file`, `--label`
+                    // and `--type` are the only flags any caller passes. The former
+                    // `_ => { i += 1; }` skipped an unmodelled flag and still returned
+                    // success — the "an unknown flag reads as success" shape this
+                    // simulator exists to catch (the edit arm's #3355 fix, applied to
+                    // this arm). Fail loudly and NAME the flag.
+                    other => anyhow::bail!("mock gh issue create: unsupported flag `{}`", other),
                 }
             }
             let n = mock_next_counter("issue");
-            let issue = serde_json::json!({
+            let label_objs: Vec<serde_json::Value> =
+                labels.iter().map(|l| serde_json::json!({ "name": l })).collect();
+            let mut issue = serde_json::json!({
                 "number": n,
                 "node_id": format!("NODE_{}", n),
                 "title": title,
                 "body": body,
                 "state": "OPEN",
-                "labels": if label.is_empty() { serde_json::json!([]) } else { serde_json::json!([{"name": label}]) },
+                "labels": label_objs,
                 "comments": [],
             });
+            if let Some(t) = issue_type {
+                issue["type"] = serde_json::json!({ "name": t });
+            }
             mock_write_issue(n, &issue)?;
             Ok(format!("https://github.com/{}/issues/{}", mock_repo_name(), n))
         }
@@ -461,6 +495,10 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
                     "labels" => { out["labels"] = issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([])); }
                     "title" => { out["title"] = issue.get("title").cloned().unwrap_or_else(|| serde_json::json!("")); }
                     "body" => { out["body"] = issue.get("body").cloned().unwrap_or_else(|| serde_json::json!("")); }
+                    // The native Issue Type (#3591 ST-8): the field `gh issue view
+                    // --json issueType` returns — the REST `IssueType` object, or
+                    // `null` when the issue carries no type (P6b's live payload).
+                    "issueType" => { out["issueType"] = issue.get("type").cloned().unwrap_or(serde_json::Value::Null); }
                     _ => {}
                 }
             }
@@ -497,6 +535,7 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
             // very defect (a silent re-send) the journal exists to catch.
             let mut title_sent = false;
             let mut body_sent = false;
+            let mut type_sent = false;
             let mut i = 3;
             while i < args.len() {
                 match args[i] {
@@ -528,26 +567,50 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
                         body_sent = true;
                         i += 2;
                     }
+                    // The native Issue Type write/clear (#3591 ST-8): `gh issue edit
+                    // <n> --type <name>` sets it, `--remove-type` clears it (a
+                    // boolean, no value). Modelled so the flag is never a hard
+                    // failure, and the store keeps the REST `IssueType` object shape
+                    // the read paths resolve.
+                    "--type" => {
+                        if let Some(t) = args.get(i + 1) {
+                            issue["type"] = serde_json::json!({ "name": *t });
+                        }
+                        type_sent = true;
+                        i += 2;
+                    }
+                    "--remove-type" => {
+                        if let Some(o) = issue.as_object_mut() {
+                            o.remove("type");
+                        }
+                        type_sent = true;
+                        i += 1;
+                    }
                     // The `gh issue edit` caller set is CLOSED: `--add-label`,
-                    // `--remove-label`, `--title` and `--body-file` are the only
-                    // flags any caller passes. This arm used to skip an unmodeled
-                    // flag and still return success — the "an unknown flag reads as
-                    // success" shape this simulator exists to catch, so it fails
-                    // loudly and names the flag instead (#3355 / R-7).
+                    // `--remove-label`, `--title`, `--body-file`, `--type` and
+                    // `--remove-type` are the only flags any caller passes. This arm
+                    // used to skip an unmodeled flag and still return success — the
+                    // "an unknown flag reads as success" shape this simulator exists
+                    // to catch, so it fails loudly and names the flag instead
+                    // (#3355 / R-7).
                     other => anyhow::bail!("mock gh issue edit: unsupported flag `{}`", other),
                 }
             }
             issue["labels"] = serde_json::json!(labels);
             mock_write_issue(n, &issue)?;
             // ONE journal line per `gh issue edit` invocation, written AFTER the
-            // store update so a line can only exist for a write that happened.
+            // store update so a line can only exist for a write that happened. The
+            // channel record is EXTENDED (never re-shaped): `type` joins the
+            // existing `title`/`body` booleans, so a pin can distinguish a type-only
+            // edit from a label-only one, and every pin that reads `title`/`body` or
+            // counts the lines keeps reading the same values.
             let journal = mock_file(&["state", "gh-issue-edits", &format!("{}.jsonl", n)]);
             if let Some(parent) = journal.parent() {
                 mock_ensure_dir(parent);
             }
             let line = format!(
                 "{}\n",
-                serde_json::to_string(&serde_json::json!({ "title": title_sent, "body": body_sent }))?
+                serde_json::to_string(&serde_json::json!({ "title": title_sent, "body": body_sent, "type": type_sent }))?
             );
             {
                 use std::io::Write as _;
@@ -591,11 +654,14 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
                         haystack.contains(q)
                     }).unwrap_or(true);
                     if state == "open" && is_open && has_label && matches_search {
+                        // The native Issue Type (#3591 ST-8) joins the list item so
+                        // `--json issueType` projects it, exactly as `view` does.
                         let full = serde_json::json!({
                             "number": n,
                             "title": issue.get("title").cloned().unwrap_or_else(|| serde_json::json!("")),
                             "labels": issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([])),
                             "body": issue.get("body").cloned().unwrap_or_else(|| serde_json::json!("")),
+                            "issueType": issue.get("type").cloned().unwrap_or(serde_json::Value::Null),
                         });
                         items.push(full);
                     }
@@ -969,6 +1035,39 @@ pub(crate) fn mock_gh_api(args: &[&str]) -> anyhow::Result<String> {
             // project-wide scan).
             if issue.get("node_id").and_then(|x| x.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
                 issue["node_id"] = serde_json::json!(format!("NODE_{}", n));
+            }
+            // ── FREDO_MOCK_ISSUE_TYPE_READ (#3591 ST-8) — the R-1.4 LEVER ────────
+            // A fault-injection env seam in the mock's own SHIPPED idiom
+            // (`FREDO_MOCK_COMMENT_AUTHOR`, `FREDO_MOCK_GRAPHQL_FAIL`). It plants the
+            // `type` payload THIS GET RETURNS, so the machine's read-back of the
+            // created issue's `.type.name` DISAGREES with the canonical name it asked
+            // for — while the mock issue's STORED `type` (what the machine actually
+            // sent) stays exactly as asked. Bound BY VALUE:
+            //
+            //   <name>  -> {"type":{"name":"<name>"}}  MISMATCH arm
+            //   null    -> {"type":null}               PRESENT-BUT-NULL arm
+            //   none    -> the `type` key is OMITTED   ABSENT-FIELD arm
+            //   unset, or empty -> the mock issue's STORED `type` — the CONTROL arm,
+            //                      today's behaviour byte-identical (no override).
+            //
+            // SCOPE: this GET RESPONSE object ONLY — never `create`, `edit`, `view`,
+            // `list`, the lock path or the STORED issue. `Mock-IssueType <N>` keeps
+            // reading the store, so ONE pin proves both halves: the write was correct
+            // AND the read-back disagreed (a lever that leaked into the create path
+            // is caught by the same reading).
+            match env::var("FREDO_MOCK_ISSUE_TYPE_READ") {
+                Ok(v) if !v.is_empty() => match v.as_str() {
+                    "null" => issue["type"] = serde_json::Value::Null,
+                    "none" => {
+                        if let Some(o) = issue.as_object_mut() {
+                            o.remove("type");
+                        }
+                    }
+                    name => issue["type"] = serde_json::json!({ "name": name }),
+                },
+                // Unset or empty: NO override — the response is exactly what the
+                // store answers (the control arm).
+                _ => {}
             }
             if let Some(q) = rest.windows(2).find(|w| w[0] == "--jq").and_then(|w| w.get(1)).copied() {
                 return Ok(mock_jq(&issue, q));
@@ -1391,5 +1490,254 @@ mod mock_attach_tests {
             panic!("a missing attach file must be refused, not posted");
         };
         assert!(err.to_string().contains("no such file"), "unexpected error: {}", err);
+    }
+}
+
+
+#[cfg(test)]
+mod issue_classification_mock_tests {
+    //! Executed coverage for the RETAINED create/edit/read surface (#3591 ST-8):
+    //! the repeatable `--label`, the native `--type` write, the `view --json
+    //! issueType` / `gh api …/issues/<n>` reads, and the R-1.4 INDUCTION LEVER
+    //! `FREDO_MOCK_ISSUE_TYPE_READ` with its CONTROL arm. These pins run wherever
+    //! the crate is test-compiled, so a regression reddens without a PowerShell
+    //! host; the harness pins that drive the same surface are ST-9a's. Each pin is
+    //! paired with the reading its defect world would produce (G-476/G-520).
+    use super::*;
+    use std::sync::Mutex;
+
+    /// `FREDO_MOCK_STORE` names ONE store per process and the env seam is global,
+    /// so every pin here serialises on this lock. The crate's other test modules
+    /// touch no mock path, so nothing else can race these names.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// A scratch mock store, pointed at `FREDO_MOCK_STORE` for its lifetime and
+    /// swept on drop. Every pin declares it AFTER the lock guard, so its `Drop`
+    /// (which un-sets the env names) runs while the lock is still held.
+    struct Scratch {
+        dir: std::path::PathBuf,
+    }
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("fredo-mock-classify-{}-{}", tag, std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("issues")).expect("scratch issues dir");
+            std::env::set_var("FREDO_MOCK_STORE", &dir);
+            Scratch { dir }
+        }
+
+        fn write_issue(&self, n: u32, issue: &serde_json::Value) {
+            std::fs::write(
+                self.dir.join("issues").join(format!("{}.json", n)),
+                serde_json::to_string(issue).unwrap(),
+            )
+            .expect("seed a stored issue");
+        }
+
+        fn body_file(&self, name: &str, body: &str) -> String {
+            let p = self.dir.join(name);
+            std::fs::write(&p, body).expect("scratch body file");
+            p.to_string_lossy().to_string()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::env::remove_var("FREDO_MOCK_ISSUE_TYPE_READ");
+            std::env::remove_var("FREDO_MOCK_STORE");
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A stored issue in the shape `mock_gh_issue create` writes.
+    fn stored_issue(n: u32, ty: Option<&str>, labels: &[&str]) -> serde_json::Value {
+        let labels: Vec<serde_json::Value> =
+            labels.iter().map(|l| serde_json::json!({ "name": l })).collect();
+        let mut v = serde_json::json!({
+            "number": n,
+            "node_id": format!("NODE_{}", n),
+            "title": "t",
+            "body": "b",
+            "state": "OPEN",
+            "labels": labels,
+            "comments": [],
+        });
+        if let Some(t) = ty {
+            v["type"] = serde_json::json!({ "name": t });
+        }
+        v
+    }
+
+    fn label_names(issue: &serde_json::Value) -> Vec<String> {
+        issue["labels"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|l| l["name"].as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default()
+    }
+
+    /// The `gh api repos/<r>/issues/<n>` GET response, as the machine parses it.
+    fn api_get(n: u32) -> serde_json::Value {
+        let url = format!("repos/{}/issues/{}", mock_repo_name(), n);
+        let out = mock_gh_api(&["api", url.as_str()]).expect("mock gh api GET");
+        serde_json::from_str(&out).expect("the GET payload is JSON")
+    }
+
+    // ── create: the REPEATABLE `--label` and the native `--type` ─────────────
+
+    #[test]
+    fn create_keeps_every_label_and_stores_the_native_type() {
+        let _g = lock();
+        let s = Scratch::new("create");
+        let body = s.body_file("body.md", "hello");
+        mock_gh_issue(&[
+            "issue", "create", "--title", "T", "--body-file", body.as_str(),
+            "--type", "Feature",
+            "--label", "area:pipeline",
+            "--label", "feature:backlog-classification",
+        ])
+        .expect("create");
+        let issue = mock_read_issue(1);
+        // TWO labels. The single-`label` overwrite this arm used to carry reads ONE
+        // here — a one-entry reading is a FAILED INSTRUMENT, not a pass.
+        assert_eq!(
+            label_names(&issue),
+            vec!["area:pipeline".to_string(), "feature:backlog-classification".to_string()],
+            "both `--label` values must survive: {}",
+            issue
+        );
+        // The native type is stored in the REST `IssueType` object shape.
+        assert_eq!(issue["type"]["name"], "Feature", "the native type must be stored: {}", issue);
+    }
+
+    #[test]
+    fn create_refuses_an_unmodelled_flag_by_name() {
+        let _g = lock();
+        let s = Scratch::new("create-refuse");
+        let body = s.body_file("body.md", "hello");
+        let err = mock_gh_issue(&[
+            "issue", "create", "--title", "T", "--body-file", body.as_str(), "--milestone", "3",
+        ])
+        .expect_err("an unmodelled flag must FAIL, never read as success");
+        assert!(err.to_string().contains("--milestone"), "the flag must be NAMED: {}", err);
+        assert!(!mock_issue_exists(1), "a refused create must not have written an issue");
+    }
+
+    // ── the view / list projections ───────────────────────────────────────────
+
+    #[test]
+    fn view_projects_issue_type_or_null() {
+        let _g = lock();
+        let s = Scratch::new("view");
+        s.write_issue(900, &stored_issue(900, Some("Feature"), &["area:pipeline"]));
+        s.write_issue(901, &stored_issue(901, None, &[]));
+        let typed = mock_gh_issue(&["issue", "view", "900", "--json", "issueType,labels"]).expect("view");
+        let typed: serde_json::Value = serde_json::from_str(&typed).expect("json");
+        assert_eq!(typed["issueType"]["name"], "Feature", "the stored type must project: {}", typed);
+        let untyped = mock_gh_issue(&["issue", "view", "901", "--json", "issueType"]).expect("view");
+        let untyped: serde_json::Value = serde_json::from_str(&untyped).expect("json");
+        assert!(untyped["issueType"].is_null(), "an untyped issue reads null: {}", untyped);
+    }
+
+    #[test]
+    fn list_projects_issue_type() {
+        let _g = lock();
+        let s = Scratch::new("list");
+        s.write_issue(902, &stored_issue(902, Some("Bug"), &["area:pipeline"]));
+        let out = mock_gh_issue(&["issue", "list", "--state", "open", "--json", "number,issueType"])
+            .expect("list");
+        let out: serde_json::Value = serde_json::from_str(&out).expect("json");
+        let item = out
+            .as_array()
+            .and_then(|a| a.iter().find(|i| i["number"] == 902))
+            .expect("the seeded open issue must be listed");
+        assert_eq!(item["issueType"]["name"], "Bug", "list must project the type: {}", out);
+    }
+
+    // ── edit: `--type` / `--remove-type` in the CLOSED flag set ───────────────
+
+    #[test]
+    fn edit_sets_and_clears_the_type_and_journals_the_channel() {
+        let _g = lock();
+        let s = Scratch::new("edit");
+        s.write_issue(910, &stored_issue(910, None, &["area:pipeline"]));
+
+        mock_gh_issue(&["issue", "edit", "910", "--type", "Task"]).expect("edit --type");
+        assert_eq!(mock_read_issue(910)["type"]["name"], "Task", "--type must write the store");
+
+        mock_gh_issue(&["issue", "edit", "910", "--remove-type"]).expect("edit --remove-type");
+        assert!(mock_read_issue(910).get("type").is_none(), "--remove-type must clear the type");
+
+        // The journal is EXTENDED, never re-shaped: `title`/`body` keep their
+        // readings and the new `type` channel is recorded beside them.
+        let path = mock_file(&["state", "gh-issue-edits", "910.jsonl"]);
+        let journal = mock_read(&path).expect("the edit journal exists");
+        let lines: Vec<serde_json::Value> = journal
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("journal line is JSON"))
+            .collect();
+        assert_eq!(lines.len(), 2, "ONE journal line per edit invocation: {}", journal);
+        assert_eq!(lines[0]["title"].as_bool(), Some(false), "a type-only edit sends no title: {}", journal);
+        assert_eq!(lines[0]["body"].as_bool(), Some(false), "a type-only edit sends no body: {}", journal);
+        assert_eq!(lines[0]["type"].as_bool(), Some(true), "the type channel is recorded: {}", journal);
+    }
+
+    // ── the R-1.4 INDUCTION LEVER: every arm AND the control ─────────────────
+
+    #[test]
+    fn issue_type_read_lever_arms_and_control_leave_the_store_untouched() {
+        let _g = lock();
+        let s = Scratch::new("lever");
+        s.write_issue(903, &stored_issue(903, Some("Feature"), &["area:pipeline"]));
+
+        // CONTROL (unset): the GET returns the STORED type, so the read-back agrees.
+        std::env::remove_var("FREDO_MOCK_ISSUE_TYPE_READ");
+        let control = api_get(903);
+        assert_eq!(control["type"]["name"], "Feature", "unset must return the STORED type: {}", control);
+
+        // CONTROL (empty): byte-identical to unset — no override.
+        std::env::set_var("FREDO_MOCK_ISSUE_TYPE_READ", "");
+        let empty = api_get(903);
+        assert_eq!(empty["type"]["name"], "Feature", "empty must return the STORED type: {}", empty);
+
+        // MISMATCH arm: a DIFFERENT name.
+        std::env::set_var("FREDO_MOCK_ISSUE_TYPE_READ", "Bug");
+        let mismatch = api_get(903);
+        assert_eq!(mismatch["type"]["name"], "Bug", "the <name> arm plants the name: {}", mismatch);
+        // …and the SCOPE LIMIT: the lever does NOT touch `view`, which reads the store.
+        let view = mock_gh_issue(&["issue", "view", "903", "--json", "issueType"]).expect("view");
+        let view: serde_json::Value = serde_json::from_str(&view).expect("json");
+        assert_eq!(view["issueType"]["name"], "Feature", "the lever must not leak into `view`: {}", view);
+
+        // PRESENT-BUT-NULL arm: the key is PRESENT and null (never absent).
+        std::env::set_var("FREDO_MOCK_ISSUE_TYPE_READ", "null");
+        let present_null = api_get(903);
+        assert!(
+            present_null.get("type").map(|t| t.is_null()).unwrap_or(false),
+            "the `null` arm must carry a PRESENT null `type`: {}",
+            present_null
+        );
+
+        // ABSENT-FIELD arm: the key is GONE — `absent` is not `null`.
+        std::env::set_var("FREDO_MOCK_ISSUE_TYPE_READ", "none");
+        let absent = api_get(903);
+        assert!(absent.get("type").is_none(), "the `none` arm must OMIT the key: {}", absent);
+
+        // ONE reading proves both halves: every arm left the STORE exactly as it was.
+        let after = mock_read_issue(903);
+        assert_eq!(after["type"]["name"], "Feature", "the stored type is unchanged by every arm: {}", after);
+        assert_eq!(
+            label_names(&after),
+            vec!["area:pipeline".to_string()],
+            "the stored labels are unchanged too: {}",
+            after
+        );
+        assert_eq!(after["node_id"], "NODE_903", "the stored issue is otherwise intact: {}", after);
     }
 }

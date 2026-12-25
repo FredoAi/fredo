@@ -12,6 +12,12 @@ pub(crate) struct PipelineConfig {
     pub(crate) phases: BTreeMap<String, PhaseConfig>,
     pub(crate) transitions: HashMap<String, bool>,
     pub(crate) issue_types: HashMap<String, IssueTypeConfig>,
+    /// The classification-label vocabulary (#3591): the ONE source for the
+    /// `area:*` / `feature:*` / `revision:*` families. Nothing mirrors it — every
+    /// refusal renders its `allowed:` list FROM here, so a message cannot drift
+    /// from its predicate. NOT `#[serde(default)]`: a missing object is a loud
+    /// config error, never a silently empty vocabulary.
+    pub(crate) labels: LabelsConfig,
     pub(crate) blocked: BlockedConfig,
     pub(crate) project: Option<ProjectConfig>,
     pub(crate) agents: HashMap<String, AgentConfig>,
@@ -28,7 +34,23 @@ pub(crate) struct PhaseConfig {
 
 #[derive(Deserialize)]
 pub(crate) struct IssueTypeConfig {
+    /// The canonical native GitHub Issue Type name (`Feature`/`Bug`/`Task`) — the
+    /// ONLY value ever sent to `gh issue create --type` (#3591). Type lives on the
+    /// issue's native Issue Type, never on a `type:*` label.
+    pub(crate) native: String,
     pub(crate) start_phase: String,
+}
+
+
+/// The classification-label vocabulary (#3591). `areas`/`features` hold BARE
+/// slugs (`pipeline`, not `area:pipeline`); the rendered label is
+/// `area:<slug>` / `feature:<slug>`. `revision_intent` maps the `--intent` token
+/// (`fix`/`enhancement`) to the label the machine applies.
+#[derive(Deserialize)]
+pub(crate) struct LabelsConfig {
+    pub(crate) areas: Vec<String>,
+    pub(crate) features: Vec<String>,
+    pub(crate) revision_intent: BTreeMap<String, String>,
 }
 
 

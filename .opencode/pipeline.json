@@ -61,8 +61,16 @@
   },
 
   "issue_types": {
-    "backlog":      { "start_phase": "backlog" },
-    "impl-plan":    { "start_phase": "planning" }
+    "feature": { "native": "Feature", "start_phase": "backlog" },
+    "bug":     { "native": "Bug",     "start_phase": "backlog" },
+    "task":    { "native": "Task",    "start_phase": "backlog" }
+  },
+
+  "labels": {
+    "areas": ["pipeline", "telemetry", "companion", "database", "terminal",
+              "settings", "desktop-shell", "apps", "build", "tscircuit"],
+    "features": ["backlog-classification"],
+    "revision_intent": { "fix": "revision:fix", "enhancement": "revision:enhancement" }
   },
 
   "blocked": {
