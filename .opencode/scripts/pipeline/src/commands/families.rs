@@ -5,6 +5,12 @@
 //! file. `--issue <N>` resolves the ONE family containing spec `N` through
 //! `FamilyRollup::family_of` — the SAME selector #3593's `## Final Status` path
 //! uses, so the verb and the close path cannot diverge about "the family of N".
+//!
+//! **This module is a DISPATCHER with no effect** (`test-scripts.ps1` pin A2-b): it
+//! reads no file, spawns nothing and decides no phase. The record read and the
+//! `--token-export` read live in the app layer (`app::families::read_record_events`,
+//! `app::families::load_token_export`) — the same record seam the rest of the crate
+//! uses — and this module only wires their results into the computation.
 
 use crate::prelude::*;
 
@@ -30,7 +36,7 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
         None => FamilyScope::All,
     };
     let events = read_record_events()?;
-    let export = load_export(a.token_export.as_deref())?;
+    let export = load_token_export(a.token_export.as_deref())?;
     let rollup = family_rollup(FamilyInput { events: &events, export: &export, scope });
     if a.json {
         println!("{}", serde_json::to_string_pretty(&rollup.json())?);
@@ -51,42 +57,4 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
         }
     }
     Ok(())
-}
-
-
-/// Read `.opencode/state/issues/*.jsonl` into one event vector. A missing dir is
-/// an empty record, not an error.
-fn read_record_events() -> anyhow::Result<Vec<ReadEvent>> {
-    let dir = issue_logs_dir()?;
-    let mut all: Vec<ReadEvent> = Vec::new();
-    if !dir.exists() {
-        return Ok(all);
-    }
-    for entry in std::fs::read_dir(&dir)? {
-        let path = entry?.path();
-        if path.extension().map(|e| e == "jsonl").unwrap_or(false) {
-            let content = std::fs::read_to_string(&path).unwrap_or_default();
-            all.extend(parse_event_log(&content));
-        }
-    }
-    Ok(all)
-}
-
-
-/// Load the optional `--token-export` artifact.
-///
-/// - no flag supplied, or the path is absent/unreadable → `Measured::Unknown(..)`
-///   (tokens read `absent`, `population.token_export` reads `"absent"`, exit 0) —
-///   "no artifact" is a valid state, never an error;
-/// - the path reads but is not a bare JSON array → the parse REFUSES naming the
-///   accepted shape (a supplied-but-wrong artifact is a caller error, and the
-///   report does NOT print).
-fn load_export(path: Option<&str>) -> anyhow::Result<Measured<TokenExport>> {
-    let Some(p) = path else {
-        return Ok(Measured::Unknown("no --token-export supplied".to_string()));
-    };
-    match std::fs::read_to_string(p) {
-        Ok(raw) => Ok(Measured::Known(parse_token_export(&raw, p)?)),
-        Err(e) => Ok(Measured::Unknown(format!("--token-export {}: {}", p, e))),
-    }
 }

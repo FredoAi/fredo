@@ -705,6 +705,54 @@ fn uf_union(uf: &mut BTreeMap<u32, u32>, a: u32, b: u32) {
 }
 
 
+// ── The effects (IO) — owned by the APP layer, never a command module ────────
+//
+// A command module is a DISPATCHER (`test-scripts.ps1` pin A2-b): it must perform
+// no effect, so it may not read a file. Both reads below live here, in the app
+// layer that owns the record seam the rest of the crate uses, and the command
+// module hands back only the already-read content / the parsed artifact.
+
+/// Read the record's events (`.opencode/state/issues/*.jsonl`) into ONE vector —
+/// the same seam `commands/health.rs` reads (`issue_logs_dir()` → `state_dir()` →
+/// the `Workspace` port's root, with the `FREDO_MOCK_STORE` redirect). A missing
+/// dir is an empty record, not an error; a torn line is normalised by
+/// `parse_event_log`.
+pub(crate) fn read_record_events() -> anyhow::Result<Vec<ReadEvent>> {
+    let dir = issue_logs_dir()?;
+    let mut all: Vec<ReadEvent> = Vec::new();
+    if !dir.exists() {
+        return Ok(all);
+    }
+    for entry in std::fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if path.extension().map(|e| e == "jsonl").unwrap_or(false) {
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            all.extend(parse_event_log(&content));
+        }
+    }
+    Ok(all)
+}
+
+/// Load the optional `--token-export` artifact, read **as given** (relative to the
+/// process CWD, the `--body-file` rule) and parsed by [`parse_token_export`].
+///
+/// - no flag supplied, or the path is absent/unreadable → `Measured::Unknown(..)`
+///   (tokens read `absent`, `population.token_export` reads `"absent"`, exit 0) —
+///   "no artifact" is a valid state, never an error;
+/// - the path reads but is not a bare JSON array → the parse REFUSES naming the
+///   accepted shape (a supplied-but-wrong artifact is a caller error, and the
+///   report does NOT print).
+pub(crate) fn load_token_export(path: Option<&str>) -> anyhow::Result<Measured<TokenExport>> {
+    let Some(p) = path else {
+        return Ok(Measured::Unknown("no --token-export supplied".to_string()));
+    };
+    match std::fs::read_to_string(p) {
+        Ok(raw) => Ok(Measured::Known(parse_token_export(&raw, p)?)),
+        Err(e) => Ok(Measured::Unknown(format!("--token-export {}: {}", p, e))),
+    }
+}
+
+
 // ── CLOSED unit tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
