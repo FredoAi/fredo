@@ -13,7 +13,41 @@
 
 ## Metrics
 
-- <the run's final metrics — cycle time, lead time, rounds, rework, guards fired — from the machine's final-metrics summary. Reference the machine's summary rather than restating every field.>
+- **This section is machine-owned and mandatory.** The `## Metrics` body is not hand-written — the machine generates it at the `close-issue --to-phase done` close (from the issue's event log, `metrics --issue <N>`, and the token join) and folds it into the `## Final Status` comment. An Orchestrator draft can neither omit the block nor substitute hand-recalled numbers: when the draft omits a `## Metrics` section the machine **appends** the block, and when the draft supplies one the machine **replaces** that section in place.
+- **Scope: per-spec only.** The block carries no pipeline-level figure — the whole-population `health` / `improvement` numbers (Little's Law, throughput, first-pass rate) do NOT belong in it and remain reachable through `--action health` / `--action improvement`.
+- **`absent`, never `0`.** An unmeasured MEASUREMENT cell prints the literal `absent` (lowercase, no emphasis); only the enumerated COUNTS may legitimately read a measured `0`.
+- **Token cells — the `--token-export` lever.** The closer may pass `--token-export <path>` (the telemetry-query skill's Recipe 18f export) to render MEASURED token cells; with no export supplied the token cells read `absent` and the close still succeeds.
+
+The machine writes the `## Metrics` heading, then exactly this body (byte-literal markers are asserted by the QA rows):
+
+```
+**Per-spec KPIs (machine-computed):**
+
+| KPI | Value | Source |
+|---|---|---|
+| events | <count> | metrics --issue |
+| rework_loops | <count> | metrics --issue |
+| blocked_count | <count> | metrics --issue |
+| failures | <count> | metrics --issue |
+| round | <count> | metrics --issue |
+| phase_durations_min | <phase:min, … | absent> | metrics --issue |
+| rework_root_causes | <cause=count, … | none> | metrics --issue |
+| ad_hoc_scripts | <count> | metrics --issue |
+| transitions | <count> | metrics --issue |
+| guards_fired | <count> | event log |
+| story_points | <n (self-reported) | absent> | event log |
+| cycle_hrs | <h | absent> | event log |
+| audit_verdict | <passed | failed | none> | event log |
+| tokens | input <n|absent> / output <n|absent> / reasoning <n|absent> / cost <n|absent> | token join |
+
+**Feature family (machine-computed):**
+
+| Family | Slices | Sized | Story points | Tokens | Tokens/SP | Wall-clock | Pipeline-active |
+|---|---|---|---|---|---|---|---|
+| <family-key> | <n> | <n> | <n (self-reported)> | input <n|absent> / output <n|absent> / reasoning <n|absent> / cost <n|absent> | <n|absent> | <h|absent> | <h|absent> |
+```
+
+Per-spec column set: `| KPI | Value | Source |`, with the 14 row labels `events`, `rework_loops`, `blocked_count`, `failures`, `round`, `phase_durations_min`, `rework_root_causes`, `ad_hoc_scripts`, `transitions`, `guards_fired`, `story_points`, `cycle_hrs`, `audit_verdict`, `tokens`; `Source` is one of `metrics --issue`, `event log`, `token join`. Family column set: `| Family | Slices | Sized | Story points | Tokens | Tokens/SP | Wall-clock | Pipeline-active |`, read off the same family-rollup computation as the `families` verb.
 
 ## Merged PRs
 
