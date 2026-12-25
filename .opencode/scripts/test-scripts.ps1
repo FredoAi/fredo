@@ -23069,8 +23069,8 @@ Test-Script "currency guard is LOAD-BEARING: the CURRENCY_ARM_ENABLED mutation c
 Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
   $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
   $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
-  $A = "docs/agentic-pipeline/zz-path-a.md"
-  $B = "docs/agentic-pipeline/zz-path-b.md"
+  $pathA = "docs/agentic-pipeline/zz-path-a.md"
+  $pathB = "docs/agentic-pipeline/zz-path-b.md"
   $made = @()
   function Set-Ac3Issue {
     $u = Mock-IssueCreate "temp: maint-pr --path" "maint-pr --path scratch" "post-audit"
@@ -23081,7 +23081,7 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
     # exists so `closing_spec_tip` resolves it.
     [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath "branch-paths\spec\$n"))) | Out-Null
     [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
-    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\$n"), $B, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\$n"), $pathB, [System.Text.UTF8Encoding]::new($false))
     New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$n") -Force | Out-Null
     return $n
   }
@@ -23102,11 +23102,11 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
       Clear-StagingClaim $n
       Clear-Ac3MergeState $n
       [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
-      [System.IO.File]::WriteAllText($dirtyContent, $A, [System.Text.UTF8Encoding]::new($false))
-      $a0 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A 2>&1
-      $a0Str = if ($a0 -is [array]) { $a0 -join "`n" } else { "$a0" }
-      if ($LASTEXITCODE -ne 0) { throw "A0: --path A must declare the set, got exit ${LASTEXITCODE}: $a0Str" }
-      if ($a0Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "A0: expected 'STAGING SET DECLARED: 1 path(s)', got: $a0Str" }
+      [System.IO.File]::WriteAllText($dirtyContent, $pathA, [System.Text.UTF8Encoding]::new($false))
+      $outA0 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $pathA 2>&1
+      $outA0Str = if ($outA0 -is [array]) { $outA0 -join "`n" } else { "$outA0" }
+      if ($LASTEXITCODE -ne 0) { throw "A0: --path A must declare the set, got exit ${LASTEXITCODE}: $outA0Str" }
+      if ($outA0Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "A0: expected 'STAGING SET DECLARED: 1 path(s)', got: $outA0Str" }
     } finally {
       Clear-Ac3MergeState $n
       Mock-Cleanup $n
@@ -23120,14 +23120,14 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
       Clear-StagingClaim $n
       Clear-Ac3MergeState $n
       [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
-      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
-      $a = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A 2>&1
-      $aStr = if ($a -is [array]) { $a -join "`n" } else { "$a" }
-      if ($LASTEXITCODE -eq 0) { throw "A: a dirty path B not named by --path must REFUSE, got exit 0: $aStr" }
-      if ($aStr -notmatch "SET-EQUAL") { throw "A: expected the set-equality refusal, got: $aStr" }
-      if ($aStr -notmatch "undeclared \(dirty, would ride along") { throw "A: the refusal must name the undeclared arm, got: $aStr" }
-      if ($aStr -notmatch [regex]::Escape($B)) { throw "A: the refusal must NAME B, got: $aStr" }
-      if ($aStr -match "belonging to ANOTHER live") { throw "A: tip attribution must stay SILENT; the declaration gate is under test, got: $aStr" }
+      [System.IO.File]::WriteAllText($dirtyContent, "$pathA`n$pathB", [System.Text.UTF8Encoding]::new($false))
+      $outA = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $pathA 2>&1
+      $outAStr = if ($outA -is [array]) { $outA -join "`n" } else { "$outA" }
+      if ($LASTEXITCODE -eq 0) { throw "A: a dirty path B not named by --path must REFUSE, got exit 0: $outAStr" }
+      if ($outAStr -notmatch "SET-EQUAL") { throw "A: expected the set-equality refusal, got: $outAStr" }
+      if ($outAStr -notmatch "undeclared \(dirty, would ride along") { throw "A: the refusal must name the undeclared arm, got: $outAStr" }
+      if ($outAStr -notmatch [regex]::Escape($pathB)) { throw "A: the refusal must NAME B, got: $outAStr" }
+      if ($outAStr -match "belonging to ANOTHER live") { throw "A: tip attribution must stay SILENT; the declaration gate is under test, got: $outAStr" }
       $rf = Get-Content (Mock-IssueLog $n) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" } | Select-Object -Last 1
       if (-not $rf) { throw "A: a refused landing must record staging.refused" }
       if ($rf.attributes.reason -notmatch "undeclared") { throw "A: staging.refused reason must name the undeclared arm, got '$($rf.attributes.reason)'" }
@@ -23144,11 +23144,11 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
       Clear-StagingClaim $n
       Clear-Ac3MergeState $n
       [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
-      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
-      $b = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $A --path $B 2>&1
-      $bStr = if ($b -is [array]) { $b -join "`n" } else { "$b" }
-      if ($LASTEXITCODE -ne 0) { throw "B: --path A --path B must declare both paths, got exit ${LASTEXITCODE}: $bStr" }
-      if ($bStr -notmatch "STAGING SET DECLARED: 2 path\(s\)") { throw "B: expected 'STAGING SET DECLARED: 2 path(s)', got: $bStr" }
+      [System.IO.File]::WriteAllText($dirtyContent, "$pathA`n$pathB", [System.Text.UTF8Encoding]::new($false))
+      $outB = & rust-script $ps --issue $n --agent orchestrator --action maint-pr --path $pathA --path $pathB 2>&1
+      $outBStr = if ($outB -is [array]) { $outB -join "`n" } else { "$outB" }
+      if ($LASTEXITCODE -ne 0) { throw "B: --path A --path B must declare both paths, got exit ${LASTEXITCODE}: $outBStr" }
+      if ($outBStr -notmatch "STAGING SET DECLARED: 2 path\(s\)") { throw "B: expected 'STAGING SET DECLARED: 2 path(s)', got: $outBStr" }
     } finally {
       Clear-Ac3MergeState $n
       Mock-Cleanup $n
@@ -23162,12 +23162,12 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
     try {
       Clear-Ac3MergeState $n
       [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
-      [System.IO.File]::WriteAllText($dirtyContent, $A, [System.Text.UTF8Encoding]::new($false))
-      Set-StagingClaim $n @($A)
-      $c1 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
-      $c1Str = if ($c1 -is [array]) { $c1 -join "`n" } else { "$c1" }
-      if ($LASTEXITCODE -ne 0) { throw "R-3a leg 1: the claim file must declare the set, got exit ${LASTEXITCODE}: $c1Str" }
-      if ($c1Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "R-3a leg 1: expected 'STAGING SET DECLARED: 1 path(s)', got: $c1Str" }
+      [System.IO.File]::WriteAllText($dirtyContent, $pathA, [System.Text.UTF8Encoding]::new($false))
+      Set-StagingClaim $n @($pathA)
+      $outC1 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
+      $outC1Str = if ($outC1 -is [array]) { $outC1 -join "`n" } else { "$outC1" }
+      if ($LASTEXITCODE -ne 0) { throw "R-3a leg 1: the claim file must declare the set, got exit ${LASTEXITCODE}: $outC1Str" }
+      if ($outC1Str -notmatch "STAGING SET DECLARED: 1 path\(s\)") { throw "R-3a leg 1: expected 'STAGING SET DECLARED: 1 path(s)', got: $outC1Str" }
     } finally {
       Clear-Ac3MergeState $n
       Mock-Cleanup $n
@@ -23179,13 +23179,13 @@ Test-Script "maint-pr --path declares the landing set (AC-3; R-3, R-3a)" {
     try {
       Clear-Ac3MergeState $n
       [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
-      [System.IO.File]::WriteAllText($dirtyContent, "$A`n$B", [System.Text.UTF8Encoding]::new($false))
-      Set-StagingClaim $n @($A)
-      $c2 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
-      $c2Str = if ($c2 -is [array]) { $c2 -join "`n" } else { "$c2" }
-      if ($LASTEXITCODE -eq 0) { throw "R-3a leg 2: a dirty B not named by the claim must REFUSE, got exit 0: $c2Str" }
-      if ($c2Str -notmatch "SET-EQUAL") { throw "R-3a leg 2: expected the set-equality refusal, got: $c2Str" }
-      if ($c2Str -notmatch [regex]::Escape($B)) { throw "R-3a leg 2: the refusal must NAME B, got: $c2Str" }
+      [System.IO.File]::WriteAllText($dirtyContent, "$pathA`n$pathB", [System.Text.UTF8Encoding]::new($false))
+      Set-StagingClaim $n @($pathA)
+      $outC2 = & rust-script $ps --issue $n --agent orchestrator --action maint-pr 2>&1
+      $outC2Str = if ($outC2 -is [array]) { $outC2 -join "`n" } else { "$outC2" }
+      if ($LASTEXITCODE -eq 0) { throw "R-3a leg 2: a dirty B not named by the claim must REFUSE, got exit 0: $outC2Str" }
+      if ($outC2Str -notmatch "SET-EQUAL") { throw "R-3a leg 2: expected the set-equality refusal, got: $outC2Str" }
+      if ($outC2Str -notmatch [regex]::Escape($pathB)) { throw "R-3a leg 2: the refusal must NAME B, got: $outC2Str" }
     } finally {
       Clear-Ac3MergeState $n
       Mock-Cleanup $n
