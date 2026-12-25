@@ -456,3 +456,162 @@ pub(crate) fn size_band_for(points: u32) -> &'static str {
 pub(crate) fn plan_total_points(plan_body: &str) -> Option<u32> {
     regex_lite_find(plan_body).and_then(|digits| digits.parse::<u32>().ok())
 }
+
+
+// ── Fold-in: the `### Family Inheritance` record parser (ST-2, Spec #3596) ─────
+//
+// C1's record is an OPTIONAL `###` subsection of `## Software Architect`, so its
+// ABSENCE is the no-inheritance case (R-4.1) and the planning-exit arm adds no
+// check for it. This parser is the ONE read of the record's grammar: it is
+// deliberately NOT a validator — every validity rule that a gate enforces lives in
+// the arm (`domain/guards.rs::family_inheritance_verdict`), so a malformed record
+// still parses and is refused BY NAME rather than silently read as absent.
+//
+// The template's UNFILLED record carries `<...>` scaffold values, which read as
+// ABSENT (C1's validity rule): only a record with at least one NON-scaffold field
+// is PRESENT.
+
+/// The `### Family Inheritance` heading (C1) — the optional `###` subsection of
+/// `## Software Architect` whose absence is the no-inheritance case (R-4.1).
+pub(crate) const FAMILY_INHERITANCE_HEADING: &str = "### Family Inheritance";
+
+
+/// The `- **Family:**` marker — the declared family key (C1).
+pub(crate) const FAMILY_MARKER: &str = "- **Family:**";
+/// The `- **Inherited from:**` marker — the source member id (C1).
+pub(crate) const INHERITED_FROM_MARKER: &str = "- **Inherited from:**";
+/// The `- **Inherited:**` marker — the inherited class vocabulary (C1; ST-1's census
+/// owns its values, this parser only needs it for presence).
+pub(crate) const INHERITED_MARKER: &str = "- **Inherited:**";
+/// The `- **Changed:**` marker — the changed class vocabulary (C1; ST-1's census
+/// owns its values, this parser only needs it for presence).
+pub(crate) const CHANGED_MARKER: &str = "- **Changed:**";
+/// The `- **Coverage delta:**` marker — one clause per declared AC id (C1).
+pub(crate) const COVERAGE_DELTA_MARKER: &str = "- **Coverage delta:**";
+/// The `- **No family link:**` marker — the decline form (C1; R-4.4).
+pub(crate) const NO_FAMILY_LINK_MARKER: &str = "- **No family link:**";
+
+
+/// The parsed `### Family Inheritance` record (C1). The two forms are mutually
+/// exclusive: the declaration form (its fields) or the decline form (a reason).
+pub(crate) enum FamilyInheritance {
+    /// No `### Family Inheritance` subsection, or one whose every field is a
+    /// `<...>` scaffold placeholder (the unfilled template record reads ABSENT).
+    Absent,
+    /// The decline form: `- **No family link:** <reason>`.
+    Decline(String),
+    /// The declaration form's fields.
+    Declared(FamilyDeclaration),
+}
+
+
+/// The declaration form's parsed fields. Every field is optional at the PARSE
+/// layer — a missing `Family:` or `Inherited from:` is the arm's refusal to make,
+/// not the parser's, so a partial record is still named rather than dropped.
+pub(crate) struct FamilyDeclaration {
+    /// `- **Family:**` — the declared family key, trimmed.
+    pub(crate) family: Option<String>,
+    /// `- **Inherited from:**` exactly as written (for naming the offender verbatim).
+    pub(crate) inherited_from_raw: String,
+    /// The `#<id>` parsed from `- **Inherited from:**`; `None` when absent/unparseable.
+    pub(crate) inherited_from: Option<u32>,
+    /// `- **Coverage delta:**` clauses, one per `;`-separated entry, trimmed, empties
+    /// dropped.
+    pub(crate) coverage_delta: Vec<String>,
+}
+
+
+/// True for a `<...>` scaffold placeholder — the template's UNFILLED value
+/// (`<the key ... renders ...>`). A value wrapped in angle brackets is the
+/// template's instruction, never a filled-in key or id (C1: a placeholder reads
+/// ABSENT).
+fn is_scaffold(value: &str) -> bool {
+    let v = value.trim();
+    v.starts_with('<') && v.ends_with('>')
+}
+
+
+/// The text of the `### Family Inheritance` subsection of `a2a` — every line until
+/// the next `#`/`##`/`###` heading — or `None` when the subsection is absent.
+pub(crate) fn family_inheritance_section(a2a: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut capture = false;
+    for line in a2a.lines() {
+        let t = line.trim_start();
+        if t.starts_with("# ") || t.starts_with("## ") || t.starts_with("### ") {
+            if capture { break; }
+            if t.trim_end() == FAMILY_INHERITANCE_HEADING { capture = true; }
+            continue;
+        }
+        if capture { out.push_str(line); out.push('\n'); }
+    }
+    if capture { Some(out) } else { None }
+}
+
+
+/// The non-scaffold value after `marker` on the first line of `body` carrying it,
+/// trimmed and backtick-stripped. `None` when the marker is absent or its value is
+/// a `<...>` scaffold (or empty).
+fn record_field_value(body: &str, marker: &str) -> Option<String> {
+    for line in body.lines() {
+        // Tolerate a blockquote-prefixed line (`> - **Family:** …`).
+        let t = line.trim().trim_start_matches('>').trim();
+        if let Some(i) = t.find(marker) {
+            let v = t[i + marker.len()..].trim().trim_matches('`').trim();
+            if !v.is_empty() && !is_scaffold(v) {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+
+/// The `#<id>` a `- **Inherited from:**` value names, if any (C1: exactly one
+/// `#<id>`). A missing `#` prefix or a non-numeric id yields `None`.
+fn parse_source_id(value: &str) -> Option<u32> {
+    let rest = value.trim().strip_prefix('#')?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() { None } else { digits.parse::<u32>().ok() }
+}
+
+
+/// Split a `- **Coverage delta:**` value into its `;`-separated clauses, trimmed.
+fn parse_coverage_clauses(value: &str) -> Vec<String> {
+    value.split(';')
+        .map(|c| c.trim().trim_matches('`').trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+
+/// Parse the `### Family Inheritance` record from the A2A plan file (C1's grammar).
+/// Tolerant of the record's ABSENCE — a plan without the subsection (or with only
+/// the template's unfilled `<...>` scaffolds) reads [`FamilyInheritance::Absent`].
+pub(crate) fn parse_family_inheritance(a2a: &str) -> FamilyInheritance {
+    let Some(body) = family_inheritance_section(a2a) else {
+        return FamilyInheritance::Absent;
+    };
+    // The decline form wins when present: C1 declares the two forms mutually
+    // exclusive, and a decline reason is a complete record on its own.
+    if let Some(reason) = record_field_value(&body, NO_FAMILY_LINK_MARKER) {
+        return FamilyInheritance::Decline(reason);
+    }
+    let family = record_field_value(&body, FAMILY_MARKER);
+    let inherited_from_raw = record_field_value(&body, INHERITED_FROM_MARKER);
+    let coverage_value = record_field_value(&body, COVERAGE_DELTA_MARKER);
+    // Presence's other half: a record carrying only `Inherited:`/`Changed:` is still
+    // PRESENT (ST-1's census owns those two vocabularies; this parser must not read
+    // such a record as absent).
+    let presence_only = record_field_value(&body, INHERITED_MARKER)
+        .or_else(|| record_field_value(&body, CHANGED_MARKER));
+    if family.is_none() && inherited_from_raw.is_none() && coverage_value.is_none() && presence_only.is_none() {
+        return FamilyInheritance::Absent;
+    }
+    FamilyInheritance::Declared(FamilyDeclaration {
+        inherited_from: inherited_from_raw.as_deref().and_then(parse_source_id),
+        inherited_from_raw: inherited_from_raw.unwrap_or_default(),
+        coverage_delta: coverage_value.map(|v| parse_coverage_clauses(&v)).unwrap_or_default(),
+        family,
+    })
+}

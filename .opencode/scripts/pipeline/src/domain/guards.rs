@@ -136,6 +136,128 @@ pub(crate) fn a1_cap_verdict(pts: Option<u32>, a2a: &str, body: &str) -> Option<
 }
 
 
+// ── ST-2 (Spec #3596): the planning-exit continuation arm ─────────────────────
+//
+// The `### Family Inheritance` record (C1) is OPTIONAL (R-4.1): with it absent this
+// arm adds NO check, so the planning-exit gate is byte-for-byte today's. When the
+// record IS present, the arm binds its identity claims to the SHIPPED family
+// computation (`app::families::family_rollup` / `FamilyRollup::family_of`) and its
+// coverage claim to the SHIPPED AC-declaration helper (`domain::verdict::declared_ac_ids`)
+// — never a second family model or a second numbered-bullet parse (NFR-2).
+//
+// The verdict is a PURE predicate over already-computed inputs, so its four refusal
+// arms are unit-testable without a record or a GitHub round-trip (the same shape as
+// `a1_cap_verdict`). The four keys are named, greppable tokens: ST-6's pins quote
+// them in their printed names (G-419).
+
+/// The refusal key for a declared `Family:` that is not the issue's computed family
+/// key (R-4.2).
+pub(crate) const FAMILY_INHERITANCE_KEY_MISMATCH: &str = "family_inheritance_key_mismatch";
+/// The refusal key for an `Inherited from:` that is not a member of the computed
+/// family (R-4.3).
+pub(crate) const FAMILY_INHERITANCE_FOREIGN_SOURCE: &str = "family_inheritance_foreign_source";
+/// The refusal key for a `Coverage delta:` that does not carry exactly one clause per
+/// declared AC id (R-2.2).
+pub(crate) const FAMILY_INHERITANCE_AC_COVERAGE: &str = "family_inheritance_ac_coverage";
+/// The refusal key for a decline (`No family link:`) on a multi-member family
+/// (R-4.4).
+pub(crate) const FAMILY_INHERITANCE_FALSE_DECLINE: &str = "family_inheritance_false_decline";
+
+
+/// The computed member set rendered for a refusal message: `#<a>, #<b>`, or `none`.
+fn computed_member_set(members: &[u32]) -> String {
+    if members.is_empty() {
+        return "none".to_string();
+    }
+    members.iter().map(|m| format!("#{m}")).collect::<Vec<_>>().join(", ")
+}
+
+
+/// The `AC<n>` id a `Coverage delta:` clause is bound to — its leading token
+/// (`AC<n> -> inherited (#<src>)` or `AC<n> -> new`, C1). `None` when the clause
+/// names no id. Mirrors the `AC<n>` spelling `declared_ac_ids` emits.
+fn coverage_clause_ac_id(clause: &str) -> Option<String> {
+    let t = clause.trim();
+    let rest = t.strip_prefix("AC").or_else(|| t.strip_prefix("ac"))?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() { None } else { Some(format!("AC{digits}")) }
+}
+
+
+/// The planning-exit continuation verdict (ST-2, Spec #3596), as a PURE predicate so
+/// its four arms are unit-testable. Evaluated ONLY when a record is present:
+///
+/// - [`FamilyInheritance::Absent`] — adds no check (R-4.1), returns `None`.
+/// - [`FamilyInheritance::Decline`] — refused as a false decline when the issue's
+///   computed family has more than one member (R-4.4).
+/// - [`FamilyInheritance::Declared`] — `Family:` must byte-equal `computed_key`
+///   (R-4.2); a non-empty `Inherited from:` must name a `computed_members` id
+///   (R-4.3); `Coverage delta:` must carry exactly one clause per declared AC id
+///   (R-2.2). Returns `None` to admit, `Some(reason)` to refuse.
+pub(crate) fn family_inheritance_verdict(
+    record: &FamilyInheritance,
+    computed_key: &str,
+    computed_members: &[u32],
+    declared_ac_ids: &[String],
+) -> Option<String> {
+    match record {
+        FamilyInheritance::Absent => None,
+        FamilyInheritance::Decline(reason) => {
+            if computed_members.len() > 1 {
+                Some(format!(
+                    "the `### Family Inheritance` record declines `No family link: {}` but the issue's computed family has {} members [{}] — a decline is legal ONLY for a one-member family (R-4.4, {})",
+                    reason,
+                    computed_members.len(),
+                    computed_member_set(computed_members),
+                    FAMILY_INHERITANCE_FALSE_DECLINE,
+                ))
+            } else {
+                None
+            }
+        }
+        FamilyInheritance::Declared(d) => {
+            let declared = d.family.as_deref().unwrap_or("");
+            if declared != computed_key {
+                return Some(format!(
+                    "the `### Family Inheritance` record declares `Family: {}` but the issue's computed family key is `{}` — the two must byte-equal (R-4.2, {})",
+                    if declared.is_empty() { "<absent>" } else { declared },
+                    computed_key,
+                    FAMILY_INHERITANCE_KEY_MISMATCH,
+                ));
+            }
+            if !d.inherited_from_raw.is_empty() {
+                let is_member = d.inherited_from.map(|id| computed_members.contains(&id)).unwrap_or(false);
+                if !is_member {
+                    return Some(format!(
+                        "the `### Family Inheritance` record's `Inherited from: {}` is not a member of the issue's computed family [{}] (R-4.3, {})",
+                        d.inherited_from_raw,
+                        computed_member_set(computed_members),
+                        FAMILY_INHERITANCE_FOREIGN_SOURCE,
+                    ));
+                }
+            }
+            let mut uncovered: Vec<String> = Vec::new();
+            for id in declared_ac_ids {
+                let clauses = d.coverage_delta.iter()
+                    .filter(|c| coverage_clause_ac_id(c).as_deref() == Some(id.as_str()))
+                    .count();
+                if clauses != 1 {
+                    uncovered.push(format!("{id} ({clauses} clause(s))"));
+                }
+            }
+            if !uncovered.is_empty() {
+                return Some(format!(
+                    "the `### Family Inheritance` record's `Coverage delta:` must carry exactly one clause per declared AC id; missing or duplicated for {} (R-2.2, {})",
+                    uncovered.join(", "),
+                    FAMILY_INHERITANCE_AC_COVERAGE,
+                ));
+            }
+            None
+        }
+    }
+}
+
+
 pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
     let issue_data = get_issue(issue).ok().flatten();
     match phase {
@@ -198,6 +320,41 @@ pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
             for marker in ["<executor>", "<evidence>", "<how>", "tbd", "todo", "upload-pending"] {
                 if qa.contains(marker) {
                     return (false, format!("planning QA section carries the undrivable placeholder '{}' — name the executor + evidence path for every AC (A3)", marker));
+                }
+            }
+            // ST-2 (Spec #3596): the `### Family Inheritance` continuation arm —
+            // ADDITIVE and evaluated ONLY when the record is present (R-4.1). With it
+            // absent this block runs no check, so the required-heading set, A1 and A3
+            // above stay byte-identical. The arm is READ-ONLY: it computes the issue's
+            // family through the SHIPPED `family_rollup`/`family_of` and its declared
+            // AC ids through the SHIPPED `declared_ac_ids`, appends no event and writes
+            // no file.
+            match parse_family_inheritance(&a2a) {
+                FamilyInheritance::Absent => {}
+                record => {
+                    let events = match read_record_events() {
+                        Ok(e) => e,
+                        Err(e) => return (false, format!(
+                            "the `### Family Inheritance` record is present but the issue's family could not be computed — this is a MEASUREMENT failure, not a refusal: {}",
+                            e
+                        )),
+                    };
+                    let export = Measured::Unknown("family-inheritance arm: no token export".to_string());
+                    let rollup = family_rollup(FamilyInput { events: &events, export: &export, scope: FamilyScope::Issue(issue) });
+                    let (computed_key, computed_members) = match rollup.family_of(issue) {
+                        Some(row) => (
+                            row.family.clone(),
+                            row.members.iter().filter_map(|m| m.parse::<u32>().ok()).collect::<Vec<u32>>(),
+                        ),
+                        None => (String::new(), Vec::new()),
+                    };
+                    let declared_ids: Vec<String> = match declared_ac_ids(body) {
+                        AcDeclaration::Declared(ids) => ids,
+                        _ => Vec::new(),
+                    };
+                    if let Some(reason) = family_inheritance_verdict(&record, &computed_key, &computed_members, &declared_ids) {
+                        return (false, reason);
+                    }
                 }
             }
             // A2 size budget: a very large single plan comment is hard to read and
@@ -364,5 +521,134 @@ mod tests {
     fn boundary_sixteen_refuses_without_override() {
         // 16 is over the inclusive cap; with no override it must refuse.
         assert!(a1_cap_verdict(Some(16), PLAIN, PLAIN).is_some());
+    }
+}
+
+
+#[cfg(test)]
+mod family_inheritance_tests {
+    //! Unit tests for the ST-2 planning-exit continuation arm: the four refusal
+    //! arms (`family_inheritance_key_mismatch` / `_foreign_source` / `_ac_coverage`
+    //! / `_false_decline`) plus the two non-refusal cases the plan's P1 binds — a
+    //! well-formed record ADMITTED and the record's ABSENCE adding no check. Each
+    //! assertion is the VERDICT, never a marker's mere presence.
+    use super::family_inheritance_verdict;
+    use crate::prelude::*;
+
+    /// A well-formed record, byte-matching C1's example, on a plan whose computed
+    /// family key is `revises:#3507` over members `{3507, 3584}` and whose body
+    /// declares AC1..AC5.
+    const WELL_FORMED: &str = "## Software Architect\n\
+### Family Inheritance\n\
+- **Family:** revises:#3507\n\
+- **Inherited from:** #3584\n\
+- **Inherited:** plan, case-law, qa-suite\n\
+- **Changed:** contract\n\
+- **Coverage delta:** AC1 -> inherited (#3584); AC2 -> new; AC3 -> inherited (#3584); AC4 -> new; AC5 -> inherited (#3584)\n";
+
+    fn acs(ids: &[u32]) -> Vec<String> {
+        ids.iter().map(|n| format!("AC{n}")).collect()
+    }
+
+    #[test]
+    fn absent_record_adds_no_check() {
+        // R-4.1: a plan WITHOUT the subsection is byte-for-byte today's gate.
+        let rec = parse_family_inheritance("## Software Architect\nno inheritance record here");
+        assert!(matches!(rec, FamilyInheritance::Absent));
+        assert_eq!(family_inheritance_verdict(&rec, "revises:#1", &[1], &acs(&[1])), None);
+    }
+
+    #[test]
+    fn scaffold_only_record_reads_absent() {
+        // The template's UNFILLED record (every value a `<...>` placeholder) must
+        // read ABSENT, so the shipped template never trips the arm.
+        let scaffold = "## Software Architect\n\
+### Family Inheritance\n\
+- **Family:** <the key `families --issue <N>` renders — `revises:#<root>` | `feature:<slug>` | `unlinked:#<id>`>\n\
+- **Inherited from:** <exactly one `#<id>`, a member of that family>\n\
+- **Inherited:** <comma list drawn from the closed vocabulary `plan`, `case-law`, `qa-suite`>\n\
+- **Changed:** <comma list drawn from `plan`, `case-law`, `qa-suite`, `contract`, `invariant`, or the literal `none`>\n\
+- **Coverage delta:** <one `AC<n> -> inherited (#<src>)` or `AC<n> -> new` clause per declared AC id, `;`-separated>\n";
+        assert!(matches!(parse_family_inheritance(scaffold), FamilyInheritance::Absent));
+    }
+
+    #[test]
+    fn well_formed_record_is_admitted() {
+        // P1's positive leg: the record whose `Family:` byte-equals the computed key,
+        // whose source is a member, and which carries one clause per declared AC id.
+        let rec = parse_family_inheritance(WELL_FORMED);
+        assert_eq!(
+            family_inheritance_verdict(&rec, "revises:#3507", &[3507, 3584], &acs(&[1, 2, 3, 4, 5])),
+            None
+        );
+    }
+
+    #[test]
+    fn key_mismatch_refuses_naming_declared_and_computed() {
+        // R-4.2 / P2: name the declared value AND the computed key.
+        let rec = parse_family_inheritance(WELL_FORMED);
+        let reason = family_inheritance_verdict(&rec, "revises:#9999", &[3507, 3584], &acs(&[1, 2, 3, 4, 5]))
+            .expect("must refuse");
+        assert!(reason.contains(FAMILY_INHERITANCE_KEY_MISMATCH), "{reason}");
+        assert!(reason.contains("revises:#3507"), "names the declared value: {reason}");
+        assert!(reason.contains("revises:#9999"), "names the computed key: {reason}");
+    }
+
+    #[test]
+    fn foreign_source_refuses_naming_member_set() {
+        // R-4.3 / P3: a source id outside the computed member set — name the set.
+        let rec = parse_family_inheritance(WELL_FORMED);
+        let reason = family_inheritance_verdict(&rec, "revises:#3507", &[3507, 3590], &acs(&[1, 2, 3, 4, 5]))
+            .expect("must refuse");
+        assert!(reason.contains(FAMILY_INHERITANCE_FOREIGN_SOURCE), "{reason}");
+        assert!(reason.contains("#3507") && reason.contains("#3590"), "names the member set: {reason}");
+    }
+
+    #[test]
+    fn coverage_delta_missing_clause_refuses_naming_id() {
+        // R-2.2 / P4: a declared AC id with no clause — name the id.
+        let rec = parse_family_inheritance(WELL_FORMED);
+        let reason = family_inheritance_verdict(&rec, "revises:#3507", &[3507, 3584], &acs(&[1, 2, 3, 4, 5, 6]))
+            .expect("must refuse");
+        assert!(reason.contains(FAMILY_INHERITANCE_AC_COVERAGE), "{reason}");
+        assert!(reason.contains("AC6"), "names the uncovered id: {reason}");
+    }
+
+    #[test]
+    fn coverage_delta_duplicate_clause_refuses_naming_id() {
+        // R-2.2: MORE than one clause for an id is a refusal too.
+        let dup = "## Software Architect\n\
+### Family Inheritance\n\
+- **Family:** revises:#3507\n\
+- **Inherited from:** #3584\n\
+- **Coverage delta:** AC1 -> new; AC1 -> inherited (#3584)\n";
+        let rec = parse_family_inheritance(dup);
+        let reason = family_inheritance_verdict(&rec, "revises:#3507", &[3507, 3584], &acs(&[1]))
+            .expect("must refuse");
+        assert!(reason.contains(FAMILY_INHERITANCE_AC_COVERAGE), "{reason}");
+        assert!(reason.contains("AC1"), "names the duplicated id: {reason}");
+    }
+
+    #[test]
+    fn false_decline_refused_for_multi_member_family() {
+        // R-4.4 / P5: a decline on a multi-member family is a false decline.
+        let decline = "## Software Architect\n\
+### Family Inheritance\n\
+- **No family link:** `families --issue <N>` reports a one-member family\n";
+        let rec = parse_family_inheritance(decline);
+        assert!(matches!(rec, FamilyInheritance::Decline(_)));
+        let reason = family_inheritance_verdict(&rec, "revises:#3507", &[3507, 3584], &[])
+            .expect("must refuse");
+        assert!(reason.contains(FAMILY_INHERITANCE_FALSE_DECLINE), "{reason}");
+    }
+
+    #[test]
+    fn legitimate_decline_accepted_for_one_member_family() {
+        // R-4.4 / P5: the SAME decline is legal for a one-member family.
+        let decline = "## Software Architect\n\
+### Family Inheritance\n\
+- **No family link:** `families --issue <N>` reports a one-member family\n";
+        let rec = parse_family_inheritance(decline);
+        assert_eq!(family_inheritance_verdict(&rec, "unlinked:#9999", &[9999], &[]), None);
     }
 }
