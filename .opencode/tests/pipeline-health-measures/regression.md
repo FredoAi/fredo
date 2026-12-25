@@ -18,11 +18,13 @@ Row ids here are **regression** ids (`R-<n>`) and are independent of the plan's 
       `powershell -File .opencode/scripts/test-scripts.ps1` exits 0, `Passed:` equals `Total:`, no
       `Failed:` line, and the total is **≥ the pre-change baseline** measured at `origin/main`
       (quote the baseline total at the fork point, not a stale literal). The census count constants
-      in C-1/C-6 are updated in the same landing (`health 75 -> 102`, total `118 -> 145`; header
-      `health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8 total=145`), the
+      in C-1/C-6 are updated in the same landing (`health 75 -> 102`, total `118 -> 145`), the
       `in_flight` array container is added to `$script:CensusArrayContainers` (`:5085`), exactly
       ONE RETIRED row (`agent_calls`) is preserved, and the out-of-boundary `improvement` residual
-      rows stay.
+      rows stay. **RE-CUT by Spec #3592 (R-14):** the header now reads
+      `health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 families=14 human=8 total=159`
+      — the four pre-existing counts and `human=8` are unchanged, `families=14`/`total=159` are
+      appended by ST-3.
       **Fails if:** the total drops, `Passed:` < `Total:`, a `Failed:` line appears, a census count
       stays 75/118, or a second RETIRED row / a `rework_per_10_points` row is added.
 
@@ -134,6 +136,85 @@ Row ids here are **regression** ids (`R-<n>`) and are independent of the plan's 
       `.opencode/tests/pipeline-kpis/` (R-4 re-cut) pass on the same tree; their surviving rows
       asserting the wall arrival window and the improvement equality stay true.
       **Fails if:** either suite reddens on the corrected tree or asserts the retired literal.
+
+---
+
+## Spec #3592 — the family rollup's must-not-change baseline (R-14..R-20)
+
+Row-id reservation (G-549): read at tip `f4f071291160724defed9a6ad68db4cc95788642`, tail **R-13**;
+`R-14..R-20` are fresh and **PROVISIONAL**.
+
+- [ ] **R-14: The census stays a closed, counted set and `$human` does not move.**
+      `powershell -File .opencode/scripts/test-scripts.ps1` exits 0 with `Passed:` == `Total:` and no
+      `Failed:` line; the census header reads `health=102 metrics-all=9 metrics-issue=10
+      metrics-by-build=16 families=14 human=8 total=159`; C-6's `$human` assertion still prints
+      `human-only rows must be 8`; the pin-id regex (`test-scripts.ps1:5618`) accepts exactly
+      `C-([1-9]|1[0-3])` — NOT a bare range — and still refuses `C-14`; exactly ONE `RETIRED` row
+      (`agent_calls`) survives; `families` is in BOTH `$verbs` literals (`:5401`, `:5611`) so
+      `Get-CensusRows` parses its rows instead of silently skipping them.
+      **Fails if:** `$human` moves off 8, a pre-existing count moves, the regex widens past `1[0-3]`,
+      a second RETIRED row appears, or the verb list is not extended (a green that reads nothing).
+      Base: the tested commit vs `origin/main` (G-550).
+
+- [ ] **R-15: The three persisted-suite count quotes are re-cut in the SAME landing (G-555).**
+      Read `.opencode/tests/pipeline-health-measures/smoke.md` S-3, `regression.md` R-1 and
+      `functional.md` F-25; each now carries `families=14` and `total=159`, and none of the three
+      still carries the retired `total=145` count. Receipt: an executed search over the three NAMED
+      files — the retired token returns **0 hits**, the control token `families=14` returns **3 hits**
+      with the three files named.
+      **Allowlist (G-431):** this roadmap row spells the retired token as its own search target and is
+      excluded BY PATH from the search universe, so the row is not a hit against itself.
+      **Fails if:** one of the three files still carries the retired count, or the control search
+      returns fewer than 3 hits (the search did not read the files it claims to).
+
+- [ ] **R-16: The five pre-existing renderings are byte-identical; the named sources are untouched.**
+      Over ONE frozen store, `health`, `metrics`, `metrics --issue <N>`, `metrics --by-build` and
+      `tokens --issue <N>` print byte-identically at the tested commit and at `origin/main`;
+      `git diff origin/main HEAD -- .opencode/scripts/pipeline/src/commands/health.rs
+      .opencode/scripts/pipeline/src/commands/metrics.rs .opencode/scripts/pipeline/src/app/tokens.rs
+      .opencode/scripts/pipeline/src/commands/tokens.rs` is EMPTY, control
+      `-- .opencode/scripts/pipeline/src/commands/kpi.rs` NON-EMPTY (ST-2 re-cuts the recount there).
+      **Fails if:** a rendering differs, a named source is in the diff, or the control diff is empty.
+      **Not a byte-only assertion (G-585):** the byte pair is the CONTROL for the behavioural reading —
+      the five renderings' figures on the frozen store must be the same numbers, not merely the same
+      bytes.
+
+- [ ] **R-17: `improvement`'s frozen copies stay frozen.**
+      `git diff origin/main HEAD -- .opencode/scripts/pipeline/src/commands/improvement.rs` is EMPTY
+      (control: `-- .opencode/scripts/pipeline/src/commands/kpi.rs` NON-EMPTY); the census's
+      out-of-boundary `improvement` residual rows (`raw.spec_rework_total`, `raw.throughput_per_hr`)
+      are preserved; on a >=2-spec record `health.throughput_per_hr` stays bit-equal to
+      `improvement.raw.throughput_per_hr`.
+      **Fails if:** `improvement.rs` is in the diff, a residual row is dropped, or the two copies
+      differ by any ULP.
+
+- [ ] **R-18: `families` adds no emit site, no event, no attribute, no dependency and exactly one action.**
+      The spec diff adds no `append_event`/`append_event_attrs`/`append_machine_event` call and no new
+      `event_name` literal; `OUTCOME_EVENT_MAP` carries `("families", OutcomeEvent::None)` in
+      `ACTION_SPECS` order; `.opencode/scripts/pipeline/Cargo.toml` is byte-identical to `origin/main`
+      (no new dependency, no `preserve_order`); `rust-script .opencode/scripts/pipeline-state.rs
+      --action help` lists exactly ONE new action versus `origin/main` and its `families` row declares
+      `ActionGate::Any`.
+      **Fails if:** an emit site or event name is added, a dependency appears, or the action census
+      moves by more (or less) than the one new action.
+
+- [ ] **R-19: The empty-store and torn-line arms do not crash the new read.**
+      On a store with `.opencode/state/issues/` missing or holding no parseable events,
+      `--action families` prints the population block with `family_rows: 0` and `slices: 0` (counts
+      may legitimately read `0`) and exits **0**, with NO invented time/token figure; a torn line in
+      an issue log is normalised by `split_torn_json` (`app/metrics.rs:450-492`) rather than aborting
+      the read; an unreadable `.opencode/state/machine-landings.jsonl` is not silently treated as an
+      empty record.
+      **Fails if:** the empty store prints fabricated figures or refuses, a torn line aborts the read,
+      or an unreadable ledger is silently treated as empty.
+
+- [ ] **R-20: No product-tree churn and no human-owned file edited.**
+      `git diff --name-only origin/main...HEAD -- apps/` is EMPTY (control:
+      `... -- .opencode/scripts/pipeline/src/` NON-EMPTY); `opencode.json` and `AGENTS.md` are
+      byte-identical to `origin/main`; no new `.ps1` file appears under `.opencode/scripts/`.
+      **Fails if:** `apps/` is touched, a human-owned file changes, or a new script appears.
+
+---
 
 ## Overlapping prior suites (run these too when the surface is touched)
 
