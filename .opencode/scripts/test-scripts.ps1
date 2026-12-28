@@ -16976,6 +16976,7 @@ $scripts = @(
   "references-query.ps1",
   "check-ui-surface-declared.ps1",
   "check-a11y-rows-declared.ps1",
+  "check-recorded-metric-cochange.ps1",
   "check-ui-structure-retained.ps1",
   "cargo-isolated.ps1",
   "build-output-gc.ps1",
@@ -21418,9 +21419,9 @@ Test-Script "playbook-ceilings: selftest-count" {
   $code = $LASTEXITCODE
   $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "expected exit 0 from -SelfTest, got $code`n$outStr" }
-  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(21 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (21 controls)'`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(25 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (25 controls)'`n$outStr" }
   $global:LASTEXITCODE = 0
-  return "self-test printed RESULT: CLEAN (21 controls)"
+  return "self-test printed RESULT: CLEAN (25 controls)"
 }
 
 # MEASURED n=11 plus exactly eleven per-playbook MEASURED rows (one per entry).
@@ -21533,6 +21534,123 @@ Test-Script "playbook-ceilings: row-removed" {
   } finally {
     Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
   }
+}
+
+# --- The row KIND's truth vs the lowered-targets pin's own literal split (#3612 ST-4, AC3) ---
+# The ceiling table now marks every row's Kind: 'target' = a pin-asserted trim target (the FILE
+# must be trimmed, the ceiling may never be raised) and 'ratchet' = a stale measurement to be
+# re-cut. A marker is only TRUE if it agrees with the pin that asserts it, so this predicate
+# compares the two readings:
+#   - every row named by the lowered-targets pin's literal set MUST carry Kind='target' AND that
+#     exact Bytes value;
+#   - every row NOT in that set MUST carry Kind='ratchet' AND a Bytes that is NOT one of the
+#     literal target values (a ratchet may not masquerade as a target ceiling);
+#   - every literal name has a row, every Kind is in {target, ratchet}, and the parsed row count
+#     equals the table's 11 entries.
+# The split is DERIVED from the pin's literal block, never hand-counted (G-509), and ONE
+# predicate runs on both the shipped table and a planted copy whose developer.md Kind is flipped
+# to 'ratchet' - because a pin that cannot FAIL is not a measurement.
+$HarnessSelfPath = ".opencode/scripts/test-scripts.ps1"
+
+function Get-LoweredTargetLiterals {
+  param([string]$HarnessSource)
+  $anchor = $HarnessSource.IndexOf('Test-Script "playbook-ceilings: lowered-targets')
+  if ($anchor -lt 0) { return $null }
+  $rest = $HarnessSource.Substring($anchor)
+  $block = [regex]::Match($rest, '(?s)\$expect\s*=\s*@\((.*?)\r?\n\s*\)')
+  if (-not $block.Success) { return $null }
+  $map = @{}
+  foreach ($m in [regex]::Matches($block.Groups[1].Value, "@\{\s*Name\s*=\s*'([^']+)';\s*Target\s*=\s*(\d+)\s*\}")) {
+    $map[$m.Groups[1].Value] = [int]$m.Groups[2].Value
+  }
+  if ($map.Count -eq 0) { return $null }
+  return $map
+}
+
+function Get-RowKindDefects {
+  param([string]$Source, [hashtable]$Targets)
+  $defects = @()
+  $rows = @()
+  foreach ($m in [regex]::Matches($Source, "Name\s*=\s*'([^']+)';\s*Bytes\s*=\s*(\d+);\s*Kind\s*=\s*'([^']*)'")) {
+    $rows += @{ Name = $m.Groups[1].Value; Bytes = [int]$m.Groups[2].Value; Kind = $m.Groups[3].Value }
+  }
+  if ($rows.Count -eq 0) { return @("no ceiling row carrying Name/Bytes/Kind was parsed - the row schema moved") }
+  $seen = @{}
+  $targetValues = @($Targets.Values)
+  foreach ($r in $rows) {
+    if ($seen.ContainsKey($r.Name)) { $defects += "$($r.Name): duplicate ceiling row" }
+    $seen[$r.Name] = $true
+    if ($r.Kind -ne 'target' -and $r.Kind -ne 'ratchet') {
+      $defects += "$($r.Name): Kind '$($r.Kind)' is not one of target/ratchet"
+      continue
+    }
+    if ($Targets.ContainsKey($r.Name)) {
+      if ($r.Kind -ne 'target') { $defects += "$($r.Name): the lowered-targets pin asserts this row's Bytes as a trim target, but the table marks it Kind '$($r.Kind)'" }
+      if ($r.Bytes -ne [int]$Targets[$r.Name]) { $defects += "$($r.Name): Kind 'target' but Bytes $($r.Bytes) is not the pinned trim target $($Targets[$r.Name])" }
+    } else {
+      if ($r.Kind -eq 'target') { $defects += "$($r.Name): Kind 'target' but no lowered-targets literal asserts this ceiling ($($r.Bytes))" }
+      if ($targetValues -contains $r.Bytes) { $defects += "$($r.Name): Bytes $($r.Bytes) is one of the pinned trim target values - a ratchet cannot masquerade as a target ceiling" }
+    }
+  }
+  foreach ($k in $Targets.Keys) {
+    if (-not $seen.ContainsKey($k)) { $defects += "$k : a lowered-targets literal names this row but the table records no row for it" }
+  }
+  if ($rows.Count -ne 11) { $defects += "parsed $($rows.Count) ceiling rows, expected the table's 11 entries" }
+  return $defects
+}
+
+Test-Script "playbook-ceilings: row-kind-vs-pin" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $harnessPath = (Resolve-Path -LiteralPath $HarnessSelfPath).Path
+  $harnessSource = [System.IO.File]::ReadAllText($harnessPath)
+  $literals = Get-LoweredTargetLiterals $harnessSource
+  if ($null -eq $literals) { throw "could not parse the lowered-targets pin's literal trim-target block out of $HarnessSelfPath - the row-kind agreement would be vacuous" }
+  if ($literals.Count -ne 6) { throw "expected the lowered-targets pin to assert 6 literal trim targets, parsed $($literals.Count)" }
+  $tablePath = (Resolve-Path -LiteralPath $PlaybookCeilingsScript).Path
+  $tableSource = [System.IO.File]::ReadAllText($tablePath)
+  $shipped = @(Get-RowKindDefects -Source $tableSource -Targets $literals)
+  if ($shipped.Count -gt 0) { throw "the ceiling table's Kind markers disagree with the lowered-targets pin:`n$($shipped -join "`n")" }
+  # The planted mutation control: the SAME predicate must turn RED on a copy whose developer.md
+  # (a pin-asserted trim target) is marked 'ratchet' instead.
+  $copy = Join-Path $env:TEMP ("fredo-ceil-kind-" + [Guid]::NewGuid().ToString('N') + ".ps1")
+  try {
+    Copy-Item -LiteralPath $PlaybookCeilingsScript -Destination $copy -Force
+    $content = [System.IO.File]::ReadAllText($copy)
+    $mutated = [regex]::Replace($content, "(Name\s*=\s*'developer\.md';\s*Bytes\s*=\s*\d+;\s*Kind\s*=\s*')target(')", '${1}ratchet${2}')
+    if ($mutated -eq $content) { throw "failed to flip developer.md's Kind to ratchet in the scratch copy - the planted control measured nothing" }
+    [System.IO.File]::WriteAllText($copy, $mutated)
+    $copySource = [System.IO.File]::ReadAllText($copy)
+    $flipped = @(Get-RowKindDefects -Source $copySource -Targets $literals)
+    if ($flipped.Count -eq 0) { throw "the Kind-vs-pin predicate stayed green on a copy with developer.md marked Kind='ratchet' - the pin cannot fail" }
+    $hit = @($flipped | Where-Object { $_ -match '^developer\.md:' })
+    if ($hit.Count -eq 0) { throw "the planted Kind flip was not named as a defect:`n$($flipped -join "`n")" }
+    $global:LASTEXITCODE = 0
+    return "Kind markers agree with the lowered-targets pin (6 targets / 5 ratchets derived); a flipped developer.md Kind reddens"
+  } finally {
+    Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# The new gate's own self-test: exit 0 AND the exact control-count literal. The gate reads the
+# plan, so the bare run belongs to the census; -SelfTest is the instrument-only check here.
+Test-Script "recorded-metric-cochange: selftest" {
+  $cochangeScript = ".opencode/scripts/check-recorded-metric-cochange.ps1"
+  if (-not (Test-Path -LiteralPath $cochangeScript)) { throw "gate missing: $cochangeScript" }
+  $out = & powershell -NoProfile -File $cochangeScript -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "recorded-metric-cochange self-test failed (exit $code): $text" }
+  if ($text -notmatch '(?m)^RESULT: CLEAN \(25 controls\)\s*$') { throw "recorded-metric-cochange must print 'RESULT: CLEAN (25 controls)': $text" }
+  return "recorded-metric-cochange self-test passes (25 controls)"
+}
+
+# The census must NAME the new child: a gate no entry point runs is documentation, not a lever.
+Test-Script "recorded-metric-cochange: census-names-child" {
+  $src = [System.IO.File]::ReadAllText(".opencode/scripts/check-plan-drivability.ps1")
+  if ($src -notmatch 'check-recorded-metric-cochange\.ps1') {
+    throw "the census no longer names check-recorded-metric-cochange.ps1 - the recorded-metric co-change gate is unreachable (one command, one exit code is the whole design)"
+  }
+  return "census composes the recorded-metric co-change gate"
 }
 
 # --- Shed-rule map (#3406 AC3): ONE predicate per arm, driven by its planted control ---
