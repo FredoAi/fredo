@@ -112,6 +112,8 @@ Scenario: <one behavior, one line>
 
 **Split rule (I/E/S fail — do not skip):** the pipeline is **single-issue** — sub-issues are removed by design and the Architect decomposes a spec into capsules on ONE issue, so an oversized backlog can never be split downstream. Propose an **N-way SPIDR split**, get the human's approval, and create **N** backlog issues (each INVEST-clean, each with its own revision linkage). Never create one multi-feature issue. See `playbooks/product-owner.md` step 1b.
 
+**When a `## Scope Override` is recorded, the `S` row NAMES the override** (the honest total is stated once, on the override's own line) rather than restating a story-point figure, so a later size correction touches one line and cannot leave the body asserting two totals (G-684).
+
 ---
 
 ## Scope Override
