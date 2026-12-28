@@ -6,6 +6,12 @@
   that cannot be driven as written: obvious placeholders, an empty evidence cell,
   or no QA table at all. Run before `transition planning -> implementation`.
 
+  It composes THREE child gates, so the planning exit has ONE entry point and ONE
+  merged verdict: the UI-surface gate (`check-ui-surface-declared.ps1`), the a11y-row
+  gate (`check-a11y-rows-declared.ps1`) and the recorded-metric co-change gate
+  (`check-recorded-metric-cochange.ps1`). A child process is not a shell-command
+  grant, so `opencode.json` is unchanged.
+
 .PARAMETER Issue
   Read `.opencode/tmp/<Issue>/triage.md`.
 
@@ -659,6 +665,31 @@ if ($a11yCode -eq 2) {
 }
 if ($a11yCode -ne 0) {
   $problems += "the a11y-row gate refused (see the a11y-row PROBLEM lines above)"
+}
+
+# ST-5 (spec #3612): the recorded-metric co-change gate runs as a THIRD child of this census,
+# mirroring the a11y-row block above - ONE entry point, ONE merged verdict. No new permission
+# grant: a child process is not a shell-command grant, and opencode.json is human-owned.
+$cochangeScript = Join-Path $PSScriptRoot "check-recorded-metric-cochange.ps1"
+if (-not (Test-Path -LiteralPath $cochangeScript)) {
+  Write-Output "PROBLEM: the recorded-metric co-change gate is missing ($cochangeScript) - the planning exit cannot judge the recorded-metric co-change"
+  if ($WarnOnly) { Write-Output "RESULT: WARN (omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: NOT DRIVABLE"; exit 2
+}
+$cochangeArgs = @()
+if ($WarnOnly) { $cochangeArgs += '-WarnOnly' }
+if ($File) { $cochangeArgs += @('-File', $File) } elseif ($Issue -gt 0) { $cochangeArgs += @('-Issue', [string]$Issue) }
+$cochangeOut = & powershell -NoProfile -File $cochangeScript @cochangeArgs 2>&1
+$cochangeCode = $LASTEXITCODE
+foreach ($line in @($cochangeOut)) { Write-Output ([string]$line) }
+if ($cochangeCode -eq 2) {
+  # "could not run" must NEVER read as a refusal (1) or as clean (0) - exit 2 propagates.
+  if ($WarnOnly) { Write-Output "RESULT: WARN (the recorded-metric co-change gate could not run; omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: ERROR (the recorded-metric co-change gate could not run)"
+  exit 2
+}
+if ($cochangeCode -ne 0) {
+  $problems += "the recorded-metric co-change gate refused (see the recorded-metric co-change PROBLEM lines above)"
 }
 
 if ($problems.Count -eq 0) {

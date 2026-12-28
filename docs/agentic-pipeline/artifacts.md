@@ -144,7 +144,7 @@ The plan is one comment per feature, structured per-agent. Each `##` section is 
 ## Software Architect
 <!-- subsection order + the two number markers: docs/agentic-pipeline/templates/triage-plan-template.md
      (the ONE declaration - do not restate the subsection list here) -->
-- [ ] Sub-task 1: <intent + non-goals + EARS # + files>
+- [ ] Sub-task 1: <intent + non-goals + EARS # + **Files owned:** <paths>>
 
 ## UI/UX Expert
 ### Design Assets (or "N/A")
@@ -162,7 +162,7 @@ The plan is one comment per feature, structured per-agent. Each `##` section is 
 
 ### Implementation checklist (the work list)
 
-There are **no sub-issues and no tester issue** — `generate-work` was removed (PO decision). The plan's `### Sub-issue Decomposition` `- [ ]` lines ARE the work list: each line carries intent (goal + why), non-goals, the EARS requirement IDs it satisfies, and the files it owns. Developers work these checklist items directly on the feature's `spec/<N>` branch (worktree detached at its tip, per the [developer playbook](playbooks/developer.md)) and each reports via a per-developer `## Developer <ST-id> — verification` comment on the **feature** issue.
+There are **no sub-issues and no tester issue** — `generate-work` was removed (PO decision). The plan's `### Sub-issue Decomposition` `- [ ]` lines ARE the work list: each line carries intent (goal + why), non-goals, the EARS requirement IDs it satisfies, and its `Files owned:` list. Developers work these checklist items directly on the feature's `spec/<N>` branch (worktree detached at its tip, per the [developer playbook](playbooks/developer.md)) and each reports via a per-developer `## Developer <ST-id> — verification` comment on the **feature** issue.
 
 ### Timeline comments (the issue narrative)
 

@@ -15,7 +15,7 @@
   .worktrees/<N> checkout. Playbooks are read at <Root>/docs/agentic-pipeline/playbooks.
 
 .PARAMETER SelfTest
-  Run the 21 built-in controls and exit 0 when they pass.
+  Run the 25 built-in controls and exit 0 when they pass.
 
 .EXITCODES
   0 = every playbook within its ceiling (or -SelfTest clean)
@@ -81,7 +81,7 @@ $ErrorActionPreference = 'Stop'
 # playbook and left its row at 23274 (the base tree fails the playbook-trim suite's ratchet check
 # with delta=-117 at the tip this landing descends from). The row is refreshed to the size the tree
 # actually carries, so the table's own contract - the five ratchets record their measured size,
-# delta=0 at this stamp - holds again. No row was added or removed, so the 21 derived controls are
+# delta=0 at this stamp - holds again. No row was added or removed, so the 25 derived controls are
 # unchanged.
 #   curator.md             23274 -> 23157  (-117; measured 23157 - inherited-row refresh)
 # Single-row re-cut (#3596 ST-6, the successor of the stamp above): the batched family-pass dispatch
@@ -90,31 +90,48 @@ $ErrorActionPreference = 'Stop'
 # playbook (it is a #3415 trim TARGET, so its ceiling is unchanged; the six lowered targets are
 # untouched).
 #   curator.md             23157 -> 24102  (+945; measured 24102 - batched family-pass dispatch guidance)
+# Row-kind marker + pointer sentence (#3612 ST-3, the successor of the stamp above): every row gained
+# a `Kind` marker (the THIRD key, after Bytes) - six Kind='target', five Kind='ratchet' - read by the
+# checker (validation + remedy routing) and by a human choosing the remedy. The software-architect.md
+# TRIM TARGET row is UNCHANGED (Bytes stays 40000): the pointer sentence added to that playbook moved
+# only its MEASURED size, disclosed below. No row was added or removed, so the eleven rows stand, the
+# five ratchets still measure their recorded value (delta=0) here, and the derived control count
+# re-cuts 21 -> 25 (four new controls: kind-target-remedy, kind-ratchet-remedy, kind-absent-fail-closed,
+# kind-unknown-fail-closed).
+#   $MeasuredAt            5dfdfac9 -> 8a2edb24  (this landing's BASE - the last commit whose playbooks
+#                          are byte-identical to the table that preceded this edit; the re-cut and the
+#                          playbook edit are ONE commit, so the stamp names the base, never itself)
+#   software-architect.md  39298 -> 39522  (+224; measured 39522 - the G-675 pointer sentence; TARGET unchanged)
 # THE STAMP MOVED IN THE SAME COMMIT AS THE PLAYBOOK EDIT (G-675: the check reads the table and the
 # tree together). The documented rule stamps the commit that carried the playbook change; a commit
 # cannot name itself, so where the edit and the re-cut are ONE commit the stamp names this landing's
 # BASE - the last commit whose playbooks were byte-identical to the table that preceded it (the
 # diff receipt then shows exactly what moved).
-# The SIX trimmed rows record their TARGET (the AC), so a regrowth inside the target still
-# reddens nothing below it but any growth past it does; the five ratchets record their measured
-# size, so delta=0 at this stamp and any unrecorded edit reddens.
+# Each row carries a MACHINE-READABLE KIND marker: the `Kind` key, the THIRD key of every row
+# (after Name and Bytes), one of { target, ratchet } - so a reader never has to infer the kind
+# from this comment. The SIX trimmed rows record Kind='target' (their TARGET is the AC), so a
+# regrowth inside the target still reddens nothing below it but any growth past it does; the five
+# ratchets record Kind='ratchet' (their measured size), so delta=0 at this stamp and any
+# unrecorded edit reddens. The checker prints `KINDS target=6 ratchet=5`, routes the per-violation
+# REMEDY line FROM the marker, and is FAIL-CLOSED (exit 2) when a row's Kind is absent, empty or
+# outside { target, ratchet }.
 # Re-cut: change the rows the landing moved plus the MeasuredAt stamp, in a diff that names each
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '5dfdfac9347c80c3e764929fc5d41d905f19feee'
+$MeasuredAt = '8a2edb24cf5438f70fa047f61b9b9fc82aa4ee63'
 $Ceilings = @(
-  @{ Name = 'auditor.md';            Bytes = 40000 },
-  @{ Name = 'curator.md';            Bytes = 24102 },
-  @{ Name = 'developer.md';          Bytes = 30000 },
-  @{ Name = 'machinist.md';          Bytes = 36387 },
-  @{ Name = 'orchestrator.md';       Bytes = 40000 },
-  @{ Name = 'product-owner.md';      Bytes = 17702 },
-  @{ Name = 'qa-expert.md';          Bytes = 40000 },
-  @{ Name = 'software-architect.md'; Bytes = 40000 },
-  @{ Name = 'tester.md';             Bytes = 40000 },
-  @{ Name = 'toolsmith.md';          Bytes = 16562 },
-  @{ Name = 'ui-ux-expert.md';       Bytes = 24149 }
+  @{ Name = 'auditor.md';            Bytes = 40000; Kind = 'target' },
+  @{ Name = 'curator.md';            Bytes = 24102; Kind = 'ratchet' },
+  @{ Name = 'developer.md';          Bytes = 30000; Kind = 'target' },
+  @{ Name = 'machinist.md';          Bytes = 36387; Kind = 'ratchet' },
+  @{ Name = 'orchestrator.md';       Bytes = 40000; Kind = 'target' },
+  @{ Name = 'product-owner.md';      Bytes = 17702; Kind = 'ratchet' },
+  @{ Name = 'qa-expert.md';          Bytes = 40000; Kind = 'target' },
+  @{ Name = 'software-architect.md'; Bytes = 40000; Kind = 'target' },
+  @{ Name = 'tester.md';             Bytes = 40000; Kind = 'target' },
+  @{ Name = 'toolsmith.md';          Bytes = 16562; Kind = 'ratchet' },
+  @{ Name = 'ui-ux-expert.md';       Bytes = 24149; Kind = 'ratchet' }
 )
 $Excluded = @('references.md')   # the curated STORE: grows each curation pass
 
@@ -142,6 +159,18 @@ function Get-CeilingResult {
   }
   if ([string]::IsNullOrWhiteSpace($MeasuredAt)) {
     $problems.Add("the ceiling table is unstamped (empty MeasuredAt; an un-stamped table is not a record)")
+  }
+  # Row-KIND validation (AC3): the marker is REQUIRED and its vocabulary is closed. A row whose
+  # Kind is absent, empty or outside { target, ratchet } cannot be remedy-routed, so the checker is
+  # FAIL-CLOSED - never a pass and never the wrong (opposite) remedy. The counts are DERIVED from
+  # the rows, never hand-written, and reported on the KINDS line.
+  $kindTargets = 0
+  $kindRatchets = 0
+  foreach ($entry in $entries) {
+    $kindStr = if ($null -eq $entry.Kind) { '' } else { [string]$entry.Kind }
+    if ($kindStr -eq 'target') { $kindTargets++ }
+    elseif ($kindStr -eq 'ratchet') { $kindRatchets++ }
+    else { $problems.Add("row $([string]$entry.Name) carries Kind '$kindStr' (allowed: target, ratchet)") }
   }
   if (-not (Test-Path -LiteralPath $playbookDir)) {
     $problems.Add("playbook directory not found: $playbookDir")
@@ -199,6 +228,12 @@ function Get-CeilingResult {
       $delta = $len - $ceiling
       if ($len -gt $ceiling) {
         $violationRows.Add("VIOLATION $name bytes=$len ceiling=$ceiling delta=+$delta")
+        $rowKind = if ($null -eq $entry.Kind) { '' } else { [string]$entry.Kind }
+        if ($rowKind -eq 'ratchet') {
+          $violationRows.Add("REMEDY $name kind=ratchet re-cut-to=$len :: the row records a measurement; re-cut the ROW to the measured size and move `$MeasuredAt in the same landing")
+        } else {
+          $violationRows.Add("REMEDY $name kind=target trim-to=$ceiling :: the row is a PIN-ASSERTED literal; raising it is refused - trim the FILE")
+        }
       } else {
         $measuredRows.Add("MEASURED $name bytes=$len ceiling=$ceiling delta=$delta")
       }
@@ -212,6 +247,7 @@ function Get-CeilingResult {
   # positive-presence fail-closed problem above - the exclusion is not a subtraction.
   $tableLine = "TABLE measuredAt=$MeasuredAt entries=$($entries.Count) ondisk=$($governedOnDisk.Count) compared=$compared excluded=$(@($Excluded) -join ',')"
   $lines.Add($tableLine)
+  $lines.Add("KINDS target=$kindTargets ratchet=$kindRatchets")
 
   if ($problems.Count -gt 0) {
     foreach ($p in $problems) { $lines.Add("PROBLEM: $p") }
@@ -262,9 +298,9 @@ if ($SelfTest) {
   function Report-Control {
     param([int]$K, [string]$Name, [bool]$Pass, [string]$Detail)
     if ($Pass) {
-      Write-Output ("CONTROL {0}/21 {1} PASS ({2})" -f $K, $Name, $Detail)
+      Write-Output ("CONTROL {0}/25 {1} PASS ({2})" -f $K, $Name, $Detail)
     } else {
-      Write-Output ("CONTROL {0}/21 {1} FAIL ({2})" -f $K, $Name, $Detail)
+      Write-Output ("CONTROL {0}/25 {1} FAIL ({2})" -f $K, $Name, $Detail)
       $script:fail++
     }
   }
@@ -428,11 +464,85 @@ if ($SelfTest) {
     Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
   }
 
+  # C22 - a grown TARGET row routes the TRIM remedy (AC3: the remedy is chosen FROM the marker).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $targetRow = @($script:Ceilings | Where-Object { $_.Kind -eq 'target' })[0]
+      $name = [string]$targetRow.Name
+      $ceiling = [long]$targetRow.Bytes
+      $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') $name
+      New-FileOfBytes -Path $target -Length ($ceiling + 1)
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      $expect = "REMEDY $name kind=target trim-to=$ceiling :: the row is a PIN-ASSERTED literal; raising it is refused - trim the FILE"
+      $ok = ($r.ExitCode -eq 1) -and ($text -match [regex]::Escape($expect))
+      Report-Control -K 22 -Name 'kind-target-remedy' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 22 -Name 'kind-target-remedy' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C23 - a grown RATCHET row routes the RE-CUT remedy (the marker picks the remedy, not the prose).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $ratchetRow = @($script:Ceilings | Where-Object { $_.Kind -eq 'ratchet' })[0]
+      $name = [string]$ratchetRow.Name
+      $ceiling = [long]$ratchetRow.Bytes
+      $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') $name
+      New-FileOfBytes -Path $target -Length ($ceiling + 1)
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      $expect = "REMEDY $name kind=ratchet re-cut-to=$($ceiling + 1) :: the row records a measurement; re-cut the ROW to the measured size and move `$MeasuredAt in the same landing"
+      $ok = ($r.ExitCode -eq 1) -and ($text -match [regex]::Escape($expect))
+      Report-Control -K 23 -Name 'kind-ratchet-remedy' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 23 -Name 'kind-ratchet-remedy' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C24 - a row with NO Kind key -> exit 2 naming it (the marker is REQUIRED; absent is not a default).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = [string]@($script:Ceilings)[0].Name
+      $rows = @()
+      $i = 0
+      foreach ($e in @($script:Ceilings)) {
+        if ($i -eq 0) { $rows += @{ Name = [string]$e.Name; Bytes = [long]$e.Bytes } }
+        else { $rows += @{ Name = [string]$e.Name; Bytes = [long]$e.Bytes; Kind = [string]$e.Kind } }
+        $i++
+      }
+      $r = Get-CeilingResult -Root $tree -Ceilings $rows -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      $expect = "PROBLEM: row $first carries Kind '' (allowed: target, ratchet)"
+      $ok = ($r.ExitCode -eq 2) -and ($text -match [regex]::Escape($expect))
+      Report-Control -K 24 -Name 'kind-absent-fail-closed' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 24 -Name 'kind-absent-fail-closed' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C25 - a row with Kind outside { target, ratchet } -> exit 2 naming it (the vocabulary is closed).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = [string]@($script:Ceilings)[0].Name
+      $rows = @()
+      $i = 0
+      foreach ($e in @($script:Ceilings)) {
+        $k = if ($i -eq 0) { 'bogus' } else { [string]$e.Kind }
+        $rows += @{ Name = [string]$e.Name; Bytes = [long]$e.Bytes; Kind = $k }
+        $i++
+      }
+      $r = Get-CeilingResult -Root $tree -Ceilings $rows -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      $expect = "PROBLEM: row $first carries Kind 'bogus' (allowed: target, ratchet)"
+      $ok = ($r.ExitCode -eq 2) -and ($text -match [regex]::Escape($expect))
+      Report-Control -K 25 -Name 'kind-unknown-fail-closed' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 25 -Name 'kind-unknown-fail-closed' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
   if ($script:fail -gt 0) {
     Write-Output "RESULT: FAILED ($($script:fail) control(s) did not pass)"
     exit 1
   }
-  Write-Output "RESULT: CLEAN (21 controls)"
+  Write-Output "RESULT: CLEAN (25 controls)"
   exit 0
 }
 
