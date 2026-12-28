@@ -156,7 +156,11 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `run-exitcode.ps1` is granted to this role in the bare `powershell -File ...` form only: the
   `-NoProfile -File` spelling is denied (measured #3471; the same parity gap as #3433 item 4). Drop
   the flag and use the granted spelling; the wrapper's `EXITCODE=<n>` line is the receipt. The
-  permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note.
+  permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note. The
+  wrapper's inner `-Command` text is tested by the same chain rules, so spell it WITHOUT the call
+  operator: a bare `powershell -NoProfile -File .opencode/scripts/<gate>.ps1` runs, while `& '<path>'`
+  is refused whole by the `*&*` rule however it is quoted. A brief's copy-paste block carries the
+  operator-free form (measured this round on every gate brief; #3612).
 - **G-677 (a wave-boundary red that belongs to the sequencing).** A wave whose tip holds definitions
   no production code reaches cannot be green: the tree emits a build diagnostic, and the validation
   harness folds build diagnostics into the stream it parses, so the whole run reddens and the reported

@@ -111,7 +111,11 @@ denial, replaced the body with a separator-free equivalent and disclosed the cha
 hit the same wall with `git -C <path>` (the verb-prefixed grants do not match it; set the working
 directory instead) and with a `--jq` filter containing a pipe (use an index or slice projection).
 Prefer a separator-free spelling or a script file the brief names, and read a bare denial as a rule
-match before escalating it as a missing grant.
+match before escalating it as a missing grant. One spelling that keeps recurring: the exit-code
+wrapper's quoted `-Command` body is tested by the same rules as the outer command, so a brief writes
+the inner gate loader with no call operator — `powershell -NoProfile -File .opencode/scripts/<gate>.ps1`
+— and never the `&`-prefixed form, which a `*&*` deny rejects whole while the quoting makes it look
+safe (#3612: every capsule needed the workaround).
 
 **Name the assertion, never a report of the set (G-530).** When a capsule must preserve an enumerated
 set, the verification step names the committed assertion that encodes the set plus its expected
