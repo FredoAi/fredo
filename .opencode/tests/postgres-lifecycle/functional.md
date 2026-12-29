@@ -413,3 +413,101 @@ ran with the env vars UNSET.
 - [ ] **N-3180 (non-functional):** every leg time-bounded (no unbounded wait, no hang — G-263);
   `cargo check --locked` zero warnings and `pnpm --filter @fredo/ui build` clean (record = CI on the
   tested head SHA); nothing left running after `-Action Down` (0 `postgres.exe`).
+
+---
+
+## Spec #3551 — stale/malformed `postmaster.pid` recovery at the start choke point
+
+> Seeded at triage for Spec #3551 (plan rows Q-7…Q-13; regression Q-14 in `regression.md`).
+> **Verification policy: static** — every case is a committed Rust inline seam test (`cargo test`,
+> package `fredo`, lib `fredo_lib`) or a `run-exitcode.ps1` structural leg; no running cluster is
+> driven (a boot-to-ready leg is out of scope for this slice's declared policy — the plan states the
+> limitation). **Prerequisites:** run from the repo root at the tested `spec/3551` head SHA.
+> **Binding names:** `sweep::POSTMASTER_PID_FILENAME` (`postmaster.pid`),
+> `sweep::POSTMASTER_PID_STALE_PREFIX` (`postmaster.pid.stale-`), `sweep::StalePidReason { DeadPid, ReusedPid, Malformed }`,
+> `sweep::PostmasterPidRecovery { Absent, Reclaimed(u32), Quarantined(StalePidReason) }`,
+> `sweep::PostmasterPidError { path, detail }` (Display: `the stale PostgreSQL lock file {path} could not be quarantined ({detail}); close any process holding it or remove it, then restart Fredo`),
+> `sweep::recover_postmaster_pid_file[_with]`, `runtime::parse_postmaster_pid`; retired:
+> `sweep_postmaster_pid_file[_with]`. A `cargo test` filter reporting `0 passed` is a FAIL.
+> **Fixture root:** `tempfile::tempdir()` per test (in-test, no committed fixture file).
+
+- [ ] **F-29 (R-3 / Q-7, seam) — dead PID → `Quarantined(DeadPid)`, file renamed, no kill.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::dead_pid_is_quarantined_without_kill`.
+  - **Expected:** PASS — `postmaster.pid` `"4000000\n"`, image closure `|_| None` →
+    `Ok(Quarantined(DeadPid))`; `recorded_kills()` empty; `postmaster.pid` gone;
+    `postmaster.pid.stale-1700000000` holds the original bytes.
+  - **FAIL:** file still at `postmaster.pid` (pre-fix `sweep_postmaster_pid_file_with` returned `None`
+    and left it); a kill; wrong reason; wrong quarantine name.
+  - **Edge:** target name taken → `-1`/`-2` suffix (no overwrite); trailing spaces/CRLF first line;
+    `Some("")` → `ReusedPid`.
+
+- [ ] **F-30 (R-3 / Q-8, structural) — recovery is wired at both production call sites; the retired symbol is gone.**
+  - **Data / command:** (a) `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/applications/pg_supervisor/runtime.rs -Pattern 'recover_postmaster_pid_file\(').Count -eq 1) { exit 0 } else { exit 1 }"`;
+    (b) `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/applications/pg_supervisor/state.rs -Pattern 'recover_postmaster_pid_file\(').Count -eq 1) { exit 0 } else { exit 1 }"`;
+    (c) `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path 'apps/tauri/src-tauri/src/applications/pg_supervisor/*.rs' -Pattern 'sweep_postmaster_pid_file').Count -eq 0) { exit 0 } else { exit 1 }"`;
+    then read 10 lines of context around each hit.
+  - **Expected:** all three `EXITCODE=0`; the `runtime.rs` hit is inside `PgRuntime::start` AFTER
+    `force_start_fail()` and BEFORE `run_bounded(PG_START_BOUND, "pg.start", …)`; the `state.rs` hit
+    is in `bootstrap` inside the `Ok(lock)` arm AFTER `PgDataDirLock::acquire` and `sweep_orphan`;
+    zero `sweep_postmaster_pid_file` hits in `pg_supervisor/*.rs`.
+  - **FAIL:** a call site absent (pre-fix: 0 hits), duplicated (count ≥2), the retired symbol survives
+    (pre-fix: 10 hits), the `start()` call placed after `pg.start`, or the `bootstrap` call before
+    the lock.
+
+- [ ] **F-31 (R-4 / Q-9, seam) — live `postgres.exe` PID → reclaimed (kill + quarantine).**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::live_postgres_pid_is_reclaimed_and_quarantined`.
+  - **Expected:** PASS — `"5150\n"`, image `Some("POSTGRES.EXE")` → `Ok(Reclaimed(5150))`,
+    `recorded_kills() == vec![5150]`, original gone, `postmaster.pid.stale-1700000000` present with
+    the original bytes.
+  - **FAIL:** `Reclaimed` not returned; kill closure not called; file left behind (pre-fix returned
+    `Some(5150)` and left the file).
+  - **Edge:** `  Postgres.Exe  ` still reclaimed; `postgresql.exe`/`postgres`/`postgres.exe.bak` →
+    `ReusedPid`, no kill.
+
+- [ ] **F-32 (R-4 / Q-10, seam) — reused PID (live non-postgres image) → no kill, quarantined.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::reused_pid_is_quarantined_without_kill`.
+  - **Expected:** PASS — `"31337\n"`, image `Some("notepad.exe")` → `Ok(Quarantined(ReusedPid))`;
+    `recorded_kills()` empty; original gone; quarantine file present.
+  - **FAIL:** the kill closure is called; reason `DeadPid`; file stays (pre-fix returned `None` and
+    left it).
+  - **Edge:** `Some("")`, `Some("   ")`, `Some("postgresql.exe")`, `Some("notpostgres.exe")`,
+    `Some("postgres")` all → `ReusedPid`, no kill.
+
+- [ ] **F-33 (R-5 / Q-11, seam) — malformed / unreadable pid file → `Quarantined(Malformed)`.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::malformed_or_unreadable_pid_file_is_quarantined`.
+  - **Expected:** PASS — each of `"not-a-pid\n"`, `""`, `"   \n"`, `"-1\n"`, `"0x10\n"`, `"12abc\n"`
+    → `Ok(Quarantined(Malformed))`, no kill, original gone, quarantine file holds the original bytes;
+    a DIRECTORY named `postmaster.pid` (unreadable) → `Ok(Quarantined(Malformed))`, no kill.
+  - **FAIL:** `Absent` returned (pre-fix collapsed malformed to `None` and left the file); an `Err`
+    (hard-failed boot — the AC5 defect); file left behind; a kill.
+  - **Edge:** valid pid on line 1 + garbage on line 2 still parses; `"0042"` → 42;
+    `"4294967296"` → `Malformed`.
+
+- [ ] **F-34 (R-5 / Q-12, seam) — quarantine rename failure → `PostmasterPidError` with path + remedy.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::quarantine_failure_surfaces_postmaster_pid_error`;
+    plus `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/applications/pg_supervisor/state.rs -Pattern 'Bootstrap::Failed\(structured_error\(').Count -eq 2) { exit 0 } else { exit 1 }"` then read both lines.
+  - **Fixture (Windows):** write `postmaster.pid` `"4000000\n"`, hold it open with
+    `std::fs::OpenOptions::new().read(true).share_mode(1)` (`FILE_SHARE_READ` only — no delete share)
+    so the read succeeds and the rename fails; call
+    `recover_postmaster_pid_file_with(dir, |_| None, record_kill, 1_700_000_000)`.
+  - **Expected:** PASS — `Err(e)` with `PostmasterPidError { path, detail }`; `path ==
+    dir.join(POSTMASTER_PID_FILENAME)`; `detail` non-empty; `Display` contains the path,
+    `could not be quarantined`, and `close any process holding it or remove it, then restart Fredo`;
+    no kill; `postmaster.pid` still present; no `postmaster.pid.stale-*`. Structural: `EXITCODE=0`
+    (two `Bootstrap::Failed(structured_error(` arms, one is the `"sweep"` arm).
+  - **FAIL:** `Ok(_)` returned (rename error swallowed — silent boot failure); chain lacks
+    `PostmasterPidError`; Display lacks path or remedy; file deleted; `"sweep"` arm absent.
+  - **Edge:** drop the handle and re-run → `Quarantined(DeadPid)`; the `"lock"` arm unchanged.
+
+- [ ] **F-35 (R-3 / R-5 / Q-13, seam) — one shared first-line parse rule (`parse_postmaster_pid`) + `read_postmaster_pid` parity.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo parse_postmaster_pid`;
+    plus `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/applications/pg_supervisor/runtime.rs -Pattern 'parse_postmaster_pid\(').Count -ge 2) { exit 0 } else { exit 1 }"`.
+  - **Expected:** PASS — `"4242\n"` → `Some(4242)`, `"  4242  \r\n"` → `Some(4242)`, `"0042"` →
+    `Some(42)`, and `"not-a-pid\n"`, `""`, `"12abc"`, `"-1"`, `"0x10"`, `"4294967296"` → `None`; the
+    temp-dir parity leg `read_postmaster_pid(dir) == parse_postmaster_pid(contents)`; `EXITCODE=0`
+    (≥2 hits in `runtime.rs`) and the quoted `read_postmaster_pid` body calls `parse_postmaster_pid`
+    (pre-fix parses inline — 0 hits).
+  - **FAIL:** parity disagrees; parse rules drift; `read_postmaster_pid` keeps its own inline parse
+    (count 1 = definition only).
+  - **Edge:** garbage on line 2 ignored; `u32::MAX` parses; the `postmaster_pid()` / `stop_bounded` /
+    `Drop` callers keep the `Option<u32>` contract.
