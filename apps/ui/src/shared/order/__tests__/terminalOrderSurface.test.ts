@@ -14,7 +14,7 @@
  *     `adapterBridge.invoke` and the durable adapter; the suite supplies the PTY's
  *     answer and the store's counts. Every arm asserts what reached the PTY (or
  *     that nothing did) and what the record settled to.
- *  3. **The AC6 digest pin.** Seven artifacts compared against a baseline MEASURED
+ *  3. **The AC6 digest pin.** Six artifacts compared against a baseline MEASURED
  *     by this author on the pristine tree (`main @ b1032e7`) — the QA role holds no
  *     hashing verb, so it cannot take this baseline and a plan claiming it had
  *     would be false. The seven files were verified content-identical to
@@ -1027,9 +1027,9 @@ describe('terminalOrderSurface — AC6: the #3289 exemption and the declared ord
 const REPO_ROOT = resolve(__dirname, '../../../../../..');
 
 /**
- * The seven artifacts whose bytes must not move (REQ-W20/W21), with the digest
+ * The six artifacts whose bytes must not move (REQ-W20/W21), with the digest
  * MEASURED on the pristine tree at `main @ b1032e7` (verified content-identical
- * there with `git diff --stat b1032e7 -- <the seven paths>`, which printed
+ * there with `git diff --stat b1032e7 -- <the six paths>`, which printed
  * nothing). Normalisation: CRLF→LF, then SHA-256 over UTF-8 — so a line-ending
  * churn is not read as a capability change, and this is stated rather than
  * assumed.
@@ -1084,10 +1084,17 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'f30afa40f4d494e551879ee1304d36e829bc0e2dc945046d0486abf0e7b3ddb8',
   },
   {
-    path: 'apps/tauri/src-tauri/capabilities/overlay-commands.json',
-    sha256: 'dabe8c034ad227aeb9fa33d82daab91b262f50cff9a72939e8c8770db112d0cb',
-  },
-  {
+    // Re-cut 2026-12-29 (Spec #3563 ST-1/ST-2 — the superseded #3383
+    // companion-overlay window class is retired): `8a566637...8c3f1` ->
+    // `e874db05...ad32b`. ST-1 removed the `companion_overlay_ready` manifest
+    // entry, the `overlay_only` exemption and its assertions, and ST-2 re-cut the
+    // capability guard around the four-file capability set, so this WHOLE-FILE
+    // freeze reddened on that legitimate retirement alone. No NEW command,
+    // capability or permission was added (the overlay command and its grant were
+    // removed), and every other baseline compares green in the same run. Digest
+    // re-measured in the #3563 ST-5 worktree with this file's OWN normalisation
+    // (CRLF->LF, SHA-256 over UTF-8) — the test's own `digestOf()`.
+    //
     // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
     // folder's three commands): `1effe1db...88793` -> `8a566637...8c3f1`.
     // #3503 ST-1 registered THREE commands in this manifest array — the
@@ -1102,9 +1109,19 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // `2d024dc` (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4
     // file is in this artifact's change set.
     path: 'apps/tauri/src-tauri/src/runtime/command_manifest.rs',
-    sha256: '8a566637ca0244f228946f9de25849f9b900e13146173e2d6484322edbb8c3f1',
+    sha256: 'e874db052be4283a17cdca0a602213066aecc22084ca11cc0676a80ab17ad32b',
   },
   {
+    // Re-cut 2026-12-29 (Spec #3563 ST-1 — the superseded #3383 companion-overlay
+    // window class is retired): `55ed127b...1ce9c` -> `c4fa7ba2...fb27c`. ST-1
+    // deleted the `companion_overlay_ready` command registration (and its
+    // comment) from the `generate_handler![]` list, so this WHOLE-FILE freeze
+    // reddened on that legitimate removal alone — no command was added and no
+    // capability or permission moved (the other five baselines compare green in
+    // the same run). Digest re-measured in the #3563 ST-5 worktree with this
+    // file's OWN normalisation (CRLF->LF, SHA-256 over UTF-8, BOM preserved) —
+    // the test's own `digestOf()`.
+    //
     // Re-cut 2026-12-20 (Spec #3504 ST-4, landed at `37a8b5a` — the host
     // lifecycle hooks for the local backend): `95126278...1808b` ->
     // `55ed127b...1ce9c`. ST-4 legitimately edited lib.rs with the host-internal
@@ -1200,7 +1217,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: '55ed127ba35f1ad92f56ba6a7ca91ee50d411e69e953d1c333323926c4b1ce9c',
+    sha256: 'c4fa7ba20f8ff10c817163f5083fd1b0dd222e1cb189683ecac9c34dbadfb27c',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what
@@ -1219,7 +1236,7 @@ function digestOf(relativePath: string): string {
 
 describe('terminalOrderSurface — AC6: the permission/capability/command surface is BYTE-UNCHANGED', () => {
   it('the repository root resolves and holds the pinned tree', () => {
-    // A wrong root must fail LOUDLY here rather than producing seven confident
+    // A wrong root must fail LOUDLY here rather than producing six confident
     // digests of files that are not the product's.
     expect(existsSync(join(REPO_ROOT, 'apps/tauri/src-tauri/Cargo.toml'))).toBe(true);
     expect(existsSync(join(REPO_ROOT, 'apps/ui/src/shared/order/terminalOrderSurface.ts'))).toBe(
@@ -1228,7 +1245,7 @@ describe('terminalOrderSurface — AC6: the permission/capability/command surfac
     console.info(`[AC6 digest pin] root=${REPO_ROOT} artifacts=${PINNED_ARTIFACTS.length}`);
   });
 
-  it('each of the seven artifacts matches its declared baseline', () => {
+  it('each of the six artifacts matches its declared baseline', () => {
     for (const artifact of PINNED_ARTIFACTS) {
       const actual = digestOf(artifact.path);
       // The reading is printed so a failure names BOTH values, and so the receipt

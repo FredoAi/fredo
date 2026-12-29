@@ -26,12 +26,11 @@ import { act, cleanup, render, renderHook, waitFor } from '@testing-library/reac
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The `adapterBridge` mock must mirror every member the rendered tree reaches.
-// #3345 ST-6 added the synchronous window-identity reader, and #3383 ST-4's
-// `ThemeProvider` effect now calls `isCompanionOverlayWindow()` →
-// `readHostingWebviewId()` → `adapterBridge.getWindowLabel()` on every apply.
-// `null` is the shipped non-Tauri answer (jsdom has no injected Tauri label), so
-// the identity falls back to `?view=` and resolves `main` — this suite renders
-// the ordinary (non-overlay) window, so the opaque body paints as before.
+// #3345 ST-6 added the synchronous window-identity reader, and `getWindowLabel`
+// stays a member the tree reaches on this path. `null` is the shipped non-Tauri
+// answer (jsdom has no injected Tauri label), so the identity falls back to
+// `?view=` and resolves `main` — this suite renders the ordinary window, whose
+// opaque body `ThemeProvider` paints as before.
 const { invokeMock, listenMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   listenMock: vi.fn(),

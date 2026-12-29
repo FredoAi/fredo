@@ -25,9 +25,6 @@ vi.mock('@/applications/app-window', () => ({
 vi.mock('@/applications/app-window/InstalledAppHost', () => ({
   InstalledAppHost: () => <div data-testid="route-installed-app-host" />,
 }));
-vi.mock('@/applications/companion-overlay', () => ({
-  CompanionOverlayHost: () => <div data-testid="route-companion-overlay" />,
-}));
 
 import { Router } from '../Router';
 
@@ -87,7 +84,6 @@ describe('Router — standalone window routes (Spec #2955 ST-5)', () => {
     // The host route replaces the launcher and is not one of the other branches.
     expect(screen.queryByTestId('route-home')).toBeNull();
     expect(screen.queryByTestId('route-app-window')).toBeNull();
-    expect(screen.queryByTestId('route-companion-overlay')).toBeNull();
     expect(screen.queryByTestId('route-terminal')).toBeNull();
     expect(screen.queryByTestId('route-doom')).toBeNull();
   });
@@ -99,20 +95,5 @@ describe('Router — standalone window routes (Spec #2955 ST-5)', () => {
 
     expect(screen.getByTestId('route-app-window')).toBeTruthy();
     expect(screen.queryByTestId('route-installed-app-host')).toBeNull();
-  });
-
-  // ── Spec #3383 ST-4 — the companion overlay route ──────────────────────────
-  it('routes `?view=overlay` to the companion overlay host — NOT the launcher', () => {
-    setSearch('?view=overlay');
-
-    render(<Router />);
-
-    expect(screen.getByTestId('route-companion-overlay')).toBeTruthy();
-    // The overlay is a transparent host, never the launcher.
-    expect(screen.queryByTestId('route-home')).toBeNull();
-    // ...and it is not one of the three shipped window branches.
-    expect(screen.queryByTestId('route-terminal')).toBeNull();
-    expect(screen.queryByTestId('route-doom')).toBeNull();
-    expect(screen.queryByTestId('route-app-window')).toBeNull();
   });
 });
