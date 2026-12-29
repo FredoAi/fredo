@@ -11,18 +11,25 @@
  * `vi.mock` + `importOriginal` so the assertions can prove the component calls
  * it — while the wrapped implementation stays the REAL store write (the DOM
  * `data-selected`/`aria-checked` assertions observe the same-tick re-render).
+ *
+ * Spec #3556 ST-4 re-cut the mock seam (`settingsService.set` now resolves the
+ * `SettingsWriteResult` the component reads — `{ ok: true }`) and adds the
+ * section reset row, the `desktop-background-status` region and the write-result
+ * surfacing pins (QA Q-3, Q-8, Q-16).
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 vi.mock('../../../../settings', () => ({
   settingsService: {
     get: vi.fn().mockResolvedValue('none'),
-    set: vi.fn().mockResolvedValue(undefined),
+    set: vi.fn().mockResolvedValue({ ok: true }),
   },
 }));
 
@@ -34,6 +41,12 @@ vi.mock('../backgroundStore', async (importOriginal) => {
 import { BackgroundSettings } from '../BackgroundSettings';
 import { selectBackground, resetBackgroundStoreForTests } from '../backgroundStore';
 import { settingsService } from '../../../../settings';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_WRITE_FAIL_GLOBAL,
+  settingsWriteErrorText,
+} from '../../../../settings/useSettingsWrite';
 
 const selectBackgroundMock = selectBackground as unknown as ReturnType<typeof vi.fn>;
 const getMock = settingsService.get as ReturnType<typeof vi.fn>;
@@ -47,7 +60,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetBackgroundStoreForTests();
   getMock.mockResolvedValue('none');
-  setMock.mockResolvedValue(undefined);
+  setMock.mockResolvedValue({ ok: true });
+});
+
+// The G-275 forced-failure lever is a GLOBAL marker — swept after EVERY test,
+// not only inside the tests that set it (G-565).
+afterEach(() => {
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
 });
 
 describe('BackgroundSettings — Desktop Background chooser (ST-4)', () => {
@@ -312,5 +331,351 @@ describe('#3496 ST1-1 — the Desktop Background tile honours reduced motion (A1
     // the tile's class — deleting the `transition` prop, not just guarding it, goes RED.
     expect(compact).toContain('transition:border-color120ms,box-shadow120ms');
     expect(classes.some((cls) => compact.includes(`.${cls}{`))).toBe(true);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Spec #3556 ST-4 — section reset + status region + write-result surfacing   */
+/* (plan R-1.3 / R-1.4 / R-3.3 / R-3.4; QA Q-3, Q-8, Q-16)                    */
+/*                                                                            */
+/* The defect world these pins redden against: the shipped tree mounted NO    */
+/* reset control and NO `SettingsStatusRegion`, and `selectBackground`         */
+/* discarded the `SettingsWriteResult` inside a `catch` that could never fire  */
+/* (`settingsService.set` never rejects), so a failed write read as a silent   */
+/* success and no forced-failure lever was read.                              */
+/* -------------------------------------------------------------------------- */
+
+/** The forced-failure probe string (QA Required test data 2 shape). */
+const PROBE = 'forced settings write failure probe-3556';
+
+/** The G-275 lever hosts on `window`. */
+function leverWindow(): Record<string, unknown> {
+  return window as unknown as Record<string, unknown>;
+}
+
+/** The ONE section status region. */
+const statusRegion = (): HTMLElement => screen.getByTestId('desktop-background-status');
+
+/** `a` precedes `b` in document order. */
+function precedes(a: Element, b: Element): boolean {
+  return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+/** The group's content stack — the ONE element that holds the group's children. */
+function groupContentStack(): HTMLElement {
+  const parent = statusRegion().parentElement;
+  if (parent === null) throw new Error('status region has no parent element');
+  return parent;
+}
+
+describe('#3556 ST-4 — the section status region is mounted from first paint (R-3.4 / Q-8)', () => {
+  it('mounts desktop-background-status before any write: role=status, polite, atomic, empty, 1px clip-sized', () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    const region = statusRegion();
+    // Present on FIRST paint — never conditionally rendered, never unmounted.
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveAttribute('aria-atomic', 'true');
+    // Empty before any write (null/'' — the primitive renders '' for a null message).
+    expect(region).toBeEmptyDOMElement();
+
+    // Visually hidden but NOT `display: none` / `visibility: hidden` (both
+    // silence a live region): the primitive's absolute 1px clip box.
+    const style = getComputedStyle(region);
+    expect(style.position).toBe('absolute');
+    expect(style.width).toBe('1px');
+    expect(style.height).toBe('1px');
+    expect(style.overflow).toBe('hidden');
+    expect(style.display).not.toBe('none');
+    expect(style.visibility).not.toBe('hidden');
+  });
+
+  it('stays mounted and keeps exactly ONE status region after a write settles', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+
+    expect(screen.getAllByTestId('desktop-background-status')).toHaveLength(1);
+    expect(statusRegion()).toBeInTheDocument();
+  });
+});
+
+describe('#3556 ST-4 — the Desktop Background reset row (R-1.3 / R-1.4 / Q-3 / Q-16)', () => {
+  it('renders the defaults row hosting the text reset with the pinned label, LAST in the group', () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    const reset = screen.getByTestId('desktop-background-reset');
+    expect(reset).toHaveTextContent('Reset Desktop Background to None');
+    // The row copy (Copy appendix, verbatim).
+    expect(screen.getByText('Desktop Background defaults')).toBeInTheDocument();
+    expect(
+      screen.getByText('Restore the desktop background to its default (None).'),
+    ).toBeInTheDocument();
+
+    // LAST row of the group: after the licence notice and the motion-status
+    // line, and nothing but the status region follows it.
+    const attribution = screen.getByTestId('desktop-background-life-attribution');
+    const motionStatus = screen.getByTestId('desktop-background-motion-status');
+    expect(precedes(attribution, reset)).toBe(true);
+    expect(precedes(motionStatus, reset)).toBe(true);
+
+    const children = Array.from(groupContentStack().children);
+    const resetRow = children.find((child) => child.contains(reset));
+    expect(resetRow, 'the reset button sits inside a group child (its SettingsSettingRow)').toBeDefined();
+    expect(children[children.length - 1]).toBe(statusRegion());
+    expect(children[children.length - 2]).toBe(resetRow);
+    expect(precedes(motionStatus, reset)).toBe(true);
+  });
+
+  it('is disabled while the selection already IS the default, and enabled once it is not', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    expect(screen.getByTestId('desktop-background-reset')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(screen.getByTestId('desktop-background-reset')).toBeEnabled());
+  });
+
+  it('restores the default: writes none, marks option-none the ONE selected tile, reports Saved', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+    setMock.mockClear();
+
+    fireEvent.click(screen.getByTestId('desktop-background-reset'));
+
+    // The module store's synchronous select-and-notify lands on 'none'.
+    await waitFor(() =>
+      expect(screen.getByTestId('desktop-background-option-none')).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    );
+    expect(screen.getByTestId('desktop-background-option-none')).toHaveAttribute(
+      'data-selected',
+      'true',
+    );
+    const checked = screen
+      .getAllByRole('radio')
+      .filter((tile) => tile.getAttribute('aria-checked') === 'true');
+    expect(checked).toHaveLength(1);
+    expect(checked[0]).toBe(screen.getByTestId('desktop-background-option-none'));
+
+    // The default is written through the store's own `settingsService.set` path.
+    expect(setMock).toHaveBeenCalledWith('Fredo_desktop_background', 'none');
+
+    // The region reads Saved and the row's own feedback slot reads Saved.
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+    expect(statusRegion()).toHaveAttribute('role', 'status');
+    expect(screen.getByTestId('desktop-background-reset-feedback')).toHaveTextContent(
+      SETTINGS_SAVED_FEEDBACK,
+    );
+
+    // Q-16: no default reset is a destructive action — no alertdialog, no ack.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('desktop-background-reset-error')).toBeNull();
+
+    // The reset is now at its default → disabled again.
+    expect(screen.getByTestId('desktop-background-reset')).toBeDisabled();
+  });
+
+  it('never passes confirmLabel/acknowledgeLabel to the reset primitive (no confirmation dialog)', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/applications/home/components/background/BackgroundSettings.tsx'),
+      'utf8',
+    );
+    // The reset trigger's own element carries none of the confirm props.
+    const trigger = /<SettingsResetButton\b[\s\S]*?\/>/.exec(source)?.[0] ?? '';
+    expect(trigger).toContain('testId="desktop-background-reset"');
+    expect(trigger).not.toMatch(/confirmLabel|confirmMessage|acknowledgeLabel/);
+    // …and the section never mounts the destructive confirm primitive.
+    expect(source).not.toContain('SettingsDestructiveConfirm');
+  });
+});
+
+describe('#3556 ST-4 — write-result surfacing on tile selection (R-3.4 / Q-8)', () => {
+  it('reports Saving… in flight, then Saved on success (the real result, never optimistic)', async () => {
+    let settle: (value: { ok: true }) => void = () => {};
+    setMock.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: true }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+
+    // In flight: the region reads Saving… (and the tile already repainted —
+    // the synchronous store move is preserved).
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVING_FEEDBACK));
+    expect(screen.getByTestId('desktop-background-option-aurora')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+
+    settle({ ok: true });
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+    expect(statusRegion()).toHaveAttribute('role', 'status');
+  });
+
+  it('reports the failure verbatim with tone=alert when the forced-failure lever is set (R-3.3)', async () => {
+    renderWithChakra(<BackgroundSettings />);
+    leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL] = PROBE;
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent(settingsWriteErrorText(PROBE)),
+    );
+    // tone="alert" → assertive role=alert (never the polite Saved wording).
+    expect(statusRegion()).toHaveAttribute('role', 'alert');
+    expect(statusRegion()).toHaveAttribute('aria-live', 'assertive');
+    expect(statusRegion()).not.toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
+
+    // The lever short-circuits BEFORE the store moves — the selection did not
+    // move optimistically and nothing was written.
+    expect(screen.getByTestId('desktop-background-option-none')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
+  it('a later success clears the prior error and returns the region to tone=status (R-3.4)', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL] = PROBE;
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveAttribute('role', 'alert'));
+
+    delete leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL];
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+    expect(statusRegion()).toHaveAttribute('role', 'status');
+    expect(statusRegion()).toHaveAttribute('aria-live', 'polite');
+    expect(setMock).toHaveBeenCalledWith('Fredo_desktop_background', 'aurora');
+  });
+
+  it('reports a REAL failed write verbatim too (the result is never discarded)', async () => {
+    setMock.mockResolvedValue({ ok: false, error: PROBE });
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-mesh'));
+
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(settingsWriteErrorText(PROBE)));
+    expect(statusRegion()).toHaveAttribute('role', 'alert');
+    // A real failed write still moved the optimistic selection (the store has no
+    // rollback); the region is what tells the user the value did not persist.
+    expect(screen.getByTestId('desktop-background-option-mesh')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(setMock).toHaveBeenCalledWith('Fredo_desktop_background', 'mesh');
+  });
+});
+
+describe('#3556 ST-4 — the reset write outcome is attributed to the reset row (R-1.3 / R-3.3)', () => {
+  it('reports Saving… then Saved in the row feedback slot and the region on a successful reset', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    // First move off the default so the reset is enabled.
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+
+    let settle: (value: { ok: true }) => void = () => {};
+    setMock.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: true }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByTestId('desktop-background-reset'));
+
+    // In flight: the row's feedback slot and the region both read Saving….
+    await waitFor(() =>
+      expect(screen.getByTestId('desktop-background-reset-feedback')).toHaveTextContent(
+        SETTINGS_SAVING_FEEDBACK,
+      ),
+    );
+    expect(statusRegion()).toHaveTextContent(SETTINGS_SAVING_FEEDBACK);
+
+    settle({ ok: true });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('desktop-background-reset-feedback')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
+  });
+
+  it('a failed reset shows the error verbatim in the row error slot AND the region (tone=alert)', async () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
+
+    leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL] = PROBE;
+    fireEvent.click(screen.getByTestId('desktop-background-reset'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('desktop-background-reset-error')).toHaveTextContent(
+        settingsWriteErrorText(PROBE),
+      ),
+    );
+    // The row's error slot is a `role="alert"` line (SettingsSettingRow).
+    expect(screen.getByTestId('desktop-background-reset-error')).toHaveAttribute('role', 'alert');
+    expect(statusRegion()).toHaveTextContent(settingsWriteErrorText(PROBE));
+    expect(statusRegion()).toHaveAttribute('role', 'alert');
+    // Never the saved wording for a failed write.
+    expect(screen.queryByTestId('desktop-background-reset-feedback')).toBeNull();
+    // The forced failure did not move the store: 'aurora' is still selected.
+    expect(screen.getByTestId('desktop-background-option-aurora')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+
+    // Clearing the lever and re-driving persists and reports saved.
+    delete leverWindow()[SETTINGS_WRITE_FAIL_GLOBAL];
+    fireEvent.click(screen.getByTestId('desktop-background-reset'));
+    await waitFor(() =>
+      expect(screen.getByTestId('desktop-background-reset-feedback')).toHaveTextContent(
+        SETTINGS_SAVED_FEEDBACK,
+      ),
+    );
+    expect(screen.queryByTestId('desktop-background-reset-error')).toBeNull();
+    expect(statusRegion()).toHaveAttribute('role', 'status');
+    expect(screen.getByTestId('desktop-background-option-none')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+
+  it('a tile write in flight does not paint the reset row’s own feedback slot', async () => {
+    let settle: (value: { ok: true }) => void = () => {};
+    setMock.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: true }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    renderWithChakra(<BackgroundSettings />);
+
+    fireEvent.click(screen.getByTestId('desktop-background-option-aurora'));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVING_FEEDBACK));
+
+    // source !== 'backgroundReset' → the row renders neither feedback nor error.
+    expect(screen.queryByTestId('desktop-background-reset-feedback')).toBeNull();
+    expect(screen.queryByTestId('desktop-background-reset-error')).toBeNull();
+
+    settle({ ok: true });
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(SETTINGS_SAVED_FEEDBACK));
   });
 });

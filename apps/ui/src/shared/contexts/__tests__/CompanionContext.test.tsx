@@ -57,6 +57,8 @@ import {
 } from '@/shared/contexts/CompanionContext';
 import type { CompanionSendDisposition } from '@/shared/contexts/CompanionContext';
 import { settingsService } from '@/applications/settings';
+import type { SettingsWriteResult } from '@/applications/settings';
+import { SETTINGS_WRITE_FAIL_GLOBAL } from '@/applications/settings/useSettingsWrite';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import {
   readCompanionSpeechReceipt,
@@ -417,7 +419,7 @@ describe('CompanionProvider — settle + re-show transitions (#2853 ST-2)', () =
     expect(presence().autoHidden).toBe(true);
 
     const setSpy = vi.spyOn(settingsService, 'set');
-    act(() => { api.setVisible(true); });
+    await act(async () => { await api.setVisible(true); });
 
     expect(presence().autoHidden).toBe(false);
     expect(presence().autoReturning).toBe(false);
@@ -430,7 +432,7 @@ describe('CompanionProvider — settle + re-show transitions (#2853 ST-2)', () =
   it('setVisible broadcasts the global companion-presence event (apply-locally-then-broadcast)', async () => {
     await mountProvider({ visible: true, timeoutS: 5 });
 
-    act(() => { api.setVisible(false); });
+    await act(async () => { await api.setVisible(false); });
 
     // Local state applied first...
     expect(presence().visible).toBe(false);
@@ -516,7 +518,7 @@ describe('designated presence = isVisible && !isAutoHidden (#2853 ST-2)', () => 
     expect(presence().visible).toBe(true, 'preference still ON');
 
     // Preference OFF → both store flags off, still not designated present.
-    act(() => { api.setVisible(false); });
+    await act(async () => { await api.setVisible(false); });
     expect(presence().visible).toBe(false);
     expect(presence().present).toBe(false);
   });
@@ -684,7 +686,7 @@ describe('CompanionProvider — canonical location isAway (#2870 ST-1)', () => {
     act(() => { api.teleport(300, 300); });
     expect(presence().away).toBe(true);
 
-    act(() => { api.setVisible(true); });
+    await act(async () => { await api.setVisible(true); });
     expect(presence().away).toBe(false);
   });
 
@@ -693,7 +695,7 @@ describe('CompanionProvider — canonical location isAway (#2870 ST-1)', () => {
     act(() => { api.teleport(300, 300); });
     expect(presence().away).toBe(true);
 
-    act(() => { api.setVisible(false); });
+    await act(async () => { await api.setVisible(false); });
     expect(presence().away).toBe(false);
     expect(presence().visible).toBe(false);
   });
@@ -780,7 +782,7 @@ describe('CompanionProvider — welcome on the first-ever visible session (#3287
     vi.useFakeTimers();
     expect(presence().message).toBe('');
 
-    act(() => { api.setVisible(true); });
+    await act(async () => { await api.setVisible(true); });
 
     expect(presence().message).toBe(WELCOME_TEXT);
     expect(presence().messageDuration).toBe(4000);
@@ -831,7 +833,7 @@ describe('CompanionProvider — welcome on the first-ever visible session (#3287
 
     expect(presence().message).toBe('');
     // Re-affirming OFF through the real setter must not trip the effect either.
-    act(() => { api.setVisible(false); });
+    await act(async () => { await api.setVisible(false); });
     await act(async () => {});
     expect(presence().message).toBe('');
     expect(setSpy).not.toHaveBeenCalledWith(COMPANION_WELCOME_SEEN_SETTING_KEY, 'true');
@@ -842,12 +844,12 @@ describe('CompanionProvider — welcome on the first-ever visible session (#3287
     await mountProvider({ visible: false, timeoutS: 5 });
     vi.useFakeTimers();
 
-    act(() => { api.setVisible(true); });
+    await act(async () => { await api.setVisible(true); });
     expect(presence().message).toBe(WELCOME_TEXT);
     act(() => { vi.advanceTimersByTime(4_000); });
     expect(presence().message).toBe('');
 
-    act(() => { api.setVisible(true); });
+    await act(async () => { await api.setVisible(true); });
     expect(presence().message).toBe('', 'no second bubble on a re-affirmed ON');
   });
 
@@ -879,7 +881,7 @@ describe('CompanionProvider — welcome on the first-ever visible session (#3287
 
     try {
       await mountProvider({ visible: false, timeoutS: 5 });
-      act(() => { api.setVisible(true); });
+      await act(async () => { await api.setVisible(true); });
 
       if (speakSpy) expect(speakSpy).not.toHaveBeenCalled();
       expect(seamSink.speak).not.toHaveBeenCalled();
@@ -985,11 +987,11 @@ describe('CompanionProvider — #2892 ST-1 setting setters persist + clamp', () 
     await mountProvider({ visible: true, timeoutS: 5 });
     const setSpy = vi.spyOn(settingsService, 'set');
 
-    act(() => { api.setSendDuringReply('interrupt'); });
+    await act(async () => { await api.setSendDuringReply('interrupt'); });
     expect(presence().sendDuringReply).toBe('interrupt');
     expect(setSpy).toHaveBeenCalledWith(COMPANION_SEND_DURING_REPLY_KEY, 'interrupt');
 
-    act(() => { api.setSendDuringReply('queue'); });
+    await act(async () => { await api.setSendDuringReply('queue'); });
     expect(presence().sendDuringReply).toBe('queue');
     expect(setSpy).toHaveBeenCalledWith(COMPANION_SEND_DURING_REPLY_KEY, 'queue');
     setSpy.mockRestore();
@@ -999,17 +1001,17 @@ describe('CompanionProvider — #2892 ST-1 setting setters persist + clamp', () 
     await mountProvider({ visible: true, timeoutS: 5 });
     const setSpy = vi.spyOn(settingsService, 'set');
 
-    act(() => { api.setReplyLeaveGraceMs(1500); });
+    await act(async () => { await api.setReplyLeaveGraceMs(1500); });
     expect(presence().replyLeaveGraceMs).toBe(1500);
     expect(setSpy).toHaveBeenCalledWith(REPLY_LEAVE_GRACE_SETTING_KEY, '1500');
 
-    act(() => { api.setReplyLeaveGraceMs(-5); });
+    await act(async () => { await api.setReplyLeaveGraceMs(-5); });
     expect(presence().replyLeaveGraceMs).toBe(0);
 
-    act(() => { api.setReplyLeaveGraceMs(999999); });
+    await act(async () => { await api.setReplyLeaveGraceMs(999999); });
     expect(presence().replyLeaveGraceMs).toBe(60000);
 
-    act(() => { api.setReplyLeaveGraceMs(1250.6); });
+    await act(async () => { await api.setReplyLeaveGraceMs(1250.6); });
     expect(presence().replyLeaveGraceMs).toBe(1251);
     setSpy.mockRestore();
   });
@@ -1173,5 +1175,98 @@ describe('#3287 ST-5 — visibleLoaded seat gate (deferred settings load)', () =
     } finally {
       getSpy.mockRestore();
     }
+  });
+});
+
+// ── Spec #3556 ST-1 — widened persisted-setter contract (R-3.1 / R-3.3) ──────
+
+describe('CompanionProvider — persisted setters return the real SettingsWriteResult (#3556 ST-1)', () => {
+  const writeLever = (value: string | null): void => {
+    const w = window as unknown as Record<string, unknown>;
+    if (value === null) delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+    else w[SETTINGS_WRITE_FAIL_GLOBAL] = value;
+  };
+
+  afterEach(() => {
+    writeLever(null);
+  });
+
+  it('resolves every setter with the settingsService.set result and keeps every side effect', async () => {
+    await mountProvider({ visible: true, timeoutS: 5 });
+    let results: SettingsWriteResult[] = [];
+
+    await act(async () => {
+      results = [
+        await api.setVisible(true),
+        await api.setIdleTimeoutSeconds(30),
+        await api.setVoiceEnabled(true),
+        await api.setVoiceDeviceId('Microphone (USB)'),
+        await api.setSendDuringReply('interrupt'),
+        await api.setReplyLeaveGraceMs(1500),
+      ];
+    });
+
+    // The real write result — never a dropped promise.
+    expect(results).toEqual([
+      { ok: true },
+      { ok: true },
+      { ok: true },
+      { ok: true },
+      { ok: true },
+      { ok: true },
+    ]);
+    // Side effects preserved: clamps/normalization + the persisted keys.
+    expect(presence().visible).toBe(true);
+    expect(localStorage.getItem(IDLE_TIMEOUT_SETTING_KEY)).toBe('30');
+    expect(localStorage.getItem('Fredo_companion_voice_enabled')).toBe('true');
+    expect(localStorage.getItem('Fredo_companion_voice_device_id')).toBe('Microphone (USB)');
+    expect(presence().sendDuringReply).toBe('interrupt');
+    expect(presence().replyLeaveGraceMs).toBe(1500);
+    // The setter still clamps on the way in.
+    await act(async () => {
+      await api.setReplyLeaveGraceMs(999999);
+    });
+    expect(presence().replyLeaveGraceMs).toBe(MAX_REPLY_LEAVE_GRACE_MS);
+  });
+
+  it('reads SETTINGS_WRITE_FAIL_GLOBAL per write: settles { ok: false, error } verbatim, no write, no state move', async () => {
+    await mountProvider({ visible: true, timeoutS: 5 });
+    const setSpy = vi.spyOn(settingsService, 'set');
+    const PROBE = 'forced settings write failure probe-3556';
+    writeLever(PROBE);
+
+    let results: SettingsWriteResult[] = [];
+    await act(async () => {
+      results = [
+        await api.setVisible(false),
+        await api.setIdleTimeoutSeconds(30),
+        await api.setVoiceEnabled(true),
+        await api.setVoiceDeviceId('Microphone (USB)'),
+        await api.setSendDuringReply('interrupt'),
+        await api.setReplyLeaveGraceMs(1500),
+      ];
+    });
+
+    // The probe string is carried VERBATIM for every setter.
+    for (const result of results) {
+      expect(result).toEqual({ ok: false, error: PROBE });
+    }
+    // NO write happened and the optimistic state did not move.
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(presence().visible).toBe(true);
+    expect(presence().sendDuringReply).toBe(DEFAULT_COMPANION_SEND_DURING_REPLY);
+    expect(presence().replyLeaveGraceMs).toBe(DEFAULT_REPLY_LEAVE_GRACE_MS);
+    expect(localStorage.getItem('Fredo_companion_voice_enabled')).toBeNull();
+    expect(localStorage.getItem('Fredo_companion_voice_device_id')).toBeNull();
+
+    // Once the lever is cleared, a re-drive persists and reports the real result.
+    writeLever(null);
+    let recovered: SettingsWriteResult | null = null;
+    await act(async () => {
+      recovered = await api.setVoiceEnabled(true);
+    });
+    expect(recovered).toEqual({ ok: true });
+    expect(setSpy).toHaveBeenCalledWith('Fredo_companion_voice_enabled', 'true');
+    setSpy.mockRestore();
   });
 });

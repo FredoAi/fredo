@@ -8,6 +8,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { QueryTabs } from '../QueryTabs';
 import type { DbQueryOutcome, DbResultSet } from '../../lib/types';
@@ -78,6 +81,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Spec #3556 ST-5 round 3 — the exit-delay discriminator appends a stand-in
+  // `[role="alertdialog"]` to `document.body` (GLOBAL state): sweep it in the
+  // SHARED teardown so a leftover node can never redden a later pin (G-565).
+  document
+    .querySelectorAll(`[data-testid="${STAND_IN_DIALOG_TESTID}"]`)
+    .forEach((node) => node.remove());
 });
 
 describe('QueryTabs — tab strip (R-3.1 / G-273 / G-274)', () => {
@@ -252,8 +261,10 @@ describe('QueryTabs — dropped connection (R-3.8)', () => {
   });
 });
 
-describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
-  it('opens the confirm dialog and echoes the hash only after an explicit confirm', async () => {
+describe('QueryTabs — destructive confirmation (R-5.3 UI; #3556 ST-5 re-cut)', () => {
+  const DESTRUCTIVE_ACK = 'I understand this statement changes data and cannot be undone';
+
+  it('opens the shared alertdialog and echoes the hash only after ack + an explicit confirm', async () => {
     dbQueryExecuteMock
       .mockResolvedValueOnce(
         outcome({
@@ -271,18 +282,41 @@ describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
 
     fireEvent.click(screen.getByTestId('db-query-run'));
 
-    await waitFor(() => expect(screen.getByTestId('db-destructive-confirm')).toBeDefined());
-    expect(screen.getByTestId('db-destructive-class')).toHaveTextContent('destructive');
-    expect(screen.getByTestId('db-destructive-preview')).toHaveTextContent('DELETE FROM users');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAttribute('data-testid', 'db-destructive-confirm');
+    // ZERO role=dialog nodes: the migration replaced the bespoke dialog.
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0);
+
+    // The ONE consequence string carries the class word AND the preview.
+    const consequence = screen.getByTestId('db-destructive-consequence');
+    expect(consequence).toHaveTextContent(
+      'This statement is classified destructive. Running it can modify or delete data and cannot be undone. Nothing runs until you confirm.',
+    );
+    expect(consequence).toHaveTextContent('DELETE FROM users');
+
+    // The retired bespoke hooks render ZERO nodes.
+    expect(screen.queryByTestId('db-destructive-class')).toBeNull();
+    expect(screen.queryByTestId('db-destructive-preview')).toBeNull();
+    expect(screen.queryByTestId('db-destructive-backdrop')).toBeNull();
+
     // Nothing was executed on the first call beyond the refusal.
     expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
     expect(dbQueryExecuteMock.mock.calls[0][0].confirmedStatementHashes).toEqual([]);
 
+    // The acknowledgement gates Run statement.
+    expect(screen.getByTestId('db-destructive-ack')).not.toBeChecked();
+    expect(screen.getByTestId('db-destructive-run')).toBeDisabled();
+    expect(screen.getByText(DESTRUCTIVE_ACK)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
     fireEvent.click(screen.getByTestId('db-destructive-run'));
 
     await waitFor(() => expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2));
     expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h1']);
-    expect(screen.queryByTestId('db-destructive-confirm')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
   });
 
   it('cancelling closes the dialog and executes nothing further', async () => {
@@ -299,11 +333,660 @@ describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
     fireEvent.change(editor(), { target: { value: 'VACUUM' } });
 
     fireEvent.click(screen.getByTestId('db-query-run'));
-    await waitFor(() => expect(screen.getByTestId('db-destructive-confirm')).toBeDefined());
+    await screen.findByRole('alertdialog');
+    expect(screen.getByTestId('db-destructive-consequence')).toHaveTextContent('VACUUM');
 
     fireEvent.click(screen.getByTestId('db-destructive-cancel'));
     await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
     expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+    // `confirmedStatementHashes` is never extended by a cancel.
+    expect(dbQueryExecuteMock.mock.calls[0][0].confirmedStatementHashes).toEqual([]);
+  });
+
+  it('Escape and overlay dismissal both CANCEL (deliberate change) and execute nothing', async () => {
+    const user = userEvent.setup();
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'ddl',
+          statementHash: 'h3',
+          preview: 'DROP TABLE qa_3556',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DROP TABLE qa_3556' } });
+
+    fireEvent.click(screen.getByTestId('db-query-run'));
+    await screen.findByRole('alertdialog');
+    // Even with the acknowledgement ticked, Escape performs nothing.
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures the Run button as the trigger and returns focus to it on close (R-2.2)', async () => {
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'destructive',
+          statementHash: 'h4',
+          preview: 'DELETE FROM users',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM users' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // The primitive stayed mounted across open → closed, so focus returns to the
+    // captured trigger — never document.body.
+    await waitFor(() => expect(run).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('captures the editor as the trigger on the Ctrl+Enter path (R-2.2)', async () => {
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'write',
+          statementHash: 'h5',
+          preview: 'UPDATE users SET active = true',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'UPDATE users SET active = true' } });
+
+    const textarea = editor();
+    textarea.focus();
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+
+    await screen.findByRole('alertdialog');
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(textarea).toHaveFocus());
+  });
+
+  it('a confirmed run echoes the exact statementHash and confirms at most once (R-2.3)', async () => {
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(
+        outcome({
+          confirmationRequired: {
+            statementClass: 'destructive',
+            statementHash: 'h-exact',
+            preview: 'DELETE FROM qa_3556',
+          },
+        }),
+      )
+      .mockResolvedValue(outcome({ resultSets: [set] }));
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+    fireEvent.click(screen.getByTestId('db-query-run'));
+    await screen.findByRole('alertdialog');
+
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    const confirm = screen.getByTestId('db-destructive-run');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2));
+    expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h-exact']);
+    // The dialog closed while the statement ran (the confirmation is nulled
+    // BEFORE execute), so a second activation cannot re-run it.
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes the captured triggerRef to the migrated adapter (source pin)', () => {
+    const queryTabs = readFileSync(
+      resolve(process.cwd(), 'src/applications/database-client/components/QueryTabs.tsx'),
+      'utf8',
+    );
+    // The trigger is captured SYNCHRONOUSLY in handleRun, before execute.
+    expect(queryTabs).toContain('captureDestructiveTrigger()');
+    const handleRunStart = queryTabs.indexOf('const handleRun = useCallback');
+    const handleRunBody = queryTabs.slice(handleRunStart, queryTabs.indexOf('const handleChangeSql'));
+    expect(handleRunBody.indexOf('captureDestructiveTrigger()')).toBeGreaterThan(-1);
+    expect(handleRunBody.indexOf('captureDestructiveTrigger()')).toBeLessThan(
+      handleRunBody.indexOf('void execute('),
+    );
+    // …and the ref is wired into the adapter.
+    expect(queryTabs).toContain('triggerRef={destructiveTriggerRef}');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Spec #3556 ST-5 round 2 — focus returns to the trigger after a CONFIRMED    */
+/* statement settles (Q-5 / RC3556-6, plan R-2.2)                             */
+/*                                                                            */
+/* THE DEFECT (round-1 FAIL, tested commit 535c2e4d): `handleConfirm` nulls    */
+/* `confirmation` and `execute` sets `running: true` in ONE commit, so the     */
+/* trigger is `disabled` at the exact commit where the shared primitive's      */
+/* close-focus attempt (`SettingsSectionPrimitives.tsx:752-765`) focuses       */
+/* `triggerRef.current`. `focus()` on a disabled button is a no-op, SQL Studio */
+/* renders no `h2` fallback, and the dialog unmount leaves focus on            */
+/* `document.body`. The fix: `pendingConfirmFocusRef` (set in `handleConfirm`) */
+/* + ONE settle effect keyed on primitives (`activeTab?.running`,              */
+/* `hasConfirmation`) that restores focus once the run re-enables the trigger  */
+/* — and ONLY when focus was lost to `body` (never a focus steal).             */
+/*                                                                            */
+/* A test whose second `dbQueryExecute` resolves immediately CANNOT reproduce  */
+/* this: the trigger must still be disabled in the close commit, which the     */
+/* DEFERRED promise below pins.                                                */
+/* -------------------------------------------------------------------------- */
+
+/** A deferred `dbQueryExecute` promise — the controlled in-flight window. */
+function deferredOutcome(): {
+  promise: Promise<DbQueryOutcome>;
+  resolve: (value: DbQueryOutcome) => void;
+} {
+  let resolve: (value: DbQueryOutcome) => void = () => {};
+  const promise = new Promise<DbQueryOutcome>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** The `confirmationRequired` refusal the backend returns for a destructive statement. */
+function confirmationOutcome(statementHash: string, preview: string): DbQueryOutcome {
+  return outcome({
+    confirmationRequired: { statementClass: 'destructive', statementHash, preview },
+  });
+}
+
+describe('QueryTabs — confirm close path focus restore (Q-5 / RC3556-6)', () => {
+  it('returns focus to the Run button AFTER the confirmed statement settles (deferred run)', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    // The Run button is the opening trigger (a focused activation).
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    // The dialog closes and the statement starts in the SAME commit…
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+    expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h-q5']);
+
+    // … so the trigger is DISABLED for the whole in-flight window: this is the
+    // exact state in which the shared primitive's close-focus attempt cannot land.
+    expect(run).toBeDisabled();
+    // DEFECT WORLD, reproduced live: `focus()` on the disabled trigger is a
+    // no-op and focus sits on `document.body` — the round-1 FAIL reading. The
+    // settled assertion below therefore differs between the two worlds.
+    expect(document.activeElement).toBe(document.body);
+    run.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    // Resolve the confirmed run → the settle render re-enables the trigger and
+    // the settle effect hands focus back to it (never `document.body`).
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    await waitFor(() => expect(screen.getByTestId('db-query-run')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(run);
+    expect(run).toBeEnabled();
+    expect(screen.queryByTestId('db-destructive-confirm')).toBeNull();
+  });
+
+  it('returns focus to the Run-all button when THAT was the opening trigger', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-all', 'DROP TABLE qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DROP TABLE qa_3556' } });
+
+    const runAll = screen.getByTestId('db-query-run-all');
+    runAll.focus();
+    fireEvent.click(runAll);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+    // Both run controls are disabled while the statement is in flight.
+    expect(runAll).toBeDisabled();
+    expect(screen.getByTestId('db-query-run')).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    await waitFor(() => expect(screen.getByTestId('db-query-run-all')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('NEVER steals focus the user moved while the confirmed statement ran (no-steal leg)', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-nosteal', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+
+    // The user moves focus into the editor while the statement is in flight.
+    const textarea = editor();
+    textarea.focus();
+    expect(textarea).toHaveFocus();
+
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    // The statement settled (the trigger is enabled again) and focus STAYED put.
+    await waitFor(() => expect(screen.getByTestId('db-query-run')).toBeEnabled());
+    expect(textarea).toHaveFocus();
+    expect(screen.getByTestId('db-query-run')).not.toHaveFocus();
+  });
+
+  it('keeps the settle restore OUT of the Cancel / Escape paths (the primitive already lands there)', async () => {
+    // A cancel never sets the pending flag, so no later settle can pull focus.
+    dbQueryExecuteMock.mockResolvedValue(
+      confirmationOutcome('h-cancel', 'DELETE FROM users'),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM users' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(run).toHaveFocus());
+
+    // The user then moves on; nothing pending may yank focus back to the Run button.
+    const textarea = editor();
+    textarea.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(textarea).toHaveFocus();
+  });
+
+  it('carries the DETACH-AWARE restore mechanism with planted-defect controls (source pin, round 3 rewrite)', () => {
+    const queryTabs = readFileSync(
+      resolve(process.cwd(), 'src/applications/database-client/components/QueryTabs.tsx'),
+      'utf8',
+    );
+
+    /**
+     * The restore effect's own block — delimited by its opening `useEffect(() => {`
+     * (the first one after `handleCancelConfirm`) and its primitive deps line.
+     * A file-wide `toContain` would be satisfied by any other edit in the module.
+     */
+    const EFFECT_DEPS = '}, [activeTab?.running, hasConfirmation]);';
+    const effectBlockOf = (source: string): string => {
+      const start = source.indexOf(
+        'useEffect(() => {',
+        source.indexOf('const handleCancelConfirm'),
+      );
+      if (start < 0) return '';
+      const end = source.indexOf(EFFECT_DEPS, start);
+      if (end < 0) return '';
+      return source.slice(start, end + EFFECT_DEPS.length);
+    };
+    const handleConfirmBodyOf = (source: string): string =>
+      source.slice(
+        source.indexOf('const handleConfirm = useCallback'),
+        source.indexOf('const handleCancelConfirm'),
+      );
+
+    /**
+     * The round-3 load-bearing predicate. Every clause maps to a fact the Fix
+     * Plan names; each planted-defect control below flips exactly one of them.
+     */
+    const mechanismHolds = (source: string): boolean => {
+      const effect = effectBlockOf(source);
+      if (effect.length === 0) return false;
+      const handleConfirmBody = handleConfirmBodyOf(source);
+      // (i) the pending intent is declared and set BEFORE `void execute(`.
+      const flagSetBeforeRun =
+        source.includes('const pendingConfirmFocusRef = useRef(false)') &&
+        handleConfirmBody.includes('pendingConfirmFocusRef.current = true') &&
+        handleConfirmBody.indexOf('pendingConfirmFocusRef.current = true') <
+          handleConfirmBody.indexOf('void execute(');
+      // (ii) deps stay PRIMITIVE-only (no array `.length`, no fresh object — #523).
+      const primitiveDeps = effect.endsWith(EFFECT_DEPS);
+      // (iii) the pending flag is NOT cleared before the restore decision in the
+      // settled branch — it survives until `tryRestore` decides.
+      const settledStart = effect.indexOf('if (activeTab?.running) return undefined;');
+      const decisionAt = effect.indexOf('const focusLost');
+      const flagClears = [...effect.matchAll(/pendingConfirmFocusRef\.current = false;/g)]
+        .map((match) => match.index ?? -1);
+      const noEarlyClear =
+        settledStart >= 0 &&
+        decisionAt > settledStart &&
+        flagClears.length >= 3 &&
+        !flagClears.some((at) => at > settledStart && at < decisionAt);
+      // (iv) the detach wait: an alertdialog presence probe + a MutationObserver
+      // on document.body, with the immediate `tryRestore()` arm for the already
+      // detached (jsdom / pre-removed) case.
+      const detachProbe = effect.includes("document.querySelector('[role=\"alertdialog\"]') !== null");
+      const detachObserver =
+        effect.includes('new MutationObserver(') &&
+        effect.includes('.observe(document.body, { childList: true, subtree: true })');
+      const immediateArm =
+        effect.includes('if (!dialogPresent()) {') && effect.includes('tryRestore();');
+      // (v) the restore is guarded: connected AND enabled trigger.
+      const guardedRestore =
+        effect.includes('trigger instanceof HTMLElement') &&
+        effect.includes('trigger.isConnected') &&
+        effect.includes('!(trigger as HTMLButtonElement).disabled') &&
+        effect.includes('trigger.focus();');
+      // (vi) the no-steal decision (focus lost = body / null / non-element / detached).
+      const noSteal =
+        effect.includes('const focusLost =') &&
+        effect.includes('active === document.body') &&
+        effect.includes('!active.isConnected') &&
+        effect.includes('if (!focusLost)');
+      // (vii) bounded wait + teardown.
+      const bounded =
+        effect.includes('window.setTimeout(') &&
+        effect.includes('}, 2000);') &&
+        effect.includes('window.clearTimeout(') &&
+        effect.includes('observer?.disconnect();') &&
+        effect.includes('cancelled = true;');
+      return (
+        flagSetBeforeRun &&
+        primitiveDeps &&
+        noEarlyClear &&
+        detachProbe &&
+        detachObserver &&
+        immediateArm &&
+        guardedRestore &&
+        noSteal &&
+        bounded
+      );
+    };
+
+    const effect = effectBlockOf(queryTabs);
+    expect(effect.length).toBeGreaterThan(0);
+    expect(mechanismHolds(queryTabs)).toBe(true);
+
+    // ── PLANTED-DEFECT CONTROLS (G-520 / G-673) ──────────────────────────────
+
+    // A — the detach wait deleted (restore at the settle commit, the round-2 world).
+    const observerAt = effect.indexOf('const created = new MutationObserver(');
+    const observerBlock = observerAt >= 0 ? effect.slice(observerAt) : '';
+    expect(observerBlock.length).toBeGreaterThan(0);
+    const noDetachWait = queryTabs.replace(
+      effect,
+      effect.replace(observerBlock, '').replace('if (!dialogPresent()) {', 'if (true) {'),
+    );
+    expect(noDetachWait).not.toBe(queryTabs);
+    expect(mechanismHolds(noDetachWait)).toBe(false);
+
+    // B — the pending flag cleared BEFORE the restore decision (the round-2 defect:
+    // cleared on an early return, so no later attempt can run).
+    const earlyClear = queryTabs.replace(
+      '    if (activeTab?.running) return undefined; // wait for the confirmed run to settle\n',
+      '    if (activeTab?.running) return undefined; // wait for the confirmed run to settle\n' +
+        '    pendingConfirmFocusRef.current = false;\n',
+    );
+    expect(earlyClear).not.toBe(queryTabs);
+    expect(mechanismHolds(earlyClear)).toBe(false);
+
+    // C — the no-steal guard deleted: the restore would steal focus the user moved.
+    const noStealGuard = queryTabs.replace(
+      '      if (!focusLost) {\n        pendingConfirmFocusRef.current = false;\n        stop();\n        return;\n      }\n',
+      '',
+    );
+    expect(noStealGuard).not.toBe(queryTabs);
+    expect(mechanismHolds(noStealGuard)).toBe(false);
+
+    // D — the bounded timeout / teardown deleted: a stuck dialog would hold the
+    // observer (and the pending intent) forever.
+    const noTimeout = queryTabs.replace(
+      '    timeoutId = window.setTimeout(() => {\n' +
+        '      if (cancelled) return;\n' +
+        '      pendingConfirmFocusRef.current = false;\n' +
+        '      stop();\n' +
+        '    }, 2000);\n',
+      '',
+    );
+    expect(noTimeout).not.toBe(queryTabs);
+    expect(mechanismHolds(noTimeout)).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Spec #3556 ST-5 round 3 — the restore waits for the exiting alertdialog to  */
+/* DETACH (Q-5 / RC3556-6 live-reading correction, plan R-2.2)                */
+/*                                                                            */
+/* THE DEFECT (round-2 FAIL, tested commit 4fc39fd1): Ark's exit `Presence`    */
+/* keeps `[role="alertdialog"]` mounted ~80-90 ms AFTER `running` flips false   */
+/* (~37-44 ms live). At the settle commit `document.activeElement` is still the */
+/* dialog's focused control (not `body`), so the round-2 guard returned early  */
+/* AFTER clearing `pendingConfirmFocusRef`; the dialog then unmounted and       */
+/* focus fell to `document.body`.                                               */
+/*                                                                            */
+/* jsdom unmounts the real dialog synchronously, so the pins below reproduce   */
+/* the real-browser state explicitly: a stand-in `[role="alertdialog"]` is      */
+/* appended to `document.body` across the settle commit with focus on its own   */
+/* control, and only THEN removed. The restore must wait for that detach.       */
+/* -------------------------------------------------------------------------- */
+
+/** The stand-in exiting dialog's testid (swept in the shared `afterEach`, G-565). */
+const STAND_IN_DIALOG_TESTID = 'q5-stand-in-dialog';
+
+/**
+ * Model the browser's exit-Presence window: a `[role="alertdialog"]` still in
+ * the DOM with focus on one of its controls (the settle commit's live state).
+ */
+function mountStandInAlertDialog(): { dialog: HTMLElement; control: HTMLButtonElement } {
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'alertdialog');
+  dialog.setAttribute('data-testid', STAND_IN_DIALOG_TESTID);
+  const control = document.createElement('button');
+  control.type = 'button';
+  control.textContent = 'ack';
+  dialog.appendChild(control);
+  document.body.appendChild(dialog);
+  control.focus();
+  return { dialog, control };
+}
+
+/** A tick long enough for a MutationObserver microtask + its callback to run. */
+async function settleMutations(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('QueryTabs — detach-aware confirm focus restore (Q-5 / RC3556-6, round 3)', () => {
+  it('restores focus only AFTER the exiting alertdialog detaches (exit-delay discriminator, Run button)', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-exit', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    // The real (jsdom) dialog unmounts synchronously at the close commit; the
+    // browser's exit Presence would still hold it. Mount the stand-in now.
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    const { dialog: standIn, control } = mountStandInAlertDialog();
+    expect(control).toHaveFocus();
+
+    // The confirmed run SETTLES while the alertdialog is still in the DOM.
+    retry.resolve(outcome({ resultSets: [set] }));
+    await waitFor(() => expect(run).toBeEnabled());
+
+    // No premature restore: the trigger is enabled again, the dialog is still
+    // present, and focus is still on the dialog's control (never pulled away).
+    expect(document.querySelector('[role="alertdialog"]')).toBe(standIn);
+    expect(document.activeElement).toBe(control);
+    expect(run).not.toHaveFocus();
+
+    // The exit Presence finally removes the dialog → focus drops to `body` →
+    // the detach waiter restores it to the captured trigger (never `body`).
+    standIn.remove();
+    expect(document.activeElement).toBe(document.body);
+
+    await waitFor(() => expect(run).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByTestId(STAND_IN_DIALOG_TESTID)).toBeNull();
+  });
+
+  it('restores focus after detach for the db-query-run-all trigger too', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-exit-all', 'DROP TABLE qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DROP TABLE qa_3556' } });
+
+    const runAll = screen.getByTestId('db-query-run-all');
+    runAll.focus();
+    fireEvent.click(runAll);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    const { dialog: standIn, control } = mountStandInAlertDialog();
+
+    retry.resolve(outcome({ resultSets: [set] }));
+    await waitFor(() => expect(runAll).toBeEnabled());
+
+    // Still waiting on the detach: focus stays on the dialog's control.
+    expect(document.activeElement).toBe(control);
+    expect(runAll).not.toHaveFocus();
+
+    standIn.remove();
+    await waitFor(() => expect(runAll).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('does NOT steal focus the user moved while the exiting dialog was still mounted', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-exit-nosteal', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    const { dialog: standIn } = mountStandInAlertDialog();
+
+    retry.resolve(outcome({ resultSets: [set] }));
+    await waitFor(() => expect(run).toBeEnabled());
+
+    // The user moves focus into the editor BEFORE the dialog detaches.
+    const textarea = editor();
+    textarea.focus();
+    expect(textarea).toHaveFocus();
+
+    standIn.remove();
+    await settleMutations();
+
+    // The waiter saw focus was NOT lost and left it alone.
+    expect(textarea).toHaveFocus();
+    expect(run).not.toHaveFocus();
+  });
+
+  it('disconnects the detach waiter on unmount while a stand-in alertdialog is still held', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-exit-unmount', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    const { unmount } = renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    const { dialog: standIn, control } = mountStandInAlertDialog();
+
+    // Settle while the dialog is held → the waiter (observer + timeout) is armed.
+    retry.resolve(outcome({ resultSets: [set] }));
+    await waitFor(() => expect(run).toBeEnabled());
+
+    const disconnectSpy = vi.spyOn(MutationObserver.prototype, 'disconnect');
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+
+    unmount();
+
+    // The effect cleanup tore the waiter down: observer disconnected, timeout cleared.
+    expect(disconnectSpy).toHaveBeenCalled();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    disconnectSpy.mockRestore();
+    clearTimeoutSpy.mockRestore();
+
+    // Removing the held dialog afterwards attempts nothing: no throw, no focus move.
+    control.focus();
+    standIn.remove();
+    await settleMutations();
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

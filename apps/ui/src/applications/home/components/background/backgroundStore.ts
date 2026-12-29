@@ -26,10 +26,22 @@
  * resolves a stored value only before the first user write; after the first
  * `selectBackground` the store is dirty and hydration becomes a no-op, so an
  * in-flight async read can never overwrite an in-flight user selection.
+ *
+ * Spec #3556 ST-4 (plan R-3.3 / R-3.4): `selectBackground` returns the
+ * `SettingsWriteResult` `settingsService.set` resolves, VERBATIM. `set` never
+ * rejects (`applications/settings/index.tsx:149-161`), so the retired `catch`
+ * could never fire and the discarded result made a failed write read as a
+ * silent success. The store still selects synchronously and notifies BEFORE the
+ * write (same-tick tile repaint); only the outcome is reported. The shipped
+ * G-275 forced-failure lever `SETTINGS_WRITE_FAIL_GLOBAL` is read per write
+ * BEFORE the store moves: a non-empty string settles `{ ok: false, error:
+ * <verbatim> }` with NO store move, NO notify and NO write, so the failed-write
+ * path is inducible live (QA Required test data 2).
  */
 
 import { useSyncExternalStore } from 'react';
-import { settingsService } from '../../../settings';
+import { settingsService, type SettingsWriteResult } from '../../../settings';
+import { SETTINGS_WRITE_FAIL_GLOBAL } from '../../../settings/useSettingsWrite';
 import { isBackgroundId, type BackgroundId } from './backgroundRegistry';
 
 /** AppSettings key (backend AppStore SQLite KV + localStorage mirror). */
@@ -70,25 +82,40 @@ export function subscribeBackground(listener: () => void): () => void {
 }
 
 /**
+ * Read the G-275 write-failure lever per write (non-empty string only) — the
+ * `zoneLayoutStore.ts:168-173` precedent. Read BEFORE the store moves so a
+ * forced failure leaves the selection exactly where it was (R-3.3).
+ */
+function readWriteFailureForced(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+}
+
+/**
  * Update the selection synchronously (notify subscribers immediately so a
  * mounted backdrop repaints on the same tick), then persist the normalized id
- * via `settingsService`. The store write is synchronous + optimistic; the
- * persistence is awaited by the caller and failures are swallowed (dev server
- * has no Tauri host — the localStorage mirror is the fallback).
+ * via `settingsService` and return its `SettingsWriteResult` VERBATIM.
+ *
+ * A forced failure (the G-275 lever) settles `{ ok: false, error: <verbatim> }`
+ * with no store move, no notify and no write (R-3.3). A REAL failed write still
+ * moved the optimistic selection (the control showed the user's choice
+ * immediately) and leaves the previously persisted value on disk — the caller
+ * reports the outcome through the section's status region (R-3.4).
  */
-export async function selectBackground(raw: string): Promise<void> {
+export async function selectBackground(raw: string): Promise<SettingsWriteResult> {
+  const forced = readWriteFailureForced();
+  if (forced !== null) return { ok: false, error: forced };
+
   dirty = true;
   const next = normalizeBackgroundId(raw);
   if (backgroundId !== next) {
     backgroundId = next;
     notify();
   }
-  try {
-    await settingsService.set(BACKGROUND_SETTING_KEY, next);
-  } catch {
-    // Persistence is best-effort — the module store already moved (dev server
-    // has no Tauri host; the localStorage mirror is the fallback).
-  }
+  // `settingsService.set` never rejects — it resolves `{ ok: true }` or
+  // `{ ok: false, error }` verbatim, so there is no catch to swallow.
+  return settingsService.set(BACKGROUND_SETTING_KEY, next);
 }
 
 /**

@@ -30,6 +30,11 @@ import {
 } from '@/shared/contexts/CompanionContext';
 import { CompanionSettingsPanel } from '@/shared/components/companion/CompanionSettingsPanel';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
+import {
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_WRITE_FAIL_GLOBAL,
+  settingsWriteErrorText,
+} from '@/applications/settings/useSettingsWrite';
 import type { CompanionReadiness } from '@/shared/components/companion/companionReadiness';
 
 const bothInstalled: CompanionReadiness = {
@@ -84,6 +89,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  // Shared-teardown sweep of the G-275 forced-failure lever (G-565): a leftover
+  // global would redden whichever LATER pin reads it.
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
   adapterBridge.setInvoke(undefined as never);
 });
 
@@ -382,5 +390,165 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
     expect(source).not.toMatch(/rgba?\(/);
     expect(source).not.toMatch(/hsla?\(/);
     expect(source).not.toMatch(/var\(--[a-z0-9-]+\)[0-9a-fA-F]{2}/);
+  });
+});
+
+// ── Spec #3556 ST-3 — truthful write status for the send / grace commits ─────
+// The Behavior group's writes now settle through ONE `useSettingsWrite`
+// controller; a failed write can never publish the optimistic success sentence
+// (R-3.2 / R-3.3, QA Q-7).
+
+describe('CompanionSettingsPanel — #3556 ST-3 truthful send/grace write status', () => {
+  const PROBE = 'forced settings write failure probe-3556';
+  const writeLever = (value: string | null): void => {
+    const w = window as unknown as Record<string, unknown>;
+    if (value === null) delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+    else w[SETTINGS_WRITE_FAIL_GLOBAL] = value;
+  };
+
+  function renderPanelWithInvoke(invoke: (command: string, args?: unknown) => Promise<unknown>) {
+    adapterBridge.setInvoke(invoke as never);
+    return renderWithChakra(
+      <CompanionProvider>
+        <CompanionSettingsPanel />
+      </CompanionProvider>,
+    );
+  }
+
+  function readyInvoke(extra?: (command: string, args?: unknown) => Promise<unknown> | undefined) {
+    return async (command: string, args?: unknown): Promise<unknown> => {
+      const handled = extra?.(command, args);
+      if (handled !== undefined) return handled;
+      if (command === 'check_companion_readiness') return bothInstalled;
+      if (command === 'get_llama_server_status') {
+        return {
+          running: true,
+          healthy: true,
+          port: null,
+          pid: null,
+          configPath: '',
+          logPath: '',
+          lastError: null,
+          backendMode: 'auto',
+          devices: [],
+          backend: 'cpu',
+        };
+      }
+      return undefined;
+    };
+  }
+
+  it('announces Saving… while the send commit is in flight and the confirmed sentence only AFTER it settles', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    renderPanelWithInvoke(async (command: string) => {
+      if (command === 'check_companion_readiness') return bothInstalled;
+      if (command === 'get_llama_server_status') {
+        return {
+          running: true,
+          healthy: true,
+          port: null,
+          pid: null,
+          configPath: '',
+          logPath: '',
+          lastError: null,
+          backendMode: 'auto',
+          devices: [],
+          backend: 'cpu',
+        };
+      }
+      if (command === 'save_setting') await gate;
+      return undefined;
+    });
+    await screen.findByTestId('companion-controls');
+
+    const select = screen.getByTestId('companion-send-during-reply') as HTMLSelectElement;
+    const announcer = screen.getByTestId('companion-settings-commit-announcer');
+
+    fireEvent.change(select, { target: { value: 'interrupt' } });
+
+    await waitFor(() => expect(announcer).toHaveTextContent(SETTINGS_SAVING_FEEDBACK));
+    // Never the optimistic success sentence while the write is still in flight.
+    expect(announcer).not.toHaveTextContent('Sending while Fredo is replying set to');
+
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(announcer).toHaveTextContent(
+        'Sending while Fredo is replying set to Interrupt and send now',
+      ),
+    );
+    expect(announcer).toHaveAttribute('role', 'status');
+  });
+
+  it('reports a lever-forced send failure VERBATIM (tone alert + row error slot) and never the optimistic copy; a cleared lever re-drive persists', async () => {
+    renderPanelWithInvoke(readyInvoke());
+    await screen.findByTestId('companion-controls');
+
+    const select = screen.getByTestId('companion-send-during-reply') as HTMLSelectElement;
+    const announcer = screen.getByTestId('companion-settings-commit-announcer');
+    writeLever(PROBE);
+
+    fireEvent.change(select, { target: { value: 'interrupt' } });
+
+    await waitFor(() => {
+      expect(announcer).toHaveTextContent(settingsWriteErrorText(PROBE));
+    });
+    expect(announcer).toHaveAttribute('role', 'alert');
+    expect(announcer).toHaveAttribute('aria-live', 'assertive');
+    // The initiating row's error slot (role="alert") carries the same text; a
+    // failure on one control does not paint its sibling's slot.
+    const errorLines = screen.getAllByTestId('settings-setting-error');
+    expect(errorLines).toHaveLength(1);
+    expect(errorLines[0]).toHaveTextContent(settingsWriteErrorText(PROBE));
+    // The optimistic success copy is never published for a failed write, and
+    // nothing was written (the lever short-circuits BEFORE the real write).
+    expect(announcer).not.toHaveTextContent('Sending while Fredo is replying set to');
+    expect(localStorage.getItem(COMPANION_SEND_DURING_REPLY_KEY)).toBeNull();
+
+    // Once the lever is cleared, a re-drive persists and reports the real result
+    // with tone back to `status`, clearing the prior error.
+    writeLever(null);
+    fireEvent.change(select, { target: { value: 'interrupt' } });
+    await waitFor(() =>
+      expect(announcer).toHaveTextContent(
+        'Sending while Fredo is replying set to Interrupt and send now',
+      ),
+    );
+    expect(announcer).toHaveAttribute('role', 'status');
+    await waitFor(() => {
+      expect(localStorage.getItem(COMPANION_SEND_DURING_REPLY_KEY)).toBe('interrupt');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('settings-setting-error')).toBeNull();
+    });
+  });
+
+  it('reports a lever-forced grace commit failure through the same row error slot and region, never the success sentence', async () => {
+    const user = userEvent.setup();
+    renderPanelWithInvoke(readyInvoke());
+    await screen.findByTestId('companion-controls');
+
+    const input = graceInput();
+    const announcer = screen.getByTestId('companion-settings-commit-announcer');
+    writeLever(PROBE);
+
+    await user.clear(input);
+    await user.type(input, '5');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(announcer).toHaveTextContent(settingsWriteErrorText(PROBE));
+    });
+    expect(announcer).toHaveAttribute('role', 'alert');
+    expect(screen.getByTestId('settings-setting-error')).toHaveTextContent(
+      settingsWriteErrorText(PROBE),
+    );
+    expect(announcer).not.toHaveTextContent('Reply hold-open grace set to');
+    expect(localStorage.getItem(REPLY_LEAVE_GRACE_SETTING_KEY)).toBeNull();
   });
 });

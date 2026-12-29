@@ -52,6 +52,13 @@ import {
 } from '@/shared/components/companion/VoiceInputSettings';
 import type { VoiceInputSettingsProps } from '@/shared/components/companion/VoiceInputSettings';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
+import { settingsService } from '@/applications/settings';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_WRITE_FAIL_GLOBAL,
+  settingsWriteErrorText,
+} from '@/applications/settings/useSettingsWrite';
 import { deriveSttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 import type { SttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 
@@ -129,6 +136,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  // Shared-teardown sweep of the G-275 forced-failure lever (G-565): a leftover
+  // global would redden whichever LATER pin reads it.
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
   adapterBridge.setInvoke(undefined as never);
   adapterBridge.setListen(undefined as never);
 });
@@ -710,7 +720,11 @@ describe('VoiceInputSettings — DR-12 token + shared-primitive pins (#3495 ST-2
     // `focusRowControl(...)` line into `handleEnableChange` — the two focus arms
     // above would still pass, but this invariant pin reddens.
     const start = source.indexOf('const handleEnableChange = useCallback(');
-    const end = source.indexOf('[setVoiceEnabled, listening, stop],');
+    // Spec #3556 ST-2 re-cut the end anchor: the enable handler now runs through
+    // the ONE `useSettingsWrite` controller, so its deps array carries `runWrite`
+    // too. The bounded window ends at the NEXT handler declaration (the invariant
+    // is unchanged: the enable path moves no focus).
+    const end = source.indexOf('const handleChangeModel = useCallback(', start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(source.slice(start, end)).not.toContain('focusRowControl');
@@ -728,5 +742,281 @@ describe('VoiceInputSettings — DR-12 token + shared-primitive pins (#3495 ST-2
     expect(statusWindow).not.toContain('modelAudioRowColor');
     // The exported `modelAudioRowColor` keeps a live call site (the state icon).
     expect(source).toContain('color={modelAudioRowColor(modelAudioRow.state)}');
+  });
+});
+
+// ── Spec #3556 ST-2 — Voice input group reset + truthful write status ────────
+
+describe('VoiceInputSettings — #3556 ST-2 group reset + truthful write status', () => {
+  const PROBE = 'forced settings write failure probe-3556';
+  const GROUP_RESET_TESTID = 'companion-voice-group-reset';
+  const GROUP_FEEDBACK_TESTID = 'companion-voice-group-reset-feedback';
+  const GROUP_ERROR_TESTID = 'companion-voice-group-reset-error';
+  const GROUP_RESET_LABEL = 'Reset Voice input to defaults';
+
+  const announcer = () => screen.getByTestId('companion-voice-settings-announcer');
+  const writeLever = (value: string | null): void => {
+    const w = window as unknown as Record<string, unknown>;
+    if (value === null) delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+    else w[SETTINGS_WRITE_FAIL_GLOBAL] = value;
+  };
+
+  // ── DOM inventory ──────────────────────────────────────────────────────────
+
+  it('renders the defaults row LAST in the group, before the announcer, disabled while both keys are at default', () => {
+    renderSettings();
+
+    const group = screen.getByTestId('companion-group-voice-input');
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    const region = screen.getByTestId('companion-voice-settings-announcer');
+    const deviceRow = screen.getByTestId('companion-voice-device-row');
+
+    expect(within(group).getByText('Voice input defaults')).toBeInTheDocument();
+    expect(
+      within(group).getByText('Restore the voice enable switch and input device to their defaults.'),
+    ).toBeInTheDocument();
+    // The visible + accessible label of the text reset (variant="text").
+    expect(reset).toHaveTextContent(GROUP_RESET_LABEL);
+    expect(within(reset).getByText(GROUP_RESET_LABEL)).toBeInTheDocument();
+    // Placement: after the device row, before the announcer region.
+    expect(deviceRow.compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reset.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Defaults: voice off (false) AND no device (`null`) ⇒ disabled.
+    expect(reset).toBeDisabled();
+  });
+
+  it('enables the group reset as soon as ONE voice key is non-default', async () => {
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    await waitFor(() => expect(reset).toBeEnabled());
+  });
+
+  // ── Group reset behaviour (R-1.1) ──────────────────────────────────────────
+
+  it('writes BOTH non-default keys through the real persistence path and announces the settled outcome', async () => {
+    localStorage.setItem(VOICE_ENABLED_SETTING_KEY, 'true');
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    await waitFor(() => expect(reset).toBeEnabled());
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_ENABLED_SETTING_KEY)).toBe('false');
+      expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('');
+    });
+    await waitFor(() => {
+      expect(announcer()).toHaveTextContent('Voice input reset to defaults.');
+    });
+    // The row's feedback slot settles on `Saved`; the reset disables again.
+    await waitFor(() => {
+      expect(screen.getByTestId(GROUP_FEEDBACK_TESTID)).toHaveTextContent(SETTINGS_SAVED_FEEDBACK);
+    });
+    await waitFor(() => expect(screen.getByTestId(GROUP_RESET_TESTID)).toBeDisabled());
+    // No destructive confirmation was opened.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('awaits ONLY the differing setters — an at-default key is not rewritten', async () => {
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+    const setSpy = vi.spyOn(settingsService, 'set');
+
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    await waitFor(() => expect(reset).toBeEnabled());
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('');
+    });
+    // Scoped to the two Voice keys: the provider's own first-ever-session welcome
+    // write (`Fredo_companion_welcome_seen`) is unrelated to this reset.
+    const voiceWrites = setSpy.mock.calls
+      .map((call) => call[0])
+      .filter((key) => key === VOICE_ENABLED_SETTING_KEY || key === VOICE_DEVICE_ID_SETTING_KEY);
+    expect(voiceWrites).toEqual([VOICE_DEVICE_ID_SETTING_KEY]);
+  });
+
+  it('issues NO write when both keys already sit at their defaults', async () => {
+    renderSettings();
+    const setSpy = vi.spyOn(settingsService, 'set');
+
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    expect(reset).toBeDisabled();
+    fireEvent.click(reset);
+    await act(async () => {});
+    const voiceWrites = setSpy.mock.calls
+      .map((call) => call[0])
+      .filter((key) => key === VOICE_ENABLED_SETTING_KEY || key === VOICE_DEVICE_ID_SETTING_KEY);
+    expect(voiceWrites).toEqual([]);
+    expect(announcer()).toHaveTextContent('');
+  });
+
+  it('stops and releases a live dictation session when the group reset disables voice', async () => {
+    localStorage.setItem(VOICE_ENABLED_SETTING_KEY, 'true');
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    const invoke = vi.fn(async () => undefined);
+    adapterBridge.setInvoke(invoke);
+
+    renderSettings();
+    const toggle = await screen.findByLabelText('Enable voice input');
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => {
+      expect(listenHandlers.get('stt:state')?.length ?? 0).toBeGreaterThan(0);
+    });
+    await act(async () => {
+      emitEvent('stt:state', { listening: true, code: null, detail: null, origin: 'launcher' });
+    });
+
+    fireEvent.click(screen.getByTestId(GROUP_RESET_TESTID));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('stt_stop', undefined);
+    });
+    expect(toggle).not.toBeChecked();
+  });
+
+  // ── Truthful write status (R-3.2 / R-3.3) ──────────────────────────────────
+
+  it('announces Saving… while in flight and the confirmed sentence only AFTER the write settles', async () => {
+    renderSettings();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapterBridge.setInvoke((async (command: string) => {
+      if (command === 'save_setting') await gate;
+      return undefined;
+    }) as never);
+
+    fireEvent.click(screen.getByLabelText('Enable voice input'));
+    await waitFor(() => expect(announcer()).toHaveTextContent(SETTINGS_SAVING_FEEDBACK));
+    // Never the optimistic success sentence while the write is still in flight.
+    expect(announcer()).not.toHaveTextContent('Voice input is on.');
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(announcer()).toHaveTextContent('Voice input is on.'));
+    expect(announcer()).toHaveAttribute('role', 'status');
+  });
+
+  it('reports a failed write through the lever VERBATIM (tone alert + row error slot) and never the success copy', async () => {
+    renderSettings();
+    writeLever(PROBE);
+    const toggle = screen.getByLabelText('Enable voice input');
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(announcer()).toHaveTextContent(settingsWriteErrorText(PROBE));
+    });
+    // tone="alert" on the one region, and the initiating row's error slot.
+    expect(announcer()).toHaveAttribute('role', 'alert');
+    expect(announcer()).toHaveAttribute('aria-live', 'assertive');
+    expect(screen.getByTestId('settings-setting-error')).toHaveTextContent(
+      settingsWriteErrorText(PROBE),
+    );
+    // The optimistic success copy is never published for a failed write.
+    expect(announcer()).not.toHaveTextContent('Voice input is on.');
+    // A forced failure writes nothing and moves no state: the key is unwritten
+    // and the enable row still renders NO per-control reset (it renders only
+    // while `voiceEnabled` is true — the proof the optimistic state did not move).
+    expect(localStorage.getItem(VOICE_ENABLED_SETTING_KEY)).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
+    ).toBeNull();
+
+    // Once the lever is cleared, a later write persists, reports the real result
+    // and CLEARS the prior error (R-3.2). Driven through the device select: the
+    // forced short-circuit leaves the switch's hidden input visually flipped
+    // (the optimistic state did NOT move), so re-clicking it produces no Ark
+    // change event — the select is the clean second driver.
+    writeLever(null);
+    fireEvent.change(screen.getByTestId('companion-voice-device-select'), {
+      target: { value: 'Iriun Webcam' },
+    });
+    await waitFor(() =>
+      expect(announcer()).toHaveTextContent('Input device set to Iriun Webcam.'),
+    );
+    expect(announcer()).toHaveAttribute('role', 'status');
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('Iriun Webcam');
+    });
+  });
+
+  it('surfaces a failed group reset in the row error slot and the region with tone="alert"', async () => {
+    localStorage.setItem(VOICE_ENABLED_SETTING_KEY, 'true');
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+
+    const reset = screen.getByTestId(GROUP_RESET_TESTID);
+    await waitFor(() => expect(reset).toBeEnabled());
+    writeLever(PROBE);
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(screen.getByTestId(GROUP_ERROR_TESTID)).toHaveTextContent(
+        settingsWriteErrorText(PROBE),
+      );
+    });
+    expect(announcer()).toHaveTextContent(settingsWriteErrorText(PROBE));
+    expect(announcer()).toHaveAttribute('role', 'alert');
+    expect(announcer()).not.toHaveTextContent('Voice input reset to defaults.');
+    // Nothing was written: the keys keep their non-defaults (the spoken state reads the
+    // DB read-back — never a success claim).
+    expect(localStorage.getItem(VOICE_ENABLED_SETTING_KEY)).toBe('true');
+    expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('Iriun Webcam');
+  });
+
+  it('clears the settled confirmed sentence after the 2500 ms confirmation lifetime', async () => {
+    renderSettings();
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Enable voice input'));
+      });
+      expect(announcer()).toHaveTextContent('Voice input is on.');
+      await act(async () => {
+        vi.advanceTimersByTime(2499);
+      });
+      expect(announcer()).toHaveTextContent('Voice input is on.');
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(announcer()).toHaveTextContent('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // ── Source pins for the ST-2 contract (R-1.4) ──────────────────────────────
+
+  it('composes the group reset from the shipped primitives and never passes a confirmation prop', () => {
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/shared/components/companion/VoiceInputSettings.tsx'),
+      'utf8',
+    );
+    expect(src).toContain('testId="companion-voice-group-reset"');
+    expect(src).toContain('variant="text"');
+    expect(src).toContain(`label={VOICE_GROUP_RESET_LABEL}`);
+    expect(src).toContain("VOICE_GROUP_RESET_LABEL = 'Reset Voice input to defaults'");
+    expect(src).toContain("VOICE_GROUP_RESET_ROW_LABEL = 'Voice input defaults'");
+    expect(src).toContain(
+      "'Restore the voice enable switch and input device to their defaults.'",
+    );
+    // R-1.4 — no default reset is a destructive action: no ResetButton in this
+    // file passes a confirm/acknowledge prop, and no destructive dialog is composed.
+    // (The prop-spelling regexes, not the bare words: the doc comments NAME the
+    // forbidden props to explain why they are absent.)
+    expect(src).not.toMatch(/confirmLabel\s*=/);
+    expect(src).not.toMatch(/acknowledgeLabel\s*=/);
+    expect(src).not.toMatch(/confirmMessage\s*=/);
+    expect(src).not.toMatch(/<SettingsDestructiveConfirm/);
+    // One controller per file — every Voice write routes through `runWrite`.
+    expect(src).toContain('useSettingsWrite');
+    expect(src).toContain('runWrite(');
   });
 });

@@ -21,12 +21,16 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider } from '@/shared/contexts/CompanionContext';
+import {
+  SETTINGS_SAVING_FEEDBACK,
+  SETTINGS_WRITE_FAIL_GLOBAL,
+} from '@/applications/settings/useSettingsWrite';
 import {
   CompanionSettingsPanel,
   COMPANION_BACKEND_APPLIES_NEXT_START_COPY,
@@ -130,6 +134,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  // Shared-teardown sweep of the G-275 forced-failure lever (G-565): a leftover
+  // global would redden whichever LATER pin reads it.
+  delete (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
   adapterBridge.setInvoke(undefined as never);
   adapterBridge.setListen(undefined as never);
 });
@@ -274,6 +281,13 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
       key: 'llama_server_backend',
       value: 'gpu',
     });
+    // Spec #3556 R-3.2 / R-3.5 — the failure branch announces ONLY the frozen
+    // error copy (never the optimistic success sentence), with tone="alert".
+    const announcer = screen.getByTestId('companion-backend-announcer');
+    await waitFor(() => expect(announcer).toHaveTextContent(COMPANION_BACKEND_SAVE_ERROR_COPY));
+    expect(announcer).toHaveAttribute('role', 'alert');
+    expect(announcer).not.toHaveTextContent('Companion backend set to GPU.');
+    expect(announcer).not.toHaveTextContent('Applies the next time the companion engine starts.');
   });
 
   it('PRESENT and operable in the not-ready state when the model files are installed', async () => {
@@ -398,11 +412,18 @@ describe('#3495 R-2.2 — invoke-count / pending-note / hydrating clauses', () =
     ]);
   });
 
-  it('renders the applies-next-start note + polite announcement while the write is pending and the engine runs', async () => {
+  it('renders the applies-next-start note while pending, announces Saving… (never the success sentence) and confirms only AFTER save_setting resolves', async () => {
+    let releaseSettingWrite!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      releaseSettingWrite = resolveGate;
+    });
     renderPanel({
       storedMode: 'auto',
       engineStatus: status({ running: true, healthy: true, backend: 'cpu' }),
-      saveSetting: () => new Promise(() => {}),
+      saveSetting: async () => {
+        await gate;
+        return undefined;
+      },
     });
     await expandAdvanced();
 
@@ -418,9 +439,24 @@ describe('#3495 R-2.2 — invoke-count / pending-note / hydrating clauses', () =
     await waitFor(() => {
       expect(screen.getByText(COMPANION_BACKEND_APPLIES_NEXT_START_COPY)).toBeInTheDocument();
     });
-    expect(screen.getByTestId('companion-backend-announcer')).toHaveTextContent(
-      'Companion backend set to CPU. Applies the next time the companion engine starts.',
+    // Spec #3556 R-3.2 / R-3.5 — the success sentence moved AFTER resolve: while
+    // the write is in flight the region reads `Saving…` and NEVER the optimistic
+    // success copy.
+    const announcer = () => screen.getByTestId('companion-backend-announcer');
+    await waitFor(() => expect(announcer()).toHaveTextContent(SETTINGS_SAVING_FEEDBACK));
+    expect(announcer()).not.toHaveTextContent('Companion backend set to CPU.');
+    expect(announcer()).not.toHaveTextContent('Applies the next time the companion engine starts.');
+
+    await act(async () => {
+      releaseSettingWrite();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(announcer()).toHaveTextContent(
+        'Companion backend set to CPU. Applies the next time the companion engine starts.',
+      ),
     );
+    expect(announcer()).toHaveAttribute('role', 'status');
   });
 
   it('renders the hydrating aria-busy + readout Skeleton before the stored mode resolves', async () => {
@@ -436,6 +472,103 @@ describe('#3495 R-2.2 — invoke-count / pending-note / hydrating clauses', () =
     const readout = screen.getByTestId('companion-backend-readout');
     expect(readout).not.toHaveAttribute('data-backend');
     expect(readout).not.toHaveAttribute('data-mode');
+  });
+});
+
+// ── Spec #3556 ST-3 — truthful backend write timing, the forced-failure lever
+//    and the Behavior group reset's backend leg ───────────────────────────────
+
+describe('CompanionSettingsPanel — #3556 ST-3 backend timing, lever and group-reset leg', () => {
+  const PROBE = 'forced settings write failure probe-3556';
+  const writeLever = (value: string | null): void => {
+    const w = window as unknown as Record<string, unknown>;
+    if (value === null) delete w[SETTINGS_WRITE_FAIL_GLOBAL];
+    else w[SETTINGS_WRITE_FAIL_GLOBAL] = value;
+  };
+
+  it('reads the forced-failure lever per write: settles { ok: false } WITHOUT invoking save_setting, reverts the selection, reports only the frozen error copy', async () => {
+    writeLever(PROBE);
+    const { invoke } = renderPanel({ storedMode: 'auto' });
+    await expandAdvanced();
+
+    const group = await screen.findByTestId('companion-backend-mode');
+    await waitFor(() => {
+      expect(within(group).getByRole('radio', { name: 'Automatic' })).toBeChecked();
+    });
+
+    fireEvent.click(screen.getByTestId('companion-backend-mode-cpu'));
+
+    // The error line + the announcer carry ONLY the frozen error copy — never
+    // the optimistic success sentence and never the probe (the lever settles the
+    // write result; the backend failure copy is the announced outcome, R-3.3/R-3.5).
+    const errorLine = await waitFor(() => {
+      const element = document.getElementById('companion-backend-mode-error');
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(errorLine).toHaveTextContent(COMPANION_BACKEND_SAVE_ERROR_COPY);
+    const announcer = screen.getByTestId('companion-backend-announcer');
+    expect(announcer).toHaveTextContent(COMPANION_BACKEND_SAVE_ERROR_COPY);
+    expect(announcer).toHaveAttribute('role', 'alert');
+    expect(announcer).not.toHaveTextContent('Companion backend set to CPU.');
+    // The painted selection reverted to the last persisted mode.
+    await waitFor(() => {
+      expect(within(group).getByRole('radio', { name: 'Automatic' })).toBeChecked();
+    });
+    // The lever short-circuited BEFORE the IPC — save_setting was NEVER invoked
+    // for the backend key.
+    const backendWrites = invoke.mock.calls.filter(
+      ([command, args]) =>
+        command === 'save_setting' &&
+        (args as { key?: string } | undefined)?.key === 'llama_server_backend',
+    );
+    expect(backendWrites).toEqual([]);
+    // Nothing was persisted (no localStorage mirror either).
+    expect(localStorage.getItem('llama_server_backend')).toBeNull();
+
+    // Clearing the lever lets a re-drive persist and report the confirmed sentence.
+    writeLever(null);
+    fireEvent.click(screen.getByTestId('companion-backend-mode-cpu'));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('save_setting', {
+        key: 'llama_server_backend',
+        value: 'cpu',
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('companion-backend-announcer')).toHaveTextContent(
+        'Companion backend set to CPU. Applies the next time the companion engine starts.',
+      ),
+    );
+    expect(screen.getByTestId('companion-backend-announcer')).toHaveAttribute('role', 'status');
+    await waitFor(() => {
+      expect(document.getElementById('companion-backend-mode-error')).toBeNull();
+    });
+  });
+
+  it('the Behavior group reset writes the backend leg through the same direct save_setting path when the mode differed', async () => {
+    const { invoke } = renderPanel({ storedMode: 'gpu' });
+    await screen.findByTestId('companion-controls');
+
+    const reset = await screen.findByTestId('companion-group-behavior-reset');
+    await waitFor(() => expect(reset).toBeEnabled());
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('save_setting', {
+        key: 'llama_server_backend',
+        value: 'auto',
+      });
+    });
+    // The engine group is collapsed by default; expanding it reads the group's
+    // own announcer, which carries the confirmed backend sentence.
+    await expandAdvanced();
+    await waitFor(() =>
+      expect(screen.getByTestId('companion-backend-announcer')).toHaveTextContent(
+        'Companion backend set to Automatic. Applies the next time the companion engine starts.',
+      ),
+    );
+    expect(localStorage.getItem('llama_server_backend')).toBe('auto');
   });
 });
 

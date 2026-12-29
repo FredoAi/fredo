@@ -1,6 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { usePersistedSetting } from '../hooks/usePersistedSetting';
 import { isCompanionOverlayWindow, readHostingWebviewId } from '../window-system/windowIdentity';
+import type { SettingsWriteResult } from '../../applications/settings';
+import { SETTINGS_WRITE_FAIL_GLOBAL } from '../../applications/settings/useSettingsWrite';
+
+// ── G-275 forced-failure lever (Spec #3556 R-3.3) ────────────────────────────
+// The SAME `window` global `useSettingsWrite` reads per run (the
+// `zoneLayoutStore.ts:168-173` precedent). A non-empty string short-circuits the
+// six persisted setters BEFORE the hook setter runs, settling
+// `{ ok: false, error: <the string verbatim> }` with NO write and NO optimistic
+// state move — so a failed write is inducible live and reports the probe string
+// verbatim. Absent / empty / non-string is inert.
+function readForcedSettingsWriteFailure(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = (window as unknown as Record<string, unknown>)[SETTINGS_WRITE_FAIL_GLOBAL];
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+}
+
+/** The lever's short-circuit result, or `null` when the write may proceed. */
+function forcedWriteFailure(): SettingsWriteResult | null {
+  const forced = readForcedSettingsWriteFailure();
+  return forced === null ? null : { ok: false, error: forced };
+}
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -198,7 +219,13 @@ interface CompanionContextValue {
   setState: (s: CompanionState) => void;
   showMessage: (text: string, duration?: number) => void;
   hideMessage: () => void;
-  setVisible: (visible: boolean) => void;
+  /**
+   * Spec #3556 R-3.1 — the six persisted setters return the REAL write result
+   * (`usePersistedSetting` / `settingsService.set`), so callers that surface the
+   * outcome await it instead of dropping it. Existing callers that ignore the
+   * returned promise stay valid; every existing side effect is preserved.
+   */
+  setVisible: (visible: boolean) => Promise<SettingsWriteResult>;
   /**
    * #3287 — `false` until the persisted `Fredo_companion_visible` read resolves,
    * then `true`. The seat render gates on it so a stored-off profile never paints
@@ -216,35 +243,35 @@ interface CompanionContextValue {
   /** (Re)arm the host idle timer — any companion interaction; cancels an in-flight return. */
   notifyInteraction: () => void;
   idleTimeoutSeconds: number;
-  setIdleTimeoutSeconds: (s: number) => void;
+  setIdleTimeoutSeconds: (s: number) => Promise<SettingsWriteResult>;
   /**
    * #2876 ST-5: opt-in voice input. Persisted as `Fredo_companion_voice_enabled`
    * (DEFAULT false, privacy-first). Toggled only by the Companion settings control
    * and NEVER a precondition for companion chat.
    */
   voiceEnabled: boolean;
-  setVoiceEnabled: (enabled: boolean) => void;
+  setVoiceEnabled: (enabled: boolean) => Promise<SettingsWriteResult>;
   /**
    * #2877 ST-2: persisted input-device selection —
    * `Fredo_companion_voice_device_id` (DEFAULT '' = system default). A cpal
    * device id (name); the backend resolves it on the next capture session (R-3.2).
    */
   voiceDeviceId: string;
-  setVoiceDeviceId: (deviceId: string) => void;
+  setVoiceDeviceId: (deviceId: string) => Promise<SettingsWriteResult>;
   /**
    * #2892 ST-1 (REQ-9): persisted send-during-reply disposition
    * (`Fredo_companion_send_during_reply`, DEFAULT 'queue'). The SETTING lives
    * here; its consumption (accept / queue / interrupt) is the entity + launcher.
    */
   sendDuringReply: CompanionSendDisposition;
-  setSendDuringReply: (d: CompanionSendDisposition) => void;
+  setSendDuringReply: (d: CompanionSendDisposition) => Promise<SettingsWriteResult>;
   /**
    * #2892 ST-1 (REQ-10): persisted reply hold-open grace, integer ms
    * (`Fredo_companion_reply_leave_grace_ms`, DEFAULT 2000, clamped [0, 60000]).
    * Feeds `useReplyProtection` (ST-2).
    */
   replyLeaveGraceMs: number;
-  setReplyLeaveGraceMs: (ms: number) => void;
+  setReplyLeaveGraceMs: (ms: number) => Promise<SettingsWriteResult>;
   /**
    * #2892 ST-1 (REQ-3): transient truth — a reply generation is genuinely in
    * flight. Written ONLY by the CompanionEntity (mirrors the `isInUse`
@@ -423,7 +450,9 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // #2876 ST-5 — opt-in voice input (DEFAULT false). Only the settings toggle
   // writes this key; it is never touched by the visibility/presence plumbing.
-  const [voiceEnabled, setVoiceEnabled] = usePersistedSetting<boolean>(
+  // Spec #3556 R-3.3 — the raw hook setter is wrapped below so the forced-failure
+  // lever is read BEFORE any write (and before the optimistic state move).
+  const [voiceEnabled, setVoiceEnabledPersisted] = usePersistedSetting<boolean>(
     VOICE_ENABLED_SETTING_KEY, DEFAULT_VOICE_ENABLED,
     (v) => String(v),
     (r) => r === 'true',
@@ -431,7 +460,7 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // #2877 ST-2 — the selected input device ('' = system default). Same
   // persistence path as the enable switch.
-  const [voiceDeviceId, setVoiceDeviceId] = usePersistedSetting<string>(
+  const [voiceDeviceId, setVoiceDeviceIdPersisted] = usePersistedSetting<string>(
     VOICE_DEVICE_ID_SETTING_KEY, DEFAULT_VOICE_DEVICE_ID,
     (v) => v,
     (r) => r,
@@ -555,16 +584,37 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       });
   }, []);
 
-  const setVisible = useCallback((visible: boolean) => {
+  const setVisible = useCallback((visible: boolean): Promise<SettingsWriteResult> => {
     // #3287 — `setVisible` is the ONLY writer of `Fredo_companion_visible`; the
     // OFF→ON welcome fire was REMOVED (the greeting now belongs to the persisted
     // first-ever-visible-session effect above).
+    // Spec #3556 R-3.3 — the forced-failure lever is read BEFORE any side
+    // effect, so a forced failure moves neither the local state nor the key.
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
     // Apply locally FIRST, then broadcast — the host companion unmounts before
     // any other window's mascot mounts (never two Fredos).
     dispatch({ type: 'SET_VISIBLE', payload: visible });
-    setPersistedVisible(visible);
+    const write = setPersistedVisible(visible);
     emitPresence({ reason: visible ? 'show' : 'hide', visible, autoHidden: false, away: false });
+    return write;
   }, [setPersistedVisible, emitPresence]);
+
+  // #2876 ST-5 / #2877 ST-2 — the raw voice hook setters exposed with the
+  // forced-failure lever read per write (R-3.1/R-3.3). The hook setter is still
+  // the implementation, so the optimistic state update and the
+  // `settingsService.set` write are unchanged when the lever is inert.
+  const setVoiceEnabled = useCallback((enabled: boolean): Promise<SettingsWriteResult> => {
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
+    return setVoiceEnabledPersisted(enabled);
+  }, [setVoiceEnabledPersisted]);
+
+  const setVoiceDeviceId = useCallback((deviceId: string): Promise<SettingsWriteResult> => {
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
+    return setVoiceDeviceIdPersisted(deviceId);
+  }, [setVoiceDeviceIdPersisted]);
 
   const teleport = useCallback((x: number, y: number) => {
     // #2853 ST-3: a teleport is a companion interaction — reset the idle timer.
@@ -608,19 +658,25 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     dispatch({ type: 'CLOSE_COMPOSER' });
   }, []);
 
-  const setIdleTimeoutSeconds = useCallback((s: number) => {
-    setIdleTimeout(clampIdleTimeout(s));
+  const setIdleTimeoutSeconds = useCallback((s: number): Promise<SettingsWriteResult> => {
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
+    return setIdleTimeout(clampIdleTimeout(s));
   }, [setIdleTimeout]);
 
   // #2892 ST-1 (REQ-9): persist the disposition; a non-disposition value at
   // runtime heals to the default (mirrors the load-time parse).
-  const setSendDuringReply = useCallback((d: CompanionSendDisposition) => {
-    setSendDuringReplyValue(d === 'interrupt' ? 'interrupt' : DEFAULT_COMPANION_SEND_DURING_REPLY);
+  const setSendDuringReply = useCallback((d: CompanionSendDisposition): Promise<SettingsWriteResult> => {
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
+    return setSendDuringReplyValue(d === 'interrupt' ? 'interrupt' : DEFAULT_COMPANION_SEND_DURING_REPLY);
   }, [setSendDuringReplyValue]);
 
   // #2892 ST-1 (REQ-10): persist the grace as a clamped integer ms.
-  const setReplyLeaveGraceMs = useCallback((ms: number) => {
-    setReplyLeaveGraceMsValue(clampReplyLeaveGraceMs(ms));
+  const setReplyLeaveGraceMs = useCallback((ms: number): Promise<SettingsWriteResult> => {
+    const forced = forcedWriteFailure();
+    if (forced !== null) return Promise.resolve(forced);
+    return setReplyLeaveGraceMsValue(clampReplyLeaveGraceMs(ms));
   }, [setReplyLeaveGraceMsValue]);
 
   // Presence sync from other webviews — apply remote show/hide/settle WITHOUT

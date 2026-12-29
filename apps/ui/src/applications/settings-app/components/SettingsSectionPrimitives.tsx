@@ -593,7 +593,7 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
           }}
         >
           <Portal>
-            <Dialog.Backdrop bg="overlay.scrim" />
+            <Dialog.Backdrop bg="overlay.scrim" _motionReduce={{ transition: 'none', animation: 'none' }} />
             <Dialog.Positioner>
               <Dialog.Content
                 data-testid={confirmDialogTestId}
@@ -791,7 +791,7 @@ export const SettingsDestructiveConfirm: React.FC<SettingsDestructiveConfirmProp
       }}
     >
       <Portal>
-        <Dialog.Backdrop bg="overlay.scrim" />
+        <Dialog.Backdrop bg="overlay.scrim" _motionReduce={{ transition: 'none', animation: 'none' }} />
         <Dialog.Positioner>
           <Dialog.Content
             data-testid={testId}
