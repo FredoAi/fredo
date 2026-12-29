@@ -49,7 +49,7 @@ use super::config::{PgLogVerbosity, PgSupervisorConfig};
 use super::credentials::PgCredential;
 use super::lock::PgDataDirLock;
 use super::runtime::{wait_until, PgRuntime, StopOutcome};
-use super::sweep::{persist_pid, sweep_orphan, sweep_postmaster_pid_file};
+use super::sweep::{persist_pid, recover_postmaster_pid_file, sweep_orphan};
 use super::{
     DEFAULT_PG_HOST, PG_APPLY_BOUND, PG_DEATH_WAIT_BOUND, PG_EXIT_HOOK_BOUND, PG_STOP_BOUND,
 };
@@ -377,10 +377,15 @@ fn bootstrap(app_data_dir: &Path, store: &SettingsStore) -> Bootstrap {
     match PgDataDirLock::acquire(app_data_dir) {
         Ok(lock) => {
             // Reclaim a prior-run orphan only under the `postgres.exe` image guard,
-            // then the data-dir `postmaster.pid` backstop (R-3.1/R-3.4).
+            // then recover the data-dir `postmaster.pid` lock file (R-3.1/R-3.4):
+            // a live postgres.exe is reclaimed, and a stale or malformed lock file
+            // is quarantined so the boot proceeds. A quarantine rename failure
+            // surfaces its typed error (path + remedy) as the `[sweep]` failure.
             sweep_orphan(store);
-            sweep_postmaster_pid_file(&data_dir);
-            Bootstrap::Locked(lock, data_dir.display().to_string())
+            match recover_postmaster_pid_file(&data_dir) {
+                Ok(_) => Bootstrap::Locked(lock, data_dir.display().to_string()),
+                Err(error) => Bootstrap::Failed(structured_error("sweep", &error)),
+            }
         }
         Err(error) => Bootstrap::Failed(structured_error("lock", &error)),
     }
