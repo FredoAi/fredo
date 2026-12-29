@@ -207,15 +207,17 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           toolchain: stable
-      # Spec #3141 - resolve `llama-cpp-sys-4`'s CMake build cache dir.
+      # Spec #3141 - resolve `llama-cpp-sys-4`'s CMake/Vulkan build cache dir.
+      # Vulkan is the only GPU backend (no CUDA/nvcc path; see the Vulkan SDK
+      # step below).
       #
-      # Its build.rs keys the expensive CMake/CUDA build tree on a hash of
+      # Its build.rs keys the expensive CMake/Vulkan build tree on a hash of
       # OUT_DIR and places it OUTSIDE the cargo target dir, at
       # `%LOCALAPPDATA%\llcb\<hash>`. `Swatinem/rust-cache` only caches
-      # `./target` and `~/.cargo`, so without this the C++/CUDA compile was
-      # redone on EVERY run (measured: `cargo check` took 94m 32s on a cold
-      # run). The hash is stable for a given OUT_DIR string, so the directory
-      # is reusable across runs on the same runner image.
+      # `./target` and `~/.cargo`, so without this the C++/Vulkan engine
+      # compile was redone on EVERY run (measured: `cargo check` took 94m 32s
+      # on a cold run). The hash is stable for a given OUT_DIR string, so the
+      # directory is reusable across runs on the same runner image.
       #
       # Computed in a step because the action input needs a literal path and
       # `cache-directories` entries are not shell-expanded.
@@ -230,7 +232,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: apps/tauri/src-tauri
-          # Cache the out-of-target-dir CMake/CUDA build tree (see above).
+          # Cache the out-of-target-dir CMake/Vulkan build tree (see above).
           # ~1.2 GB per build configuration, well inside the 10 GB repo limit.
           cache-directories: ${{ steps.llcb.outputs.dir }}
           # The CMake tree is large and expensive; never throw it away because

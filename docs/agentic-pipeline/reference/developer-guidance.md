@@ -110,16 +110,19 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `implementation → testing` flush publish it — or, when the comment must go out before the
   transition, write the body to a file name the flush does not claim (not `dev-verify-*.md`) so no
   live flush draft exists.
-- **G-578 (the build wrapper's default target dir is caller-relative).** From a worktree,
-  `cargo-isolated.ps1`'s default target dir resolves inside the worktree
-  (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm
-  target dir OUTSIDE the worktree explicitly and check the wrapper's printed `TARGET_DIR` before the
-  build proceeds (#3468; the wrapper-default lever is M-CARGO-TARGET-WORKTREE-DEFAULT in the `#3468`
-  machine batch note). A RELATIVE spelling of that shared path does NOT name it (#3593): the wrapper
-  script itself is resolved from your worktree's own copy, so `-TargetDir .opencode/state/cargo-target`
-  is anchored at the worktree root and the printed line read a path inside `.worktrees/3593-e/`. The
-  brief that wrote the relative form looked compliant and still re-paid the cold build. Pass an
-  ABSOLUTE path, or read the printed line and stop when it resolves inside the worktree.
+- **G-578 (the build wrapper's default target dir is the shared absolute dir).** `cargo-isolated.ps1`'s
+  default now resolves the shared `apps/tauri/src-tauri/target` dir — the warm target of the
+  Vulkan-only `llama-cpp-sys-4` engine build (no CUDA/nvcc path) — through cargo's own config
+  discovery, so a worktree resolves the same absolute path as the main checkout and no longer re-pays
+  the full engine build (#3468; the wrapper-default lever is M-CARGO-TARGET-WORKTREE-DEFAULT in the
+  `#3468` machine batch note). For a genuinely parallel leg, or a live dev instance holding the
+  artefacts (`os error 32`), pass an ABSOLUTE `-TargetDir` outside the worktree — the legacy
+  escape-hatch path is `.opencode/state/cargo-target` — and still check the wrapper's printed
+  `TARGET_DIR` before the build proceeds. A RELATIVE `-TargetDir` spelling is anchored at the script's
+  own root, which from a worktree is the worktree root: `-TargetDir .opencode/state/cargo-target` read
+  as a path inside `.worktrees/3593-e/` and re-paid the cold build (#3593). The wrapper also prints
+  `TARGET_DIR_SHARED=` (`FALSE` names a dir that is not the shared default) and `-CheckTargetDir`
+  reports a wrapper-vs-cargo mismatch (exit `4`).
 - **G-282 (local runner differs from the CI test runner).** Local `cargo-nextest` may be absent;
   `cargo test --locked` runs all tests in ONE process, so the `applications::llm_server::engine`
   integration tests fail with `BackendAlreadyInitialized` on an unchanged tree while CI's

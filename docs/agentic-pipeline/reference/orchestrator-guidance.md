@@ -207,12 +207,15 @@ transition. A missing directory is an authoring gap for the sole test author, ne
 developer's queue; a chain whose tail belongs to a different developer forces a second dispatch of the
 head once the middle lands. One shared registry block — a harness census entry, an array — is ONE
 developer's edit. Rust-building streams contend for one target directory unless they are sequenced or
-handed the sanctioned isolated target; in a worktree the isolated wrapper's DEFAULT is a third cold
-directory, so the brief and the plan both spell the target dir and the executor verifies the printed
-`TARGET_DIR=` line. **The spelled target dir is a warm path OUTSIDE the worktree** (the shared
-`.opencode/state/cargo-target` tree) — a path inside the worktree is a cold cache by construction
-and its unignored debris breaks `remove-worktree` (G-578, #3291); a brief that says "inside the
-worktree" contradicts G-578, and the executor follows the record, not the brief (#3465).
+handed the sanctioned isolated target; the wrapper's DEFAULT is now the shared target directory
+(`apps/tauri/src-tauri/target`, the warm target of the Vulkan-only `llama-cpp-sys-4` engine build —
+no CUDA/nvcc path), resolved through cargo config discovery from a worktree too, and two concurrent
+cargo runs on it serialise on cargo's artifact lock (a wait, not a failure). For a genuinely parallel
+leg the brief and the plan both spell an explicit ABSOLUTE `-TargetDir` escape-hatch path OUTSIDE the
+worktree (the legacy `.opencode/state/cargo-target` tree), and the executor verifies the printed
+`TARGET_DIR=` line — a path inside the worktree is a cold cache by construction and its unignored
+debris breaks `remove-worktree` (G-578, #3291); a brief that says "inside the worktree" contradicts
+G-578, and the executor follows the record, not the brief (#3465).
 
 **A stalled role's root cause before a re-dispatch (G-048).** A single role returning EMPTY dispatches
 across consecutive attempts with zero state-machine calls, while sibling roles on the same harness
