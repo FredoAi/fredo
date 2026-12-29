@@ -23,12 +23,61 @@ pub(crate) fn find_impl_plan(issue: u32) -> Option<u32> {
 }
 
 
+/// The plan-assembly parity refusal (ST-2, #3613): the extractor's captured
+/// non-blank line count for a required plan section is shorter than the section's
+/// authored source span. SHAPE only — a dropped tail, never meaning.
+pub(crate) struct ParityMismatch {
+    pub(crate) section: String,
+    pub(crate) authored_lines: usize,
+    pub(crate) captured_lines: usize,
+}
+
+impl std::fmt::Display for ParityMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "REFUSED: plan assembly parity \u{2014} section '{}' captured {} non-blank line(s) against {} authored; the assembly would drop {} line(s). This leg checks SHAPE only (a dropped tail), never meaning.",
+            self.section,
+            self.captured_lines,
+            self.authored_lines,
+            self.authored_lines.saturating_sub(self.captured_lines)
+        )
+    }
+}
+
+
+/// **The plan-assembly parity leg** (ST-2, #3613; guard `plan_assembly_parity`,
+/// G-603). Compares the extractor's captured span (non-blank line count, trailing
+/// blanks dropped — trim-invariant) against the section's authored source span
+/// (`authored_section_nonblank_lines`: heading line exclusive to the next KNOWN
+/// A2A top-level heading, or EOF). Refuses when `captured_nonblank <
+/// authored_nonblank` (materiality = one non-blank line). The leg checks SHAPE
+/// only (a dropped tail), never meaning.
+pub(crate) fn plan_assembly_parity(a2a: &str, key: &str, captured: &str) -> Result<(), ParityMismatch> {
+    let captured_lines = captured.trim_end().lines().filter(|l| !l.trim().is_empty()).count();
+    let Some(authored_lines) = authored_section_nonblank_lines(a2a, plan_heading(key)) else {
+        // The authored file carries no such heading: nothing was extracted to
+        // compare (the assembly only fills non-empty sections).
+        return Ok(());
+    };
+    if captured_lines < authored_lines {
+        return Err(ParityMismatch { section: key.to_string(), authored_lines, captured_lines });
+    }
+    Ok(())
+}
+
+
 /// Assemble the plan at the `triage → implementation` transition into the
 /// `## Triage Plan` timeline-comment draft (`.opencode/tmp/<issue>/triage-plan.md`),
 /// which the transition's `post_pending_comments` then auto-posts ON the feature
 /// issue. Single-issue model: no separate Implementation Plan issue is created —
 /// the feature issue is the only issue per spec and carries the plan as a comment.
 /// Returns `Some(())` when the draft was written (idempotent).
+///
+/// ST-2 (#3613): every extracted required section runs the parity leg BEFORE the
+/// replace; a materially short capture refuses the whole assembly — no
+/// `triage-plan.md` draft is written and no `assemble-plan` event is appended —
+/// recording the `guard.fired` (G-603) event and printing the refusal literal.
 pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Option<()>> {
     let a2a_path = triage_a2a_path(issue)?;
     let a2a = std::fs::read_to_string(&a2a_path)
@@ -45,6 +94,30 @@ pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Opti
     for key in PLAN_KEYS {
         let content = section(&a2a, plan_heading(key));
         if !content.trim().is_empty() {
+            if let Err(mismatch) = plan_assembly_parity(&a2a, key, &content) {
+                let msg = mismatch.to_string();
+                let authored_s = mismatch.authored_lines.to_string();
+                let captured_s = mismatch.captured_lines.to_string();
+                let _ = append_event_attrs(
+                    issue,
+                    "guard.fired",
+                    actor,
+                    "implementation",
+                    "blocked",
+                    &msg,
+                    &[
+                        ("guardId", "G-603"),
+                        ("guardKey", "plan_assembly_parity"),
+                        ("failureClass", "plan_section_truncated_in_assembly"),
+                        ("site", "assemble-plan"),
+                        ("section", mismatch.section.as_str()),
+                        ("authored_lines", authored_s.as_str()),
+                        ("captured_lines", captured_s.as_str()),
+                    ],
+                );
+                println!("{}", msg);
+                anyhow::bail!(msg);
+            }
             body = replace_section(&body, key, &content.trim_end())?;
             filled.push(key.to_string());
         }
