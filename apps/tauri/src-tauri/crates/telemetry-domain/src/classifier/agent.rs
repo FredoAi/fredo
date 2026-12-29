@@ -511,15 +511,13 @@ impl super::IngestClassifier {
                         }),
                     tool_error: attr_str(payload_map, ATTR_TOOL_ERROR)
                         .or_else(|| attr_str(payload_map, ATTR_ERROR_TYPE)),
-                    duration_ms: attr_i64(payload_map, ATTR_DURATION_MS).or_else(|| {
+                    duration_ms: attr_i64(payload_map, ATTR_DURATION_MS).or(match (start_ns, end_ns) {
                         // Span timing fallback (end − start, ms) — fires only
                         // when the flat duration_ms attr is absent.
-                        match (start_ns, end_ns) {
-                            (Some(start), Some(end)) if end >= start => {
-                                Some((end - start) / 1_000_000)
-                            }
-                            _ => None,
+                        (Some(start), Some(end)) if end >= start => {
+                            Some((end - start) / 1_000_000)
                         }
+                        _ => None,
                     }),
                     tool_input_json: attr_str(payload_map, "input"),
                     tool_output_json: attr_str(payload_map, "output"),

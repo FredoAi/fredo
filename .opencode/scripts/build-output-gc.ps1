@@ -64,8 +64,9 @@
 .PARAMETER TargetDir
   One or more target dir ROOT paths (the directory that contains `debug/`).
   Default: the two live dirs resolved from the main checkout's
-  `.cargo/config.toml` (`apps/tauri/src-tauri/target` and
-  `.opencode/state/cargo-target`). `powershell -File` delivers an array argument
+  `.cargo/config.toml` -- the shared `apps/tauri/src-tauri/target` dir (now
+  also cargo-isolated.ps1's default) and the legacy explicit escape-hatch dir
+  `.opencode/state/cargo-target`. `powershell -File` delivers an array argument
   as ONE string, so from a shell pass them comma-separated:
   `-TargetDir 'C:\a\target,C:\b\target'`.
 
@@ -163,7 +164,10 @@ function Resolve-LiveTargetDirs {
     The two live dirs, derived from the product's own declarations rather than a
     hand-picked list:
       shared   = `[build] target-dir` in the main checkout's .cargo/config.toml
-      isolated = the cargo-isolated.ps1 default (`.opencode/state/cargo-target`)
+                 (now also cargo-isolated.ps1's default)
+      isolated = the legacy explicit -TargetDir escape-hatch dir, kept covered
+                 because hosts still hold output there
+                 (`.opencode/state/cargo-target`)
     A `.cargo/config.toml` that cannot be read falls back to Cargo's own default
     for this repo (`apps/tauri/src-tauri/target`).
   #>

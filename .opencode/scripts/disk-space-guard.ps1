@@ -52,7 +52,8 @@
 .PARAMETER TargetDir
   The build-output directories to measure and name, one or more. Relative paths
   resolve against the repo root (the checkout this script lives in). Default:
-  the two live target dirs, "apps/tauri/src-tauri/target" and
+  the two live target dirs -- the shared "apps/tauri/src-tauri/target" dir (now
+  also cargo-isolated.ps1's default) and the legacy explicit escape-hatch dir
   ".opencode/state/cargo-target".
 
 .PARAMETER Json

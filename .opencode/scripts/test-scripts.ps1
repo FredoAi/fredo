@@ -17609,21 +17609,110 @@ Test-Script "cargo-isolated: -SelfTest passes (resolution, argv, refusals)" {
   return "cargo-isolated self-test passes"
 }
 
-# The tool's REASON for existing: the target dir must be OUT of the tree the live
-# app holds, and must be the ONE stable path the engine cache is keyed on.
-Test-Script "cargo-isolated: default target dir is the stable out-of-tree path" {
+# The tool's REASON for existing: its default target dir CONVERGES on the shared
+# cargo-config directory a plain `cargo` run resolves (one directory, so cargo's
+# artifact lock spans both invocation forms) and prints its receipt visibly.
+Test-Script "cargo-isolated: default target dir is the converged shared path" {
   $src = Get-Content ".opencode/scripts/cargo-isolated.ps1" -Raw
-  if ($src -notmatch [regex]::Escape(".opencode/state/cargo-target")) {
-    throw "cargo-isolated does not default to the stable .opencode/state/cargo-target dir"
+  # The default is DISCOVERED from cargo's own config: the wrapper walks up to the
+  # .cargo config and reads [build] target-dir, so it agrees with plain cargo.
+  $hasDiscovery = {
+    param([string]$Text)
+    return ($Text -match '\.cargo[/\\]config(\.toml)?') -or (($Text -match '\.cargo') -and ($Text -match 'config\.toml'))
   }
-  # It must never default into the live app's own target dir - that is the lock.
-  if ($src -match 'apps/tauri/src-tauri/target') {
-    throw "cargo-isolated defaults into the dev env's own target dir (the os error 32 lock)"
+  if (-not (& $hasDiscovery $src)) {
+    throw "cargo-isolated does not resolve its default through cargo config discovery (.cargo/config.toml)"
   }
-  if ($src -notmatch [regex]::Escape('Write-Output ("TARGET_DIR="')) {
-    throw "cargo-isolated does not print its TARGET_DIR receipt (the reading must be visible)"
+  if ($src -notmatch 'target-dir') {
+    throw "cargo-isolated does not read the [build] target-dir key from the cargo config"
   }
-  return "cargo-isolated: stable out-of-tree default + visible TARGET_DIR"
+  # The retired out-of-tree default must not be hardcoded back as the default.
+  if ($src -match [regex]::Escape('$value = ".opencode/state/cargo-target"')) {
+    throw "cargo-isolated still hardcodes the retired out-of-tree default (.opencode/state/cargo-target)"
+  }
+  # The receipt markers the converged contract requires (the reading must be visible).
+  foreach ($marker in @("TARGET_DIR=", "TARGET_DIR_SOURCE=", "TARGET_DIR_SHARED=")) {
+    if ($src -notmatch [regex]::Escape($marker)) {
+      throw "cargo-isolated does not print its $marker receipt (the reading must be visible)"
+    }
+  }
+  # NON-VACUITY: the discovery predicate must be able to FAIL on a source that
+  # carries no config discovery (a wrapper that only hardcodes a literal).
+  $probe = 'param([switch]$SelfTest)'
+  if ((& $hasDiscovery $probe) -or ($probe -match 'target-dir')) {
+    throw "the cargo-config-discovery check is vacuous (it matches a source with no discovery)"
+  }
+  return "cargo-isolated: converged shared default via cargo config discovery + visible TARGET_DIR receipt"
+}
+
+# R-5 / AC5: -CheckTargetDir runs NO build and compares the wrapper's resolved
+# default against cargo's OWN target_directory, naming both directories. It must
+# PASS (exit 0) when they agree and exit 4 (never 0) when they diverge.
+Test-Script "cargo-isolated: -CheckTargetDir agrees with cargo's resolved target_directory" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/cargo-isolated.ps1" -CheckTargetDir 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "cargo-isolated -CheckTargetDir failed (exit ${code}): $text" }
+  if ($text -notmatch [regex]::Escape("TARGET_DIR_CHECK=PASS")) {
+    throw "cargo-isolated -CheckTargetDir did not report TARGET_DIR_CHECK=PASS: $text"
+  }
+  if ($text -match [regex]::Escape("TARGET_DIR_MISMATCH")) {
+    throw "cargo-isolated -CheckTargetDir printed a MISMATCH line on the agreeing run: $text"
+  }
+  $wMatch = [regex]::Match($text, "(?m)^TARGET_DIR_WRAPPER=(.+)$")
+  $cMatch = [regex]::Match($text, "(?m)^TARGET_DIR_CARGO=(.+)$")
+  if (-not $wMatch.Success -or -not $cMatch.Success) {
+    throw "-CheckTargetDir must print both TARGET_DIR_WRAPPER= and TARGET_DIR_CARGO=: $text"
+  }
+  $wDir = $wMatch.Groups[1].Value.Trim().TrimEnd('\', '/')
+  $cDir = $cMatch.Groups[1].Value.Trim().TrimEnd('\', '/')
+  if ($wDir -ne $cDir) {
+    throw "-CheckTargetDir printed two different dirs on the agreeing run (wrapper=$wDir cargo=$cDir)"
+  }
+  $expectedTail = "apps\tauri\src-tauri\target"
+  if (-not $wDir.EndsWith($expectedTail, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "-CheckTargetDir resolved '$wDir', expected it to end '$expectedTail'"
+  }
+
+  # FAILABLE CONTROL (AC5): cargo's own CARGO_TARGET_DIR seam forces the two
+  # resolution paths apart. The check must NAME both dirs and exit 4. The env
+  # value is saved and restored in a finally so no later pin inherits it (G-565).
+  $divergent = [System.IO.Path]::GetFullPath((Join-Path $env:TEMP ("fredo-checktarget-" + [Guid]::NewGuid().ToString("N"))))
+  $savedTargetDir = $env:CARGO_TARGET_DIR
+  $out2 = $null
+  $code2 = 0
+  try {
+    $env:CARGO_TARGET_DIR = $divergent
+    $out2 = & powershell -NoProfile -File ".opencode/scripts/cargo-isolated.ps1" -CheckTargetDir 2>&1
+    $code2 = $LASTEXITCODE
+  } finally {
+    if ($null -eq $savedTargetDir) {
+      Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+    } else {
+      $env:CARGO_TARGET_DIR = $savedTargetDir
+    }
+  }
+  $global:LASTEXITCODE = 0
+  $text2 = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+  if ($code2 -ne 4) {
+    throw "cargo-isolated -CheckTargetDir with CARGO_TARGET_DIR set should exit 4, got ${code2}: $text2"
+  }
+  if ($text2 -notmatch [regex]::Escape("TARGET_DIR_CHECK=MISMATCH")) {
+    throw "-CheckTargetDir did not report TARGET_DIR_CHECK=MISMATCH on the divergent control: $text2"
+  }
+  $mmMatch = [regex]::Match($text2, "(?m)^TARGET_DIR_MISMATCH wrapper=(.+?) cargo=(.+)$")
+  if (-not $mmMatch.Success) {
+    throw "-CheckTargetDir did not print TARGET_DIR_MISMATCH wrapper=<w> cargo=<c>: $text2"
+  }
+  $wDir2 = $mmMatch.Groups[1].Value.Trim().TrimEnd('\', '/')
+  $cDir2 = $mmMatch.Groups[2].Value.Trim().TrimEnd('\', '/')
+  if ($wDir2 -ne $wDir) {
+    throw "divergent control: wrapper dir '$wDir2' is not the agreed wrapper default '$wDir'"
+  }
+  if ($cDir2 -ne $divergent.TrimEnd('\', '/')) {
+    throw "divergent control: cargo dir '$cDir2' is not the distinct CARGO_TARGET_DIR '$divergent'"
+  }
+  return "cargo-isolated: -CheckTargetDir PASS on agreement + exit 4 MISMATCH naming both dirs on CARGO_TARGET_DIR divergence"
 }
 
 # NO WRITE-AND-EXECUTE SEAM. The wrapper must take a closed verb set and refuse
@@ -18004,6 +18093,8 @@ Test-Script "dev-environment skill documents the cargo wrapper + child a11y read
   $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
   $needles = @(
     'cargo-isolated.ps1 -Verb check',
+    '-CheckTargetDir',
+    'TARGET_DIR_SHARED=',
     'os error 32',
     '.opencode/state/cargo-target',
     'window-a11y.ps1 -TitleLike',
@@ -18021,7 +18112,7 @@ Test-Script "dev-environment skill documents the cargo wrapper + child a11y read
   if ($src -match [regex]::Escape('Run the Rust test leg with the env `Down`')) {
     throw "dev-environment skill still prescribes Down/Up as the ONLY Rust-leg remedy (the wrapper replaces it)"
   }
-  return "dev-environment: cargo wrapper + child a11y documented; stale Down/Up-only remedy removed"
+  return "dev-environment: converged cargo wrapper (-CheckTargetDir/TARGET_DIR_SHARED=) + child a11y documented; stale Down/Up-only remedy removed"
 }
 
 # The G-345 / G-452 Terminal-vs-shell recipe (Issue #3342's post-audit tooling gap):
