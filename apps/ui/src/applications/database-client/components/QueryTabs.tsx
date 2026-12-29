@@ -54,13 +54,23 @@ import type {
  * `running: true` in ONE commit, so the trigger is `disabled` at the exact
  * commit where the shared primitive focuses `triggerRef.current` — that
  * `focus()` is a no-op and the dialog unmount leaves focus on `document.body`.
- * `pendingConfirmFocusRef` + ONE settle effect (keyed on `activeTab?.running`
- * and `hasConfirmation` — primitives only) restores focus to the captured
- * trigger once the confirmed run settles and re-enables it, and ONLY when
- * `document.activeElement === document.body` so it never steals focus the user
- * moved while the statement ran. The Cancel / Escape / editor-trigger paths are
- * untouched (their trigger is focusable at the close commit, so the primitive's
- * own attempt already lands).
+ * The Cancel / Escape / editor-trigger paths are untouched (their trigger is
+ * focusable at the close commit, so the primitive's own attempt already lands).
+ *
+ * Spec #3556 ST-5 round 3 (Q-5 / RC3556-6, live-reading correction): the settle
+ * commit is NOT the dialog-unmount commit. Ark's exit `Presence` keeps the
+ * `[role="alertdialog"]` content mounted through the exit animation (~80-90 ms
+ * live) while `running` already flipped to `false` (~37-44 ms); at that instant
+ * `document.activeElement` is still the DIALOG's focused control, not `body`, so
+ * a settle-commit restore is skipped and its pending flag was lost. The restore
+ * is therefore DETACH-AWARE: `pendingConfirmFocusRef` is set in `handleConfirm`
+ * (and cleared by the next `handleRun`), the effect keyed on the SAME primitive
+ * deps installs a `MutationObserver` on `document.body` while the alertdialog is
+ * still present and restores focus only once it detaches — bounded by a 2 s
+ * timeout, with the observer/timeout torn down on effect cleanup/unmount. The
+ * pending flag is cleared only on restore, on the no-steal branch (focus moved
+ * by the user), on re-confirmation, on timeout, or when the trigger vanished /
+ * is busy — never before the restore decision.
  *
  * GitHub writes and credential handling live elsewhere — this component only
  * consumes the frozen `dbQueryExecute` wrapper.
@@ -198,12 +208,13 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
   // the shared primitive's focus-return hand lands on the real trigger.
   const destructiveTriggerRef = useRef<HTMLElement | null>(null);
 
-  // Spec #3556 ST-5 round 2 (Q-5 / RC3556-6, R-2.2) — a confirmed statement is
-  // in flight and the trigger was `disabled` at the close commit, so the shared
-  // primitive's close-focus attempt (`SettingsSectionPrimitives.tsx:752-765`)
+  // Spec #3556 ST-5 round 2/3 (Q-5 / RC3556-6, R-2.2) — a confirmed statement
+  // was in flight and the trigger was `disabled` at the close commit, so the
+  // shared primitive's close-focus attempt (`SettingsSectionPrimitives.tsx:752-765`)
   // was a no-op on it (the same commit that nulls `confirmation` sets
   // `running: true`, and `SqlEditor` renders the Run button `loading={running}`).
-  // The settle effect below restores focus ONCE the run re-enables the trigger.
+  // The detach-aware effect below restores focus once the run re-enables the
+  // trigger AND the exiting alertdialog has detached from the DOM.
   const pendingConfirmFocusRef = useRef(false);
 
   /**
@@ -404,6 +415,9 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
   const handleRun = useCallback(
     (request: SqlRunRequest) => {
       if (!activeTab || activeTab.running || !connectionId) return;
+      // Spec #3556 ST-5 round 3: a new user-initiated run supersedes any stale
+      // pending focus restore from an earlier confirmed statement.
+      pendingConfirmFocusRef.current = false;
       // Capture the trigger BEFORE execute — `execute` is async but the
       // activeElement is only the opening control synchronously.
       captureDestructiveTrigger();
@@ -456,35 +470,93 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
     updateTab(activeTab.id, { confirmation: null });
   }, [activeTab, updateTab]);
 
-  // Spec #3556 ST-5 round 2 (Q-5 / RC3556-6, R-2.2) — the second (and only
+  // Spec #3556 ST-5 round 2/3 (Q-5 / RC3556-6, R-2.2) — the second (and only
   // working) focus-return attempt on the CONFIRM close path. Keyed on PRIMITIVE
   // values only (never an array `.length` or a fresh object — AGENTS.md #523):
   // `running` is false→true at the confirm commit and true→false when the run
   // settles (success, error, or a re-confirmation), and at that settle commit
   // the same render re-enables the trigger (`loading={running}` on
   // `db-query-run`, `disabled={disabled || running}` on `db-query-run-all`).
+  //
+  // Round 3 (live-reading correction): the settle commit is NOT the
+  // dialog-unmount commit — the exit `Presence` keeps `[role="alertdialog"]`
+  // mounted ~80-90 ms longer, and at the settle commit focus is still on the
+  // DIALOG's control. So the restore waits for the alertdialog to detach
+  // (MutationObserver on `document.body`, bounded by a 2 s timeout) and the
+  // pending flag is never cleared before the restore decision.
   const hasConfirmation =
     activeTab?.confirmation !== null && activeTab?.confirmation !== undefined;
   useEffect(() => {
-    if (!pendingConfirmFocusRef.current) return;
+    if (!pendingConfirmFocusRef.current) return undefined;
     if (hasConfirmation) {
-      // The confirmed run re-confirmed: a dialog re-opened and owns focus (Cancel).
+      // A re-confirmation re-opened the dialog; it owns focus (Cancel) — abandon the pending restore.
       pendingConfirmFocusRef.current = false;
-      return;
+      return undefined;
     }
-    if (activeTab?.running) return; // wait for the confirmed run to settle and re-enable the trigger
-    pendingConfirmFocusRef.current = false;
-    // Never steal focus the user moved while the statement ran — restore only
-    // when focus was lost to `body`.
-    if (document.activeElement !== document.body) return;
-    const trigger = destructiveTriggerRef.current;
-    if (
-      trigger instanceof HTMLElement &&
-      trigger.isConnected &&
-      !(trigger as HTMLButtonElement).disabled
-    ) {
-      trigger.focus();
-    }
+    if (activeTab?.running) return undefined; // wait for the confirmed run to settle
+
+    let cancelled = false;
+    let observer: MutationObserver | null = null;
+    let timeoutId: number | null = null;
+    const stop = (): void => {
+      observer?.disconnect();
+      observer = null;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+    const tryRestore = (): void => {
+      if (cancelled) return;
+      const active = document.activeElement;
+      // No-steal: restore only when focus was lost (body / no element / a removed node).
+      const focusLost =
+        active === document.body ||
+        active === null ||
+        !(active instanceof HTMLElement) ||
+        !active.isConnected;
+      if (!focusLost) {
+        pendingConfirmFocusRef.current = false;
+        stop();
+        return;
+      }
+      const trigger = destructiveTriggerRef.current;
+      if (
+        trigger instanceof HTMLElement &&
+        trigger.isConnected &&
+        !(trigger as HTMLButtonElement).disabled
+      ) {
+        trigger.focus();
+      }
+      // Restored — or the trigger vanished (E-3556-4) / is busy again: clear the intent
+      // once, never leave a stale pending flag behind.
+      pendingConfirmFocusRef.current = false;
+      stop();
+    };
+    const dialogPresent = (): boolean =>
+      document.querySelector('[role="alertdialog"]') !== null;
+    if (!dialogPresent()) {
+      tryRestore();
+      return () => stop();
+    } // jsdom / already detached
+    // Ark's exit Presence keeps the alertdialog mounted after `open` goes false (~80-90 ms
+    // live) — wait for it to detach before restoring focus, bounded so a stuck dialog cannot
+    // wait forever.
+    const created = new MutationObserver(() => {
+      if (cancelled || dialogPresent()) return;
+      tryRestore();
+    });
+    observer = created;
+    created.observe(document.body, { childList: true, subtree: true });
+    timeoutId = window.setTimeout(() => {
+      if (cancelled) return;
+      pendingConfirmFocusRef.current = false;
+      stop();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      stop();
+    };
   }, [activeTab?.running, hasConfirmation]);
 
   const addTab = useCallback(() => {
