@@ -1005,15 +1005,19 @@ UNVERIFIED, never PASS. Ids continue from F-54.
   Cleanup, Done, Canceled`, one distinct NAME per key; `label_to_phase` and `project.phases` are
   absent; the pin prints PASS. **Mutation:** the pre-change `project.phases` (`implementation`→
   `Coding`, `testing`→`E2E`, four phases sharing `Reviewing`) reddens the pin and the read.
-- [ ] F-60 (R-2.2 — the option id is resolved by NAME) Harness run: the per-phase end-to-end pins
-  reading `Mock-ProjectStatusJournal <N>` (`implementation`→`Implementation`, `testing`→`Testing`,
-  `audit`→`Audit`, `post-audit`→`Post-audit`, `cleanup`→`Cleanup`, `done`→`Done`); the
-  `project-status-options.json` seeds (a DIFFERENT fieldId; a missing option name). **Expected:**
-  each journal `update` carries the binding Status NAME and the `optionId` that options file gives
-  for that NAME; the seeded field-id mismatch and absent name fail the sync loudly. **Mutation:** a
-  hard-coded option id from `project.phases` never tracks a re-seeded id; `done` journaling the
-  shared `Reviewing` id reddens. **Edge:** `canceled` resolves `Canceled`; names match
-  case-sensitively.
+- [ ] F-60 (R-2.2 — the option id is resolved by NAME, and a missing NAME is provisioned) Harness
+  run: the per-phase end-to-end pins reading `Mock-ProjectStatusJournal <N>` (`implementation`→
+  `Implementation`, `testing`→`Testing`, `audit`→`Audit`, `post-audit`→`Post-audit`,
+  `cleanup`→`Cleanup`, `done`→`Done`); the `project-status-options.json` seeds (a DIFFERENT
+  fieldId; a field missing the mapped option NAME). **Expected:** each journal `update` carries the
+  binding Status NAME and the `optionId` that options file gives for that NAME; a seeded field-id
+  mismatch still fails the sync loudly, while a field missing the mapped NAME is self-healed — the
+  sync provisions the exact pipeline NAMEs through ONE `updateProjectV2Field` append (every
+  existing option and its `id` preserved) and then sets the mapped NAME; it never substitutes a
+  legacy or neighbouring name. **Mutation:** a hard-coded option id from `project.phases` never
+  tracks a re-seeded id; `done` journaling the shared `Reviewing` id reddens; an implementation
+  that picks a legacy/neighbouring option instead of provisioning the exact pipeline NAME reddens.
+  **Edge:** `canceled` resolves `Canceled`; names match case-sensitively.
 - [ ] F-61 (R-2.3 — the docs state the 1:1 map and the name resolution) `read`
   `.opencode/pipeline.json`, `docs/agentic-pipeline/state-machine.md`,
   `docs/agentic-pipeline/github.md`, `.opencode/skills/pipeline-state/SKILL.md`: quote the
@@ -1031,12 +1035,18 @@ UNVERIFIED, never PASS. Ids continue from F-54.
   so it adds a duplicate (`add` line) or skips — neither is `update` on `PVTI_seed`.
 - [ ] F-63 (R-3.2 — a sync failure is recorded AND surfaced) Harness run: the forced-failure pin
   with `FREDO_MOCK_GRAPHQL_FAIL=1`; the re-cut sync-failure pin (ST-3 Work bullet 6 — the old
-  `skipping` assertion is replaced by the NEW literal); the seed with `project-status-options.json`
+  `skipping` assertion is replaced by the NEW literal); the `project-status-options.json` seed
   missing `Done`. **Expected:** stdout carries `PROJECT STATUS SYNC FAILED: #<N> <phase> ->
   <Status>: <reason>`, a `state_machine.failure` event carries `site=sync-project-status`,
   `phase`, `reason` and `status`, the exit code stays 0, and the old skipping text is absent from
-  the failure path. **Mutation:** the pre-change sync records the failure and returns `Ok(())`
-  while printing the skipping line (`app/transitions.rs:114-124`) — the literal assertion reddens.
+  the failure path. The missing-`Done` world is no longer a failure: the sync PROVISIONS `Done`
+  (PS-6) and sets Status `Done` (stdout `PROJECT STATUS PROVISIONED:`, one non-failure
+  `project.status_provisioned` event, no `PROJECT STATUS SYNC FAILED:`); the fail-loud arm lives
+  only in the provisioning-failure reason (`Status option provisioning failed`, PS-2) and the
+  re-read-still-missing reason (`option '<name>' not found in the Status field options after
+  provisioning`, PS-3). **Mutation:** the pre-change sync records the failure and returns `Ok(())`
+  while printing the skipping line (`app/transitions.rs:114-124`) — the literal assertion reddens;
+  a sync that still fails loud on a missing `Done` instead of provisioning it reddens PS-6.
 - [ ] F-64 (R-3.3 — a sync failure cannot change the phase) After the forced
   `FREDO_MOCK_GRAPHQL_FAIL=1` transition, read `--action context` `Phase:` and the record's last
   `phase.started`. **Expected:** the resolved phase equals the persisted new phase; the action

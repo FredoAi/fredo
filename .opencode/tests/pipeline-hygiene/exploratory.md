@@ -131,10 +131,13 @@ no live GitHub write. Ids continue from E-22.
   append-order rule.
 - [ ] E-26 Probe: **a Project Status option that exists only under its LEGACY name.** With H-1 not
   yet applied, the board still carries `Coding`/`Reviewing`/`E2E`. The machine resolves the option
-  by exact NAME — probe `project-status-options.json` seeded with the legacy names only: the sync
-  must FAIL loudly (`PROJECT STATUS SYNC FAILED:`) rather than pick a neighbouring option or the
-  first option of the field. **A finding:** a fallback that accepts the legacy name (or any
-  single-select option) is the silent-substitution defect R-2.2 exists to stop.
+  by exact NAME — probe `project-status-options.json` seeded with the legacy names only (`Coding`,
+  `Reviewing`, `E2E`, `Backlog`, `Done`): the sync provisions the exact pipeline NAMEs
+  (`Planning`, `Implementation`, `Testing`, `Audit`, `Post-audit`, `Cleanup`) through ONE
+  `updateProjectV2Field` append that preserves every legacy option and its `id`, and sets the
+  mapped NAME (`Planning`) — it never picks a legacy or neighbouring option or the first option of
+  the field. **A finding:** a fallback that accepts the legacy name (or any single-select option)
+  instead of provisioning the mapped NAME is the silent-substitution defect R-2.2 exists to stop.
 - [ ] E-27 Probe: **`gh issue close` fails after the Status sync succeeded.** The done legs order
   Final Status → Status `Done` → `gh issue close --reason completed` → `close-issue` event. Probe
   the close call failing (mock fidelity: is there a lever to make the mock's `gh issue close`

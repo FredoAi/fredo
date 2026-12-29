@@ -1207,6 +1207,89 @@ pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
         vars.iter().find(|(k, _, _)| k == name).map(|(_, v, _)| v.clone()).unwrap_or_default()
     };
 
+    // Mutation 0 (#3624 ST-2) — PROVISION the Status field's option list
+    // (`updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[ … ]}){ … }`).
+    // Matched FIRST in the dispatch chain — BEFORE the `projectItems` arm, and
+    // therefore BEFORE the Status-field read whose `ProjectV2SingleSelectField`
+    // disjunction ALSO matches this mutation's response selection and would
+    // otherwise swallow it (the same hazard the `field(name:$n)` arm below records
+    // for its own two inline fragments) — and before `updateProjectV2ItemFieldValue`.
+    // The provisioning query carries none of `projectItems`, `field(name:$n)` or
+    // `field(name:"Status")`, so matching it first steals no other arm's query.
+    if query.contains("updateProjectV2Field") {
+        // Forced-failure marker: THIS mutation fails while the field read before it
+        // still answers — the scoped lever `FREDO_MOCK_GRAPHQL_FAIL=1`, which fails
+        // EVERY graphql call, cannot isolate this arm.
+        if mock_file(&["project-status-provision-fail"]).exists() {
+            anyhow::bail!("mock gh api graphql: updateProjectV2Field forced failure (project-status-provision-fail)");
+        }
+        // Parse the inlined `singleSelectOptions:[ … ]` document literal with a
+        // string-aware scanner, in payload order.
+        let payload = mock_provision_payload(&query);
+        // Mint ids for id-less entries — `opt-<lowercased name, non-alphanumerics
+        // -> '-'>`, suffixed `-2`, `-3`… on collision with an id the payload already
+        // carries (an existing option's echoed id or an earlier minted one).
+        let mut used_ids: std::collections::HashSet<String> =
+            payload.iter().filter_map(|e| e.id.clone()).collect();
+        let mut options: Vec<serde_json::Value> = Vec::new();
+        let mut response_options: Vec<serde_json::Value> = Vec::new();
+        let mut added: Vec<String> = Vec::new();
+        for entry in &payload {
+            let id = match &entry.id {
+                Some(existing) => existing.clone(),
+                None => {
+                    let base = mock_option_id_slug(&entry.name);
+                    let mut candidate = base.clone();
+                    let mut suffix = 2;
+                    while used_ids.contains(&candidate) {
+                        candidate = format!("{}-{}", base, suffix);
+                        suffix += 1;
+                    }
+                    used_ids.insert(candidate.clone());
+                    added.push(entry.name.clone());
+                    candidate
+                }
+            };
+            response_options.push(serde_json::json!({ "id": id.clone(), "name": entry.name }));
+            options.push(serde_json::json!({
+                "id": id,
+                "name": entry.name,
+                "description": entry.description,
+                "color": entry.color,
+            }));
+        }
+        // Noop marker: the mutation is ANSWERED OK and JOURNALED while the store is
+        // left UNTOUCHED — the lying server, where the re-read still lacks the
+        // mapped option.
+        if !mock_file(&["project-status-provision-noop"]).exists() {
+            // REPLACE semantics: the payload becomes the WHOLE option list — an
+            // existing option the payload omitted is genuinely dropped and an
+            // id-less entry mints a fresh id (what reddens the preservation pin).
+            let store = serde_json::json!({ "fieldId": status_field_id, "options": options });
+            mock_write(
+                &mock_file(&["project-status-options.json"]),
+                &serde_json::to_string(&store).unwrap_or_default(),
+            )?;
+        }
+        // ONE project-LEVEL journal row — no `issue` key, so it never leaks into
+        // the per-issue `Mock-ProjectStatusJournal <N>` projection.
+        let names: Vec<String> = payload.iter().map(|e| e.name.clone()).collect();
+        mock_graphql_journal(serde_json::json!({
+            "op": "provision",
+            "field": "Status",
+            "fieldId": status_field_id,
+            "options": names,
+            "added": added,
+        }));
+        return Ok(serde_json::json!({
+            "data": {
+                "updateProjectV2Field": {
+                    "projectV2Field": { "id": status_field_id, "options": response_options }
+                }
+            }
+        }).to_string());
+    }
+
     // Query 1 — the ISSUE-SCOPED project item lookup, resolved by node id
     // (`node(id:$id){ … on Issue { projectItems(first:100){ … } } }`). The
     // project-wide `items(first:100)` scan is RETIRED with ST-1: it is NOT
@@ -1406,9 +1489,13 @@ fn mock_issue_for_item(item_id: &str) -> String {
 
 
 /// The Status single-select field id + options. `<store>/project-status-options.json`
-/// (`{ "fieldId": "...", "options": [ { "id": "...", "name": "..." }, … ] }`) wins;
+/// (`{ "fieldId": "...", "options": [ { "id": "...", "name": "...", "description": "...", "color": "..." }, … ] }`) wins;
 /// the default is the configured `status_field_id` and the nine binding Status
-/// names with deterministic ids `opt-backlog` … `opt-canceled`.
+/// names with deterministic ids `opt-backlog` … `opt-canceled`. Every option is
+/// emitted as `{ id, name, description, color }` (#3624 ST-2 — the machine reads the
+/// extended `options { id name description color }` selection): the default nine
+/// carry `description: ""` and `color: "GRAY"`, and a seeded override that omits
+/// either is FILLED with the same defaults.
 fn mock_status_field(default_field_id: &str) -> (String, Vec<serde_json::Value>) {
     const DEFAULT: [(&str, &str); 9] = [
         ("opt-backlog", "Backlog"),
@@ -1422,7 +1509,12 @@ fn mock_status_field(default_field_id: &str) -> (String, Vec<serde_json::Value>)
         ("opt-canceled", "Canceled"),
     ];
     let defaults = || -> Vec<serde_json::Value> {
-        DEFAULT.iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect()
+        DEFAULT
+            .iter()
+            .map(|(id, name)| {
+                serde_json::json!({ "id": id, "name": name, "description": "", "color": "GRAY" })
+            })
+            .collect()
     };
     let override_val = mock_read(&mock_file(&["project-status-options.json"]))
         .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok());
@@ -1433,11 +1525,198 @@ fn mock_status_field(default_field_id: &str) -> (String, Vec<serde_json::Value>)
             if options.is_empty() {
                 (field_id, defaults())
             } else {
-                (field_id, options)
+                (field_id, options.into_iter().map(mock_status_option_filled).collect())
             }
         }
         None => (default_field_id.to_string(), defaults()),
     }
+}
+
+
+/// Fill an option's `description` (default `""`) and `color` (default `"GRAY"`)
+/// when a seeded `project-status-options.json` override omits them, so a legacy
+/// seed still answers the extended `options { id name description color }`
+/// selection the machine reads (#3624 ST-2).
+fn mock_status_option_filled(option: serde_json::Value) -> serde_json::Value {
+    match option {
+        serde_json::Value::Object(mut map) => {
+            if !map.contains_key("description") {
+                map.insert("description".to_string(), serde_json::json!(""));
+            }
+            if !map.contains_key("color") {
+                map.insert("color".to_string(), serde_json::json!("GRAY"));
+            }
+            serde_json::Value::Object(map)
+        }
+        other => other,
+    }
+}
+
+
+/// One parsed entry of an `updateProjectV2Field` `singleSelectOptions:[ … ]`
+/// document literal (#3624 ST-2): `id` is present iff the payload echoed an
+/// existing option; a literal that omits `description`/`color` defaults them to
+/// `""`/`"GRAY"`.
+struct MockOptionInput {
+    id: Option<String>,
+    name: String,
+    description: String,
+    color: String,
+}
+
+
+/// The minted id for an id-less provisioning entry: `opt-<lowercased name, every
+/// non-alphanumeric -> '-'>` (#3624 ST-2).
+fn mock_option_id_slug(name: &str) -> String {
+    let mut slug = String::from("opt-");
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            slug.extend(c.to_lowercase());
+        } else {
+            slug.push('-');
+        }
+    }
+    slug
+}
+
+
+/// A cursor over the graphql query text that reads JSON string literals
+/// ESCAPE-AWARE and bare scalars — the string-aware scanner the provisioning
+/// document literal needs so a quote or backslash in an option name cannot break
+/// the parse (#3624 ST-2).
+struct MockLiteralScan<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl MockLiteralScan<'_> {
+    fn peek(&self) -> Option<char> {
+        self.src[self.pos..].chars().next()
+    }
+    fn bump(&mut self) {
+        if let Some(c) = self.peek() {
+            self.pos += c.len_utf8();
+        }
+    }
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(c) if c.is_whitespace()) {
+            self.bump();
+        }
+    }
+    fn at(&self, c: char) -> bool {
+        self.peek() == Some(c)
+    }
+    /// Read an object KEY: a GraphQL input-object field name is a BARE identifier
+    /// (`{id:"…", name:"…"}`), and a quoted JSON key is accepted too.
+    fn read_key(&mut self) -> String {
+        if self.at('"') {
+            return self.read_value();
+        }
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == ':' || c == ',' || c == '}' || c.is_whitespace() {
+                break;
+            }
+            self.bump();
+        }
+        self.src[start..self.pos].trim().to_string()
+    }
+    /// Read ONE value: a quoted JSON string (decoded through `serde_json`, so
+    /// `\"`/`\\`/`\uXXXX` round-trip) or a bare token up to `,`/`}`/`]`.
+    fn read_value(&mut self) -> String {
+        if self.at('"') {
+            let start = self.pos;
+            self.bump();
+            while let Some(c) = self.peek() {
+                if c == '\\' {
+                    self.bump();
+                    self.bump();
+                    continue;
+                }
+                self.bump();
+                if c == '"' {
+                    break;
+                }
+            }
+            return serde_json::from_str::<String>(&self.src[start..self.pos]).unwrap_or_default();
+        }
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == ',' || c == '}' || c == ']' {
+                break;
+            }
+            self.bump();
+        }
+        self.src[start..self.pos].trim().to_string()
+    }
+}
+
+
+/// Parse the inlined `singleSelectOptions:[ … ]` document literal of an
+/// `updateProjectV2Field` query into its entries, in payload order (#3624 ST-2).
+/// An absent token or an empty list yields no entries.
+fn mock_provision_payload(query: &str) -> Vec<MockOptionInput> {
+    let Some(needle) = query.find("singleSelectOptions") else { return Vec::new() };
+    let mut scan = MockLiteralScan { src: query, pos: needle + "singleSelectOptions".len() };
+    // Advance to the list opener.
+    loop {
+        match scan.peek() {
+            Some('[') => {
+                scan.bump();
+                break;
+            }
+            Some(_) => scan.bump(),
+            None => return Vec::new(),
+        }
+    }
+    let mut entries = Vec::new();
+    while let Some(c) = scan.peek() {
+        if c == ']' {
+            break;
+        }
+        if c == ',' || c.is_whitespace() {
+            scan.bump();
+            continue;
+        }
+        if c != '{' {
+            // Not an object entry — stop rather than mis-read.
+            break;
+        }
+        scan.bump(); // consume `{`
+        let mut id: Option<String> = None;
+        let mut name = String::new();
+        let mut description = String::new();
+        let mut color = String::from("GRAY");
+        loop {
+            scan.skip_ws();
+            match scan.peek() {
+                Some(',') => scan.bump(),
+                Some('}') => {
+                    scan.bump();
+                    break;
+                }
+                Some(_) => {
+                    let key = scan.read_key();
+                    scan.skip_ws();
+                    if scan.at(':') {
+                        scan.bump();
+                    }
+                    scan.skip_ws();
+                    let value = scan.read_value();
+                    match key.as_str() {
+                        "id" => id = if value.is_empty() || value == "null" { None } else { Some(value) },
+                        "name" => name = value,
+                        "description" => description = value,
+                        "color" => color = value,
+                        _ => {}
+                    }
+                }
+                None => break,
+            }
+        }
+        entries.push(MockOptionInput { id, name, description, color });
+    }
+    entries
 }
 
 
@@ -1619,6 +1898,14 @@ mod mock_attach_tests {
 }
 
 
+/// ONE crate-level lock for every test module that points `FREDO_MOCK_STORE` at
+/// a scratch directory: the env seam is process-wide, so two modules with their
+/// own mutexes can still race each other's store names under parallel test
+/// threads. Every such module serialises on THIS mutex.
+#[cfg(test)]
+static MOCK_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+
 #[cfg(test)]
 mod issue_classification_mock_tests {
     //! Executed coverage for the RETAINED create/edit/read surface (#3591 ST-8):
@@ -1629,12 +1916,11 @@ mod issue_classification_mock_tests {
     //! host; the harness pins that drive the same surface are ST-9a's. Each pin is
     //! paired with the reading its defect world would produce (G-476/G-520).
     use super::*;
-    use std::sync::Mutex;
 
     /// `FREDO_MOCK_STORE` names ONE store per process and the env seam is global,
-    /// so every pin here serialises on this lock. The crate's other test modules
-    /// touch no mock path, so nothing else can race these names.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    /// so every pin that sets it serialises on the ONE crate-level lock, shared
+    /// with `mock_provision_tests` (which points the same env name at its scratch dir).
+    use super::MOCK_ENV_LOCK as ENV_LOCK;
 
     /// A scratch mock store, pointed at `FREDO_MOCK_STORE` for its lifetime and
     /// swept on drop. Every pin declares it AFTER the lock guard, so its `Drop`
@@ -1864,5 +2150,221 @@ mod issue_classification_mock_tests {
             after
         );
         assert_eq!(after["node_id"], "NODE_903", "the stored issue is otherwise intact: {}", after);
+    }
+}
+
+#[cfg(test)]
+mod mock_provision_tests {
+    //! Executed coverage for the offline provisioning emulation (#3624 ST-2, R-5.2):
+    //! the `updateProjectV2Field` arm's replace-semantics store write, id minting,
+    //! both store markers, the ONE project-level `provision` journal row, the
+    //! response shape, the string-aware `singleSelectOptions` scanner, and the
+    //! `description`/`color` emission (with legacy-override defaults). These pins
+    //! run wherever the crate is test-compiled; the harness pins that drive the
+    //! same surface end-to-end are ST-3's PS-1..PS-6. Every pin that sets the
+    //! process-global `FREDO_MOCK_STORE` serialises on the crate-level
+    //! `MOCK_ENV_LOCK`.
+    use super::*;
+
+    struct ProvisionScratch(std::path::PathBuf);
+
+    impl ProvisionScratch {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("fredo-mock-provision-{}-{}", tag, std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch store dir");
+            std::env::set_var("FREDO_MOCK_STORE", &dir);
+            ProvisionScratch(dir)
+        }
+    }
+
+    impl Drop for ProvisionScratch {
+        fn drop(&mut self) {
+            std::env::remove_var("FREDO_MOCK_STORE");
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn status_field_id() -> String {
+        crate::domain::config::load_config()
+            .ok()
+            .and_then(|c| c.project.as_ref().map(|p| p.status_field_id.clone()))
+            .unwrap_or_default()
+    }
+
+    fn journal_lines() -> Vec<serde_json::Value> {
+        mock_read(&mock_file(&["project-graphql-journal.jsonl"]))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("journal line JSON"))
+            .collect()
+    }
+
+    #[test]
+    fn the_provision_arm_replaces_the_store_mints_ids_and_journals() {
+        let _g = MOCK_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = ProvisionScratch::new("provision");
+        let sfid = status_field_id();
+        assert!(!sfid.is_empty(), "config must carry a status_field_id for the probe");
+        let q = r#"mutation($f:ID!){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[{id:"opt-backlog",name:"Backlog",description:"the backlog",color:PURPLE},{name:"QA Ready",description:"",color:GRAY},{name:"Foo Bar",description:"",color:GRAY},{name:"foo-bar",description:"",color:BLUE},{name:"A\"B\\C",description:"q\"uote",color:GRAY}]}){ projectV2Field{ ... on ProjectV2SingleSelectField { id options { id name } } } } }"#;
+        let out = mock_gh_graphql(&["api", "graphql", "-f", &format!("query={}", q), "-f", "f=PVTSSF_status"])
+            .expect("provision arm answers");
+        let v: serde_json::Value = serde_json::from_str(&out).expect("json response");
+        assert_eq!(v["data"]["updateProjectV2Field"]["projectV2Field"]["id"].as_str(), Some(sfid.as_str()));
+        let resp_opts = v["data"]["updateProjectV2Field"]["projectV2Field"]["options"]
+            .as_array()
+            .expect("response options");
+        let resp_pairs: Vec<(String, String)> = resp_opts
+            .iter()
+            .map(|o| {
+                (
+                    o["id"].as_str().unwrap_or_default().to_string(),
+                    o["name"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            resp_pairs,
+            vec![
+                ("opt-backlog".to_string(), "Backlog".to_string()),
+                ("opt-qa-ready".to_string(), "QA Ready".to_string()),
+                ("opt-foo-bar".to_string(), "Foo Bar".to_string()),
+                ("opt-foo-bar-2".to_string(), "foo-bar".to_string()),
+                ("opt-a-b-c".to_string(), "A\"B\\C".to_string()),
+            ],
+            "response options: {:?}",
+            resp_pairs
+        );
+
+        let store: serde_json::Value = serde_json::from_str(
+            &mock_read(&mock_file(&["project-status-options.json"])).expect("store written"),
+        )
+        .expect("store json");
+        assert_eq!(store["fieldId"].as_str(), Some(sfid.as_str()));
+        let opts = store["options"].as_array().expect("store options");
+        assert_eq!(opts.len(), 5, "replace semantics: the payload is the WHOLE list: {}", store);
+        assert_eq!(opts[0]["id"].as_str(), Some("opt-backlog"));
+        assert_eq!(opts[0]["description"].as_str(), Some("the backlog"));
+        assert_eq!(opts[0]["color"].as_str(), Some("PURPLE"));
+        assert_eq!(opts[1]["id"].as_str(), Some("opt-qa-ready"));
+        assert_eq!(opts[1]["description"].as_str(), Some(""));
+        assert_eq!(opts[1]["color"].as_str(), Some("GRAY"));
+        assert_eq!(opts[2]["id"].as_str(), Some("opt-foo-bar"));
+        assert_eq!(opts[3]["id"].as_str(), Some("opt-foo-bar-2"));
+        assert_eq!(opts[3]["name"].as_str(), Some("foo-bar"));
+        assert_eq!(opts[3]["color"].as_str(), Some("BLUE"));
+        assert_eq!(opts[4]["id"].as_str(), Some("opt-a-b-c"));
+        assert_eq!(opts[4]["name"].as_str(), Some("A\"B\\C"));
+        assert_eq!(opts[4]["description"].as_str(), Some("q\"uote"));
+
+        let lines = journal_lines();
+        assert_eq!(lines.len(), 1, "ONE journal row: {:?}", lines);
+        let row = &lines[0];
+        assert_eq!(row["op"].as_str(), Some("provision"));
+        assert_eq!(row["field"].as_str(), Some("Status"));
+        assert_eq!(row["fieldId"].as_str(), Some(sfid.as_str()));
+        assert!(row.get("issue").is_none(), "project-level row carries no issue key: {}", row);
+        let names: Vec<&str> = row["options"]
+            .as_array()
+            .expect("options")
+            .iter()
+            .map(|x| x.as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(names, vec!["Backlog", "QA Ready", "Foo Bar", "foo-bar", "A\"B\\C"]);
+        let added: Vec<&str> = row["added"]
+            .as_array()
+            .expect("added")
+            .iter()
+            .map(|x| x.as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(added, vec!["QA Ready", "Foo Bar", "foo-bar", "A\"B\\C"]);
+
+        // the re-read answers the newly written store
+        let (fid, reread) = mock_status_field(&sfid);
+        assert_eq!(fid, sfid);
+        assert_eq!(reread.len(), 5);
+        assert_eq!(reread[1]["name"].as_str(), Some("QA Ready"));
+        assert_eq!(reread[1]["id"].as_str(), Some("opt-qa-ready"));
+    }
+
+    #[test]
+    fn the_noop_marker_journals_but_leaves_the_store_untouched() {
+        let _g = MOCK_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = ProvisionScratch::new("noop");
+        let sfid = status_field_id();
+        let seeded = r#"{"fieldId":"PVTSSF_seed","options":[{"id":"opt-backlog","name":"Backlog"}]}"#;
+        std::fs::write(mock_file(&["project-status-options.json"]), seeded).expect("seed");
+        std::fs::write(mock_file(&["project-status-provision-noop"]), "1").expect("noop marker");
+        let q = r#"mutation($f:ID!){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[{id:"opt-backlog",name:"Backlog",description:"",color:GRAY},{name:"Done",description:"",color:GRAY}]}){ projectV2Field{ ... on ProjectV2SingleSelectField { id options { id name } } } } }"#;
+        let out = mock_gh_graphql(&["api", "graphql", "-f", &format!("query={}", q), "-f", "f=PVTSSF_status"])
+            .expect("noop answers OK");
+        let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(v["data"]["updateProjectV2Field"]["projectV2Field"]["options"].as_array().map(|a| a.len()), Some(2));
+        let after = mock_read(&mock_file(&["project-status-options.json"])).expect("seed still present");
+        assert_eq!(after, seeded, "noop marker must not write the store");
+        let (_, opts) = mock_status_field(&sfid);
+        assert_eq!(opts.len(), 1, "the re-read still lacks the mapped option: {:?}", opts);
+        let lines = journal_lines();
+        assert_eq!(lines.len(), 1, "the mutation IS journaled on noop: {:?}", lines);
+        assert_eq!(lines[0]["op"].as_str(), Some("provision"));
+        assert_eq!(lines[0]["added"][0].as_str(), Some("Done"));
+    }
+
+    #[test]
+    fn the_fail_marker_refuses_the_mutation() {
+        let _g = MOCK_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = ProvisionScratch::new("fail");
+        std::fs::write(mock_file(&["project-status-provision-fail"]), "1").expect("fail marker");
+        let q = r#"mutation($f:ID!){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[{name:"Done",description:"",color:GRAY}]}){ projectV2Field{ ... on ProjectV2SingleSelectField { id options { id name } } } } }"#;
+        let err = mock_gh_graphql(&["api", "graphql", "-f", &format!("query={}", q), "-f", "f=PVTSSF_status"])
+            .expect_err("fail marker must bail");
+        assert!(
+            err.to_string().contains("updateProjectV2Field forced failure (project-status-provision-fail)"),
+            "unexpected error: {}",
+            err
+        );
+        assert!(journal_lines().is_empty(), "a failed mutation journals nothing");
+        assert!(mock_read(&mock_file(&["project-status-options.json"])).is_none(), "no store write on failure");
+    }
+
+    #[test]
+    fn the_parser_tolerates_whitespace_quoted_keys_and_empty_list() {
+        let q = "mutation($f:ID!){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[\n  { id: \"opt-a\", name: \"Alpha\", description: \"d\", color: GRAY },\n  {\"name\": \"Beta\", \"description\": \"\", \"color\": \"BLUE\"},\n]}){ projectV2Field{ ... on ProjectV2SingleSelectField { id options { id name } } } } }";
+        let entries = mock_provision_payload(q);
+        assert_eq!(entries.len(), 2, "two entries in payload order");
+        assert_eq!(entries[0].id.as_deref(), Some("opt-a"));
+        assert_eq!(entries[0].name, "Alpha");
+        assert_eq!(entries[0].description, "d");
+        assert_eq!(entries[0].color, "GRAY");
+        assert_eq!(entries[1].id.as_deref(), None);
+        assert_eq!(entries[1].name, "Beta");
+        assert_eq!(entries[1].description, "");
+        assert_eq!(entries[1].color, "BLUE");
+
+        let empty = "mutation($f:ID!){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[]}){ projectV2Field{ id } } }";
+        assert!(mock_provision_payload(empty).is_empty(), "an empty list yields no entries");
+    }
+
+    #[test]
+    fn the_status_field_emits_description_and_color_with_defaults() {
+        let _g = MOCK_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = ProvisionScratch::new("field");
+        let (_, opts) = mock_status_field("PVTSSF_default");
+        assert_eq!(opts.len(), 9);
+        for o in &opts {
+            assert_eq!(o["description"].as_str(), Some(""), "default description: {}", o);
+            assert_eq!(o["color"].as_str(), Some("GRAY"), "default color: {}", o);
+        }
+        let seeded = r#"{"fieldId":"PVTSSF_seed","options":[{"id":"opt-a","name":"Alpha"},{"id":"opt-b","name":"Beta","description":"has one","color":"PURPLE"}]}"#;
+        std::fs::write(mock_file(&["project-status-options.json"]), seeded).expect("seed");
+        let (fid, opts) = mock_status_field("PVTSSF_default");
+        assert_eq!(fid, "PVTSSF_seed");
+        assert_eq!(opts.len(), 2);
+        assert_eq!(opts[0]["description"].as_str(), Some(""));
+        assert_eq!(opts[0]["color"].as_str(), Some("GRAY"));
+        assert_eq!(opts[1]["description"].as_str(), Some("has one"));
+        assert_eq!(opts[1]["color"].as_str(), Some("PURPLE"));
     }
 }
