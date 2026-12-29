@@ -24225,9 +24225,14 @@ Test-Script "plan assembly: a fenced headed fragment keeps its tail (the fence-b
     if (-not $joined.Contains("fenced-tail-line-kept")) { throw "the assembled plan lost the tail after the fenced '## Metrics' line - the reader is fence-blind: $joined" }
     # THE CONTROL: the fence-blind oracle over the SAME authored fixture truncates at
     # the fenced `## Metrics` line, so the assertion above discriminates the two worlds.
+    # It mirrors the PRE-change `section()`: the boundary heading itself is NOT captured
+    # (the scanner `break`s on it), so the control asserts the section body BEFORE the
+    # fence came through and nothing from the fenced heading on did.
     $blind = Get-FenceBlindPlanSection $plan "## Software Architect"
+    if (-not $blind.Contains("### Domain Model (file:line)")) { throw "the fence-blind control lost the section body before the fenced heading - fixture wrong" }
+    if (-not $blind.Contains("scratch")) { throw "the fence-blind control lost the section body before the fenced heading - fixture wrong" }
     if ($blind.Contains("fenced-tail-line-kept")) { throw "the fence-blind control did NOT truncate - the fixture is not fence-discriminating" }
-    if (-not $blind.Contains("## Metrics")) { throw "the fence-blind control stopped before the fenced heading - fixture wrong" }
+    if ($blind.Contains("## Metrics")) { throw "the fence-blind control captured the fenced heading - it is fence-aware, so it cannot discriminate the pre-change reader" }
     return "plan assembly: the fenced '## Metrics' line stays content and the tail after it is posted; the fence-blind oracle truncates there (#$issueNum)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -24330,21 +24335,24 @@ Test-Script "dispatch (role, stream): two developer streams write two records, t
     [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
     & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
     # An INVALID stream label is refused by name (the grammar is pinned in the message).
-    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role developer --target $target --stream "Dev 2.x" 2>&1
-    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    # Every capture here goes through Invoke-MachineUtf8: the machine writes UTF-8 and
+    # its messages carry a U+2014 em dash, which a raw `& rust-script` capture decodes
+    # through the OEM code page on PS 5.1 (the #3452 mojibake).
+    $badR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "Dev 2.x")
+    $badStr = $badR.Out
     if ($badStr -notmatch "is not a stream label") { throw "an invalid --stream label must be refused by name, got: $badStr" }
     if ($badStr -notmatch [regex]::Escape('^[a-z0-9][a-z0-9-]{0,31}$')) { throw "the refusal must name the grammar, got: $badStr" }
     # `--stream` on a NON-dispatch action is refused by name (naming the flag + the action).
-    $wrongAction = & rust-script $ps --issue $issueNum --agent orchestrator --action context --stream "dev-1" 2>&1
-    $wrongActionStr = if ($wrongAction -is [array]) { $wrongAction -join "`n" } else { "$wrongAction" }
+    $wrongActionR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "context", "--stream", "dev-1")
+    $wrongActionStr = $wrongActionR.Out
     if ($wrongActionStr -notmatch "dispatch-only flag") { throw "--stream on a non-dispatch action must be refused by name, got: $wrongActionStr" }
     if ($wrongActionStr -notmatch "--stream") { throw "the refusal must name --stream, got: $wrongActionStr" }
     if ($wrongActionStr -notmatch "context") { throw "the refusal must name the offending action, got: $wrongActionStr" }
     # TWO streams of ONE role: two records, neither overwrites the other.
-    $r1 = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role developer --target $target --stream "dev-1" --session-id ses_one 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "dispatch stream dev-1 failed: $r1" }
-    $r2 = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role developer --target $target --stream "dev-2" --session-id ses_two 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "dispatch stream dev-2 failed: $r2" }
+    $r1 = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "dev-1", "--session-id", "ses_one")
+    if ($r1.Code -ne 0) { throw "dispatch stream dev-1 failed: $($r1.Out)" }
+    $r2 = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "dev-2", "--session-id", "ses_two")
+    if ($r2.Code -ne 0) { throw "dispatch stream dev-2 failed: $($r2.Out)" }
     $recA = Join-Path $dir "dispatch-developer.dev-1.json"
     $recB = Join-Path $dir "dispatch-developer.dev-2.json"
     if (-not (Test-Path -LiteralPath $recA)) { throw "the keyed record was not written at $recA" }
@@ -24366,16 +24374,18 @@ Test-Script "dispatch (role, stream): two developer streams write two records, t
     if ($evD.attributes.stream -ne "default") { throw "the dispatch.recorded event must carry stream=default, got: '$($evD.attributes.stream)'" }
     # CONTEXT rendering: a non-default stream names itself; a default-stream line is
     # byte-identical to the pre-change rendering (NO `(stream default)` segment).
-    $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
-    $ctxStr = if ($ctx -is [array]) { $ctx -join "`n" } else { "$ctx" }
+    $ctxR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator")
+    $ctxStr = $ctxR.Out
     if ($ctxStr -notmatch "developer \(stream dev-1\) targeted aaaa1111[0-9a-f]* \(session ses_one\)") { throw "a non-default stream must render ' (stream dev-1)', got: $ctxStr" }
     if ($ctxStr -notmatch "developer \(stream dev-2\) targeted aaaa1111[0-9a-f]* \(session ses_two\)") { throw "the second stream must render ' (stream dev-2)', got: $ctxStr" }
     if ($ctxStr -match "\(stream default\)") { throw "a default-stream Dispatch: line must carry NO '(stream default)' segment, got: $ctxStr" }
     if ($ctxStr -notmatch "tester targeted aaaa1111[0-9a-f]* \(session ses_default\) .* CURRENT") { throw "the default-stream line must render with no stream segment, got: $ctxStr" }
     # TOKENS: one attributed row per stream + one 4-column join VALUES row per stream.
-    $tok = & rust-script $ps --action tokens --issue $issueNum 2>&1
-    $tokStr = if ($tok -is [array]) { $tok -join "`n" } else { "$tok" }
-    if ($LASTEXITCODE -ne 0) { throw "tokens failed: $tokStr" }
+    # UTF-8 decoded: the `unattributable:` line carries a U+2014 em dash, and the exact
+    # string comparison below is against [char]0x2014.
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
     if ($tokStr -notmatch "role=developer stream=dev-1 phase=implementation session=ses_one") { throw "missing the dev-1 attributed row: $tokStr" }
     if ($tokStr -notmatch "role=developer stream=dev-2 phase=implementation session=ses_two") { throw "missing the dev-2 attributed row: $tokStr" }
     if ($tokStr -notmatch "role=tester stream=default phase=implementation session=ses_default") { throw "missing the default-stream attributed row: $tokStr" }
@@ -24409,9 +24419,9 @@ Test-Script "dispatch legacy projection: a role-keyed dispatch-<role>.json reads
     # was settled): it is attributed, and its stream projects `default`.
     $legacyWithSession = '{ "role": "developer", "target": "aaaa1111bbbb2222cccc3333dddd4444eeee5555", "branch": "spec/' + $issueNum + '", "phase": "implementation", "round": 1, "recordedAt": "2026-12-10T00:00:00+00:00", "session": "ses_legacy_attr" }'
     [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.json"), $legacyWithSession, [System.Text.UTF8Encoding]::new($false))
-    $tok = & rust-script $ps --action tokens --issue $issueNum 2>&1
-    $tokStr = if ($tok -is [array]) { $tok -join "`n" } else { "$tok" }
-    if ($LASTEXITCODE -ne 0) { throw "tokens failed: $tokStr" }
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
     if ($tokStr -notmatch "role=developer stream=default phase=implementation session=ses_legacy_attr") { throw "a legacy role-keyed record with a session must read attributed at stream=default, got: $tokStr" }
     if ($tokStr -notmatch "\('ses_legacy_attr', 'developer', 'implementation', 'default'\)") { throw "the legacy record's join VALUES row must carry stream default, got: $tokStr" }
     $rawAfter = Get-Content -LiteralPath (Join-Path $dir "dispatch-developer.json") -Raw
@@ -24435,9 +24445,11 @@ Test-Script "tokens: the unattributable: line reports the whole population and n
     [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.dev-1.json"), $unattributedRec, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-tester.default.json"), $pendingRec, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-auditor.default.json"), "{ not json", [System.Text.UTF8Encoding]::new($false))
-    $tok = & rust-script $ps --action tokens --issue $issueNum 2>&1
-    $tokStr = if ($tok -is [array]) { $tok -join "`n" } else { "$tok" }
-    if ($LASTEXITCODE -ne 0) { throw "tokens failed: $tokStr" }
+    # UTF-8 decoded: the `unattributable:` line carries a U+2014 em dash, and the exact
+    # string comparison below is against [char]0x2014 (a raw capture decodes it as mojibake).
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
     $emdash = [char]0x2014
     $expected = "unattributable: 3 of 3 records (unattributed=1 pending=1 unreadable=1) $emdash role/stream: auditor/default, developer/dev-1, tester/default"
     if (-not $tokStr.Contains($expected)) { throw "expected the exact unattributable line '$expected', got: $tokStr" }
@@ -24594,8 +24606,10 @@ Test-Script "durable-suite re-measure leg: runnerless suite unmeasured BY NAME, 
     if (-not $textA.Contains($unmeasuredLine)) { throw "control A: expected '$unmeasuredLine', got:`n$textA" }
     if ($textA -notmatch '(?m)^UNMEASURED SUITES: beta-runnerless\s*$') { throw "control A: UNMEASURED SUITES: must name the runnerless suite:`n$textA" }
     if ($textA -notmatch '(?m)^RESULT: MEASURED \(1 of 2 suites measured; 1 unmeasured by name\)\s*$') { throw "control A: result line wrong:`n$textA" }
-    if ($textA -match 'MEASURED SUITE: beta-runnerless') { throw "control A: a runnerless suite must NEVER be counted measured:`n$textA" }
-    if ($textA -match 'tmp') { throw "control A: tmp/ must be excluded from the population:`n$textA" }
+    # ANCHORED: an unanchored `MEASURED SUITE: beta-runnerless` also matches the
+    # substring inside `UNMEASURED SUITE: beta-runnerless` (case-insensitive -match).
+    if ($textA -match '(?m)^\s*MEASURED SUITE: beta-runnerless') { throw "control A: a runnerless suite must NEVER be counted measured:`n$textA" }
+    if ($textA -match '(?m)^\s*(UN)?MEASURED SUITE: tmp\b') { throw "control A: tmp/ must be excluded from the population:`n$textA" }
     # --- control root B: a runner that exits non-zero -> FAILED naming suite + exit ---
     $rootB = Join-Path $scratch "b"
     $testsB = Join-Path $rootB ".opencode/tests"
@@ -24606,8 +24620,8 @@ Test-Script "durable-suite re-measure leg: runnerless suite unmeasured BY NAME, 
     $textB = ($resB.Lines -join "`n")
     if ($resB.ExitCode -ne 1) { throw "control B: a non-zero runner must exit 1, got $($resB.ExitCode):`n$textB" }
     if ($textB -notmatch '(?m)^RESULT: FAILED \(bad-runner: runner exit 3\)\s*$') { throw "control B: expected 'RESULT: FAILED (bad-runner: runner exit 3)', got:`n$textB" }
-    if ($textB -match 'MEASURED SUITE: bad-runner') { throw "control B: a failing runner must never count as measured:`n$textB" }
-    if ($textB -match 'RESULT: MEASURED') { throw "control B: a failing runner must not read MEASURED:`n$textB" }
+    if ($textB -match '(?m)^\s*MEASURED SUITE: bad-runner') { throw "control B: a failing runner must never count as measured:`n$textB" }
+    if ($textB -match '(?m)^RESULT: MEASURED') { throw "control B: a failing runner must not read MEASURED:`n$textB" }
     # --- control root C: an EMPTY population (only an excluded tmp/) -> FAIL-CLOSED ---
     $rootC = Join-Path $scratch "c"
     $testsC = Join-Path $rootC ".opencode/tests"
@@ -24617,7 +24631,7 @@ Test-Script "durable-suite re-measure leg: runnerless suite unmeasured BY NAME, 
     $textC = ($resC.Lines -join "`n")
     if ($resC.ExitCode -ne 2) { throw "control C: an empty population must exit 2 (could not judge), got $($resC.ExitCode):`n$textC" }
     if ($textC -notmatch '(?m)^RESULT: FAIL-CLOSED \(') { throw "control C: expected 'RESULT: FAIL-CLOSED (<reason>)', got:`n$textC" }
-    if ($textC -match 'RESULT: MEASURED') { throw "control C: an empty population must never read MEASURED:`n$textC" }
+    if ($textC -match '(?m)^RESULT: MEASURED') { throw "control C: an empty population must never read MEASURED:`n$textC" }
     # --- control root D: missing .opencode/tests -> FAIL-CLOSED ---
     $rootD = Join-Path $scratch "d"
     New-Item -ItemType Directory -Path $rootD -Force | Out-Null
