@@ -153,6 +153,20 @@ pub(crate) fn assemble_impl_plan(issue: u32, actor: &str) -> anyhow::Result<Opti
 /// project's Status field at sync time (asserting the configured `status_field_id`),
 /// so config stores no option id.
 ///
+/// **Self-healing provisioning (#3624):** when the mapped Status option NAME is absent
+/// from the project's Status field, the sync appends every missing pipeline Status
+/// option (the `status_by_phase` NAMEs absent from the field, in canonical phase order)
+/// through ONE `updateProjectV2Field(input:{fieldId, singleSelectOptions:[…]})`
+/// mutation, re-reads the field, re-resolves the mapped option id by exact NAME and
+/// sets the item's Status — the board shows the real phase in the same run. The payload
+/// ECHOES every existing option with its `id`/`name`/`description`/`color` (GitHub
+/// replaces the option list wholesale, so an un-echoed option would be dropped) and
+/// appends each missing NAME as `{name, description:"", color:GRAY}` with no id. A
+/// successful provisioning records the non-failure event `project.status_provisioned`
+/// (attrs `site`, `phase`, `status`, `provisioned`) and prints
+/// `PROJECT STATUS PROVISIONED: #<N> <phase> -> <Status>: <names>`. A converged field
+/// (mapped option present) issues NO `updateProjectV2Field` call.
+///
 /// **Visible failure, phase-safe:** any failure (node-id read, field/options read,
 /// item lookup, add, update) is recorded as a `state_machine.failure` event
 /// (`site=sync-project-status`, `phase`, `reason`, `status`) AND surfaced on stdout
@@ -243,34 +257,217 @@ pub(crate) fn sync_project_status_inner(issue: u32, phase: &str) -> anyhow::Resu
     // moved there byte-identical; the node-id-empty and item-missing refusals live there.
     let item_id = resolve_project_item_id(issue, &project.id, &node_id)?;
 
-    // Query 2 — the Status single-select field + its options, resolved by NAME. The
-    // configured `status_field_id` is ASSERTED so a mis-pointed field fails loudly
-    // instead of writing to the wrong field.
-    let q_field = "query($p:ID!){ node(id:$p){ ... on ProjectV2 { field(name:\"Status\"){ ... on ProjectV2SingleSelectField { id options { id name } } } } } }";
-    let field = run_gh(&["api", "graphql", "-f", &format!("query={}", q_field), "-f", &format!("p={}", project.id)])?;
-    let fv: serde_json::Value = serde_json::from_str(&field)?;
-    let field_node = &fv["data"]["node"]["field"];
-    let field_id = field_node["id"].as_str().unwrap_or_default();
-    if field_id != project.status_field_id {
-        anyhow::bail!(
-            "Status field id mismatch: the project reports '{}', config expects '{}'",
-            field_id, project.status_field_id
-        );
-    }
-    let option_id: String = field_node["options"]
-        .as_array()
-        .and_then(|a| a.iter().find(|o| o["name"].as_str() == Some(status_name.as_str())))
-        .and_then(|o| o["id"].as_str().map(|s| s.to_string()))
-        .unwrap_or_default();
-    if option_id.is_empty() {
-        anyhow::bail!("option '{}' not found in the Status field options", status_name);
-    }
+    // Query 2 — the Status single-select field + its options (`id`, `name`,
+    // `description`, `color`), resolved by NAME. The configured `status_field_id` is
+    // ASSERTED so a mis-pointed field fails loudly instead of writing to the wrong
+    // field. A mapped option that is ABSENT triggers the self-healing provisioning
+    // below (#3624) — every missing pipeline Status option is appended through ONE
+    // `updateProjectV2Field` mutation that echoes each existing option with its id.
+    let options = read_status_field(&project.id, &project.status_field_id)?;
+    let option_id = match find_status_option(&options, &status_name) {
+        Some(id) => id,
+        None => {
+            let required = required_status_option_names(cfg);
+            let missing = missing_status_option_names(&options, &required);
+            provision_status_options(&project.id, &project.status_field_id, &options, &missing)?;
+            let reread = read_status_field(&project.id, &project.status_field_id)?;
+            let Some(id) = find_status_option(&reread, &status_name) else {
+                anyhow::bail!(
+                    "option '{}' not found in the Status field options after provisioning",
+                    status_name
+                );
+            };
+            let names = missing.join(",");
+            append_event_attrs(
+                issue,
+                "project.status_provisioned",
+                "pipeline-state",
+                phase,
+                "success",
+                &format!("project-status sync provisioned missing Status option(s): {}", names),
+                &[
+                    ("site", "sync-project-status"),
+                    ("phase", phase),
+                    ("status", status_name.as_str()),
+                    ("provisioned", names.as_str()),
+                ],
+            )?;
+            println!("PROJECT STATUS PROVISIONED: #{} {} -> {}: {}", issue, phase, status_name, names);
+            id
+        }
+    };
 
     // Set the Status field to the phase's NAME-resolved option.
     let q_upd = "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){ updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){ projectV2Item{ id } } }";
     run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("p={}", project.id), "-f", &format!("i={}", item_id), "-f", &format!("f={}", project.status_field_id), "-f", &format!("o={}", option_id)])?;
     println!("[project-status] #{} → Status '{}'", issue, status_name);
     Ok(SyncOutcome::Applied)
+}
+
+
+// ── Status option provisioning (#3624) ───────────────────────────────────────
+
+/// One option of the Project `Status` single-select field, as the sync reads it. The
+/// provisioning mutation must ECHO every existing option with its `id`/`name`/
+/// `description`/`color` (the field update replaces the option list wholesale), which
+/// is why the read carries all four values.
+pub(crate) struct StatusOption {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) color: String,
+}
+
+
+/// Read the Project `Status` single-select field's options (`id`, `name`, `description`,
+/// `color`) and ASSERT the configured `status_field_id`, so a mis-pointed field fails
+/// loudly instead of writing to the wrong field. Used for the initial read and for the
+/// post-provisioning re-read.
+pub(crate) fn read_status_field(project_id: &str, expected_field_id: &str) -> anyhow::Result<Vec<StatusOption>> {
+    let q_field = "query($p:ID!){ node(id:$p){ ... on ProjectV2 { field(name:\"Status\"){ ... on ProjectV2SingleSelectField { id options { id name description color } } } } } }";
+    let field = run_gh(&["api", "graphql", "-f", &format!("query={}", q_field), "-f", &format!("p={}", project_id)])?;
+    let fv: serde_json::Value = serde_json::from_str(&field)?;
+    let field_node = &fv["data"]["node"]["field"];
+    let field_id = field_node["id"].as_str().unwrap_or_default();
+    if field_id != expected_field_id {
+        anyhow::bail!(
+            "Status field id mismatch: the project reports '{}', config expects '{}'",
+            field_id, expected_field_id
+        );
+    }
+    let options = field_node["options"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|o| StatusOption {
+                    id: o["id"].as_str().unwrap_or_default().to_string(),
+                    name: o["name"].as_str().unwrap_or_default().to_string(),
+                    description: o["description"].as_str().unwrap_or_default().to_string(),
+                    // A legacy option missing its color is filled with the GitHub
+                    // default `GRAY` so the document literal stays valid.
+                    color: o["color"].as_str().filter(|c| !c.is_empty()).unwrap_or("GRAY").to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(options)
+}
+
+
+/// Resolve a Status option's id by exact NAME (case-sensitive). An option whose id is
+/// empty/missing counts as not found — the shipped lookup's predicate.
+fn find_status_option(options: &[StatusOption], name: &str) -> Option<String> {
+    options
+        .iter()
+        .find(|o| o.name == name)
+        .map(|o| o.id.clone())
+        .filter(|id| !id.is_empty())
+}
+
+
+/// The pipeline's required Status option NAMEs, in canonical order: every phase in
+/// `cfg.phases` sorted by `PhaseConfig.order` ascending (backlog 0 .. done 7), each
+/// mapped through `project.status_by_phase`; then the `canceled` key; then any other
+/// `status_by_phase` key in BTreeMap key order. Deduplicated, first occurrence kept.
+pub(crate) fn required_status_option_names(cfg: &PipelineConfig) -> Vec<String> {
+    let Some(project) = cfg.project.as_ref() else {
+        return Vec::new();
+    };
+    let mut phases: Vec<(&str, u32)> = cfg
+        .phases
+        .iter()
+        .map(|(key, p)| (key.as_str(), p.order))
+        .collect();
+    phases.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    let mut names: Vec<String> = Vec::new();
+    for (key, _) in &phases {
+        push_unique_status_name(&mut names, project.status_by_phase.get(*key));
+    }
+    push_unique_status_name(&mut names, project.status_by_phase.get("canceled"));
+    for (key, name) in &project.status_by_phase {
+        if key.as_str() != "canceled" && !cfg.phases.contains_key(key) {
+            push_unique_status_name(&mut names, Some(name));
+        }
+    }
+    names
+}
+
+
+/// Append `name` to `names` unless it is absent or already present (first occurrence kept).
+fn push_unique_status_name(names: &mut Vec<String>, name: Option<&String>) {
+    if let Some(name) = name {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+}
+
+
+/// The required NAMEs absent from `existing` by exact NAME (case-sensitive), in
+/// `required` order.
+pub(crate) fn missing_status_option_names(existing: &[StatusOption], required: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|name| !existing.iter().any(|o| o.name.as_str() == name.as_str()))
+        .cloned()
+        .collect()
+}
+
+
+/// A JSON string literal for `s` (`serde_json::to_string`-escaped), so a quote or a
+/// backslash in an option NAME can never break the GraphQL document literal.
+fn json_string_literal(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| String::from("\"\""))
+}
+
+
+/// Render the `singleSelectOptions` document literal: every EXISTING option first, in
+/// the field's current order, with its `id`/`name`/`description`/`color` echoed
+/// verbatim; then every MISSING pipeline NAME in canonical order as
+/// `{name, description:"", color:GRAY}` with no `id`. String values are
+/// `serde_json::to_string`-escaped; `color` is the read enum token verbatim (existing)
+/// or `GRAY` (new).
+pub(crate) fn status_options_literal(existing: &[StatusOption], missing: &[String]) -> String {
+    let mut entries: Vec<String> = Vec::with_capacity(existing.len() + missing.len());
+    for o in existing {
+        entries.push(format!(
+            "{{id:{},name:{},description:{},color:{}}}",
+            json_string_literal(&o.id),
+            json_string_literal(&o.name),
+            json_string_literal(&o.description),
+            o.color
+        ));
+    }
+    for name in missing {
+        entries.push(format!("{{name:{},description:\"\",color:GRAY}}", json_string_literal(name)));
+    }
+    entries.join(",")
+}
+
+
+/// Provision the `missing` Status options through ONE
+/// `updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:[…]})` mutation. The
+/// option list is a DOCUMENT LITERAL (`status_options_literal`) because `gh -F` cannot
+/// send a JSON array; `$f` is passed with `-f` (raw string — NEVER `-F`, the #3071
+/// coercion trap). Any error is wrapped as
+/// `Status option provisioning failed (<names>): <err>`.
+pub(crate) fn provision_status_options(
+    project_id: &str,
+    field_id: &str,
+    existing: &[StatusOption],
+    missing: &[String],
+) -> anyhow::Result<()> {
+    // `project_id` is carried for call-site symmetry with the other project-field
+    // writers; the mutation addresses the field by its id alone (`$f`), so no
+    // `projectId` variable exists in this document.
+    let _ = project_id;
+    let q_upd = format!(
+        "mutation($f:ID!){{ updateProjectV2Field(input:{{fieldId:$f, singleSelectOptions:[{}]}}){{ projectV2Field{{ ... on ProjectV2SingleSelectField {{ id options {{ id name }} }} }} }} }} }}",
+        status_options_literal(existing, missing)
+    );
+    run_gh(&["api", "graphql", "-f", &format!("query={}", q_upd), "-f", &format!("f={}", field_id)])
+        .map_err(|e| anyhow::anyhow!("Status option provisioning failed ({}): {}", missing.join(","), e))?;
+    Ok(())
 }
 
 
