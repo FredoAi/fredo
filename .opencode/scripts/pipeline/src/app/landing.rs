@@ -735,6 +735,19 @@ pub(crate) fn assert_declared_landing(
             declared.len(),
             declared.join(", ")
         );
+        // ST-4 (#3613): a set-equal declaration gate pass is a landing run that
+        // PASSED — record it, so an earlier `staging.refused` for the same issue is
+        // superseded in the Orchestrator's context snapshot (`last_staging_refusal`).
+        let count_s = declared.len().to_string();
+        append_event_attrs(
+            issue,
+            "staging.accepted",
+            actor,
+            phase,
+            "success",
+            &format!("declared staging set accepted ({} path(s), set-equal to the dirty in-domain paths)", declared.len()),
+            &[("paths", &declared.join(", ")), ("count", count_s.as_str())],
+        )?;
         return Ok(());
     }
     let mut reasons: Vec<&str> = Vec::new();
@@ -769,19 +782,30 @@ pub(crate) fn assert_declared_landing(
 /// The context block's rendering of a REFUSED staging set (the sibling of
 /// `last_staging_deferral`). A refusal is an outcome and must be readable after the
 /// fact without re-deriving it from a truncated shell buffer.
+///
+/// ST-4 (#3613): SUPERSEDED by a later resolving event. The last `staging.refused`
+/// renders ONLY while no later event resolved it — a later `staging.accepted`
+/// (a set-equal declaration-gate pass) or a later `maint-pr` with `merged=true`
+/// (the landing actually merged). An unresolved refusal renders exactly as before.
 pub(crate) fn last_staging_refusal(issue: u32) -> Option<String> {
-    read_issue_events(issue)
-        .into_iter()
-        .rev()
-        .find(|e| e.event_name == "staging.refused")
-        .map(|e| {
-            let count = e.attributes.get("paths").map(|p| p.split(',').filter(|s| !s.trim().is_empty()).count()).unwrap_or(0);
-            let reason = e.attributes.get("reason").cloned().unwrap_or_else(|| "refused".to_string());
-            format!(
-                "{} path(s) REFUSED ({}) — the landing set did not pass the ownership boundary. Re-run with a declared set that is set-equal to the dirty in-domain paths",
-                count, reason
-            )
-        })
+    let events = read_issue_events(issue);
+    let refused_idx = events.iter().rposition(|e| e.event_name == "staging.refused")?;
+    let resolved_idx = events.iter().rposition(|e| {
+        e.event_name == "staging.accepted"
+            || (e.event_name == "maint-pr" && e.attributes.get("merged").map(|v| v == "true").unwrap_or(false))
+    });
+    if let Some(r) = resolved_idx {
+        if r > refused_idx {
+            return None;
+        }
+    }
+    let e = &events[refused_idx];
+    let count = e.attributes.get("paths").map(|p| p.split(',').filter(|s| !s.trim().is_empty()).count()).unwrap_or(0);
+    let reason = e.attributes.get("reason").cloned().unwrap_or_else(|| "refused".to_string());
+    Some(format!(
+        "{} path(s) REFUSED ({}) — the landing set did not pass the ownership boundary. Re-run with a declared set that is set-equal to the dirty in-domain paths",
+        count, reason
+    ))
 }
 
 

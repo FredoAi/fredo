@@ -4,11 +4,74 @@
 use crate::prelude::*;
 
 
+/// The ONE shared fence state for every plan-document reader (ST-2, #3613).
+/// `marker` is the opening fence character (`` ` `` or `~`); `len` is its run length.
+#[derive(Clone, Copy)]
+pub(crate) struct Fence {
+    marker: char,
+    len: usize,
+}
+
+
+/// ONE shared fence step: returns `true` iff the line is a fence delimiter OR the
+/// reader is inside a fence after this line — so a line where `fence_step` is
+/// `true` is NEVER a structural heading.
+///
+/// Grammar: an opener is a trimmed line starting with `>= 3` of `` ` `` or `~`
+/// (run length `L`), an info string allowed; a closer is a trimmed line starting
+/// with the SAME char run of length `>= L` with only whitespace after it; an
+/// unclosed fence runs to EOF. Indented code blocks are NOT fences (declared
+/// boundary, matching `check-plan-drivability.ps1:112-113`).
+pub(crate) fn fence_step(line: &str, open: &mut Option<Fence>) -> bool {
+    let t = line.trim_start();
+    let Some(first) = t.chars().next() else {
+        // A blank line has no delimiter shape; it is content while a fence is open.
+        return open.is_some();
+    };
+    if first != '`' && first != '~' {
+        return open.is_some();
+    }
+    let run_len = t.chars().take_while(|&c| c == first).count();
+    if run_len < 3 {
+        return open.is_some();
+    }
+    let rest = &t[run_len..];
+    match *open {
+        Some(f) => {
+            if first == f.marker && run_len >= f.len && rest.trim().is_empty() {
+                // A matching closer: a delimiter line; the fence is closed after it.
+                *open = None;
+                true
+            } else {
+                // Inside the fence: content, never a structural heading.
+                true
+            }
+        }
+        None => {
+            *open = Some(Fence { marker: first, len: run_len });
+            true
+        }
+    }
+}
+
+
 /// Extract the text under a `## Heading` in a markdown body (until the next heading).
+/// Fence-aware (ST-2, #3613): a `## ` line inside an open fence is content, never
+/// a section boundary; signature unchanged.
 pub(crate) fn section(body: &str, heading: &str) -> String {
     let mut out = String::new();
     let mut capture = false;
+    let mut fence: Option<Fence> = None;
     for line in body.lines() {
+        if fence_step(line, &mut fence) {
+            // A fence delimiter (or a line inside an open fence) is never a
+            // structural heading. It is ordinary content while capturing.
+            if capture {
+                out.push_str(line);
+                out.push('\n');
+            }
+            continue;
+        }
         let t = line.trim_start();
         if t.starts_with("## ") {
             if t == heading {
@@ -56,7 +119,16 @@ pub(crate) fn replace_section(body: &str, key: &str, new_text: &str) -> anyhow::
     let mut out: Vec<String> = Vec::new();
     let mut found = false;
     let mut in_block = false;
+    let mut fence: Option<Fence> = None;
     for line in body.lines() {
+        if fence_step(line, &mut fence) {
+            // Fence delimiter / fenced content: never a structural heading. While
+            // the block is being replaced it is dropped; otherwise it is kept.
+            if !in_block {
+                out.push(line.to_string());
+            }
+            continue;
+        }
         let level = heading_level(line);
         if in_block {
             // Skip everything until the next same-or-higher-level heading.
@@ -163,6 +235,58 @@ pub(crate) fn plan_heading(key: &str) -> &'static str {
 
 /// Plan section keys, in display order, matching the triage-plan template.
 pub(crate) const PLAN_KEYS: &[&str] = &["software-architect", "ui-ux", "qa", "summary", "staffing", "deployment", "risks"];
+
+
+/// The KNOWN A2A top-level headings that bound an authored plan section's source
+/// span (the assembly parity leg's measurement, ST-2 #3613): the seven plan
+/// headings plus `## Discussion`, `## Convergence: agreed` and `## Scope Override`.
+/// A heading-shaped line that is NOT in this set (`## Metrics`, say — even at
+/// column 0 inside a fence) is NOT a boundary of the authored span.
+pub(crate) const KNOWN_A2A_TOP_LEVEL_HEADINGS: &[&str] = &[
+    "## Software Architect",
+    "## UI/UX Expert",
+    "## QA Expert",
+    "## Summary",
+    "## Staffing Plan",
+    "## Deployment Notes",
+    "## Risks & Mitigations",
+    "## Discussion",
+    "## Convergence: agreed",
+    "## Scope Override",
+];
+
+
+/// The authored source span of a plan section: the count of NON-BLANK lines from
+/// the heading line (exclusive) to the next KNOWN A2A top-level heading (the seven
+/// plan headings plus `## Discussion`, `## Convergence: agreed` and `## Scope
+/// Override`), or EOF. `None` when the heading is absent.
+///
+/// Measured WITHOUT the fence-aware scanner — deliberately independent of
+/// `section()` — so a heading-shaped line inside a fence is not itself a boundary
+/// unless it names a KNOWN A2A heading, and the tail after a bare custom heading
+/// (`## Metrics`) stays inside the authored span. That independence is what lets
+/// the assembly parity leg catch a section the extractor truncated.
+pub(crate) fn authored_section_nonblank_lines(authored: &str, heading: &str) -> Option<usize> {
+    let mut found = false;
+    let mut count = 0usize;
+    let wanted = heading.trim();
+    for line in authored.lines() {
+        let t = line.trim();
+        if !found {
+            if t == wanted {
+                found = true;
+            }
+            continue;
+        }
+        if KNOWN_A2A_TOP_LEVEL_HEADINGS.contains(&t) {
+            break;
+        }
+        if !t.is_empty() {
+            count += 1;
+        }
+    }
+    if found { Some(count) } else { None }
+}
 
 
 /// A1: parse the plan's `- **Effort:** N story points` line from text (the A2A
@@ -307,7 +431,15 @@ pub(crate) fn staffing_plan_section(text: &str) -> Option<String> {
     let mut out = String::new();
     let mut capture = false;
     let mut found = false;
+    let mut fence: Option<Fence> = None;
     for line in text.lines() {
+        if fence_step(line, &mut fence) {
+            if capture {
+                out.push_str(line);
+                out.push('\n');
+            }
+            continue;
+        }
         let t = line.trim_start();
         if t.starts_with("## ") {
             if !found && t[3..].trim().to_lowercase().starts_with("staffing plan") {
@@ -536,7 +668,15 @@ fn is_scaffold(value: &str) -> bool {
 pub(crate) fn family_inheritance_section(a2a: &str) -> Option<String> {
     let mut out = String::new();
     let mut capture = false;
+    let mut fence: Option<Fence> = None;
     for line in a2a.lines() {
+        if fence_step(line, &mut fence) {
+            if capture {
+                out.push_str(line);
+                out.push('\n');
+            }
+            continue;
+        }
         let t = line.trim_start();
         if t.starts_with("# ") || t.starts_with("## ") || t.starts_with("### ") {
             if capture { break; }

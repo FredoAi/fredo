@@ -48,6 +48,7 @@ pub(crate) fn run_session(a: &ActionArgs) -> anyhow::Result<()> {
 ///   - an identical repeat is a NO-OP (no event, no write).
 pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
     let role = validated_role(a, "dispatch-session")?;
+    let stream = dispatch_stream(a)?;
     let reason = a.reason.as_deref().map(|s| s.trim().to_string()).unwrap_or_default();
     if a.session_id.is_some() && a.unattributed {
         anyhow::bail!(
@@ -74,7 +75,7 @@ pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -
         }
         validated_session_id(raw)?
     };
-    let Some(mut rec) = read_dispatch_record(issue, &role) else {
+    let Some(mut rec) = read_dispatch_record(issue, &role, &stream) else {
         anyhow::bail!(
             "no recorded dispatch for `{}` on #{} — nothing to settle. A dispatch is recorded with `--action dispatch --role {}` before the role runs; settling an UNRECORDED dispatch would assert a fact the machine never had",
             role, issue, role
@@ -100,13 +101,17 @@ pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -
         );
     }
     rec.session = session.clone();
-    let path = dispatch_record_path(issue, &role)?;
+    let path = dispatch_record_path(issue, &role, &stream)?;
     std::fs::write(&path, serde_json::to_string_pretty(&rec)?)?;
     // The phase is the RECORD's own phase (the dispatch's phase), read from disk rather
     // than from GitHub: a settle must stay drivable on a scratch issue whose record
     // exists but whose issue does not (the `tokens` contract's fixture rule).
     let phase = if rec.phase.is_empty() { "unknown".to_string() } else { rec.phase.clone() };
-    let mut attrs: Vec<(&str, &str)> = vec![("role", role.as_str()), ("session", session.as_str())];
+    let mut attrs: Vec<(&str, &str)> = vec![
+        ("role", role.as_str()),
+        ("stream", stream.as_str()),
+        ("session", session.as_str()),
+    ];
     if session == SESSION_UNATTRIBUTED {
         attrs.push(("reason", reason.as_str()));
     }
@@ -120,8 +125,8 @@ pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -
         &attrs,
     )?;
     println!(
-        "DISPATCH SESSION SETTLED: {} — session `{}` recorded on .opencode/tmp/{}/dispatch-{}.json",
-        role, session, issue, role
+        "DISPATCH SESSION SETTLED: {} — session `{}` recorded on .opencode/tmp/{}/dispatch-{}.{}.json",
+        role, session, issue, role, stream
     );
     if session == SESSION_UNATTRIBUTED {
         println!("NAMED ABSENCE: reason — {}", reason);
@@ -133,6 +138,7 @@ pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -
 /// `dispatch` — record the commit a role was dispatched against, BEFORE it runs.
 pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
     let role = validated_role(a, "dispatch")?;
+    let stream = dispatch_stream(a)?;
     let phase = current_phase(issue)?;
     let (target, source) = match a.target.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         Some(t) => {
@@ -163,6 +169,7 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
     };
     let rec = DispatchRecord {
         role: role.clone(),
+        stream: stream.clone(),
         target: target.clone(),
         branch: branch.clone(),
         phase: phase.as_str().to_string(),
@@ -170,15 +177,22 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
         recorded_at: ports().clock.now_rfc3339(),
         session: session.clone(),
     };
-    let path = dispatch_record_path(issue, &role)?;
+    let path = dispatch_record_path(issue, &role, &stream)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&path, serde_json::to_string_pretty(&rec)?)?;
-    // A re-dispatch RESOLVES any prior supersession for this role — the marker is
-    // the record of a void dispatch, and this one is new work.
-    let marker = dispatch_marker_path(issue, &role)?;
-    let cleared = std::fs::remove_file(&marker).is_ok();
+    // A re-dispatch RESOLVES any prior supersession for this `(role, stream)` — the
+    // marker is the record of a void dispatch, and this one is new work. The DEFAULT
+    // stream also clears a LEGACY role-keyed marker: the read-side projection maps it
+    // to the same key, so leaving it would make the fresh record read SUPERSEDED.
+    let marker = dispatch_marker_path(issue, &role, &stream)?;
+    let mut cleared = std::fs::remove_file(&marker).is_ok();
+    if stream == STREAM_DEFAULT {
+        if let Ok(legacy) = legacy_dispatch_marker_path(issue, &role) {
+            cleared = std::fs::remove_file(&legacy).is_ok() || cleared;
+        }
+    }
     append_event_attrs(
         issue,
         "dispatch.recorded",
@@ -188,6 +202,7 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
         &format!("dispatch to {} recorded against {}", role, short_sha(&target)),
         &[
             ("role", role.as_str()),
+            ("stream", stream.as_str()),
             ("target", target.as_str()),
             ("branch", branch.as_str()),
             ("round", &round.to_string()),
@@ -213,13 +228,14 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
 /// `dispatch-superseded` — declare a recorded dispatch VOID and place the marker.
 pub(crate) fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
     let role = validated_role(a, "dispatch-superseded")?;
+    let stream = dispatch_stream(a)?;
     let reason = a.reason.as_deref().map(|s| s.trim().to_string()).unwrap_or_default();
     if reason.is_empty() {
         anyhow::bail!(
             "dispatch-superseded requires --reason \"<why this dispatch is void>\" — the marker's whole value is that a later reader can tell WHY the round carried no result"
         );
     }
-    let Some(rec) = read_dispatch_record(issue, &role) else {
+    let Some(rec) = read_dispatch_record(issue, &role, &stream) else {
         anyhow::bail!(
             "no recorded dispatch for `{}` on #{} — nothing to supersede. A dispatch is recorded with `--action dispatch --role {}` before the role runs; declaring an UNRECORDED dispatch superseded would assert a fact the machine never had, and would make the marker indistinguishable from a fabricated one",
             role, issue, role
@@ -230,13 +246,14 @@ pub(crate) fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs
         Measured::Known(t) => (format!("`{}`", t), t),
         Measured::Unknown(w) => (format!("could not measure ({})", w), String::new()),
     };
-    let marker = dispatch_marker_path(issue, &role)?;
+    let marker = dispatch_marker_path(issue, &role, &stream)?;
     if let Some(parent) = marker.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let body = format!(
         "# Dispatch superseded — {role}\n\n\
          - role: {role}\n\
+         - stream: {stream}\n\
          - targeted commit: `{target}`\n\
          - recorded at: {recorded}\n\
          - tip at supersession: {tip}\n\
@@ -248,6 +265,7 @@ pub(crate) fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs
          targeted commit so the role does not re-derive work already done.\n\n\
          *Recorded by the pipeline state machine (`dispatch-superseded`).*\n",
         role = role,
+        stream = stream,
         target = rec.target,
         recorded = if rec.recorded_at.is_empty() { "(unknown)".to_string() } else { rec.recorded_at.clone() },
         tip = tip_render,
@@ -255,9 +273,10 @@ pub(crate) fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs
         now = ports().clock.now_rfc3339(),
     );
     std::fs::write(&marker, body)?;
-    let marker_rel = format!(".opencode/tmp/{}/dispatch-superseded-{}.md", issue, role);
+    let marker_rel = format!(".opencode/tmp/{}/dispatch-superseded-{}.{}.md", issue, role, stream);
     let mut attrs: Vec<(&str, &str)> = vec![
         ("role", role.as_str()),
+        ("stream", stream.as_str()),
         ("target", rec.target.as_str()),
         ("reason", reason.as_str()),
         ("marker", marker_rel.as_str()),
@@ -286,6 +305,18 @@ pub(crate) fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs
         marker.display()
     );
     Ok(())
+}
+
+
+/// The `--stream` label for a dispatch write verb (Spec #3613): the validated
+/// `--stream <label>` value, or the `default` stream when the flag is omitted. The
+/// grammar check runs again here (it already ran at the entry point in `stream_argv`)
+/// so the verb's own call site can never write an unvalidated label into a path.
+pub(crate) fn dispatch_stream(a: &ActionArgs) -> anyhow::Result<String> {
+    match a.stream.as_deref() {
+        Some(raw) => validated_stream(raw),
+        None => Ok(default_stream_state()),
+    }
 }
 
 

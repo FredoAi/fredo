@@ -119,6 +119,7 @@ pub(crate) fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Resul
         let dispatch = dispatch_statuses(issue);
         let dispatch_json: Vec<serde_json::Value> = dispatch.iter().map(|s| serde_json::json!({
             "role": s.role,
+            "stream": s.stream,
             "target": s.target,
             "state": s.state.as_str(),
             "reason": s.reason,

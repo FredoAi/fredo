@@ -11,7 +11,14 @@
   # cannot be driven from the shipped text is not a pin: the round-1 form read GREEN
   # through three reachable regressions, and only a matrix proves the rework reddens
   # on them. It adds NO `Test-Script` block, so the harness total is unchanged.
-  [switch]$PinMatrix
+  [switch]$PinMatrix,
+  # Opt-in DURABLE-SUITE re-measure leg (Spec #3613 ST-5; AC4 / AC5; G-681). Runs
+  # ONLY that leg (read-only, offline): discovers the durable-suite population under
+  # `.opencode/tests/*/` (directories carrying `functional.md`, `tmp/` excluded),
+  # runs each suite's discovered `verify-*.ps1` runner, prints the coverage block and
+  # exits with its status. Handled BEFORE the run lock / fixture setup, like
+  # -PinMatrix: the leg touches no mock store, no event log and no repo file.
+  [switch]$DurableSuites
 )
 
 # ── The machine SOURCE TREE (Spec #3202) ──────────────────────────────────────
@@ -420,6 +427,150 @@ if ($SelfTestWebviewOnly) {
   }
   if ($failed) { exit 1 }
   exit 0
+}
+
+# ── DURABLE-SUITE RE-MEASURE LEG (Spec #3613, ST-5; G-681 / AC4 / AC5) ────────
+#
+# A durable row grades a state maintained elsewhere (a byte ceiling, a required
+# literal, a count) and is graded ONLY when its suite runs. G-681: a green on the
+# round's own gates is never a reading of a suite no gate runs. This leg runs every
+# durable suite that ships a runner and REPORTS every suite that does not BY NAME.
+#
+# READ-ONLY and OFFLINE: it writes nothing into the repo (no `git status` delta)
+# and spawns only each suite's own `verify-*.ps1` runner; any scratch a runner makes
+# lives under $env:TEMP and is that runner's own to remove in its finally. The
+# population is DERIVED at run time (never a hardcoded suite list or count), so a
+# new suite with no runner is reported unmeasured without editing this leg.
+#
+# EXIT CODES (fail-closed): 0 = every discovered runner passed (an unmeasured suite
+# is REPORTED, never a failure, and never counted measured); 1 = a runner exited
+# non-zero (naming the suite + exit code); 2 = could not judge (a missing
+# `.opencode/tests`, or an empty population - a leg over nothing is not a pass).
+function Invoke-DurableSuiteRemeasure {
+  param(
+    [string]$Root = "",
+    [switch]$PlanOnly
+  )
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $emdash = [char]0x2014
+  $result = [pscustomobject]@{
+    ExitCode = 2
+    Total = 0
+    Measured = 0
+    Unmeasured = 0
+    MeasuredSuites = @()
+    UnmeasuredSuites = @()
+    FailureText = ""
+    Lines = @()
+  }
+  if ([string]::IsNullOrWhiteSpace($Root)) {
+    $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  }
+  if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    $lines.Add("RESULT: FAIL-CLOSED (root not found: $Root)")
+    $result.Lines = $lines.ToArray()
+    return $result
+  }
+  $rootFull = (Resolve-Path -LiteralPath $Root).Path
+  $testsDir = Join-Path $rootFull ".opencode/tests"
+  if (-not (Test-Path -LiteralPath $testsDir -PathType Container)) {
+    $lines.Add("RESULT: FAIL-CLOSED (missing .opencode/tests under $rootFull)")
+    $result.Lines = $lines.ToArray()
+    return $result
+  }
+  $suites = @(Get-ChildItem -LiteralPath $testsDir -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne 'tmp' } |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'functional.md') } |
+    Sort-Object -Property Name)
+  if ($suites.Count -eq 0) {
+    $lines.Add("RESULT: FAIL-CLOSED (no durable suite under $testsDir carries functional.md)")
+    $result.Lines = $lines.ToArray()
+    return $result
+  }
+  $measured = 0
+  $unmeasured = 0
+  $measuredSuites = @()
+  $unmeasuredSuites = @()
+  $failures = @()
+  foreach ($suite in $suites) {
+    $runners = @(Get-ChildItem -LiteralPath $suite.FullName -Filter 'verify-*.ps1' -File -ErrorAction SilentlyContinue | Sort-Object -Property Name)
+    $runner = if ($runners.Count -gt 0) { $runners[0] } else { $null }
+    if ($null -eq $runner) {
+      if ($PlanOnly) { $lines.Add("PLAN SUITE: $($suite.Name) runner=none") }
+      else { $lines.Add("UNMEASURED SUITE: $($suite.Name) $emdash no runner; its rows are NOT covered") }
+      $unmeasured++
+      $unmeasuredSuites += $suite.Name
+      continue
+    }
+    $rel = $runner.FullName.Substring($rootFull.Length).TrimStart('\', '/') -replace '\\', '/'
+    if ($PlanOnly) {
+      $lines.Add("PLAN SUITE: $($suite.Name) runner=$rel")
+      $measured++
+      $measuredSuites += $suite.Name
+      continue
+    }
+    $exitCode = 1
+    $runnerOut = ""
+    Push-Location -LiteralPath $rootFull
+    try {
+      $raw = & powershell -NoProfile -File $runner.FullName 2>&1
+      $exitCode = $LASTEXITCODE
+      $runnerOut = if ($raw -is [array]) { $raw -join "`n" } else { "$raw" }
+    } catch {
+      $exitCode = 1
+      $runnerOut = "$($_.Exception.Message)"
+    } finally {
+      Pop-Location
+    }
+    if ($exitCode -eq 0) {
+      $lines.Add("MEASURED SUITE: $($suite.Name) runner=$rel exit=0")
+      $measured++
+      $measuredSuites += $suite.Name
+    } else {
+      $lines.Add("FAILED SUITE: $($suite.Name) runner=$rel exit=$exitCode")
+      $failures += [pscustomobject]@{ Suite = $suite.Name; Exit = $exitCode; Output = $runnerOut }
+    }
+  }
+  $result.Total = $suites.Count
+  $result.Measured = $measured
+  $result.Unmeasured = $unmeasured
+  $result.MeasuredSuites = $measuredSuites
+  $result.UnmeasuredSuites = $unmeasuredSuites
+  if ($PlanOnly) {
+    $lines.Add("PLAN TOTAL: $($suites.Count) suite(s) ($measured with a runner, $unmeasured without)")
+    $result.ExitCode = 0
+    $result.Lines = $lines.ToArray()
+    return $result
+  }
+  if ($failures.Count -gt 0) {
+    $f = $failures[0]
+    $result.FailureText = ($failures | ForEach-Object { "--- $($_.Suite) (exit $($_.Exit)) ---`n$($_.Output)" }) -join "`n"
+    $lines.Add("RESULT: FAILED ($($f.Suite): runner exit $($f.Exit))")
+    $result.ExitCode = 1
+    $result.Lines = $lines.ToArray()
+    return $result
+  }
+  $unmeasuredNames = if ($unmeasuredSuites.Count -eq 0) { "none" } else { $unmeasuredSuites -join ', ' }
+  $lines.Add("UNMEASURED SUITES: $unmeasuredNames")
+  $lines.Add("DURABLE SUITE COVERAGE total=$($suites.Count) measured=$measured unmeasured=$unmeasured")
+  $lines.Add("RESULT: MEASURED ($measured of $($suites.Count) suites measured; $unmeasured unmeasured by name)")
+  $result.ExitCode = 0
+  $result.Lines = $lines.ToArray()
+  return $result
+}
+
+if ($DurableSuites) {
+  # Opt-in mode: run ONLY the re-measure leg, print the coverage block, exit. Handled
+  # BEFORE the run lock and the mock fixture setup, like -PinMatrix: the leg neither
+  # needs nor touches the mock store, the event log, the run lock or the repo.
+  $durableRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $durable = Invoke-DurableSuiteRemeasure -Root $durableRoot
+  foreach ($line in $durable.Lines) { Write-Host $line }
+  if ($durable.ExitCode -ne 0 -and -not [string]::IsNullOrWhiteSpace($durable.FailureText)) {
+    Write-Host "--- runner output ---"
+    Write-Host $durable.FailureText
+  }
+  exit $durable.ExitCode
 }
 
 # Offline mock mode: the whole harness runs against a local mock repo
@@ -19749,7 +19900,7 @@ Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED,
     $supStr = if ($sup -is [array]) { $sup -join "`n" } else { "$sup" }
     if ($LASTEXITCODE -ne 0) { throw "dispatch-superseded failed: $supStr" }
     if ($supStr -notmatch "DISPATCH SUPERSEDED") { throw "expected the superseded line, got: $supStr" }
-    $marker = Join-Path $dir "dispatch-superseded-tester.md"
+    $marker = Join-Path $dir "dispatch-superseded-tester.default.md"
     if (-not (Test-Path $marker)) { throw "the marker was not written at $marker - an empty directory would still mean 'maybe running'" }
     $md = Get-Content $marker -Raw
     if ($md -notmatch [regex]::Escape($target)) { throw "the marker must carry the commit it targeted, got: $md" }
@@ -19758,6 +19909,7 @@ Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED,
     if (-not $ev) { throw "no dispatch.superseded event" }
     if ($ev.attributes.target -ne $target) { throw "event target wrong: $($ev.attributes.target)" }
     if ($ev.attributes.reason -notmatch "branch moved") { throw "event reason wrong: $($ev.attributes.reason)" }
+    if ($ev.attributes.stream -ne "default") { throw "event stream wrong (keyed by (role, stream)): $($ev.attributes.stream)" }
     # The context block SURFACES the marker — a convention nothing renders is the
     # same absence problem one level up.
     $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
@@ -19773,7 +19925,19 @@ Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED,
     # case-insensitive read would pass on the comment text alone.
     if ($ctx2Str -cmatch "SUPERSEDED") { throw "a re-dispatched role must not still read SUPERSEDED, got: $ctx2Str" }
     if ($ctx2Str -cnotmatch "CURRENT") { throw "a re-dispatched role must read CURRENT again, got: $ctx2Str" }
-    return "dispatch-superseded: marker written (target + reason), context SURFACES it as VOID, re-dispatch clears it (#$issueNum)"
+    # LEGACY-PROJECTION CONTROL (Spec #3613): the PRE-change role-keyed record and
+    # marker (`dispatch-<role>.json` / `dispatch-superseded-<role>.md`) are still READ
+    # and project `stream = "default"` - never migrated, never rewritten. A default-stream
+    # `Dispatch:` line stays byte-identical to the pre-change rendering (no stream segment).
+    $legacyRole = "auditor"
+    $legacyRec = '{ "role": "' + $legacyRole + '", "target": "' + $target + '", "branch": "spec/' + $issueNum + '", "phase": "testing", "round": 1, "recordedAt": "2026-12-10T00:00:00+00:00", "session": "ses_legacy_1" }'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-$legacyRole.json"), $legacyRec, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-superseded-$legacyRole.md"), ("- targeted commit: " + $target + "`n- reason: legacy marker`n"), [System.Text.UTF8Encoding]::new($false))
+    $ctx3 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx3Str = if ($ctx3 -is [array]) { $ctx3 -join "`n" } else { "$ctx3" }
+    if ($ctx3Str -notmatch "auditor targeted aaaa1111[0-9a-f]* \(session ses_legacy_1\) .* SUPERSEDED") { throw "a legacy role-keyed record+marker must still read SUPERSEDED (projected stream=default), got: $ctx3Str" }
+    if ($ctx3Str -match "\(stream default\)") { throw "a default-stream (legacy) Dispatch: line must carry NO '(stream default)' segment, got: $ctx3Str" }
+    return "dispatch-superseded: keyed marker written (target + reason), context SURFACES it as VOID, re-dispatch clears it; a legacy role-keyed record+marker still projects stream=default (#$issueNum)"
   } finally {
     Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -19809,11 +19973,13 @@ Test-Script "dispatch-session: settles pending, refuses an unrecorded role, refu
     # A dispatch with NO --session-id writes `pending` — the third WRITTEN literal, and the
     # state that makes the pre-write (before the role runs) honest.
     & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1 | Out-Null
-    $pending = Get-Content (Join-Path $dir "dispatch-tester.json") -Raw | ConvertFrom-Json
+    $pending = Get-Content (Join-Path $dir "dispatch-tester.default.json") -Raw | ConvertFrom-Json
     if ($pending.session -ne "pending") { throw "a dispatch with no --session-id must record 'pending', got: '$($pending.session)'" }
+    if ($pending.stream -ne "default") { throw "an omitted --stream must record stream=default in the keyed record, got: '$($pending.stream)'" }
     $evRec = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" } | Select-Object -Last 1
     if (-not $evRec) { throw "no dispatch.recorded event" }
     if ($evRec.attributes.session -ne "pending") { throw "the dispatch.recorded event must carry the written session, got: '$($evRec.attributes.session)'" }
+    if ($evRec.attributes.stream -ne "default") { throw "the dispatch.recorded event must carry stream=default, got: '$($evRec.attributes.stream)'" }
     # The three reserved literals are REFUSED as --session-id values, so the read-side
     # `legacy` projection stays unreachable from every writer.
     foreach ($reserved in @("legacy", "unattributed", "pending")) {
@@ -19826,12 +19992,14 @@ Test-Script "dispatch-session: settles pending, refuses an unrecorded role, refu
     $settleStr = if ($settle -is [array]) { $settle -join "`n" } else { "$settle" }
     if ($LASTEXITCODE -ne 0) { throw "dispatch-session failed: $settleStr" }
     if ($settleStr -notmatch "DISPATCH SESSION SETTLED") { throw "expected the settled line, got: $settleStr" }
-    $settled = Get-Content (Join-Path $dir "dispatch-tester.json") -Raw | ConvertFrom-Json
+    $settled = Get-Content (Join-Path $dir "dispatch-tester.default.json") -Raw | ConvertFrom-Json
     if ($settled.session -ne "ses_abc123") { throw "the record must carry the supplied id verbatim, got: '$($settled.session)'" }
+    if ($settled.stream -ne "default") { throw "the settle must keep the keyed record's stream=default, got: '$($settled.stream)'" }
     $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.session" } | Select-Object -Last 1
     if (-not $ev) { throw "no dispatch.session event" }
     if ($ev.attributes.role -ne "tester") { throw "event role wrong: $($ev.attributes.role)" }
     if ($ev.attributes.session -ne "ses_abc123") { throw "event session wrong: $($ev.attributes.session)" }
+    if ($ev.attributes.stream -ne "default") { throw "the dispatch.session event must carry stream=default, got: '$($ev.attributes.stream)'" }
     if ($null -ne $ev.attributes.reason) { throw "an attributed settle must carry NO reason, got: '$($ev.attributes.reason)'" }
     # A conflicting second settle is refused — a dispatch starts exactly ONE session.
     $conflict = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id ses_def456 2>&1
@@ -19854,15 +20022,18 @@ Test-Script "dispatch-session: settles pending, refuses an unrecorded role, refu
     $unattr = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --unattributed --reason "the subagent tool result carried no session id" 2>&1
     $unattrStr = if ($unattr -is [array]) { $unattr -join "`n" } else { "$unattr" }
     if ($LASTEXITCODE -ne 0) { throw "the unattributed settle failed: $unattrStr" }
-    $rec2 = Get-Content (Join-Path $dir "dispatch-developer.json") -Raw | ConvertFrom-Json
+    $rec2 = Get-Content (Join-Path $dir "dispatch-developer.default.json") -Raw | ConvertFrom-Json
     if ($rec2.session -ne "unattributed") { throw "the record must carry 'unattributed', got: '$($rec2.session)'" }
+    if ($rec2.stream -ne "default") { throw "the keyed developer record must carry stream=default, got: '$($rec2.stream)'" }
     $ev2 = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.session" } | Select-Object -Last 1
     if ($ev2.attributes.session -ne "unattributed") { throw "event session wrong: $($ev2.attributes.session)" }
+    if ($ev2.attributes.stream -ne "default") { throw "the unattributed dispatch.session event must carry stream=default, got: '$($ev2.attributes.stream)'" }
     if ([string]::IsNullOrWhiteSpace($ev2.attributes.reason)) { throw "an unattributed settle must carry a NON-EMPTY reason" }
     # `dispatch --session-id` records the id at PRE-WRITE time (a resume dispatch knows it).
     & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role software-architect --target $target --session-id ses_resume_1 2>&1 | Out-Null
-    $rec3 = Get-Content (Join-Path $dir "dispatch-software-architect.json") -Raw | ConvertFrom-Json
+    $rec3 = Get-Content (Join-Path $dir "dispatch-software-architect.default.json") -Raw | ConvertFrom-Json
     if ($rec3.session -ne "ses_resume_1") { throw "dispatch --session-id must record the id verbatim, got: '$($rec3.session)'" }
+    if ($rec3.stream -ne "default") { throw "dispatch --session-id must record stream=default when --stream is omitted, got: '$($rec3.stream)'" }
     # The context block renders the session BESIDE the targeted commit (the record-side half
     # alone is the precondition, not the observable).
     $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
@@ -23963,6 +24134,561 @@ Test-Script "pipeline-state skill pins the harness environment reading (SKIP + e
     if ($src.IndexOf($tok) -lt 0) { throw "pipeline-state skill missing harness environment-reading token: $tok" }
   }
   return "pipeline-state skill: reading line + SKIP disposition + Skipped accounting + INCOMPLETE + exit 2 pinned"
+}
+
+# ==============================================================================
+# Spec #3613 ST-5 - the slice's pins: fence-aware plan assembly + parity refusal,
+# (role, stream) dispatch keying, the staging.accepted supersede, the $MeasuredAt
+# ONE-rule wording, and the durable-suite re-measure leg's controls.
+# ==============================================================================
+
+# --- Plan assembly: fence-aware reader + parity leg (ST-2, AC1, R-1.3) ---
+# The fence-aware `domain::doc::section()` treats a heading-shaped line (`## ` at
+# column 0) INSIDE a fenced code block as section CONTENT. The control is a
+# fence-blind oracle (the PRE-change scanner: starts-with `## `, no fence state) on
+# the SAME fixture: it truncates at the fenced heading, so the assembled-plan
+# assertion above it is not vacuous.
+function Get-FenceBlindPlanSection {
+  param([string]$Body, [string]$Heading)
+  $out = ""
+  $capture = $false
+  foreach ($line in ($Body -split "`n")) {
+    $t = $line.TrimStart()
+    if ($t.StartsWith("## ")) {
+      if ($t.TrimEnd() -eq $Heading) { $capture = $true; continue }
+      elseif ($capture) { break }
+    } elseif ($capture) {
+      $out += $line + "`n"
+    }
+  }
+  return $out
+}
+
+Write-Host "Plan assembly parity leg (#3613):" -ForegroundColor Cyan
+
+Test-Script "plan assembly: a fenced headed fragment keeps its tail (the fence-blind scanner truncates)" {
+  $url = Mock-IssueCreate "temp: fenced headed fragment" "fenced headed fragment scratch" "planning"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $planLines = @(
+      "# Implementation Plan #$issueNum - fenced headed fragment",
+      "",
+      "## Software Architect",
+      "",
+      "### Domain Model (file:line)",
+      "scratch",
+      "",
+      '```text',
+      "## Metrics",
+      "fenced-tail-line-kept",
+      '```',
+      "",
+      "## UI/UX Expert",
+      "",
+      "### Design Assets (or N/A)",
+      "N/A",
+      "",
+      "## QA Expert",
+      "",
+      "### QA Plan",
+      "",
+      "| REQ | Test case | Expected | Edge cases |",
+      "|-----|-----------|----------|------------|",
+      "| R-1 | widget | pass | none |",
+      "",
+      "## Summary",
+      "goal",
+      "",
+      "## Staffing Plan",
+      "- **Effort:** 3 story points",
+      "",
+      "## Deployment Notes",
+      "none",
+      "",
+      "## Risks & Mitigations",
+      "none",
+      "",
+      "## Convergence: agreed",
+      ""
+    )
+    $plan = $planLines -join "`n"
+    [System.IO.File]::WriteAllText((Join-Path $dir "triage.md"), $plan, [System.Text.UTF8Encoding]::new($false))
+    $r = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($r.Code -ne 0) { throw "the planning exit failed (exit $($r.Code)):`n$($r.Out)" }
+    if ($r.Out -notmatch "TRIAGE PLAN DRAFTED:") { throw "expected plan assembly, got: $($r.Out)" }
+    # The SERVED artifact: the auto-posted `## Triage Plan` comment (the draft is
+    # consumed by the transition flush), read back from the mock issue store.
+    $joined = (@(Mock-IssueComments $issueNum) -join "`n")
+    if ($joined -notmatch "## Triage Plan") { throw "no posted Triage Plan comment to read: $joined" }
+    if (-not $joined.Contains("fenced-tail-line-kept")) { throw "the assembled plan lost the tail after the fenced '## Metrics' line - the reader is fence-blind: $joined" }
+    # THE CONTROL: the fence-blind oracle over the SAME authored fixture truncates at
+    # the fenced `## Metrics` line, so the assertion above discriminates the two worlds.
+    # It mirrors the PRE-change `section()`: the boundary heading itself is NOT captured
+    # (the scanner `break`s on it), so the control asserts the section body BEFORE the
+    # fence came through and nothing from the fenced heading on did.
+    $blind = Get-FenceBlindPlanSection $plan "## Software Architect"
+    if (-not $blind.Contains("### Domain Model (file:line)")) { throw "the fence-blind control lost the section body before the fenced heading - fixture wrong" }
+    if (-not $blind.Contains("scratch")) { throw "the fence-blind control lost the section body before the fenced heading - fixture wrong" }
+    if ($blind.Contains("fenced-tail-line-kept")) { throw "the fence-blind control did NOT truncate - the fixture is not fence-discriminating" }
+    if ($blind.Contains("## Metrics")) { throw "the fence-blind control captured the fenced heading - it is fence-aware, so it cannot discriminate the pre-change reader" }
+    return "plan assembly: the fenced '## Metrics' line stays content and the tail after it is posted; the fence-blind oracle truncates there (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "plan assembly parity: a bare custom '## Metrics' inside a section REFUSES naming the section, counts and shape-only limit" {
+  $url = Mock-IssueCreate "temp: plan assembly parity" "plan assembly parity scratch" "planning"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $planLines = @(
+      "# Implementation Plan #$issueNum - plan assembly parity fixture",
+      "",
+      "## Software Architect",
+      "",
+      "### Domain Model (file:line)",
+      "scratch",
+      "## Metrics",
+      "- dropped line one",
+      "- dropped line two",
+      "",
+      "## UI/UX Expert",
+      "",
+      "### Design Assets (or N/A)",
+      "N/A",
+      "",
+      "## QA Expert",
+      "",
+      "### QA Plan",
+      "",
+      "| REQ | Test case | Expected | Edge cases |",
+      "|-----|-----------|----------|------------|",
+      "| R-1 | widget | pass | none |",
+      "",
+      "## Summary",
+      "goal",
+      "",
+      "## Staffing Plan",
+      "- **Effort:** 3 story points",
+      "",
+      "## Deployment Notes",
+      "none",
+      "",
+      "## Risks & Mitigations",
+      "none",
+      "",
+      "## Convergence: agreed",
+      ""
+    )
+    [System.IO.File]::WriteAllText((Join-Path $dir "triage.md"), ($planLines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+    $r = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($r.Code -eq 0) { throw "a materially short captured section must REFUSE the assembly, got exit 0:`n$($r.Out)" }
+    $emdash = [char]0x2014
+    $prefix = "REFUSED: plan assembly parity $emdash section 'software-architect'"
+    if (-not $r.Out.Contains($prefix)) { throw "the refusal must carry the literal prefix '$prefix', got:`n$($r.Out)" }
+    if ($r.Out -notmatch "captured 2 non-blank line\(s\) against 5 authored") { throw "the refusal must name BOTH counts (captured 2 vs authored 5), got:`n$($r.Out)" }
+    if ($r.Out -notmatch "would drop 3 line\(s\)") { throw "the refusal must name the dropped-line count, got:`n$($r.Out)" }
+    if ($r.Out -notmatch "SHAPE only") { throw "the refusal must disclose the shape-only limit, got:`n$($r.Out)" }
+    if (Test-Path -LiteralPath (Join-Path $dir "triage-plan.md")) { throw "a refused assembly must write NO triage-plan.md draft" }
+    $log = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $assemble = @($log | Where-Object { $_.event_name -eq "assemble-plan" })
+    if ($assemble.Count -ne 0) { throw "a refused assembly must append NO assemble-plan event (found $($assemble.Count))" }
+    $gf = @($log | Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardKey -eq "plan_assembly_parity" }) | Select-Object -Last 1
+    if (-not $gf) { throw "the refusal must record a guard.fired event (guardKey=plan_assembly_parity)" }
+    if ($gf.outcome -ne "blocked") { throw "guard.fired outcome must be blocked, got: '$($gf.outcome)'" }
+    if ($gf.attributes.guardId -ne "G-603") { throw "guardId must be G-603, got: '$($gf.attributes.guardId)'" }
+    if ($gf.attributes.failureClass -ne "plan_section_truncated_in_assembly") { throw "failureClass wrong: '$($gf.attributes.failureClass)'" }
+    if ($gf.attributes.site -ne "assemble-plan") { throw "site wrong: '$($gf.attributes.site)'" }
+    if ($gf.attributes.section -ne "software-architect") { throw "section attr wrong: '$($gf.attributes.section)'" }
+    if ("$($gf.attributes.authored_lines)" -ne "5") { throw "authored_lines attr wrong: '$($gf.attributes.authored_lines)'" }
+    if ("$($gf.attributes.captured_lines)" -ne "2") { throw "captured_lines attr wrong: '$($gf.attributes.captured_lines)'" }
+    $global:LASTEXITCODE = 0
+    return "plan assembly parity: a bare '## Metrics' inside Software Architect REFUSES (captured 2 vs authored 5, drop 3, SHAPE only), writes no draft, appends no assemble-plan, records guard.fired blocked G-603 (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- Dispatch record keyed by (role, stream) (ST-3, AC2, R-2.1..R-2.4) ---
+Write-Host "Dispatch record (role, stream) keying (#3613):" -ForegroundColor Cyan
+
+Test-Script "dispatch (role, stream): two developer streams write two records, two attributed rows, two join VALUES rows; omitted --stream -> default" {
+  $url = Mock-IssueCreate "temp: dispatch stream" "dispatch stream scratch" "implementation"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    # An INVALID stream label is refused by name (the grammar is pinned in the message).
+    # Every capture here goes through Invoke-MachineUtf8: the machine writes UTF-8 and
+    # its messages carry a U+2014 em dash, which a raw `& rust-script` capture decodes
+    # through the OEM code page on PS 5.1 (the #3452 mojibake).
+    $badR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "Dev 2.x")
+    $badStr = $badR.Out
+    if ($badStr -notmatch "is not a stream label") { throw "an invalid --stream label must be refused by name, got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape('^[a-z0-9][a-z0-9-]{0,31}$')) { throw "the refusal must name the grammar, got: $badStr" }
+    # `--stream` on a NON-dispatch action is refused by name (naming the flag + the action).
+    $wrongActionR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "context", "--stream", "dev-1")
+    $wrongActionStr = $wrongActionR.Out
+    if ($wrongActionStr -notmatch "dispatch-only flag") { throw "--stream on a non-dispatch action must be refused by name, got: $wrongActionStr" }
+    if ($wrongActionStr -notmatch "--stream") { throw "the refusal must name --stream, got: $wrongActionStr" }
+    if ($wrongActionStr -notmatch "context") { throw "the refusal must name the offending action, got: $wrongActionStr" }
+    # TWO streams of ONE role: two records, neither overwrites the other.
+    $r1 = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "dev-1", "--session-id", "ses_one")
+    if ($r1.Code -ne 0) { throw "dispatch stream dev-1 failed: $($r1.Out)" }
+    $r2 = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator", "--action", "dispatch", "--role", "developer", "--target", $target, "--stream", "dev-2", "--session-id", "ses_two")
+    if ($r2.Code -ne 0) { throw "dispatch stream dev-2 failed: $($r2.Out)" }
+    $recA = Join-Path $dir "dispatch-developer.dev-1.json"
+    $recB = Join-Path $dir "dispatch-developer.dev-2.json"
+    if (-not (Test-Path -LiteralPath $recA)) { throw "the keyed record was not written at $recA" }
+    if (-not (Test-Path -LiteralPath $recB)) { throw "the keyed record was not written at $recB" }
+    $a = Get-Content -LiteralPath $recA -Raw | ConvertFrom-Json
+    $b = Get-Content -LiteralPath $recB -Raw | ConvertFrom-Json
+    if ($a.stream -ne "dev-1" -or $a.session -ne "ses_one") { throw "dev-1 record wrong: stream=$($a.stream) session=$($a.session)" }
+    if ($b.stream -ne "dev-2" -or $b.session -ne "ses_two") { throw "dev-2 record wrong: stream=$($b.stream) session=$($b.session)" }
+    $evA = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" -and $_.attributes.stream -eq "dev-1" } | Select-Object -Last 1
+    if (-not $evA) { throw "no dispatch.recorded event carried stream=dev-1" }
+    if ($evA.attributes.role -ne "developer") { throw "event role wrong: $($evA.attributes.role)" }
+    # An OMITTED --stream records the default stream at the keyed default path.
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target --session-id ses_default 2>&1 | Out-Null
+    $recDefault = Join-Path $dir "dispatch-tester.default.json"
+    if (-not (Test-Path -LiteralPath $recDefault)) { throw "an omitted --stream must write the keyed default record at $recDefault" }
+    $d = Get-Content -LiteralPath $recDefault -Raw | ConvertFrom-Json
+    if ($d.stream -ne "default") { throw "an omitted --stream must record stream=default, got: '$($d.stream)'" }
+    $evD = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" -and $_.attributes.role -eq "tester" } | Select-Object -Last 1
+    if ($evD.attributes.stream -ne "default") { throw "the dispatch.recorded event must carry stream=default, got: '$($evD.attributes.stream)'" }
+    # CONTEXT rendering: a non-default stream names itself; a default-stream line is
+    # byte-identical to the pre-change rendering (NO `(stream default)` segment).
+    $ctxR = Invoke-MachineUtf8 @("--issue", "$issueNum", "--agent", "orchestrator")
+    $ctxStr = $ctxR.Out
+    if ($ctxStr -notmatch "developer \(stream dev-1\) targeted aaaa1111[0-9a-f]* \(session ses_one\)") { throw "a non-default stream must render ' (stream dev-1)', got: $ctxStr" }
+    if ($ctxStr -notmatch "developer \(stream dev-2\) targeted aaaa1111[0-9a-f]* \(session ses_two\)") { throw "the second stream must render ' (stream dev-2)', got: $ctxStr" }
+    if ($ctxStr -match "\(stream default\)") { throw "a default-stream Dispatch: line must carry NO '(stream default)' segment, got: $ctxStr" }
+    if ($ctxStr -notmatch "tester targeted aaaa1111[0-9a-f]* \(session ses_default\) .* CURRENT") { throw "the default-stream line must render with no stream segment, got: $ctxStr" }
+    # TOKENS: one attributed row per stream + one 4-column join VALUES row per stream.
+    # UTF-8 decoded: the `unattributable:` line carries a U+2014 em dash, and the exact
+    # string comparison below is against [char]0x2014.
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
+    if ($tokStr -notmatch "role=developer stream=dev-1 phase=implementation session=ses_one") { throw "missing the dev-1 attributed row: $tokStr" }
+    if ($tokStr -notmatch "role=developer stream=dev-2 phase=implementation session=ses_two") { throw "missing the dev-2 attributed row: $tokStr" }
+    if ($tokStr -notmatch "role=tester stream=default phase=implementation session=ses_default") { throw "missing the default-stream attributed row: $tokStr" }
+    if ($tokStr -notmatch "WITH dispatch_join\(session_id, role, phase, stream\) AS \(") { throw "the join fragment must name the 4-column signature: $tokStr" }
+    if ($tokStr -notmatch "\('ses_one', 'developer', 'implementation', 'dev-1'\)") { throw "missing the dev-1 VALUES row: $tokStr" }
+    if ($tokStr -notmatch "\('ses_two', 'developer', 'implementation', 'dev-2'\)") { throw "missing the dev-2 VALUES row: $tokStr" }
+    if ($tokStr -notmatch "\('ses_default', 'tester', 'implementation', 'default'\)") { throw "missing the default-stream VALUES row: $tokStr" }
+    if ($tokStr -match "dispatch_join\(session_id, role, phase\)") { throw "the retired 3-column join spelling must be gone: $tokStr" }
+    # THE `unattributable:` LINE: 0 of 3 records, none named.
+    $emdash = [char]0x2014
+    $expectedZero = "unattributable: 0 of 3 records (unattributed=0 pending=0 unreadable=0) $emdash role/stream: none"
+    if (-not $tokStr.Contains($expectedZero)) { throw "expected the exact unattributable line '$expectedZero', got: $tokStr" }
+    return "dispatch (role, stream): two developer streams -> two records + two attributed rows + two 4-column VALUES rows; omitted --stream -> default; invalid label + --stream on a non-dispatch action refused by name (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "dispatch legacy projection: a role-keyed dispatch-<role>.json reads stream=default (never rewritten)" {
+  $url = Mock-IssueCreate "temp: dispatch legacy stream" "dispatch legacy stream scratch" "implementation"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # The PRE-change role-keyed record WITH a session id (a pre-#3613 dispatch that
+    # was settled): it is attributed, and its stream projects `default`.
+    $legacyWithSession = '{ "role": "developer", "target": "aaaa1111bbbb2222cccc3333dddd4444eeee5555", "branch": "spec/' + $issueNum + '", "phase": "implementation", "round": 1, "recordedAt": "2026-12-10T00:00:00+00:00", "session": "ses_legacy_attr" }'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.json"), $legacyWithSession, [System.Text.UTF8Encoding]::new($false))
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
+    if ($tokStr -notmatch "role=developer stream=default phase=implementation session=ses_legacy_attr") { throw "a legacy role-keyed record with a session must read attributed at stream=default, got: $tokStr" }
+    if ($tokStr -notmatch "\('ses_legacy_attr', 'developer', 'implementation', 'default'\)") { throw "the legacy record's join VALUES row must carry stream default, got: $tokStr" }
+    $rawAfter = Get-Content -LiteralPath (Join-Path $dir "dispatch-developer.json") -Raw
+    if ($rawAfter -match '"stream"') { throw "a read must never migrate (rewrite) the legacy record: $rawAfter" }
+    return "legacy dispatch-<role>.json projects stream=default in the attributed row and the 4-column VALUES row, never rewritten (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "tokens: the unattributable: line reports the whole population and names each role/stream" {
+  $url = Mock-IssueCreate "temp: tokens unattributable" "tokens unattributable scratch" "implementation"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $unattributedRec = '{"role":"developer","stream":"dev-1","target":"aaaa1111","branch":"spec/' + $issueNum + '","phase":"implementation","round":1,"recordedAt":"2026-01-01T00:00:00+00:00","session":"unattributed"}'
+    $pendingRec = '{"role":"tester","stream":"default","target":"aaaa1111","branch":"spec/' + $issueNum + '","phase":"testing","round":1,"recordedAt":"2026-01-01T00:00:00+00:00","session":"pending"}'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.dev-1.json"), $unattributedRec, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-tester.default.json"), $pendingRec, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-auditor.default.json"), "{ not json", [System.Text.UTF8Encoding]::new($false))
+    # UTF-8 decoded: the `unattributable:` line carries a U+2014 em dash, and the exact
+    # string comparison below is against [char]0x2014 (a raw capture decodes it as mojibake).
+    $tokR = Invoke-MachineUtf8 @("--action", "tokens", "--issue", "$issueNum")
+    $tokStr = $tokR.Out
+    if ($tokR.Code -ne 0) { throw "tokens failed: $tokStr" }
+    $emdash = [char]0x2014
+    $expected = "unattributable: 3 of 3 records (unattributed=1 pending=1 unreadable=1) $emdash role/stream: auditor/default, developer/dev-1, tester/default"
+    if (-not $tokStr.Contains($expected)) { throw "expected the exact unattributable line '$expected', got: $tokStr" }
+    if ($tokStr -notmatch "role/stream=developer/dev-1 reason=declared") { throw "the unattributed bucket must name role/stream: $tokStr" }
+    if ($tokStr -notmatch "role/stream=tester/default") { throw "the pending bucket must name role/stream: $tokStr" }
+    if ($tokStr -notmatch "unreadable: 1 \(roles: auditor\.default\)") { throw "the unreadable stem must be <role>.<stream>: $tokStr" }
+    return "tokens: unattributable: 3 of 3 records (unattributed=1 pending=1 unreadable=1) names auditor/default, developer/dev-1, tester/default (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- staging.accepted supersede (ST-4, AC3, R-3.1..R-3.3) ---
+# A resolved refusal must not read as an open problem in the Orchestrator's context
+# snapshot. The unresolved control still renders the line; a later set-equal landing
+# records `staging.accepted` (paths, count) and the line disappears; a later merged
+# `maint-pr` ALSO resolves a refusal; the append-only refusal stays in the log; an
+# empty-dirty early return records NO acceptance.
+Test-Script "staging.accepted supersedes a prior staging.refused in the context snapshot (unresolved control renders; merged maint-pr resolves)" {
+  $made = @()
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $path = "docs/FAQ.md"
+  try {
+    $url = Mock-IssueCreate "temp: staging accepted supersede" "staging accepted scratch" "post-audit"
+    $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+    $made += $issueNum
+    [System.IO.File]::WriteAllText($dirtyContent, $path, [System.Text.UTF8Encoding]::new($false))
+    # (1) UNRESOLVED CONTROL: a refused landing with no later resolving event still
+    # renders `Staging refused:` in the context snapshot.
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "an undeclared dirty landing must REFUSE, got exit 0: $badStr" }
+    $log = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    if (@($log | Where-Object { $_.event_name -eq "staging.refused" }).Count -lt 1) { throw "the refused landing must record staging.refused" }
+    $ctx1 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx1Str = if ($ctx1 -is [array]) { $ctx1 -join "`n" } else { "$ctx1" }
+    if ($ctx1Str -notmatch "Staging refused:") { throw "an UNRESOLVED staging.refused must still render 'Staging refused:', got: $ctx1Str" }
+    $global:LASTEXITCODE = 0
+    # (2) RESOLVED: a set-equal declaration passes the gate, records staging.accepted
+    # (paths + count) and the context snapshot no longer renders the refusal.
+    Set-StagingClaim $issueNum @($path)
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a set-equal declaration must merge, got exit ${LASTEXITCODE}: $okStr" }
+    if ($okStr -notmatch "STAGING SET DECLARED") { throw "expected the declared-set line, got: $okStr" }
+    $log2 = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $acc = $log2 | Where-Object { $_.event_name -eq "staging.accepted" } | Select-Object -Last 1
+    if (-not $acc) { throw "a set-equal declaration must record staging.accepted" }
+    if ($acc.outcome -ne "success") { throw "staging.accepted outcome must be success, got: '$($acc.outcome)'" }
+    if ($acc.attributes.paths -ne $path) { throw "staging.accepted paths attr wrong: '$($acc.attributes.paths)'" }
+    if ("$($acc.attributes.count)" -ne "1") { throw "staging.accepted count attr wrong: '$($acc.attributes.count)'" }
+    if (@($log2 | Where-Object { $_.event_name -eq "staging.refused" }).Count -lt 1) { throw "the prior staging.refused must REMAIN in the issue log (append-only)" }
+    $ctx2 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx2Str = if ($ctx2 -is [array]) { $ctx2 -join "`n" } else { "$ctx2" }
+    if ($ctx2Str -match "Staging refused:") { throw "a resolved staging.refused must NOT render 'Staging refused:', got: $ctx2Str" }
+    $global:LASTEXITCODE = 0
+    # (3) A later `maint-pr` with merged=true ALSO resolves a refusal: a planted log
+    # (refusal then a merged maint-pr, NO staging.accepted between) and its paired
+    # control (the same log WITHOUT the merged maint-pr still renders the refusal).
+    $u3 = Mock-IssueCreate "temp: staging merged resolve" "staging merged resolve scratch" "post-audit"
+    $n3 = if ($u3 -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $u3" }
+    $made += $n3
+    $seed = @(Get-Content (Mock-IssueLog $n3) | Where-Object { $_.Trim().Length -gt 0 })
+    $refusedEvent = New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "merged-refuse-$n3" -EventName "staging.refused" -IssueId "$n3" -Phase "post-audit" -Outcome "blocked" -Attributes @{ paths = $path; reason = "undeclared" }
+    Add-MockHealthLog $env:FREDO_MOCK_STORE "$n3" ($seed + @($refusedEvent))
+    $ctx3a = & rust-script $ps --issue $n3 --agent orchestrator 2>&1
+    $ctx3aStr = if ($ctx3a -is [array]) { $ctx3a -join "`n" } else { "$ctx3a" }
+    if ($ctx3aStr -notmatch "Staging refused:") { throw "control: a refusal with no later resolving event must render 'Staging refused:', got: $ctx3aStr" }
+    $global:LASTEXITCODE = 0
+    $mergedEvent = New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "merged-pr-$n3" -EventName "maint-pr" -IssueId "$n3" -Phase "post-audit" -Outcome "success" -Attributes @{ merged = "true"; branch = "maint/$n3" }
+    Add-MockHealthLog $env:FREDO_MOCK_STORE "$n3" ($seed + @($refusedEvent, $mergedEvent))
+    $ctx3b = & rust-script $ps --issue $n3 --agent orchestrator 2>&1
+    $ctx3bStr = if ($ctx3b -is [array]) { $ctx3b -join "`n" } else { "$ctx3b" }
+    if ($ctx3bStr -match "Staging refused:") { throw "a later merged maint-pr must resolve the refusal (no 'Staging refused:' line), got: $ctx3bStr" }
+    $global:LASTEXITCODE = 0
+    # (4) EMPTY-DIRTY EARLY RETURN: no dirty in-domain path -> NO acceptance recorded.
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    $u4 = Mock-IssueCreate "temp: staging empty dirty" "staging empty dirty scratch" "post-audit"
+    $n4 = if ($u4 -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $u4" }
+    $made += $n4
+    $empty = & rust-script $ps --issue $n4 --agent orchestrator --action maint-pr 2>&1
+    $emptyStr = if ($empty -is [array]) { $empty -join "`n" } else { "$empty" }
+    if ($emptyStr -notmatch "NO-OP") { throw "an empty dirty set must be a NO-OP, got: $emptyStr" }
+    $log4 = @(Get-Content (Mock-IssueLog $n4) | ForEach-Object { $_ | ConvertFrom-Json })
+    if (@($log4 | Where-Object { $_.event_name -eq "staging.accepted" }).Count -ne 0) { throw "an empty-dirty early return must record NO staging.accepted event" }
+    $global:LASTEXITCODE = 0
+    return "staging.accepted: unresolved refusal renders 'Staging refused:'; a set-equal landing records staging.accepted (paths/count) and the line clears; a later merged maint-pr also resolves; the refusal stays in the log; empty-dirty records no acceptance (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    foreach ($n in $made) {
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\maint\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\maint\$n") -Force -ErrorAction SilentlyContinue
+      Clear-StagingClaim $n
+      Mock-Cleanup $n
+    }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- $MeasuredAt ONE-rule wording (ST-6, AC4, R-4.3 / R-4.4) ---
+Test-Script "ceilings checker: the MeasuredAt comment states ONE predecessor rule, lacks the retired wording, and keeps the 11 rows + stamp" {
+  $path = ".opencode/scripts/check-playbook-ceilings.ps1"
+  if (-not (Test-Path -LiteralPath $path)) { throw "checker missing: $path" }
+  $src = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $path).Path)
+  # The comment block is wrapped across `# ` lines: strip the comment prefixes and
+  # collapse whitespace so the ONE rule sentence is read as written.
+  $norm = ($src -replace '(?m)^\s*#\s?', ' ') -replace '\s+', ' '
+  $rule = "the stamp names the last commit whose measured files were byte-identical to the table that PRECEDED the landing (the carrying commit's immediate predecessor); the carrying commit is its successor; the empty-diff receipt holds only when the landing touches no measured file"
+  if (-not $norm.Contains($rule)) { throw "the ONE MeasuredAt rule sentence is missing from the comment block" }
+  $retired = 'LAST commit whose playbooks are byte-identical to this table''s tree'
+  if ($src.IndexOf($retired) -ge 0) { throw "the retired second wording is still present in the comment block: $retired" }
+  $stampMatches = [regex]::Matches($src, '(?m)^\s*\$MeasuredAt\s*=\s*''[0-9a-fA-F]{40}''\s*$')
+  if ($stampMatches.Count -ne 1) { throw "expected exactly one 40-hex MeasuredAt literal, found $($stampMatches.Count)" }
+  $rows = [regex]::Matches($src, 'Name\s*=\s*''[a-z0-9-]+\.md'';\s*Bytes\s*=\s*\d+;\s*Kind\s*=\s*''(target|ratchet)''')
+  if ($rows.Count -ne 11) { throw "expected the eleven Ceilings rows intact, parsed $($rows.Count)" }
+  if ($src.IndexOf('RESULT: WITHIN CEILINGS') -lt 0) { throw "the checker's verdict literal is missing - the check logic moved" }
+  return "ceilings checker: ONE MeasuredAt rule sentence present; retired wording absent; one 40-hex stamp; 11 Kind rows intact"
+}
+
+# --- Durable-suite re-measure leg: the controls (ST-5, AC4 / AC5, R-4.1 / R-4.2 / R-5.1 / R-5.2) ---
+Write-Host "Durable-suite re-measure leg (#3613):" -ForegroundColor Cyan
+
+Test-Script "durable-suite re-measure leg: runnerless suite unmeasured BY NAME, non-zero runner fails, empty root fails closed" {
+  $scratch = Join-Path $env:TEMP ("fredo-durable-leg-" + [Guid]::NewGuid().ToString("N"))
+  $emdash = [char]0x2014
+  try {
+    # --- control root A: ONE runner suite (exit 0) + ONE runnerless suite + a tmp/
+    # directory that must be EXCLUDED from the population ---
+    $rootA = Join-Path $scratch "a"
+    $testsA = Join-Path $rootA ".opencode/tests"
+    New-Item -ItemType Directory -Path (Join-Path $testsA "alpha-runner") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $testsA "beta-runnerless") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $testsA "tmp") -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $testsA "alpha-runner\functional.md") -Value "# alpha" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $testsA "beta-runnerless\functional.md") -Value "# beta" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $testsA "tmp\functional.md") -Value "# tmp excluded" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $testsA "alpha-runner\verify-alpha.ps1") -Value "Write-Output 'alpha ok'`nexit 0" -Encoding ASCII
+    $resA = Invoke-DurableSuiteRemeasure -Root $rootA
+    $textA = ($resA.Lines -join "`n")
+    if ($resA.ExitCode -ne 0) { throw "control A: expected exit 0, got $($resA.ExitCode):`n$textA" }
+    if ($textA -notmatch '(?m)^DURABLE SUITE COVERAGE total=2 measured=1 unmeasured=1\s*$') { throw "control A: coverage line wrong:`n$textA" }
+    if ($textA -notmatch '(?m)^MEASURED SUITE: alpha-runner runner=\.opencode/tests/alpha-runner/verify-alpha\.ps1 exit=0\s*$') { throw "control A: measured suite line wrong:`n$textA" }
+    $unmeasuredLine = "UNMEASURED SUITE: beta-runnerless $emdash no runner; its rows are NOT covered"
+    if (-not $textA.Contains($unmeasuredLine)) { throw "control A: expected '$unmeasuredLine', got:`n$textA" }
+    if ($textA -notmatch '(?m)^UNMEASURED SUITES: beta-runnerless\s*$') { throw "control A: UNMEASURED SUITES: must name the runnerless suite:`n$textA" }
+    if ($textA -notmatch '(?m)^RESULT: MEASURED \(1 of 2 suites measured; 1 unmeasured by name\)\s*$') { throw "control A: result line wrong:`n$textA" }
+    # ANCHORED: an unanchored `MEASURED SUITE: beta-runnerless` also matches the
+    # substring inside `UNMEASURED SUITE: beta-runnerless` (case-insensitive -match).
+    if ($textA -match '(?m)^\s*MEASURED SUITE: beta-runnerless') { throw "control A: a runnerless suite must NEVER be counted measured:`n$textA" }
+    if ($textA -match '(?m)^\s*(UN)?MEASURED SUITE: tmp\b') { throw "control A: tmp/ must be excluded from the population:`n$textA" }
+    # --- control root B: a runner that exits non-zero -> FAILED naming suite + exit ---
+    $rootB = Join-Path $scratch "b"
+    $testsB = Join-Path $rootB ".opencode/tests"
+    New-Item -ItemType Directory -Path (Join-Path $testsB "bad-runner") -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $testsB "bad-runner\functional.md") -Value "# bad" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $testsB "bad-runner\verify-bad.ps1") -Value "Write-Output 'bad runner'`nexit 3" -Encoding ASCII
+    $resB = Invoke-DurableSuiteRemeasure -Root $rootB
+    $textB = ($resB.Lines -join "`n")
+    if ($resB.ExitCode -ne 1) { throw "control B: a non-zero runner must exit 1, got $($resB.ExitCode):`n$textB" }
+    if ($textB -notmatch '(?m)^RESULT: FAILED \(bad-runner: runner exit 3\)\s*$') { throw "control B: expected 'RESULT: FAILED (bad-runner: runner exit 3)', got:`n$textB" }
+    if ($textB -match '(?m)^\s*MEASURED SUITE: bad-runner') { throw "control B: a failing runner must never count as measured:`n$textB" }
+    if ($textB -match '(?m)^RESULT: MEASURED') { throw "control B: a failing runner must not read MEASURED:`n$textB" }
+    # --- control root C: an EMPTY population (only an excluded tmp/) -> FAIL-CLOSED ---
+    $rootC = Join-Path $scratch "c"
+    $testsC = Join-Path $rootC ".opencode/tests"
+    New-Item -ItemType Directory -Path (Join-Path $testsC "tmp") -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $testsC "tmp\functional.md") -Value "# tmp excluded" -Encoding ASCII
+    $resC = Invoke-DurableSuiteRemeasure -Root $rootC
+    $textC = ($resC.Lines -join "`n")
+    if ($resC.ExitCode -ne 2) { throw "control C: an empty population must exit 2 (could not judge), got $($resC.ExitCode):`n$textC" }
+    if ($textC -notmatch '(?m)^RESULT: FAIL-CLOSED \(') { throw "control C: expected 'RESULT: FAIL-CLOSED (<reason>)', got:`n$textC" }
+    if ($textC -match '(?m)^RESULT: MEASURED') { throw "control C: an empty population must never read MEASURED:`n$textC" }
+    # --- control root D: missing .opencode/tests -> FAIL-CLOSED ---
+    $rootD = Join-Path $scratch "d"
+    New-Item -ItemType Directory -Path $rootD -Force | Out-Null
+    $resD = Invoke-DurableSuiteRemeasure -Root $rootD
+    $textD = ($resD.Lines -join "`n")
+    if ($resD.ExitCode -ne 2) { throw "control D: a missing .opencode/tests must exit 2, got $($resD.ExitCode):`n$textD" }
+    if ($textD -notmatch '(?m)^RESULT: FAIL-CLOSED \(') { throw "control D: expected 'RESULT: FAIL-CLOSED (<reason>)', got:`n$textD" }
+    $global:LASTEXITCODE = 0
+    return "durable-suite leg controls: runnerless suite named unmeasured (never measured); tmp/ excluded; non-zero runner -> RESULT: FAILED exit 1; empty population + missing tests -> RESULT: FAIL-CLOSED exit 2"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Test-Script "durable-suite re-measure leg: served tree coverage identity + measured>=1 + UNMEASURED SUITES names every unmeasured suite (AC4/AC5)" {
+  $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $res = Invoke-DurableSuiteRemeasure -Root $repoRoot
+  $text = ($res.Lines -join "`n")
+  if ($res.ExitCode -ne 0) { throw "the re-measure leg exited $($res.ExitCode):`n$text`n$($res.FailureText)" }
+  if ($text -notmatch '(?m)^DURABLE SUITE COVERAGE total=(\d+) measured=(\d+) unmeasured=(\d+)\s*$') { throw "missing the coverage line:`n$text" }
+  $total = [int]$Matches[1]; $measured = [int]$Matches[2]; $unmeasured = [int]$Matches[3]
+  if ($total -ne ($measured + $unmeasured)) { throw "coverage identity FAILED: total=$total measured=$measured unmeasured=$unmeasured`n$text" }
+  if ($measured -lt 1) { throw "measured must be >= 1 on a tree that ships a durable runner (got $measured):`n$text" }
+  if ($text -notmatch ("(?m)^RESULT: MEASURED \(" + $measured + " of " + $total + " suites measured; " + $unmeasured + " unmeasured by name\)\s*$")) { throw "missing the MEASURED result line:`n$text" }
+  $namesLines = @($res.Lines | Where-Object { $_ -like 'UNMEASURED SUITES:*' })
+  if ($namesLines.Count -ne 1) { throw "expected exactly one UNMEASURED SUITES: line, got $($namesLines.Count):`n$text" }
+  $named = $namesLines[0].Substring('UNMEASURED SUITES:'.Length).Trim()
+  $namedList = @($named -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+  if ($unmeasured -eq 0) {
+    if ($named -ne 'none') { throw "no unmeasured suite was reported, but UNMEASURED SUITES: reads '$named'`n$text" }
+  } else {
+    foreach ($u in @($res.UnmeasuredSuites)) {
+      if ($namedList -notcontains $u) { throw "UNMEASURED SUITES: does not name the unmeasured suite '$u' (got '$named')`n$text" }
+      if ($text -notmatch ('UNMEASURED SUITE: ' + [regex]::Escape($u) + ' ')) { throw "missing the BY-NAME unmeasured line for '$u':`n$text" }
+    }
+    if ($namedList.Count -ne $unmeasured) { throw "UNMEASURED SUITES: names $($namedList.Count) suite(s), the coverage says unmeasured=$unmeasured`n$text" }
+  }
+  return "durable-suite leg on the served tree: total=$total measured=$measured unmeasured=$unmeasured (identity holds); measured>=1; UNMEASURED SUITES names every unmeasured suite"
+}
+
+Test-Script "durable-suite re-measure leg: -DurableSuites mode is wired BEFORE the run lock, and a default Test-Script calls the same function" {
+  $src = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath ".opencode/scripts/test-scripts.ps1").Path)
+  $lines = @($src -split "`r?`n")
+  $lockLine = -1; $modeLine = -1; $fnLine = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    $t = $lines[$i].Trim()
+    if ($lockLine -lt 0 -and $t -eq 'Enter-RunLock') { $lockLine = $i }
+    if ($modeLine -lt 0 -and $t -eq 'if ($DurableSuites) {') { $modeLine = $i }
+    if ($fnLine -lt 0 -and $t.StartsWith('function Invoke-DurableSuiteRemeasure')) { $fnLine = $i }
+  }
+  if ($lockLine -lt 0) { throw "the Enter-RunLock call was not found" }
+  if ($fnLine -lt 0) { throw "function Invoke-DurableSuiteRemeasure was not found" }
+  if ($modeLine -lt 0) { throw "the -DurableSuites mode block was not found" }
+  if (-not (($fnLine -lt $modeLine) -and ($modeLine -lt $lockLine))) { throw "the leg function (line $($fnLine + 1)) and its -DurableSuites mode (line $($modeLine + 1)) must precede the Enter-RunLock call (line $($lockLine + 1))" }
+  if ($src -notmatch '\[switch\]\$DurableSuites') { throw "the [switch]DurableSuites parameter is missing" }
+  if ($src -notmatch 'Invoke-DurableSuiteRemeasure -Root \$repoRoot') { throw "no default Test-Script calls Invoke-DurableSuiteRemeasure on the served tree" }
+  return "durable-suite leg: function + -DurableSuites mode precede the run lock (lines $($fnLine + 1), $($modeLine + 1) < $($lockLine + 1)); a default Test-Script calls the same function"
 }
 
 # --- Summary ---

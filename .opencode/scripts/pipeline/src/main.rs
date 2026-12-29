@@ -245,6 +245,14 @@ pub(crate) struct ActionArgs {
     /// Defaults to the resolved spec-branch tip; recorded so a moved tip is a
     /// REPORTED fact rather than an ambiguous silence (#3201).
     pub(crate) target: Option<String>,
+    /// `dispatch --stream <label>` / `dispatch-session --stream <label>` /
+    /// `dispatch-superseded --stream <label>` (#3613): the dispatch STREAM — the
+    /// record's second key beside `role`, so two concurrent dispatches of one role
+    /// are two records (`.opencode/tmp/<issue>/dispatch-<role>.<stream>.json`)
+    /// instead of one overwritten one. Grammar `^[a-z0-9][a-z0-9-]{0,31}$`; absent
+    /// records the `default` stream. A dispatch-only flag — `stream_argv` refuses it
+    /// on every other action BY NAME.
+    pub(crate) stream: Option<String>,
     /// `dispatch --session-id <id>` / `dispatch-session --session-id <id>` (#3361):
     /// the session the dispatch started — the join key to `telemetry_spans.session_id`.
     /// The three reserved literals (`legacy`/`unattributed`/`pending`) are REFUSED.
@@ -327,6 +335,7 @@ pub(crate) fn parse_args() -> ActionArgs {
         image: val("--image"),
         feature: val("--feature"),
         target: val("--target"),
+        stream: val("--stream"),
         session_id: val("--session-id"),
         unattributed: args.iter().any(|a| a == "--unattributed"),
         role: val("--role"),
@@ -390,6 +399,8 @@ pub(crate) fn main() {
     } else if let Err(e) = token_export_argv(&a) {
         Err(e)
     } else if let Err(e) = family_pass_argv(&a) {
+        Err(e)
+    } else if let Err(e) = stream_argv(&a) {
         Err(e)
     } else {
         match a.action.as_str() {
@@ -581,6 +592,35 @@ fn family_pass_argv(a: &ActionArgs) -> anyhow::Result<()> {
             a.action
         );
     }
+    Ok(())
+}
+
+
+/// The actions that consume `--stream` (#3613): the three dispatch WRITE verbs — the
+/// only places a `(role, stream)` record key is written or superseded.
+pub(crate) const STREAM_VERBS: [&str; 3] = ["dispatch", "dispatch-session", "dispatch-superseded"];
+
+
+/// Validate `--stream` at the entry point that owns the CLI surface (#3613).
+///
+/// `--stream <label>` is a **dispatch-only** flag: consumed by `dispatch`,
+/// `dispatch-session` and `dispatch-superseded` (the `(role, stream)` record key).
+/// Supplied to any other verb it is REFUSED by name — naming both `--stream` and the
+/// offending verb — because an accepted-and-discarded flag is the trap the `--k` /
+/// `--maint` / `--token-export` / `--family-pass` shapes refuse. Supplied to a
+/// dispatch verb its value is validated here (`^[a-z0-9][a-z0-9-]{0,31}$`) so no
+/// unvalidated label ever reaches a filename or a join column.
+fn stream_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    let Some(raw) = a.stream.as_deref() else { return Ok(()) };
+    if !STREAM_VERBS.contains(&a.action.as_str()) {
+        anyhow::bail!(
+            "--stream is a dispatch-only flag (the `(role, stream)` record key, consumed by \
+             `dispatch`, `dispatch-session` and `dispatch-superseded`): it was supplied with \
+             action `{}`, which does not consume it",
+            a.action
+        );
+    }
+    crate::app::dispatch::validated_stream(raw)?;
     Ok(())
 }
 

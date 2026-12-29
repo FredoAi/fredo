@@ -98,15 +98,17 @@ $ErrorActionPreference = 'Stop'
 # five ratchets still measure their recorded value (delta=0) here, and the derived control count
 # re-cuts 21 -> 25 (four new controls: kind-target-remedy, kind-ratchet-remedy, kind-absent-fail-closed,
 # kind-unknown-fail-closed).
-#   $MeasuredAt            5dfdfac9 -> 8a2edb24  (this landing's BASE - the last commit whose playbooks
-#                          are byte-identical to the table that preceded this edit; the re-cut and the
-#                          playbook edit are ONE commit, so the stamp names the base, never itself)
+#   $MeasuredAt            5dfdfac9 -> 8a2edb24  (this landing's BASE - the last commit whose measured
+#                          files were byte-identical to the table that preceded this landing; the
+#                          re-cut and the playbook edit are ONE commit, so the stamp names that
+#                          immediate predecessor, never itself)
 #   software-architect.md  39298 -> 39522  (+224; measured 39522 - the G-675 pointer sentence; TARGET unchanged)
 # THE STAMP MOVED IN THE SAME COMMIT AS THE PLAYBOOK EDIT (G-675: the check reads the table and the
-# tree together). The documented rule stamps the commit that carried the playbook change; a commit
-# cannot name itself, so where the edit and the re-cut are ONE commit the stamp names this landing's
-# BASE - the last commit whose playbooks were byte-identical to the table that preceded it (the
-# diff receipt then shows exactly what moved).
+# tree together). ONE rule governs the `$MeasuredAt` stamp (Spec #3613): the stamp names the last
+# commit whose measured files were byte-identical to the table that PRECEDED the landing (the
+# carrying commit's immediate predecessor); the carrying commit is its successor; the empty-diff
+# receipt holds only when the landing touches no measured file. For an unsplittable same-commit
+# co-change the predecessor relation is the receipt, not an empty diff.
 # Each row carries a MACHINE-READABLE KIND marker: the `Kind` key, the THIRD key of every row
 # (after Name and Bytes), one of { target, ratchet } - so a reader never has to infer the kind
 # from this comment. The SIX trimmed rows record Kind='target' (their TARGET is the AC), so a
@@ -116,8 +118,7 @@ $ErrorActionPreference = 'Stop'
 # REMEDY line FROM the marker, and is FAIL-CLOSED (exit 2) when a row's Kind is absent, empty or
 # outside { target, ratchet }.
 # Re-cut: change the rows the landing moved plus the MeasuredAt stamp, in a diff that names each
-# delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
-# a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
+# delta. The trim commit is the stamp and the re-cut is its successor (the ONE rule above).
 # ---------------------------------------------------------------------------
 $MeasuredAt = '8a2edb24cf5438f70fa047f61b9b9fc82aa4ee63'
 $Ceilings = @(
