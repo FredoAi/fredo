@@ -37,17 +37,26 @@ surface applies.
       EDGE: `incremental` is deliberately absent so the Cargo default applies; setting it (either
       value) changes build-cache behaviour the spec does not own.
 
-- [ ] R-5 `cargo-isolated.ps1`'s default stays the out-of-tree path.
-      `powershell -File .opencode/scripts/test-scripts.ps1` (the committed pin at
-      `test-scripts.ps1:11170-11182`).
-      EXPECTED: the harness is green and the pin reports the stable out-of-tree default plus the
-      visible `TARGET_DIR` receipt.
-      EDGE: this pin is the instrument for "the shared engine cache is not the dev env's target
-      dir". A spec that "tidied" the wrapper's default into `apps/tauri/src-tauri/target` would
-      re-create the `os error 32` lock the wrapper exists to avoid. **Harness sequencing:** the
-      run takes the harness RUN LOCK and must not overlap a build -- run it AFTER the build rows.
-      A refused run naming a live holder is a precondition violation: record the holder and wait,
-      never delete the lock.
+- [ ] R-5 `cargo-isolated.ps1`'s default resolves the CONVERGED SHARED target directory, and the
+      explicit `-TargetDir` is the documented parallel-leg escape hatch. (RE-CUT by Spec #3548; the
+      #3357 form of this row pinned the out-of-tree default, which #3548 deliberately retired.)
+      `powershell -File .opencode/scripts/test-scripts.ps1` (the pins `cargo-isolated: default
+      target dir is the converged shared path` and `cargo-isolated: -CheckTargetDir agrees with
+      cargo's resolved target_directory`) plus the `cargo-target` suite's F-1/F-2:
+      `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check` printing
+      `TARGET_DIR=C:\Code\fredo\apps\tauri\src-tauri\target`, `TARGET_DIR_SOURCE=config`,
+      `TARGET_DIR_SHARED=TRUE`.
+      EXPECTED: the harness is green on both named pins, the verb receipt names the shared
+      directory, and an explicit `-TargetDir <absolute path outside the worktree>` (e.g.
+      `C:\Code\fredo\.opencode\state\cargo-target`) still selects that directory and prints
+      `TARGET_DIR_SHARED=FALSE`.
+      EDGE: the wrapper default is now the same directory plain `cargo` resolves through the
+      repo-root `.cargo/config.toml`, so cargo's own artifact lock spans both invocation forms; the
+      `os error 32` live-instance lock is avoided by the explicit `-TargetDir` escape hatch, no
+      longer by the default. A default that resolves anywhere other than the shared directory is
+      FAIL. **Harness sequencing:** the run takes the harness RUN LOCK and must not overlap a
+      build -- run it AFTER the build rows. A refused run naming a live holder is a precondition
+      violation: record the holder and wait, never delete the lock.
 
 - [ ] R-6 Prior suites that overlap this surface stay green.
       The `build-output-gc` and `disk-space-guard` suites in this tree own the two scripts this
