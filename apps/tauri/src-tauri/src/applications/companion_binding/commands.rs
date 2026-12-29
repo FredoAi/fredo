@@ -40,7 +40,6 @@
 use tauri::{AppHandle, Manager};
 
 use crate::infrastructure::comm::bus::EventBus;
-use crate::infrastructure::companion_overlay;
 
 use super::state::{
     decide_teleport, BindingChangeReason, BindingLossReason, CompanionBinding,
@@ -68,10 +67,6 @@ fn publish_changed(
 /// the ONE notice naming what was lost (the `lost` broadcast).
 fn raise_loss(app: &AppHandle, binding: &CompanionBinding, reason: BindingLossReason) {
     publish_changed(app, None, BindingChangeReason::Cleared);
-    // Spec #3383 ST-3 — the companion overlay was drawn for this binding, so it
-    // closes with it (R-5.4: the surface must not remain over whatever is beneath
-    // the closed target). Idempotent when no overlay exists.
-    companion_overlay::close_overlay(app);
     let bus = app.state::<EventBus>();
     bus.emit_global(
         COMPANION_BINDING_LOST_EVENT,

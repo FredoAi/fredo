@@ -36,11 +36,9 @@
 //     capability references that set for the built-in window class. It keys on
 //     the real registrations (not on this list) so a manifest entry appended
 //     ahead of its handler is exempt until it is registered. A registered
-//     command with no grant is denied at runtime to every built-in window. ONE
-//     command is a NAMED exemption (Spec #3383): `companion_overlay_ready` is
-//     granted only to the non-built-in `companion-overlay` class, so the test
-//     asserts the exemption's grant exists in the overlay capability and that it
-//     is ABSENT from the built-in set.
+//     command with no grant is denied at runtime to every built-in window. There
+//     is NO exemption: every registered command holds its grant in the shipped
+//     permission set and is granted by at least one capability.
 //
 // KEEP THIS FILE IMPORT-FREE. `build.rs` is a separate crate that
 // `include!`-s it; any `use` of a parent-crate path here would break the build
@@ -175,14 +173,6 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     // the state directly), never an IPC surface.
     "companion_binding_get",
     "companion_binding_teleport",
-    // Spec #3383 ST-3 — the companion overlay's ONE webview-facing command: the
-    // paint gate + layout/presence report for the Fredo-owned surface drawn over
-    // an `installed-<id>` window. It is the first registered command granted ONLY
-    // to a non-built-in window class (`capabilities/overlay-commands.json`,
-    // `windows: ["companion-overlay"]`), so `permissions/app/default.toml`
-    // deliberately does NOT carry its grant — the shipped grant guard names that
-    // exemption rather than losing it.
-    "companion_overlay_ready",
     // Spec #3147 ST-2 — the installed-application install pipeline. ST-5
     // appends `installed_apps_push_theme` after these.
     "installed_app_install",
@@ -356,15 +346,10 @@ mod tests {
     /// #3147 sub-tasks use) is exempt until it is actually registered, so this
     /// guard cannot fail mid-chain.
     ///
-    /// ONE named exemption (Spec #3383, AC-2): `companion_overlay_ready` is the
-    /// first registered command granted ONLY to a non-built-in window class
-    /// (`companion-overlay`, via `capabilities/overlay-commands.json`). Adding
-    /// `allow-companion-overlay-ready` to `permissions/app/default.toml` would
-    /// hand it to every built-in window — the widening AC-2 forbids — so this
-    /// test asserts the exemption's grant exists in the overlay capability, that
-    /// its window class is exactly `companion-overlay`, and that the built-in set
-    /// does NOT carry it. A NON-VACUITY control removes a built-in command's
-    /// grant from a copy of the set and asserts this rule still reddens.
+    /// There is NO exemption: every registered command has its grant in the
+    /// hand-authored permission set. A NON-VACUITY control removes a built-in
+    /// command's grant from a copy of the set and asserts this rule still
+    /// reddens.
     #[test]
     fn every_registered_command_is_granted_to_the_built_in_windows() {
         let default_toml = include_str!("../../permissions/app/default.toml");
@@ -381,16 +366,11 @@ mod tests {
         // underscores slugified to dashes.
         let registered = registered_commands();
 
-        // The ONE named exemption (Spec #3383): the overlay's own command.
-        let overlay_only: [&str; 1] = ["companion_overlay_ready"];
-
         // The shipped rule, kept: every registered command has an
-        // `allow-<command>` grant in the app permission set — except the named
-        // overlay-only exemption, which is granted by the overlay capability.
+        // `allow-<command>` grant in the app permission set.
         let mut ungranted: Vec<&str> = registered
             .iter()
             .map(String::as_str)
-            .filter(|command| !overlay_only.contains(command))
             .filter(|command| {
                 let identifier = format!("\"allow-{}\"", command.replace('_', "-"));
                 !default_toml.contains(&identifier)
@@ -403,30 +383,6 @@ mod tests {
             ungranted.is_empty(),
             "manifest command(s) with no allow-<command> grant in \
              permissions/app/default.toml: {ungranted:?}"
-        );
-
-        // The exemption is an ASSERTION, not an absence: the overlay-only command
-        // must NOT reach the built-in class, and its grant must exist in the
-        // overlay capability that targets exactly the overlay window class.
-        assert!(
-            !default_toml.contains("\"allow-companion-overlay-ready\""),
-            "allow-companion-overlay-ready must NOT be in permissions/app/default.toml — \
-             that set reaches every built-in window, which is the ACL widening AC-2 forbids"
-        );
-        let (_, overlay) = capabilities
-            .iter()
-            .find(|(name, _)| name == "overlay-commands.json")
-            .expect("capabilities/overlay-commands.json exists (Spec #3383)");
-        assert!(
-            permission_strings(overlay)
-                .iter()
-                .any(|permission| permission == "allow-companion-overlay-ready"),
-            "the overlay capability must grant allow-companion-overlay-ready"
-        );
-        assert_eq!(
-            window_strings(overlay),
-            vec!["companion-overlay".to_string()],
-            "the overlay capability must target exactly the companion-overlay window class"
         );
 
         // Every registered command is granted by AT LEAST ONE capability: either
@@ -489,9 +445,9 @@ mod tests {
             );
         }
 
-        // NON-VACUITY CONTROL (Spec #3383): removing a built-in command's grant
-        // from a COPY of the set still reddens this test's own rule, so the
-        // exemption above cannot have weakened it into "anything goes".
+        // NON-VACUITY CONTROL: removing a built-in command's grant from a COPY
+        // of the set still reddens this test's own rule, so the general rule
+        // cannot be satisfied by "anything goes".
         let broken = default_toml.replace("\"allow-subscribe-events\",", "");
         assert!(
             !broken.contains("\"allow-subscribe-events\""),
@@ -500,7 +456,6 @@ mod tests {
         let mut reddened: Vec<&str> = registered
             .iter()
             .map(String::as_str)
-            .filter(|command| !overlay_only.contains(command))
             .filter(|command| {
                 let identifier = format!("\"allow-{}\"", command.replace('_', "-"));
                 !broken.contains(&identifier)

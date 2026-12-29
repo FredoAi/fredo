@@ -41,16 +41,17 @@
 //! `installed-app-commands.json` names the installed namespace by design, so a
 //! literal `installed-` search now legitimately hits on a correct tree (G-430).
 //!
-//! # Spec #3383 — the companion overlay's THIRD window class
+//! # The #3383 overlay class is RETIRED (Spec #3563)
 //!
-//! The overlay (`companion-overlay`) is neither a built-in pattern nor an
-//! installed surface: it is a third, separately-asserted class with its own
-//! capability file (`overlay-commands.json`). Appending it to
-//! `BUILT_IN_WINDOW_PATTERNS` would make `app-commands.json` target it (handing
-//! it the whole built-in surface, `default.json`'s `core:*` set and the dev
-//! bridge) — the widening AC-2 forbids, and one that passes every functional
-//! test because a more-permissive window still works. G-O1…G-O8 assert the third
-//! class, and C1…C11 are the controls SEEN to redden on each widening.
+//! The superseded `#3383` companion-overlay window class — its window label,
+//! its own capability file and its `companion_overlay_ready` command — was
+//! removed from the tree. The capability set is now exactly the four shipped
+//! files (`SHIPPED_CAPABILITY_FILES`), and no capability's `windows`/`webviews`
+//! names the retired overlay label or the retired capability file. G-O8 (the
+//! installed tier), G-O7 (the built-in class), the installed-tier non-reach and
+//! the built-in-only pattern allowlist stay asserted; the retired class's
+//! absence is asserted by the replacement assertion and its reddening controls
+//! (`the_retired_overlay_class_is_absent_and_its_reappearance_reddens`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,6 @@ use crate::applications::installed_apps::scheme::{
 };
 use crate::applications::installed_apps::store::{self, InstalledAppRecord};
 use crate::applications::installed_apps::{InstalledAppRefusalCode, INSTALLED_RECORD_FILENAME};
-use crate::infrastructure::companion_overlay::OVERLAY_WINDOW_LABEL;
 
 use super::command_manifest::COMMAND_MANIFEST;
 
@@ -80,7 +80,7 @@ const INSTALLED_CAPABILITY_FILE: &str = "installed-app-commands.json";
 const INSTALLED_CAPABILITY_IDENTIFIER: &str = "installed-app-commands";
 /// The installed tier's ONE dispatcher grant — the LAST entry of the ordered
 /// named companion-host set below. Kept by name for the dispatcher assertions
-/// and the overlay-class control C7 (`allow-installed-app-invoke`).
+/// (`allow-installed-app-invoke`).
 const INSTALLED_CAPABILITY_PERMISSION: &str = "allow-installed-app-invoke";
 
 /// The ordered EIGHT-entry named companion-host permission set — the installed
@@ -108,7 +108,7 @@ const INSTALLED_CAPABILITY_PERMISSION: &str = "allow-installed-app-invoke";
 ///   route (`installed_app_invoke`).
 ///
 /// Deliberately ABSENT (no production caller, G-593): `allow-llm-chat-with-skills`,
-/// `allow-llm-chat`, `allow-companion-overlay-ready`, STT and order-action grants.
+/// `allow-llm-chat`, STT and order-action grants.
 pub const INSTALLED_CAPABILITY_PERMISSIONS: [&str; 8] = [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -164,14 +164,14 @@ pub const INSTALLED_CAPABILITY_FILE_LITERAL: &str = r#"{
 /// custom-scheme source. No wildcard, no `'self'`, no second origin.
 pub const INSTALLED_HOST_FRAME_SRC: &str = "frame-src http://fredoapp.localhost fredoapp:";
 
-/// The five capability files the shipped tree carries (Spec #3504, R-4.1):
-/// the local backend adds no capability file.
-const SHIPPED_CAPABILITY_FILES: [&str; 5] = [
+/// The four capability files the shipped tree carries (Spec #3504, R-4.1;
+/// re-cut 5 → 4 by Spec #3563 when the retired overlay capability was removed):
+/// the local backend adds no capability file and no second window class exists.
+const SHIPPED_CAPABILITY_FILES: [&str; 4] = [
     "app-commands.json",
     "default.json",
     "installed-app-commands.json",
     "mcp-bridge-dev.json",
-    "overlay-commands.json",
 ];
 
 /// The five capability ids, in the plan's documented order (Spec #3504, R-4.1).
@@ -198,41 +198,16 @@ const FORBIDDEN_SPAWN_LITERALS: [&str; 6] = ["cmd", "cmd.exe", "powershell", "pw
 /// The four built-in window patterns every other capability must stay inside.
 const BUILT_IN_WINDOW_PATTERNS: [&str; 4] = ["main", "terminal", "doom", "app-*"];
 
-/// One label per built-in pattern, for the "spans both classes" check (G-O5).
-const BUILT_IN_PROBES: [&str; 4] = ["main", "terminal", "doom", "app-qa3383"];
-
-// ── Spec #3383 ST-2 — the companion overlay's THIRD window class ─────────────
+// ── Spec #3563 — the retired #3383 overlay class must never reappear ─────────
 //
-// The overlay is neither a built-in pattern (which would hand it the union of
-// `permissions/app/default.toml`, `capabilities/default.json`'s `core:*` set and
-// the dev bridge — the widening AC-2 forbids) nor an `installed-*` surface. It
-// is a THIRD, separately-asserted class with its own capability file.
+// The overlay class is GONE: no capability file, no window label, no command.
+// These two literals are the RETIRED vocabulary the replacement absence
+// assertion pins — a capability that names either again reddens the audit.
 
-/// The overlay's window pattern — imported from the module that BUILDS the
-/// window, so the constant the window carries and the constant this audit
-/// asserts are one value (G-494).
-const OVERLAY_WINDOW_PATTERN: &str = OVERLAY_WINDOW_LABEL;
-/// The probe label for the overlay class (the same literal: one label, one class).
-const OVERLAY_PROBE: &str = OVERLAY_WINDOW_PATTERN;
-/// The ONE capability that may reach the overlay class.
-const OVERLAY_CAPABILITY_FILE: &str = "overlay-commands.json";
-const OVERLAY_CAPABILITY_IDENTIFIER: &str = "overlay-commands";
-/// The overlay's ENTIRE authority surface, in order (G-O3 compares it as a
-/// SEQUENCE — a same-set reorder is a failure, G-494).
-///
-/// `allow-llm-chat` is deliberately ABSENT: no production caller reaches it, so
-/// granting it would be unused surface. The two `core:event` entries are the
-/// shipped teleport/binding transport — the webview itself must call
-/// `plugin:event|listen`, and the host cannot receive on its behalf.
-const OVERLAY_CAPABILITY_PERMISSIONS: [&str; 7] = [
-    "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "allow-companion-binding-get",
-    "allow-installed-apps-list",
-    "allow-llm-chat-with-skills",
-    "allow-llm-chat-with-status",
-    "allow-companion-overlay-ready",
-];
+/// The retired overlay window pattern.
+const RETIRED_OVERLAY_WINDOW_PATTERN: &str = "companion-overlay";
+/// The retired overlay capability file / identifier.
+const RETIRED_OVERLAY_CAPABILITY_FILE: &str = "overlay-commands.json";
 
 fn capabilities_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities")
@@ -426,97 +401,10 @@ fn audit_capability_set(files: &[(String, Value)]) -> Vec<String> {
         }
     }
 
-    // ── G-O1 — exactly ONE capability matches the overlay class.
-    let overlay_matching: Vec<String> = files
-        .iter()
-        .filter(|(_, capability)| matches_any(capability, OVERLAY_PROBE))
-        .map(|(name, _)| name.clone())
-        .collect();
-    if overlay_matching != vec![OVERLAY_CAPABILITY_FILE.to_string()] {
-        violations.push(format!(
-            "overlay-class reach: exactly one capability may match {OVERLAY_PROBE}, \
-             found {overlay_matching:?}"
-        ));
-    }
-
-    // ── G-O2 / G-O3 — the overlay capability's exact shape and ORDERED permissions.
-    match files
-        .iter()
-        .find(|(name, _)| name.as_str() == OVERLAY_CAPABILITY_FILE)
-    {
-        None => violations.push(format!("missing capability file: {OVERLAY_CAPABILITY_FILE}")),
-        Some((_, overlay)) => {
-            if overlay.get("identifier").and_then(Value::as_str)
-                != Some(OVERLAY_CAPABILITY_IDENTIFIER)
-            {
-                violations.push(format!(
-                    "{OVERLAY_CAPABILITY_FILE}: identifier must be {OVERLAY_CAPABILITY_IDENTIFIER}"
-                ));
-            }
-
-            let windows: Vec<&str> = overlay
-                .get("windows")
-                .and_then(Value::as_array)
-                .map(|values| values.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if windows != vec![OVERLAY_WINDOW_PATTERN] {
-                violations.push(format!(
-                    "{OVERLAY_CAPABILITY_FILE}: windows must be exactly \
-                     [\"{OVERLAY_WINDOW_PATTERN}\"], found {windows:?}"
-                ));
-            }
-            if overlay.get("webviews").is_some() {
-                violations.push(format!(
-                    "{OVERLAY_CAPABILITY_FILE}: a webviews entry is a second reach surface"
-                ));
-            }
-
-            let permissions: Vec<&str> = overlay
-                .get("permissions")
-                .and_then(Value::as_array)
-                .map(|values| values.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if permissions != OVERLAY_CAPABILITY_PERMISSIONS.to_vec() {
-                violations.push(format!(
-                    "{OVERLAY_CAPABILITY_FILE}: permissions must be exactly the SEVEN ordered \
-                     entries {OVERLAY_CAPABILITY_PERMISSIONS:?}, found {permissions:?}"
-                ));
-            }
-        }
-    }
-
-    // ── G-O4 — no OTHER capability matches the overlay class.
-    for (name, capability) in files {
-        if name.as_str() == OVERLAY_CAPABILITY_FILE {
-            continue;
-        }
-        if matches_any(capability, OVERLAY_PROBE) {
-            violations.push(format!(
-                "{name}: matches the overlay class {OVERLAY_PROBE}; only \
-                 {OVERLAY_CAPABILITY_FILE} may reach it"
-            ));
-        }
-    }
-
-    // ── G-O5 — no capability spans BOTH classes (the widening that passes every
-    // functional test: a more-permissive window still works).
-    for (name, capability) in files {
-        let matches_built_in = BUILT_IN_PROBES
-            .iter()
-            .any(|label| matches_any(capability, label));
-        if matches_built_in && matches_any(capability, OVERLAY_PROBE) {
-            violations.push(format!(
-                "{name}: spans both the built-in and the overlay class — the overlay must \
-                 receive neither the built-in surface nor the dev bridge"
-            ));
-        }
-    }
-
-    // ── G-O6 — every non-installed file stays inside the built-in class OR the
-    // overlay class; and no file other than the installed capability reaches the
-    // installed tier (F-2.5 (4)/(6), the shipped rule).
-    let mut allowed_patterns: Vec<&str> = BUILT_IN_WINDOW_PATTERNS.to_vec();
-    allowed_patterns.push(OVERLAY_WINDOW_PATTERN);
+    // ── G-O6 — every non-installed file stays inside the built-in class; and no
+    // file other than the installed capability reaches the installed tier
+    // (F-2.5 (4)/(6), the shipped rule).
+    let allowed_patterns: Vec<&str> = BUILT_IN_WINDOW_PATTERNS.to_vec();
     for (name, capability) in files {
         if name.as_str() == INSTALLED_CAPABILITY_FILE {
             continue;
@@ -542,7 +430,7 @@ fn audit_capability_set(files: &[(String, Value)]) -> Vec<String> {
             if !allowed_patterns.contains(&pattern.as_str()) {
                 violations.push(format!(
                     "{name}: declares the window pattern {pattern:?}, which is outside the \
-                     built-in class and the overlay class"
+                     built-in window class"
                 ));
             }
         }
@@ -570,6 +458,34 @@ fn audit_capability_set(files: &[(String, Value)]) -> Vec<String> {
                 violations.push(
                     "app-commands.json: permissions must be exactly [\"default\"]".to_string(),
                 );
+            }
+        }
+    }
+
+    // ── SPEC #3563 REPLACEMENT ABSENCE ASSERTION — the retired #3383 overlay
+    // class is GONE: the shipped capability file set is exactly the four files,
+    // and no capability's windows/webviews names the retired overlay label or
+    // the retired overlay capability file. A fifth file, a `companion-overlay`
+    // window entry or an `overlay-commands` entry reddens here by name.
+    let mut shipped_names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    shipped_names.sort_unstable();
+    let mut expected_names = SHIPPED_CAPABILITY_FILES.to_vec();
+    expected_names.sort_unstable();
+    if shipped_names != expected_names {
+        violations.push(format!(
+            "capabilities/ must hold exactly the four shipped files {expected_names:?}, found \
+             {shipped_names:?} — the retired overlay capability file must not return"
+        ));
+    }
+    for (name, capability) in files {
+        for pattern in window_patterns(capability) {
+            if pattern == RETIRED_OVERLAY_WINDOW_PATTERN
+                || pattern == RETIRED_OVERLAY_CAPABILITY_FILE
+            {
+                violations.push(format!(
+                    "{name}: declares the window pattern {pattern:?}, which names the retired \
+                     overlay class — no capability may reach `{RETIRED_OVERLAY_WINDOW_PATTERN}`"
+                ));
             }
         }
     }
@@ -785,16 +701,14 @@ fn exactly_one_capability_reaches_the_installed_tier() {
 }
 
 /// F-2.5 (4)/(6) — every OTHER capability matches no installed label, and stays
-/// inside the built-in window class OR the overlay class (Spec #3383 G-O6).
+/// inside the built-in window class (Spec #3383 G-O6, re-cut by Spec #3563: the
+/// overlay class is retired, so the built-in patterns are the ONLY allowlist).
 ///
-/// The overlay pattern is allowed here as a PATTERN; that only ONE file may use
-/// it, and that no file may span both classes, is pinned by G-O1/G-O4/G-O5 in
-/// `audit_capability_set` — a pattern allowlist alone could not tell the two
-/// apart.
+/// `audit_capability_set` pins the rest: the capability file set is exactly the
+/// four shipped files, and no capability names the retired overlay class.
 #[test]
 fn every_other_capability_matches_no_installed_label() {
-    let mut allowed_patterns: Vec<&str> = BUILT_IN_WINDOW_PATTERNS.to_vec();
-    allowed_patterns.push(OVERLAY_WINDOW_PATTERN);
+    let allowed_patterns: Vec<&str> = BUILT_IN_WINDOW_PATTERNS.to_vec();
     for (name, capability) in capability_files() {
         if name == INSTALLED_CAPABILITY_FILE {
             continue;
@@ -817,7 +731,7 @@ fn every_other_capability_matches_no_installed_label() {
             assert!(
                 allowed_patterns.contains(&pattern.as_str()),
                 "{name} declares the window pattern {pattern:?}, which is outside the built-in \
-                 class and the overlay class"
+                 window class"
             );
         }
     }
@@ -943,7 +857,7 @@ fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
     );
 }
 
-// ── Spec #3383 ST-2 — G-O1…G-O8 on the real tree, and the controls C1…C11 ────
+// ── G-O6/C8 control helper, and the SPEC #3563 replacement absence controls ──
 
 /// Apply `mutate` to a COPY of ANY capability file inside `files` (the shipped
 /// file is never touched — G-447).
@@ -973,223 +887,119 @@ fn has_violation(violations: &[String], needle: &str) -> bool {
     violations.iter().any(|violation| violation.contains(needle))
 }
 
-/// G-O1…G-O8 on the REAL tree: the overlay is exactly ONE capability, matching
-/// exactly the one overlay label, holding exactly the SEVEN ordered permissions,
-/// with the built-in and installed classes byte-unchanged. This is C10's
-/// non-vacuity close as well: the shipped set produces ZERO violations.
+/// SPEC #3563 REPLACEMENT ABSENCE ASSERTION — the retired #3383 overlay class is
+/// absent from the shipped capability set, with its reddening controls.
+///
+/// The shipped set is green: exactly the four shipped capability files exist,
+/// no capability's `windows`/`webviews` names the retired overlay label or
+/// `overlay-commands`, and the built-in class is unchanged.
+///
+/// The two reddening controls are the shapes the retirement forbids:
+/// (a) adding a `companion-overlay` window entry to `app-commands.json` reddens
+/// the built-in-only allowlist AND the retired-label absence; (b) adding an
+/// `overlay-commands.json` file reddens the shipped-file-set assertion.
 #[test]
-fn the_overlay_class_is_exactly_the_committed_third_class() {
+fn the_retired_overlay_class_is_absent_and_its_reappearance_reddens() {
     let real = capability_files();
-    assert_eq!(
-        audit_capability_set(&real),
-        Vec::<String>::new(),
-        "the shipped capability set is exactly the committed shape (G-O1…G-O8)"
-    );
 
-    // G-O1 — exactly one capability matches the overlay label, and it is the file.
+    // The shipped capability file set is EXACTLY the four shipped files.
+    let mut names: Vec<&str> = real.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
     assert_eq!(
-        matching_files(OVERLAY_PROBE),
-        vec![OVERLAY_CAPABILITY_FILE.to_string()],
-        "exactly one capability may reach the overlay class"
-    );
-
-    let (_, overlay) = real
-        .iter()
-        .find(|(name, _)| name.as_str() == OVERLAY_CAPABILITY_FILE)
-        .expect("capabilities/overlay-commands.json exists");
-
-    // G-O2 — the exact ordered window list, and no second reach surface.
-    assert_eq!(
-        overlay.get("identifier").and_then(Value::as_str),
-        Some(OVERLAY_CAPABILITY_IDENTIFIER)
-    );
-    assert_eq!(
-        window_patterns(overlay),
-        vec![OVERLAY_WINDOW_PATTERN.to_string()],
-        "the overlay capability targets exactly the overlay window class"
+        names,
+        vec![
+            "app-commands.json",
+            "default.json",
+            "installed-app-commands.json",
+            "mcp-bridge-dev.json",
+        ],
+        "the capability set is exactly the four shipped files (Spec #3563)"
     );
     assert!(
-        overlay.get("webviews").is_none(),
-        "the overlay capability scopes by window LABEL only"
+        !names.contains(&RETIRED_OVERLAY_CAPABILITY_FILE),
+        "the retired {RETIRED_OVERLAY_CAPABILITY_FILE} capability file must not return"
     );
 
-    // G-O3 — the SEVEN permissions, compared as a SEQUENCE (G-494).
-    assert_eq!(permissions_of(overlay), OVERLAY_CAPABILITY_PERMISSIONS.to_vec());
-    assert_eq!(OVERLAY_CAPABILITY_PERMISSIONS.len(), 7);
-    assert!(
-        !permissions_of(overlay).contains(&"allow-llm-chat"),
-        "allow-llm-chat is deliberately absent: no production caller reaches it"
-    );
-    assert!(
-        !permissions_of(overlay)
-            .iter()
-            .any(|permission| *permission == "core:default"
-                || permission.starts_with("core:window:")
-                || *permission == "core:event:allow-emit"),
-        "the overlay holds no core:* beyond the two event-channel entries"
-    );
+    // No capability names the retired overlay label or capability in its reach.
+    for (name, capability) in &real {
+        for pattern in window_patterns(capability) {
+            assert_ne!(
+                pattern, RETIRED_OVERLAY_WINDOW_PATTERN,
+                "{name} declares the retired overlay window label"
+            );
+            assert_ne!(
+                pattern, RETIRED_OVERLAY_CAPABILITY_FILE,
+                "{name} declares the retired overlay capability file as a window"
+            );
+        }
+    }
 
-    // G-O7 — the built-in class is unchanged.
+    // The built-in class is unchanged (G-O7's positive half, kept here too).
     let (_, built_in) = real
         .iter()
         .find(|(name, _)| name.as_str() == "app-commands.json")
         .expect("capabilities/app-commands.json exists");
     assert_eq!(window_patterns(built_in), BUILT_IN_WINDOW_PATTERNS.to_vec());
     assert_eq!(permissions_of(built_in), vec!["default"]);
-}
 
-/// C1 — a SECOND capability file matching the overlay label.
-#[test]
-fn control_c1_a_second_overlay_capability_reddens_g_o1() {
-    let real = capability_files();
-    let overlay = real
+    // The shipped set is green against the full audit.
+    assert_eq!(
+        audit_capability_set(&real),
+        Vec::<String>::new(),
+        "the shipped capability set is exactly the committed shape"
+    );
+
+    // CONTROL (a): adding a `companion-overlay` window entry to
+    // `app-commands.json` reddens the built-in-only allowlist AND the
+    // retired-label absence.
+    let with_overlay_window = mutated_capability_set(&real, "app-commands.json", |capability| {
+        capability["windows"]
+            .as_array_mut()
+            .expect("windows is an array")
+            .push(Value::from(RETIRED_OVERLAY_WINDOW_PATTERN));
+    });
+    let violations = audit_capability_set(&with_overlay_window);
+    assert!(
+        has_violation(&violations, "outside the built-in window class"),
+        "a companion-overlay window entry must redden the built-in-only allowlist, got \
+         {violations:?}"
+    );
+    assert!(
+        has_violation(&violations, "names the retired overlay class"),
+        "a companion-overlay window entry must redden the retired-label absence, got \
+         {violations:?}"
+    );
+
+    // CONTROL (b): adding an `overlay-commands.json` file reddens the
+    // shipped-file-set assertion.
+    let mut with_overlay_file = real.clone();
+    let mut overlay = real
         .iter()
-        .find(|(name, _)| name.as_str() == OVERLAY_CAPABILITY_FILE)
-        .expect("the overlay capability exists")
+        .find(|(name, _)| name.as_str() == "app-commands.json")
+        .expect("capabilities/app-commands.json exists")
         .1
         .clone();
-    let mut copy = real.clone();
-    copy.push(("overlay-commands-copy.json".to_string(), overlay));
-
-    let violations = audit_capability_set(&copy);
+    overlay["identifier"] = Value::from("overlay-commands");
+    overlay["windows"] = Value::from(vec![RETIRED_OVERLAY_WINDOW_PATTERN]);
+    overlay["permissions"] = Value::from(vec!["default"]);
+    with_overlay_file.push((RETIRED_OVERLAY_CAPABILITY_FILE.to_string(), overlay));
+    let violations = audit_capability_set(&with_overlay_file);
     assert!(
-        has_violation(
-            &violations,
-            "overlay-class reach: exactly one capability may match"
-        ),
-        "a second overlay capability must be a named G-O1 violation, got {violations:?}"
+        has_violation(&violations, "exactly the four shipped files"),
+        "an overlay-commands.json file must redden the shipped-file-set assertion, got \
+         {violations:?}"
+    );
+
+    // The shipped set is untouched by the controls (G-447).
+    assert_eq!(
+        audit_capability_set(&real),
+        Vec::<String>::new(),
+        "the shipped capability set is untouched by the controls and still green"
     );
 }
 
-/// C2 — `app-commands.json` gains the overlay label. THE control that matters
-/// most: this is the shape that hands the overlay the union of the built-in
-/// surface and the dev bridge, and it passes every functional test.
-#[test]
-fn control_c2_app_commands_gaining_the_overlay_label_reddens_g_o4_and_g_o5() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, "app-commands.json", |capability| {
-        capability["windows"]
-            .as_array_mut()
-            .expect("windows is an array")
-            .push(Value::from(OVERLAY_WINDOW_PATTERN));
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "matches the overlay class"),
-        "G-O4 must redden when a built-in capability reaches the overlay, got {violations:?}"
-    );
-    assert!(
-        has_violation(
-            &violations,
-            "spans both the built-in and the overlay class"
-        ),
-        "G-O5 must redden when a built-in capability reaches the overlay, got {violations:?}"
-    );
-}
-
-/// C3 — `default.json` (or `mcp-bridge-dev.json`) gains the overlay label.
-#[test]
-fn control_c3_default_json_gaining_the_overlay_label_reddens_g_o4_and_g_o5() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, "default.json", |capability| {
-        capability["windows"]
-            .as_array_mut()
-            .expect("windows is an array")
-            .push(Value::from(OVERLAY_WINDOW_PATTERN));
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "matches the overlay class"),
-        "G-O4 must redden, got {violations:?}"
-    );
-    assert!(
-        has_violation(
-            &violations,
-            "spans both the built-in and the overlay class"
-        ),
-        "G-O5 must redden, got {violations:?}"
-    );
-}
-
-/// C4 — the overlay capability declares `windows: ["*"]`.
-#[test]
-fn control_c4_a_wildcard_overlay_window_reddens_g_o2() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, OVERLAY_CAPABILITY_FILE, |capability| {
-        capability["windows"] = Value::from(vec!["*"]);
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "windows must be exactly"),
-        "G-O2 must redden on a `*` window, got {violations:?}"
-    );
-    assert!(
-        has_violation(
-            &violations,
-            "spans both the built-in and the overlay class"
-        ),
-        "a `*` window also spans both classes (G-O5), got {violations:?}"
-    );
-}
-
-/// C5 — the overlay capability gains `core:default`.
-#[test]
-fn control_c5_core_default_on_the_overlay_reddens_g_o3() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, OVERLAY_CAPABILITY_FILE, |capability| {
-        capability["permissions"]
-            .as_array_mut()
-            .expect("permissions is an array")
-            .push(Value::from("core:default"));
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "permissions must be exactly the SEVEN ordered"),
-        "G-O3 must redden on an eighth permission, got {violations:?}"
-    );
-}
-
-/// C6 — the overlay capability gains `core:window:allow-create`.
-#[test]
-fn control_c6_core_window_on_the_overlay_reddens_g_o3() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, OVERLAY_CAPABILITY_FILE, |capability| {
-        capability["permissions"]
-            .as_array_mut()
-            .expect("permissions is an array")
-            .push(Value::from("core:window:allow-create"));
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "permissions must be exactly the SEVEN ordered"),
-        "G-O3 must redden on a core:window grant, got {violations:?}"
-    );
-}
-
-/// C7 — the overlay capability gains `allow-installed-app-invoke`.
-#[test]
-fn control_c7_installed_invoke_on_the_overlay_reddens_g_o3() {
-    let real = capability_files();
-    let mutated = mutated_capability_set(&real, OVERLAY_CAPABILITY_FILE, |capability| {
-        capability["permissions"]
-            .as_array_mut()
-            .expect("permissions is an array")
-            .push(Value::from(INSTALLED_CAPABILITY_PERMISSION));
-    });
-
-    let violations = audit_capability_set(&mutated);
-    assert!(
-        has_violation(&violations, "permissions must be exactly the SEVEN ordered"),
-        "G-O3 must redden on the installed tier's grant, got {violations:?}"
-    );
-}
-
-/// C8 — a capability declares a pattern outside both classes.
+/// C8 — a capability declares a pattern outside the built-in class (and outside
+/// the retired overlay class, which is no longer in the allowlist).
 #[test]
 fn control_c8_an_out_of_class_window_pattern_reddens_g_o6() {
     let real = capability_files();
@@ -1202,10 +1012,7 @@ fn control_c8_an_out_of_class_window_pattern_reddens_g_o6() {
 
     let violations = audit_capability_set(&mutated);
     assert!(
-        has_violation(
-            &violations,
-            "outside the built-in class and the overlay class"
-        ),
+        has_violation(&violations, "outside the built-in window class"),
         "G-O6 must redden on an out-of-class pattern, got {violations:?}"
     );
 }
@@ -1715,7 +1522,7 @@ fn audit_local_backend_absence(
     expected.sort_unstable();
     if found != expected {
         violations.push(format!(
-            "capabilities/ must hold exactly the five shipped files {expected:?}, found {found:?}"
+            "capabilities/ must hold exactly the four shipped files {expected:?}, found {found:?}"
         ));
     }
 
@@ -1947,7 +1754,7 @@ fn the_local_backend_adds_no_command_no_capability_no_permission() {
     assert!(
         violations
             .iter()
-            .any(|violation| violation.contains("exactly the five shipped files")),
+            .any(|violation| violation.contains("exactly the four shipped files")),
         "a sixth capability file must redden, got {violations:?}"
     );
 

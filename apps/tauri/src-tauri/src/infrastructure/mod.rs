@@ -4,7 +4,6 @@ pub mod app_window;
 pub mod cli;
 pub mod comm;
 pub mod companion;
-pub mod companion_overlay;
 pub mod env;
 pub mod application_data;
 pub mod ipc;

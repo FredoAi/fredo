@@ -908,7 +908,7 @@ mod tests {
     ///
     /// The registration runs at startup against a live `SettingsStore`, so the
     /// value `lib.rs` passes is read as source text (the `include_str!`
-    /// source-scan idiom `companion_overlay.rs` established) rather than out of a
+    /// source-scan idiom this crate's static guards use) rather than out of a
     /// store this unit target has no cluster for. The scan is anchored on the CALL
     /// and its key argument and judged over the ONE registration line, so the
     /// literal cannot be satisfied by unrelated text elsewhere in the file.
