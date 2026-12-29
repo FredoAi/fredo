@@ -231,3 +231,74 @@
 - **F-11 PASS.** `--cli bogus` never starts a session: session list unchanged, no process; the IPC
   sibling (`spawn_terminal_session{cli:'bogus'}`) creates a typed `invalid-cli` error row with
   `pid:null`.
+
+---
+
+## Spec #3551 — bounded IPC client (30 s) + CLI timeout exit-1 path + doc re-cut
+
+> Seeded at triage for Spec #3551 (plan rows Q-1…Q-5, Q-15; regression Q-6/Q-16 in `regression.md`).
+> **Verification policy: static** — every case is a committed Rust inline seam test (`cargo test`,
+> package `fredo`, lib `fredo_lib`) or a `run-exitcode.ps1` structural/doc leg. No running app, no
+> webview, no `telemetry_spans` leg exists for this slice (the plan declares `static`).
+> **Prerequisites:** run from the repo root at the tested `spec/3551` head SHA; `cargo` on the
+> allowlist (else record the tool-access gap + the CI `rust-validate` run on that SHA).
+> **Binding names** (from the plan): `ipc::CLI_IPC_TIMEOUT` (30 s), `ipc::CliIpcTimeout`,
+> `ipc::send_cli_command_on_with`, `cli::cli_ipc_timeout_outcome`; exit `1` + stderr line
+> `fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)`.
+> A `cargo test` filter that reports `0 passed` / `0 filtered out` is a FAIL (the filter selected nothing).
+
+- [ ] **F-12 (R-1 / Q-1, seam) — a silent listener yields the typed `CliIpcTimeout` inside the bound.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo ipc::tests::silent_listener_returns_cli_ipc_timeout`.
+  - **Expected:** test PASS; a real local-socket listener accepts the command, writes NO reply, and
+    `send_cli_command_on_with(&pipe, &CliCommand::Ping, Duration::from_millis(150))` returns `Err`
+    whose chain downcasts to `CliIpcTimeout { bound: 150 ms }`; elapsed < 5 s.
+  - **FAIL:** `Ok(_)`/`Ok(None)`; no `CliIpcTimeout` in the chain; wrong `bound`; or the 5 s harness
+    guard reads `Err(Elapsed)` (the pre-fix unbounded read at `ipc.rs:517`).
+
+- [ ] **F-13 (R-1 / Q-2, seam) — CLI timeout outcome is exit 1 + the exact stderr line.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo cli::tests::cli_ipc_timeout_outcome`.
+  - **Expected:** `cli_ipc_timeout_outcome_is_one_and_the_pinned_stderr_line` PASS — `Some((1,
+    "fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)"))`
+    for a `CliIpcTimeout { bound: CLI_IPC_TIMEOUT }` error (also under `.context(…)`);
+    `cli_ipc_timeout_outcome_is_none_for_other_errors` PASS — `None` for a non-timeout error.
+  - **FAIL:** `None` for the timeout; code ≠ 1; any text drift (e.g. `30 s`); or `Some` for a
+    non-timeout error.
+
+- [ ] **F-14 (R-2 / Q-3, seam) — the bound is applied once: one connection, one command line, no retry.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo ipc::tests::silent_listener_receives_exactly_one_command_line`.
+  - **Expected:** PASS; accepted connections == 1; lines received == 1 and equal `{"type":"ping"}`;
+    result `Err(CliIpcTimeout { bound: 150 ms })`.
+  - **FAIL:** ≥2 connections or ≥2 lines (retry loop); 0 lines; `Ok`; the 5 s guard fires.
+
+- [ ] **F-15 (R-2 / Q-4, structural) — `CLI_IPC_TIMEOUT` is 30 s, one timeout in `ipc.rs`, one delegation.**
+  - **Data / command:** (a) `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo ipc::tests::cli_ipc_timeout_is_30s_and_exceeds_the_probe_timeout`;
+    (b) `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/infrastructure/ipc.rs -Pattern 'tokio::time::timeout').Count -eq 1) { exit 0 } else { exit 1 }"`;
+    (c) `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "if (@(Select-String -Path apps/tauri/src-tauri/src/infrastructure/ipc.rs -Pattern 'send_cli_command_on_with\(').Count -eq 2) { exit 0 } else { exit 1 }"` then read the call line.
+  - **Expected:** (a) PASS — `CLI_IPC_TIMEOUT == 30 s` and `single_instance::PROBE_TIMEOUT < CLI_IPC_TIMEOUT`;
+    (b) `EXITCODE=0` (count 1); (c) `EXITCODE=0` (count 2 = definition + one call) and the call's
+    third argument is `CLI_IPC_TIMEOUT`.
+  - **FAIL:** (a) red; (b) count 0 (unbounded) or ≥2; (c) count 1 or ≥3.
+
+- [ ] **F-16 (R-2 / Q-5, seam) — absent / closed / answering listener contract unchanged.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo ipc::tests::absent_pipe_and_answering_listener_are_unchanged`.
+  - **Expected:** PASS — unbound pipe → `Ok(None)`; answering listener → `Ok(Some(resp))` with
+    `resp.ok == true`; accept-then-EOF → `Ok(None)`.
+  - **FAIL:** absent pipe returns `Err`; answering listener returns `Ok(None)`/timeout; EOF becomes a
+    timeout.
+
+- [ ] **F-17 (R-1..R-5 / Q-15, structural — doc consistency) — `docs/ARCHITECTURE.md` + `docs/CLI_GUIDE.md` re-cut.**
+  - **Data / command:** five `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "<script>"` legs, then read ±3 lines around each hit:
+    (a) `if (Select-String -Path docs/ARCHITECTURE.md -Pattern 'sweep\.rs.*quarantin' -Quiet) { exit 0 } else { exit 1 }`;
+    (b) `if (Select-String -Path docs/ARCHITECTURE.md -Pattern 'ipc\.rs.*30 s' -Quiet) { exit 0 } else { exit 1 }`;
+    (c) `if (Select-String -Path docs/ARCHITECTURE.md -Pattern 'sweep\.rs.*kill only a live' -Quiet) { exit 1 } else { exit 0 }`;
+    (d) `if (Select-String -Path docs/CLI_GUIDE.md -Pattern '30 s' -Quiet) { exit 0 } else { exit 1 }`;
+    (e) `if (Select-String -Path docs/CLI_GUIDE.md -Pattern 'never blocks unbound' -Quiet) { exit 1 } else { exit 0 }`.
+  - **Expected:** all five `EXITCODE=0`; the `sweep.rs` module-map line names the stale-pid quarantine;
+    the `ipc.rs` line names the 30 s client bound; `kill only a live` (ARCHITECTURE:233) and
+    `never blocks unbound` (CLI_GUIDE:90) are absent; the CLI_GUIDE sentence around the `30 s` hit
+    names the IPC timeout and exit 1; ARCHITECTURE:1679's hard-kill reclaim sentence names the
+    quarantine.
+  - **FAIL:** (a)/(b)/(d) exit 1; (c)/(e) exit 0 (retired claim survives); the quoted re-cut sentence
+    omits the bound/timeout/exit-1 or the quarantine.
+  - **Edge:** `quarantin` already exists at ARCHITECTURE:129/229/231 for cluster-dir residue — the
+    leg anchors it to the `sweep.rs` line; `Select-String` is case-insensitive and line-scoped.
