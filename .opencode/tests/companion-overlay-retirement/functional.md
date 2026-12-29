@@ -290,15 +290,25 @@ issue's own acceptance criteria AC1..AC4.
   - **FAIL if:** any shipped label resolves differently, or a shipped pin was deleted, or an
     overlay-window case survives, or the retained `'companion-overlay'` refusal element was dropped.
 
-- [ ] **Q-12 — Whole-crate test target, the example target and the UI suite.** Run
-  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--locked'"`,
-  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb build -ExtraArgs '--examples,--locked'"`,
+- [ ] **Q-12 — Whole-crate test target, the example target and the UI suite.** Run the gate's own
+  Rust invocation —
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb nextest -ExtraArgs '--profile,live'"`
+  (`cargo nextest run --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --profile live`,
+  `.github/workflows/validate.yml:505`; the wrapper owns `--locked`/`--manifest-path`/`--target-dir`
+  and REFUSES a caller-supplied `--locked` in `-ExtraArgs`) —
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb build -ExtraArgs '--examples'"`,
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui build"` and
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui exec vitest run"`.
-  - **Expected:** all four exit 0; quote the executed test counts; the Rust run's test list contains
-    no overlay test name; the UI failing set is empty.
-  - **FAIL if:** any test fails, or the crate/examples do not compile (a deleted module still
-    referenced), or an overlay test name is still collected.
+  - **Expected:** all four exit 0; quote the nextest summary line (tests run / passed / failed /
+    skipped) and the UI executed test counts; the Rust run's test list contains no overlay test name;
+    the UI failing set is empty.
+  - **FAIL if:** a test in a module the slice touched fails, or the crate/examples do not compile (a
+    deleted module still referenced), or an overlay test name is still collected.
+  - **Attribution (G-687):** a pre-existing red in a module the slice did NOT touch (its diff vs the
+    base `cb9f044c` empty) is disclosed with its base-tree reproduction and is NOT attributed to the
+    slice — e.g. the pre-existing `applications::llm_server::engine` one-process singleton failure
+    (`BackendAlreadyInitialized`, G-282) under `-Verb test`, which is why this row's runner is
+    `-Verb nextest`, not `-Verb test`.
 
 - [ ] **Q-15 — Product-test re-cut set green.** Run the re-cut suites named in the QA section's
   re-cut table (product-test rows) through the wrapper.
