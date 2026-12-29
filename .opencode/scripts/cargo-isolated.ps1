@@ -1,39 +1,63 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Run a CI-parity cargo verb against an out-of-tree target directory, so a Rust
-  leg succeeds while the live dev instance is up.
+  Run a CI-parity cargo verb on the one shared cargo target directory (resolved
+  through cargo's own config discovery), with an explicit -TargetDir escape
+  hatch, so a Rust leg succeeds while the live dev instance is up.
 
 .DESCRIPTION
-  The running `fredo.exe` keeps `target\debug\ggml-base.dll` mapped, so any cargo
-  invocation that must rewrite that artefact fails with `os error 32` (the file is
-  in use). Because the dev env launches from the shared target dir, that is the
-  default dir a bare `cargo test`/`cargo build` (and, where it must touch the same
-  artefacts, `cargo check`) reaches. The failure LOOKS like a broken build and
-  reads as a product defect if the caller has not met it before; it is an
-  artefact lock, not a compile or test failure.
+  Plain `cargo` resolves its target directory through cargo's config discovery:
+  cargo merges the `.cargo/config.toml` (else `.cargo/config`) of the current
+  directory and every ancestor, and the nearest file that DEFINES
+  `[build] target-dir` decides. This repo keeps `<repo>/.cargo/config.toml` with
+  `[build] target-dir = "apps/tauri/src-tauri/target"` (gitignored), so a plain
+  run from the main checkout AND from any worktree below it lands on the ONE
+  absolute directory `C:\Code\fredo\apps\tauri\src-tauri\target`.
 
-  This wrapper points cargo at a target directory the running app does not hold.
-  That is the whole job. It adds no behaviour to cargo, never mutates the tree,
-  and never takes a free-form command string.
+  This wrapper resolves its DEFAULT target directory the same way: from the
+  resolved manifest's directory it walks up its ancestors and reads `[build]
+  target-dir` from the nearest `.cargo/config.toml` (else `.cargo/config`) that
+  DEFINES that key -- cargo merges ancestor config files, so a closer config
+  without the key (this repo has a tracked `apps/tauri/src-tauri/.cargo/
+  config.toml` carrying no target-dir) does not cancel an outer definition. A
+  relative value is resolved against the parent directory of `.cargo` (cargo's
+  config-relative rule); an absolute value passes through; with no defining
+  config it falls back to `<manifest dir>/target`. A wrapper run and a plain run
+  therefore share ONE directory, and cargo's own artifact lock spans both.
 
-  WHY THE DEFAULT IS SHARED AND PERSISTENT
-  ----------------------------------------
+  The wrapper adds no behaviour to cargo, never mutates the tree, and never
+  takes a free-form command string.
+
+  WHAT THE RECEIPT SAYS
+  ---------------------
+  Every run prints `TARGET_DIR=` (the absolute directory), `TARGET_DIR_SOURCE=`
+  (`config`, `fallback` or `argument`) and `TARGET_DIR_SHARED=` (`TRUE` only when
+  the resolved directory IS the config-discovery shared default). A directory
+  that is not the shared one -- an explicit `-TargetDir`, or a config resolving
+  elsewhere -- is reported by name and never hidden behind a passing build; the
+  build still proceeds. `-CheckTargetDir` cross-checks the wrapper's resolution
+  against cargo's OWN resolved `target_directory` (`cargo metadata`).
+
+  WHY THE ONE SHARED DIRECTORY
+  ----------------------------
   `llama-cpp-sys-4`'s build.rs keys its expensive CMake/Vulkan cache on a hash of
   OUT_DIR (`%LOCALAPPDATA%\llcb\<hash>`; see the rationale in `.cargo/config.toml`).
-  A target dir that changes per issue therefore hashes differently every time and
-  re-pays the full engine build. The ONE fixed default below hashes identically on
-  every run, so the cache is paid once and reused across specs. A per-issue
+  The engine build is Vulkan-only -- Vulkan is the only GPU backend, there is no
+  CUDA/nvcc path -- so the cache holds the Vulkan compile. A target dir that
+  changes per issue therefore hashes differently every time and re-pays the full
+  engine build. ONE fixed absolute default hashes identically on every run and in
+  every worktree, so the cache is paid once and reused across specs. A per-issue
   `-TargetDir .opencode/tmp/<N>/buildtgt` re-pays it every issue -- prefer the
   default.
 
   CONCURRENCY
   -----------
-  Two concurrent cargo runs on the same target dir serialise on cargo's own
-  artifact lock ("Blocking waiting for file lock on artifact directory"). That is
-  a WAIT, not a failure, and it is the deliberate cost of the cache reuse above
-  (the shared-target serialisation finding, M10). Use `-TargetDir` for a genuinely
-  parallel leg.
+  The default is the shared cargo-config target directory. Two concurrent cargo
+  runs on it -- plain, or via this wrapper -- serialise on cargo's own artifact
+  lock ("Blocking waiting for file lock on artifact directory"): a WAIT, not a
+  failure. Use `-TargetDir <absolute path outside the worktree>` for a genuinely
+  parallel leg, or when a live dev instance holds the artefacts and the build
+  hits `os error 32` (the file is in use).
 
 .PARAMETER Verb
   The cargo subcommand. A closed set -- this wrapper is not a general command
@@ -53,13 +77,30 @@
   `-E`/filters, `--`, `--nocapture`, `--test-threads`) pass through untouched.
 
 .PARAMETER TargetDir
-  Absolute, or relative to the repo root. Default:
-  `<repo>/.opencode/state/cargo-target` (gitignored, and stable so the engine
-  cache is reused).
+  Explicit escape hatch. Absolute, or relative to the repo root. When omitted the
+  default is the shared cargo-config target directory resolved by cargo's own
+  config discovery (`C:\Code\fredo\apps\tauri\src-tauri\target` on this checkout
+  and in every worktree under it). An explicit value is selected UNCHANGED -- it
+  is never rewritten or remapped -- and the receipt reports
+  `TARGET_DIR_SOURCE=argument` with `TARGET_DIR_SHARED=FALSE` when it differs
+  from the shared directory; the build still proceeds.
 
 .PARAMETER ManifestPath
   Default `apps/tauri/src-tauri/Cargo.toml`. Passed explicitly so the wrapper is
   correct regardless of the caller's working directory.
+
+.PARAMETER SelfTest
+  Run the wrapper's own pin set (config-discovery default resolution, argv,
+  owned-flag refusals and their controls, escape-hatch resolution) without
+  spawning a build. Exit 0 on pass, 3 on failure.
+
+.PARAMETER CheckTargetDir
+  No build. Compare this wrapper's resolved directory against cargo's OWN
+  resolved `target_directory` (`cargo metadata --format-version 1 --no-deps`
+  executed with the CWD set to the manifest's directory), printing
+  `TARGET_DIR_WRAPPER=`, `TARGET_DIR_CARGO=`, `TARGET_DIR_MISMATCH wrapper=<w>
+  cargo=<c>` (mismatch only) and `TARGET_DIR_CHECK=<PASS|MISMATCH>`. Exit 0 on
+  PASS, 4 on MISMATCH. With no `-TargetDir` the wrapper's DEFAULT is checked.
 
 .EXAMPLE
   powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check
@@ -67,13 +108,31 @@
 .EXAMPLE
   powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb clippy -ExtraArgs '--,-D,warnings'
   # -> CARGO_VERB=clippy
-  #    TARGET_DIR=C:\Code\fredo\.opencode\state\cargo-target
+  #    TARGET_DIR=C:\Code\fredo\apps\tauri\src-tauri\target
+  #    TARGET_DIR_SOURCE=config
+  #    TARGET_DIR_SHARED=TRUE
   #    EXITCODE=0
 
+.EXAMPLE
+  # Escape hatch: a genuinely parallel leg, or a live dev instance holds the
+  # artefacts (os error 32). The path is used unchanged.
+  powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check -TargetDir C:\Code\fredo\.opencode\state\cargo-target
+  # -> TARGET_DIR=C:\Code\fredo\.opencode\state\cargo-target
+  #    TARGET_DIR_SOURCE=argument
+  #    TARGET_DIR_SHARED=FALSE
+
+.EXAMPLE
+  powershell -File .opencode/scripts/cargo-isolated.ps1 -CheckTargetDir
+  # -> TARGET_DIR_WRAPPER=C:\Code\fredo\apps\tauri\src-tauri\target
+  #    TARGET_DIR_CARGO=C:\Code\fredo\apps\tauri\src-tauri\target
+  #    TARGET_DIR_CHECK=PASS
+
 .NOTES
-  Exit codes: the cargo verb's own code on a real run; 2 = refused by this
-  wrapper (bad verb, owned-flag override, bad manifest); 1 = cargo could not be
-  launched; 3 = -SelfTest failure.
+  Exit codes: 0 = -CheckTargetDir PASS, or the cargo verb's own exit code on a
+  real run; 1 = cargo not on PATH / not launchable; 2 = refused by this wrapper
+  (bad verb, owned-flag override, bad manifest); 3 = -SelfTest failure;
+  4 = -CheckTargetDir MISMATCH (the wrapper's directory and cargo's resolved
+  target_directory differ).
   Read-only with respect to the repo except for the target directory cargo writes.
 #>
 param(
@@ -86,7 +145,9 @@ param(
 
   [string]$ManifestPath = "apps/tauri/src-tauri/Cargo.toml",
 
-  [switch]$SelfTest
+  [switch]$SelfTest,
+
+  [switch]$CheckTargetDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -97,19 +158,101 @@ function Get-RepoRoot {
   return (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 }
 
-function Resolve-TargetDir {
-  param([string]$Requested, [string]$RepoRoot)
-  $value = $Requested
-  if ([string]::IsNullOrWhiteSpace($value)) {
-    $value = ".opencode/state/cargo-target"
-  }
-  if (-not [System.IO.Path]::IsPathRooted($value)) {
-    $value = Join-Path $RepoRoot $value
-  }
+function ConvertTo-NormalizedDirPath {
   # Normalise so the printed receipt and cargo's own view agree, and so the
   # llama OUT_DIR hash is stable for the same logical directory.
-  $full = [System.IO.Path]::GetFullPath($value)
+  param([string]$Value)
+  $full = [System.IO.Path]::GetFullPath($Value)
   return $full.TrimEnd('\', '/')
+}
+
+function Get-ConfigBuildTargetDir {
+  # Minimal reader for `[build] target-dir` in a cargo config file. Reads ONLY
+  # the [build] table: a double-quoted basic string has its escaped backslashes
+  # unescaped, a single-quoted literal string is taken verbatim. Returns "" when
+  # the table or the key is absent.
+  param([string]$ConfigPath)
+  $inBuild = $false
+  $result = ""
+  foreach ($line in @(Get-Content -LiteralPath $ConfigPath)) {
+    $trimmed = $line.Trim()
+    if ($trimmed -match '^\[(.+)\]\s*(#.*)?$') {
+      $inBuild = ($Matches[1].Trim() -eq "build")
+      continue
+    }
+    if (-not $inBuild) { continue }
+    if ($trimmed -match '^target-dir\s*=\s*"((?:[^"\\]|\\.)*)"') {
+      $result = $Matches[1] -replace '\\\\', '\'
+      continue
+    }
+    if ($trimmed -match "^target-dir\s*=\s*'([^']*)'") {
+      $result = $Matches[1]
+      continue
+    }
+  }
+  return $result
+}
+
+function Resolve-DefaultTargetDir {
+  # Mirrors cargo's documented config-discovery rule for the DEFAULT target dir:
+  # from the manifest's directory walk up the ancestors and read [build]
+  # target-dir from the NEAREST .cargo/config.toml (else .cargo/config) that
+  # DEFINES the key -- cargo merges ancestor config files, so a closer config
+  # without the key does not cancel an outer definition. A relative value is
+  # resolved against the parent directory of .cargo (cargo's config-relative
+  # rule); an absolute value passes through. No defining config anywhere above
+  # falls back to <manifest dir>/target (cargo's own workspace-root default).
+  # Returns @{ Path = <absolute>; Source = <config|fallback> }.
+  param([string]$ManifestDir)
+  $start = [System.IO.Path]::GetFullPath($ManifestDir)
+  $dir = $start
+  while ($true) {
+    $found = $null
+    foreach ($name in @("config.toml", "config")) {
+      $candidate = Join-Path (Join-Path $dir ".cargo") $name
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found = $candidate; break }
+    }
+    if ($null -ne $found) {
+      $value = Get-ConfigBuildTargetDir -ConfigPath $found
+      if (-not [string]::IsNullOrWhiteSpace($value)) {
+        $resolved = $value
+        if (-not [System.IO.Path]::IsPathRooted($resolved)) {
+          # cargo's config-relative rule: relative to the parent of .cargo.
+          $resolved = Join-Path $dir $resolved
+        }
+        return @{ Path = (ConvertTo-NormalizedDirPath $resolved); Source = "config" }
+      }
+      # This config defines no [build] target-dir: keep climbing, because cargo
+      # merges ancestor config files and a nearer file without the key leaves
+      # an outer definition in effect.
+    }
+    $parent = Split-Path -Path $dir -Parent
+    if ([string]::IsNullOrEmpty($parent) -or $parent -eq $dir) { break }
+    $dir = $parent
+  }
+  return @{ Path = (ConvertTo-NormalizedDirPath (Join-Path $start "target")); Source = "fallback" }
+}
+
+function Resolve-TargetDir {
+  # Returns @{ Path = <absolute>; Source = <config|fallback|argument> }.
+  # An explicit -TargetDir wins over config discovery, is anchored at the repo
+  # root when relative, and is NEVER rewritten or remapped onto anything else.
+  param([string]$Requested, [string]$RepoRoot, [string]$ManifestDir)
+  if (-not [string]::IsNullOrWhiteSpace($Requested)) {
+    $value = $Requested
+    if (-not [System.IO.Path]::IsPathRooted($value)) {
+      $value = Join-Path $RepoRoot $value
+    }
+    return @{ Path = (ConvertTo-NormalizedDirPath $value); Source = "argument" }
+  }
+  return (Resolve-DefaultTargetDir -ManifestDir $ManifestDir)
+}
+
+function Test-SharedTargetDir {
+  # TRUE iff the resolved directory IS the config-discovery shared default.
+  param([string]$ResolvedPath, [string]$ManifestDir)
+  $shared = (Resolve-DefaultTargetDir -ManifestDir $ManifestDir).Path
+  return ($ResolvedPath -eq $shared)
 }
 
 function New-CargoArgList {
@@ -183,22 +326,196 @@ function Test-OwnedFlagOverride {
   return $hits
 }
 
+function Find-AncestorTargetDirConfig {
+  # SELF-TEST ONLY expectation probe: locates the nearest ancestor cargo config
+  # file that DEFINES [build] target-dir, walking up from a start directory so
+  # the expectation for the real repo is DERIVED from the discovery rule (it
+  # holds from the main checkout AND from a worktree below it). It answers
+  # WHETHER a config defines the key, never what value it resolves to -- the
+  # resolver under test is what resolves it.
+  param([string]$StartDir)
+  $dir = [System.IO.Path]::GetFullPath($StartDir)
+  while ($true) {
+    foreach ($name in @("config.toml", "config")) {
+      $candidate = Join-Path (Join-Path $dir ".cargo") $name
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        if (-not [string]::IsNullOrWhiteSpace((Get-ConfigBuildTargetDir -ConfigPath $candidate))) {
+          return $candidate
+        }
+        break
+      }
+    }
+    $parent = Split-Path -Path $dir -Parent
+    if ([string]::IsNullOrEmpty($parent) -or $parent -eq $dir) { break }
+    $dir = $parent
+  }
+  return $null
+}
+
 function Invoke-SelfTest {
   $failures = @()
 
   $repo = Get-RepoRoot
-  $default = Resolve-TargetDir -Requested "" -RepoRoot $repo
-  $expectedDefault = Join-Path $repo (".opencode" + [System.IO.Path]::DirectorySeparatorChar + "state" + [System.IO.Path]::DirectorySeparatorChar + "cargo-target")
-  if ($default -ne $expectedDefault) {
-    $failures += "default target dir is '$default', expected '$expectedDefault'"
+  $manifestDir = Join-Path $repo (Join-Path "apps" (Join-Path "tauri" "src-tauri"))
+
+  # Config-discovery default pins, over controlled fixtures. The fixtures live
+  # under the system temp dir, which no repo .cargo config sits above unless the
+  # host carries its own $HOME/.cargo/config.toml (handled below).
+  $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("fredo-cargo-isolated-selftest-" + [guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
+  try {
+    # (a) a RELATIVE [build] target-dir resolves against the parent directory of
+    # .cargo (cargo's config-relative rule), NOT against the manifest's own dir.
+    $fxRel = Join-Path $fixtureRoot "fx-rel"
+    $fxRelCargo = Join-Path $fxRel ".cargo"
+    $fxRelManifestDir = Join-Path $fxRel "apps\tauri\src-tauri"
+    New-Item -ItemType Directory -Path $fxRelCargo -Force | Out-Null
+    New-Item -ItemType Directory -Path $fxRelManifestDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $fxRelCargo "config.toml") -Value "[build]`ntarget-dir = `"apps/tauri/src-tauri/target`"" -Encoding ASCII
+    $expectedRel = Join-Path $fxRel "apps\tauri\src-tauri\target"
+    $gotRel = Resolve-DefaultTargetDir -ManifestDir $fxRelManifestDir
+    if ($gotRel.Path -ne $expectedRel) {
+      $failures += "fixture relative config: resolved '$($gotRel.Path)', expected '$expectedRel'"
+    }
+    if ($gotRel.Source -ne "config") {
+      $failures += "fixture relative config: source '$($gotRel.Source)', expected 'config'"
+    }
+
+    # (a2) a WORKTREE below the config root (no .cargo of its own) climbs to the
+    # config root's config and resolves the SAME shared absolute directory.
+    $fxWt = Join-Path $fixtureRoot "fx-wt"
+    $fxWtCargo = Join-Path $fxWt ".cargo"
+    $fxWtManifestDir = Join-Path $fxWt ".worktrees\wt1\apps\tauri\src-tauri"
+    New-Item -ItemType Directory -Path $fxWtCargo -Force | Out-Null
+    New-Item -ItemType Directory -Path $fxWtManifestDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $fxWtCargo "config.toml") -Value "[build]`ntarget-dir = `"apps/tauri/src-tauri/target`"" -Encoding ASCII
+    $expectedWt = Join-Path $fxWt "apps\tauri\src-tauri\target"
+    $gotWt = Resolve-DefaultTargetDir -ManifestDir $fxWtManifestDir
+    if ($gotWt.Path -ne $expectedWt) {
+      $failures += "fixture worktree climb: resolved '$($gotWt.Path)', expected '$expectedWt'"
+    }
+    if ($gotWt.Source -ne "config") {
+      $failures += "fixture worktree climb: source '$($gotWt.Source)', expected 'config'"
+    }
+
+    # (b) an ABSOLUTE config value passes through unchanged.
+    $fxAbs = Join-Path $fixtureRoot "fx-abs"
+    $fxAbsCargo = Join-Path $fxAbs ".cargo"
+    $fxAbsManifestDir = Join-Path $fxAbs "apps\tauri\src-tauri"
+    $fxAbsTarget = Join-Path $fxAbs "elsewhere\tgt"
+    New-Item -ItemType Directory -Path $fxAbsCargo -Force | Out-Null
+    New-Item -ItemType Directory -Path $fxAbsManifestDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $fxAbsCargo "config.toml") -Value ("[build]`ntarget-dir = '" + $fxAbsTarget + "'") -Encoding ASCII
+    $gotAbs = Resolve-DefaultTargetDir -ManifestDir $fxAbsManifestDir
+    if ($gotAbs.Path -ne $fxAbsTarget) {
+      $failures += "fixture absolute config: resolved '$($gotAbs.Path)', expected '$fxAbsTarget'"
+    }
+    if ($gotAbs.Source -ne "config") {
+      $failures += "fixture absolute config: source '$($gotAbs.Source)', expected 'config'"
+    }
+
+    # (a3) MERGED ANCESTOR CONFIGS (this repo's exact shape): a worktree carries
+    # a nearer config that defines NO [build] target-dir while the repo root's
+    # config defines it -- the outer definition stays in effect and resolves
+    # against the OUTER config root, not against the worktree.
+    $fxMerge = Join-Path $fixtureRoot "fx-merge"
+    $fxMergeCargo = Join-Path $fxMerge ".cargo"
+    $fxMergeManifestDir = Join-Path $fxMerge ".worktrees\wt2\apps\tauri\src-tauri"
+    $fxMergeInnerCargo = Join-Path $fxMergeManifestDir ".cargo"
+    New-Item -ItemType Directory -Path $fxMergeCargo -Force | Out-Null
+    New-Item -ItemType Directory -Path $fxMergeInnerCargo -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $fxMergeCargo "config.toml") -Value "[build]`ntarget-dir = `"apps/tauri/src-tauri/target`"" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $fxMergeInnerCargo "config.toml") -Value "[http]`ncheck-revoke = false`n`n[build]`n" -Encoding ASCII
+    $expectedMerge = Join-Path $fxMerge "apps\tauri\src-tauri\target"
+    $gotMerge = Resolve-DefaultTargetDir -ManifestDir $fxMergeManifestDir
+    if ($gotMerge.Path -ne $expectedMerge) {
+      $failures += "fixture merged ancestors: resolved '$($gotMerge.Path)', expected '$expectedMerge'"
+    }
+    if ($gotMerge.Source -ne "config") {
+      $failures += "fixture merged ancestors: source '$($gotMerge.Source)', expected 'config'"
+    }
+
+    # (c) NO ancestor config DEFINES [build] target-dir -> fallback to
+    # <manifest dir>/target (cargo's own workspace-root default). Asserted
+    # whenever this host has no defining config above the temp dir; a host that
+    # carries one (e.g. $HOME/.cargo/config.toml setting target-dir) makes the
+    # fallback unreachable by cargo's own rule, and the leg says so.
+    $fxNone = Join-Path $fixtureRoot "fx-none"
+    $fxNoneManifestDir = Join-Path $fxNone "apps\tauri\src-tauri"
+    New-Item -ItemType Directory -Path $fxNoneManifestDir -Force | Out-Null
+    $definingAbove = Find-AncestorTargetDirConfig -StartDir $fxNoneManifestDir
+    if ($null -eq $definingAbove) {
+      $expectedNone = Join-Path $fxNoneManifestDir "target"
+      $gotNone = Resolve-DefaultTargetDir -ManifestDir $fxNoneManifestDir
+      if ($gotNone.Path -ne $expectedNone) {
+        $failures += "fixture no-config fallback: resolved '$($gotNone.Path)', expected '$expectedNone'"
+      }
+      if ($gotNone.Source -ne "fallback") {
+        $failures += "fixture no-config fallback: source '$($gotNone.Source)', expected 'fallback'"
+      }
+    } else {
+      Write-Output ("SELFTEST NOTE: fallback leg not reachable on this host (an ancestor cargo config defines [build] target-dir at '" + $definingAbove + "').")
+    }
+  } finally {
+    if (Test-Path -LiteralPath $fixtureRoot) {
+      Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+    }
   }
-  if (-not [System.IO.Path]::IsPathRooted($default)) {
-    $failures += "default target dir is not absolute: '$default'"
+
+  # (d) the ACTUAL repo's default is the converged shared directory. The
+  # expectation is DERIVED from the config-discovery rule (the root of the
+  # nearest ancestor cargo config that DEFINES target-dir, found by an
+  # ancestor walk from the manifest's directory), so the pin holds from the
+  # main checkout AND from any worktree checked out below it.
+  $realDefault = Resolve-DefaultTargetDir -ManifestDir $manifestDir
+  $definingConfig = Find-AncestorTargetDirConfig -StartDir $manifestDir
+  if ($null -ne $definingConfig) {
+    $configRoot = Split-Path -Path (Split-Path -Path $definingConfig -Parent) -Parent
+    $expectedReal = Join-Path $configRoot "apps\tauri\src-tauri\target"
+  } else {
+    $expectedReal = Join-Path $manifestDir "target"
+  }
+  if ($realDefault.Path -ne $expectedReal) {
+    $failures += "repo default target dir is '$($realDefault.Path)', expected '$expectedReal'"
+  }
+  if (-not [System.IO.Path]::IsPathRooted($realDefault.Path)) {
+    $failures += "repo default target dir is not absolute: '$($realDefault.Path)'"
   }
   # Stability is the property the engine cache depends on: two resolutions of the
   # same logical dir must be byte-identical.
-  if ((Resolve-TargetDir -Requested ".opencode/state/cargo-target" -RepoRoot $repo) -ne $default) {
+  if ((Resolve-DefaultTargetDir -ManifestDir $manifestDir).Path -ne $realDefault.Path) {
     $failures += "target dir resolution is not stable across calls"
+  }
+
+  # (e) the escape hatch: an explicit -TargetDir resolves UNCHANGED, is labelled
+  # 'argument', and is reported as NOT the shared default. CONTROL: the resolved
+  # default IS reported as the shared default.
+  $escape = Resolve-TargetDir -Requested "C:\somewhere\tgt" -RepoRoot $repo -ManifestDir $manifestDir
+  if ($escape.Path -ne "C:\somewhere\tgt") {
+    $failures += "escape hatch -TargetDir was remapped to '$($escape.Path)'"
+  }
+  if ($escape.Source -ne "argument") {
+    $failures += "escape hatch -TargetDir source is '$($escape.Source)', expected 'argument'"
+  }
+  if (Test-SharedTargetDir -ResolvedPath $escape.Path -ManifestDir $manifestDir) {
+    $failures += "escape hatch directory was reported as the shared default (TARGET_DIR_SHARED would read TRUE)"
+  }
+  if (-not (Test-SharedTargetDir -ResolvedPath $realDefault.Path -ManifestDir $manifestDir)) {
+    $failures += "the default target dir was NOT reported as the shared default (TARGET_DIR_SHARED would read FALSE)"
+  }
+  $escapeTrailing = Resolve-TargetDir -Requested "C:\somewhere\tgt\" -RepoRoot $repo -ManifestDir $manifestDir
+  if ($escapeTrailing.Path -ne "C:\somewhere\tgt") {
+    $failures += "trailing separator was not trimmed: '$($escapeTrailing.Path)'"
+  }
+  # A relative -TargetDir is anchored at the repo root (unchanged behaviour) and
+  # is still an argument, not silently remapped onto the shared default.
+  $relativeEscape = Resolve-TargetDir -Requested ".opencode/state/cargo-target" -RepoRoot $repo -ManifestDir $manifestDir
+  $expectedRelativeEscape = ConvertTo-NormalizedDirPath (Join-Path $repo ".opencode/state/cargo-target")
+  if ($relativeEscape.Path -ne $expectedRelativeEscape) {
+    $failures += "relative -TargetDir resolved '$($relativeEscape.Path)', expected '$expectedRelativeEscape'"
+  }
+  if ($relativeEscape.Source -ne "argument") {
+    $failures += "relative -TargetDir source is '$($relativeEscape.Source)', expected 'argument'"
   }
 
   # Argument-vector construction, verb by verb.
@@ -271,18 +588,21 @@ function Invoke-SelfTest {
     Write-Output "SELFTEST: FAIL"
     exit 3
   }
-  Write-Output "SELFTEST: PASS (resolution, argv, owned-flag refusals + control)"
+  Write-Output "SELFTEST: PASS (config-discovery default, escape hatch, argv, owned-flag refusals + control)"
   exit 0
 }
 
 if ($SelfTest) { Invoke-SelfTest }
 
-if ([string]::IsNullOrWhiteSpace($Verb)) {
-  Write-Output "ERROR: -Verb is required (check|clippy|test|nextest|build)."
-  exit 2
+$repoRoot = Get-RepoRoot
+
+if (-not $CheckTargetDir) {
+  if ([string]::IsNullOrWhiteSpace($Verb)) {
+    Write-Output "ERROR: -Verb is required (check|clippy|test|nextest|build)."
+    exit 2
+  }
 }
 
-$repoRoot = Get-RepoRoot
 $resolvedManifest = $ManifestPath
 if (-not [System.IO.Path]::IsPathRooted($resolvedManifest)) {
   $resolvedManifest = Join-Path $repoRoot $resolvedManifest
@@ -290,6 +610,56 @@ if (-not [System.IO.Path]::IsPathRooted($resolvedManifest)) {
 if (-not (Test-Path -LiteralPath $resolvedManifest -PathType Leaf)) {
   Write-Output ("ERROR: manifest not found: " + $resolvedManifest)
   exit 2
+}
+$manifestDir = Split-Path -Path $resolvedManifest -Parent
+
+if ($CheckTargetDir) {
+  # Divergence check: no build. The wrapper's resolved directory (the DEFAULT with
+  # no -TargetDir) against cargo's OWN resolved target_directory.
+  if ($null -eq (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    Write-Output "ERROR: cargo is not on PATH."
+    exit 1
+  }
+  $wrapperResolved = Resolve-TargetDir -Requested $TargetDir -RepoRoot $repoRoot -ManifestDir $manifestDir
+  $wrapperDir = $wrapperResolved.Path
+  Write-Output ("TARGET_DIR_WRAPPER=" + $wrapperDir)
+
+  # Cargo's own value, read the way a plain invocation from the manifest's
+  # directory sees it: CWD set to the manifest's directory, so cargo's config
+  # discovery (and any CARGO_TARGET_DIR override) decides.
+  Push-Location -LiteralPath $manifestDir
+  try {
+    $metaLines = & cargo metadata --format-version 1 --no-deps --manifest-path $resolvedManifest
+    $metaCode = $LASTEXITCODE
+  } finally {
+    Pop-Location
+  }
+  if ($null -eq $metaCode) { $metaCode = 0 }
+  if ($metaCode -ne 0) {
+    Write-Output ("ERROR: cargo metadata failed (exit " + $metaCode + ").")
+    exit 1
+  }
+  $metaText = ($metaLines -join "`n")
+  $metadata = $null
+  try {
+    $metadata = $metaText | ConvertFrom-Json
+  } catch {
+    $metadata = $null
+  }
+  if ($null -eq $metadata -or [string]::IsNullOrWhiteSpace([string]$metadata.target_directory)) {
+    Write-Output "ERROR: cargo metadata did not report a target_directory."
+    exit 1
+  }
+  $cargoDir = ConvertTo-NormalizedDirPath ([string]$metadata.target_directory)
+  Write-Output ("TARGET_DIR_CARGO=" + $cargoDir)
+
+  if ($wrapperDir -eq $cargoDir) {
+    Write-Output "TARGET_DIR_CHECK=PASS"
+    exit 0
+  }
+  Write-Output ("TARGET_DIR_MISMATCH wrapper=" + $wrapperDir + " cargo=" + $cargoDir)
+  Write-Output "TARGET_DIR_CHECK=MISMATCH"
+  exit 4
 }
 
 # Normalise the comma form `powershell -File` delivers as one string, THEN check
@@ -302,11 +672,16 @@ if ($overrides.Count -gt 0) {
   exit 2
 }
 
-$resolvedTarget = Resolve-TargetDir -Requested $TargetDir -RepoRoot $repoRoot
+$resolved = Resolve-TargetDir -Requested $TargetDir -RepoRoot $repoRoot -ManifestDir $manifestDir
+$resolvedTarget = $resolved.Path
+$sharedFlag = "FALSE"
+if (Test-SharedTargetDir -ResolvedPath $resolvedTarget -ManifestDir $manifestDir) { $sharedFlag = "TRUE" }
 $argv = New-CargoArgList -Verb $Verb -ManifestPath $resolvedManifest -TargetDir $resolvedTarget -ExtraArgs $ExtraArgs
 
 Write-Output ("CARGO_VERB=" + $Verb)
 Write-Output ("TARGET_DIR=" + $resolvedTarget)
+Write-Output ("TARGET_DIR_SOURCE=" + $resolved.Source)
+Write-Output ("TARGET_DIR_SHARED=" + $sharedFlag)
 Write-Output ("CARGO_ARGV=cargo " + ($argv -join " "))
 
 if ($null -eq (Get-Command cargo -ErrorAction SilentlyContinue)) {
