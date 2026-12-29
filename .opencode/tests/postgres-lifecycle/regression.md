@@ -76,3 +76,35 @@
 
 - This suite is reusable across all six Postgres slices. Slice 1 delivers the lifecycle supervisor
   ONLY: no store migration, persistence unchanged while PostgreSQL is disabled.
+
+---
+
+## Spec #3551 — regression: existing safety unchanged (Q-14)
+
+> Seeded at triage for Spec #3551. Verification policy: **static** (seam pins + diff/read checks).
+> Run from the repo root at the tested `spec/3551` head SHA.
+
+- [ ] **R-13 (Q-14, structural) — image guard, `sweep_orphan`, `PgFailureKind` and the PG bounds are unchanged.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo sweep::tests::`;
+    `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo state::tests::classify_failure`;
+    `git diff -- apps/tauri/src-tauri/src/applications/pg_supervisor/mod.rs`; read `state.rs:75-92`.
+  - **Expected:** all `sweep::tests` PASS (≥1, 0 failed) including the unchanged
+    `image_guard_accepts_only_the_exact_postgres_basename`,
+    `sweep_orphan_kills_an_image_guarded_postgres_and_always_clears`,
+    `sweep_orphan_never_kills_a_gone_or_reused_pid_and_still_clears`,
+    `sweep_orphan_clears_a_malformed_marker_without_killing`,
+    `own_pid_with_a_non_postgres_image_is_never_killed`,
+    `wiped_data_dir_with_a_stale_marker_never_kills_an_unrelated_process`,
+    `marker_round_trips_and_clears`, `the_pid_marker_lives_in_the_boot_config_file`,
+    `blank_or_malformed_marker_is_none`, `parse_tasklist_image_name_reads_the_first_csv_field`; all
+    `state::tests::classify_failure` PASS; `git diff` on `pg_supervisor/mod.rs` prints NOTHING
+    (bounds unchanged: control 180 s, setup 600 s, start 180 s, ready 60 s, stop 30 s);
+    `PgFailureKind` still has exactly `AuthMismatch`, `PortInUse`, `DataDirNotEmpty`,
+    `DataDirPermissionDenied`, `Unknown` (no sixth variant).
+  - **FAIL:** any existing safety pin fails or was deleted/re-cut; an image-guard or `sweep_orphan`
+    test body changed in the diff; `pg_supervisor/mod.rs` shows a hunk; a sixth `PgFailureKind`
+    variant appears.
+  - **Edge:** the four retired `sweep_postmaster_pid_file_with` tests are re-cut (expected diff) and
+    replaced by F-29/F-31/F-32/F-33, never deleted without replacement.
+  - **Linked:** the Spec #3551 functional rows F-29…F-35 above; `fredo-cli` F-17 (doc consistency)
+    and R-7 (build hygiene + scope) run alongside.
