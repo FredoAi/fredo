@@ -10,8 +10,6 @@ import {
 } from './CompanionEntity';
 import { AVATAR_SM } from '../fredo-avatar';
 import {
-  COMPANION_OVERLAY_WINDOW_LABEL,
-  isCompanionOverlayWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
 } from '../../window-system/windowIdentity';
@@ -24,14 +22,6 @@ import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { refreshInstalledApps } from '../../installed-apps/store';
 import { boundInstanceGoneReply } from '../../app-intelligibility/boundTargetCopy';
 import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
-// Spec #3383 ST-3R-4 — the overlay's surface report: the ONE production caller of
-// `companion_overlay_ready` (the paint gate + measured box + presence the host
-// needs, and the proof this window's teleport listener is armed).
-import {
-  readOverlayComposerOpen,
-  readOverlaySurfaceBox,
-  reportOverlaySurface,
-} from '../../../applications/companion-overlay/overlaySurfaceReport';
 import {
   COMPANION_BINDING_CHANGED_EVENT,
   COMPANION_BINDING_LOST_EVENT,
@@ -113,16 +103,6 @@ export const FredoCompanion: React.FC = () => {
   // Bumped on every cross-window arrival so the arrive effect fires even when
   // `isInThisWindow` was already true (rapid leave→return within one settle).
   const [arrivalSeq, setArrivalSeq] = useState(0);
-  // Spec #3383 ST-3R-4 — the overlay's report reads the auto-hidden state from a
-  // ref so the `ResizeObserver` callback (created once per effect run) always sees
-  // the CURRENT value without re-creating the observer.
-  const isAutoHiddenRef = useRef(isAutoHidden);
-  isAutoHiddenRef.current = isAutoHidden;
-  // The `companion-teleport` listener's registration promise. The surface report
-  // must wait for it: the report is the host's proof the listener is armed, so a
-  // report that lands first would let the host emit the arrival into a window that
-  // cannot receive it.
-  const teleportListenerArmedRef = useRef<Promise<void> | null>(null);
   // Spec #3465 ST-3-R2 — the live `isAway` mirrored into a ref for the
   // binding-loss listener (registered once in a `[]` effect): a bound hosting
   // window closing while Fredo is AWAY here must drive the return-home settle and
@@ -218,23 +198,15 @@ export const FredoCompanion: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
 
-    const armed = import('@tauri-apps/api/event').then(({ listen }) => {
+    void import('@tauri-apps/api/event').then(({ listen }) => {
       if (cancelled) return;
       return listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
         const { toWindow, x, y } = ev.payload;
         // Spec #3465 ST-3 / ST-3-R5 — the apps-only destination predicate is the
         // USER teleport-destination rule: `main` (home), blank and unknown labels
         // stay inert here — no teleport, no markAway, no presence or hosting
-        // change; Fredo stays where he is. The host's single internal arrival
-        // token `companion-overlay` (`announce_arrival` in
-        // `companion_overlay.rs`) is the ONE non-destination token admitted, so
-        // the overlay window mounts the companion from its own arrival and a
-        // hosting window runs its leave branch. `isTeleportDestinationLabel`
-        // itself is unchanged (false for `companion-overlay` and `main`).
-        if (
-          !isTeleportDestinationLabel(toWindow) &&
-          toWindow !== COMPANION_OVERLAY_WINDOW_LABEL
-        ) {
+        // change; Fredo stays where he is.
+        if (!isTeleportDestinationLabel(toWindow)) {
           return;
         }
 
@@ -296,9 +268,6 @@ export const FredoCompanion: React.FC = () => {
         unlisten = fn;
       });
     });
-    // The surface report awaits THIS promise (ST-3R-4): the listener is armed
-    // exactly when it settles.
-    teleportListenerArmedRef.current = armed.then(() => undefined);
 
     return () => {
       cancelled = true;
@@ -306,96 +275,6 @@ export const FredoCompanion: React.FC = () => {
       unlisten = null;
     };
   }, [markAway, teleport]);
-
-  // Spec #3383 ST-3R-4 / ST-3R-7 — the overlay's surface report: the ONE
-  // production caller of `companion_overlay_ready`. It runs only AFTER the
-  // `companion-teleport` listener above has resolved (the report is the host's
-  // proof the listener is armed, so the host may then deliver the re-addressed
-  // arrival), and it re-reports when the CONTENT changes:
-  //
-  //   - a `ResizeObserver` on the PARTS the box is derived from (the avatar, the
-  //     composer card, the reply/game card) — not `document.body`, whose box is
-  //     the window and therefore never changes when a `position: fixed` part
-  //     opens (the F-3 defect);
-  //   - a `MutationObserver` on the body for a part MOUNT/UNMOUNT (composer
-  //     open/close, reply appear/disappear, TicTacToe) and for a REQUESTED-size
-  //     change (`data-composer-box` / `data-reply-box`);
-  //   - the `isAutoHidden` dependency (a transparent, contentless window still
-  //     blocks clicks over the third-party app, so the host must hide it).
-  //
-  // Reads are rAF-coalesced and DEDUPED by the last sent
-  // `{width, height, present, composerOpen}`, so a mutation storm (streaming
-  // text) produces one invoke per real change, never one per mutation. Every
-  // invoke is caught and logged — never an unhandled rejection (G-584).
-  useEffect(() => {
-    if (!IS_TAURI || !isCompanionOverlayWindow()) return;
-    let cancelled = false;
-    let frame: number | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let mutationObserver: MutationObserver | null = null;
-    let lastSent: string | null = null;
-
-    const parts = (): HTMLElement[] => {
-      const found = document.querySelectorAll<HTMLElement>(
-        '.fredo-companion-avatar, [data-testid="fredo-companion-composer"], ' +
-          '[data-testid="fredo-reply-surface"], [data-testid="fredo-game-bubble"]',
-      );
-      return Array.from(found);
-    };
-
-    /** Re-target the part observer: a part that mounted/unmounted changes the box. */
-    const observeParts = () => {
-      if (!resizeObserver) return;
-      resizeObserver.disconnect();
-      for (const part of parts()) resizeObserver.observe(part);
-    };
-
-    const send = () => {
-      frame = null;
-      if (cancelled) return;
-      const present = !isAutoHiddenRef.current;
-      const { width, height } = readOverlaySurfaceBox();
-      const composerOpen = readOverlayComposerOpen();
-      const key = `${width}x${height}|${present}|${composerOpen}`;
-      if (key === lastSent) return; // dedupe: one invoke per real change
-      lastSent = key;
-      void reportOverlaySurface(present);
-    };
-
-    const schedule = () => {
-      if (cancelled || frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        observeParts();
-        send();
-      });
-    };
-
-    const armed = teleportListenerArmedRef.current ?? Promise.resolve();
-    void armed.then(() => {
-      if (cancelled) return;
-      if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(() => schedule());
-        observeParts();
-      }
-      if (typeof MutationObserver !== 'undefined') {
-        mutationObserver = new MutationObserver(() => schedule());
-        mutationObserver.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['data-composer-box', 'data-reply-box'],
-        });
-      }
-      // The FIRST report is immediate (the paint gate); later ones are coalesced.
-      send();
-    });
-    return () => {
-      cancelled = true;
-      if (frame !== null) cancelAnimationFrame(frame);
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-    };
-  }, [isAutoHidden]);
 
   // ── Spec #3293 ST-2 — the per-webview mirror of the host-owned binding ──────
   // The HOST owns the binding (`applications/companion_binding`); this window
@@ -530,10 +409,6 @@ export const FredoCompanion: React.FC = () => {
   // still starts — the clamp uses the declared away-overlay `AVATAR_SM` box.
   const handleMouseDown = useCallback((e: MouseEvent) => {
     if (e.button !== 2 || !e.ctrlKey) return;
-    // Spec #3383 ST-4 — the companion overlay holds no `core:event:allow-emit`
-    // grant, so the Ctrl+right-click teleport gesture does not exist there: it
-    // must not fire at all (no binding record, no emit, no rejection).
-    if (isCompanionOverlayWindow()) return;
     // Spec #3465 ST-3 — apps-only teleport: only an application window is a
     // destination. In the home window (`main`) the gesture is inert — no
     // binding record, no emit and no local teleport; Fredo stays where he is.
