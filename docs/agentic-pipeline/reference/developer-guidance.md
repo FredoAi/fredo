@@ -64,7 +64,16 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   correct product. Set the console output encoding to UTF-8 around the capture and restore the
   previous encoding afterwards, or assert an ASCII-safe form; prove the codepoints on the run and
   never relax the literal to the mojibake. Read a non-ASCII mismatch against a correct-looking
-  literal as a capture-encoding defect first.
+  literal as a capture-encoding defect first. The harness ships a shared capture helper for its own
+  pins — route a new pin's native capture through it rather than writing a raw capture beside it.
+- **G-690 (a marker assertion that reads its own opposite).** A pin that asserts a printed line's
+  presence or absence names the line from its start: PowerShell's default matcher is unanchored and
+  case-insensitive, so a literal like a measured-marker is satisfied by the unmeasured line that
+  embeds it as a suffix. Where one marker literal is a prefix or suffix of its negation, assert both
+  together and exercise the pin on a fixture whose output carries both lines; state the case mode.
+  The same duty covers a captured body: open the reader's source for its boundary rule before
+  pinning the content (a body capture that stops at the next heading never returns that heading
+  line), then assert the body before the boundary and the tail's absence.
 - **G-628 (the scan scope of a report pin).** Scope a pin's assertion to the line or section that is
   its subject — select it by its label and fail with a named error when the selection is absent —
   never the whole report. Another figure's meaning text can legitimately name a token that matters
