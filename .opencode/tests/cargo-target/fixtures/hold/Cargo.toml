@@ -1,0 +1,16 @@
+# Spec #3548 (cargo-target) F-5/F-6 fixture: the deterministic artifact-lock HOLD.
+#
+# NOT a product crate. It exists only so the concurrency driver
+# (fixtures/two-builds.ps1) can take cargo's artifact lock on a target directory
+# and keep it for a fixed window, so the two subject builds are guaranteed to
+# queue instead of racing. The driver COPIES this directory into
+# .opencode/tmp/cargo-target-hold/<run>/ before building, so cargo's lock file
+# never lands in this tracked suite directory.
+[package]
+name = "fredo-cargo-hold"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace root, so it never joins the application workspace.
+[workspace]
