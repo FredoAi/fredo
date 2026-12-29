@@ -403,7 +403,7 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
   it('never lets a superseding generation inherit an already-released status', async () => {
     const { ref, container } = await mountEntity();
     vi.useFakeTimers();
-    act(() => { api.setSendDuringReply('interrupt'); });
+    await act(async () => { await api.setSendDuringReply('interrupt'); });
 
     // Turn 1 settles a NON-default status.
     act(() => { ref.current?.ask('first'); });
