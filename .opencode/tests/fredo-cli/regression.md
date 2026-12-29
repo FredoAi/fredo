@@ -73,3 +73,36 @@
 - **R-3 PASS.** Emits classified into `chat_rows`/`tool_use_rows` in the same round the `open-app`
   round trip ran; `telemetry_spans` = 7536 rows with a recent `max(ingested_at)
   = 2026-09-18T17:07:32.387140+00:00`. The `open-app` wire shape did not disturb the row pipeline.
+
+---
+
+## Spec #3551 — regression: single-instance probe unchanged + build hygiene (Q-6, Q-16)
+
+> Seeded at triage for Spec #3551. Verification policy: **static** (seam pins + diff checks).
+> Run from the repo root at the tested `spec/3551` head SHA.
+
+- [ ] **R-6 (Q-6, seam — probe unchanged) — the single-instance probe keeps its 1500 ms outer bound; `single_instance.rs` zero diff.**
+  - **Data / command:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo single_instance::tests::` then `git diff -- apps/tauri/src-tauri/src/infrastructure/single_instance.rs`.
+  - **Expected:** all probe tests PASS (≥1, 0 failed) — `probe_timeout_is_the_documented_bound`
+    (1500 ms), `probe_is_bounded_when_the_listener_never_answers`,
+    `probe_reports_primary_when_nothing_is_listening`, `a_background_probe_sends_the_silent_ping_verb`,
+    `a_foreground_probe_keeps_the_open_main_window_verb`; `git diff` prints NOTHING.
+  - **FAIL:** any probe test red (e.g. a silent listener holding a cold start past the probe bound);
+    any hunk in `single_instance.rs`.
+
+- [ ] **R-7 (Q-16, structural — build hygiene + scope) — zero warnings, no new `#[allow]`/`tokio::spawn`, in-scope diff only.**
+  - **Data / command:** `cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml --locked`;
+    `cargo clippy --manifest-path apps/tauri/src-tauri/Cargo.toml --all-targets --locked -- -D warnings`;
+    `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml -p fredo --lib`;
+    `git diff -- apps/tauri/src-tauri/src/infrastructure/ipc.rs apps/tauri/src-tauri/src/infrastructure/cli/mod.rs apps/tauri/src-tauri/src/applications/pg_supervisor/sweep.rs apps/tauri/src-tauri/src/applications/pg_supervisor/runtime.rs apps/tauri/src-tauri/src/applications/pg_supervisor/state.rs docs/ARCHITECTURE.md docs/CLI_GUIDE.md`.
+  - **Expected:** all three cargo commands exit 0 with zero warnings and 0 failed; the diff has no
+    ADDED `#[allow(`, no ADDED `tokio::spawn`, no `unwrap()`/`expect(` in added production lines, no
+    new function with > 7 flat parameters, no `apps/ui/` / `apps/opencode-plugin/` / `dev-env.ps1` /
+    `test-scripts.ps1` / `single_instance.rs` hunk, no new `PgStatusView`/`CliResponse` field.
+  - **FAIL:** any non-zero exit, any warning, an added `#[allow(`/`tokio::spawn`/`unwrap()`/`expect(` in
+    production lines, or an out-of-scope file in the diff.
+  - **Pre-existing, NOT counted:** `#![allow(dead_code, unused_variables)]` (`ipc.rs:1`),
+    `#[allow(clippy::large_enum_variant)]` (`ipc.rs:42`), `#![allow(dead_code)]` (`cli/mod.rs:1`),
+    `tokio::spawn(handle_connection(…))` (`ipc.rs:196`).
+  - **Tool-access gap:** if `cargo` is unavailable in the tester sandbox, record the gap and the CI
+    `rust-validate` run on the tested head SHA as the substitute — never PASS green without a receipt.
