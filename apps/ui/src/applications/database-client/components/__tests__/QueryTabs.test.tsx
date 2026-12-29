@@ -466,6 +466,249 @@ describe('QueryTabs — destructive confirmation (R-5.3 UI; #3556 ST-5 re-cut)',
   });
 });
 
+/* -------------------------------------------------------------------------- */
+/* Spec #3556 ST-5 round 2 — focus returns to the trigger after a CONFIRMED    */
+/* statement settles (Q-5 / RC3556-6, plan R-2.2)                             */
+/*                                                                            */
+/* THE DEFECT (round-1 FAIL, tested commit 535c2e4d): `handleConfirm` nulls    */
+/* `confirmation` and `execute` sets `running: true` in ONE commit, so the     */
+/* trigger is `disabled` at the exact commit where the shared primitive's      */
+/* close-focus attempt (`SettingsSectionPrimitives.tsx:752-765`) focuses       */
+/* `triggerRef.current`. `focus()` on a disabled button is a no-op, SQL Studio */
+/* renders no `h2` fallback, and the dialog unmount leaves focus on            */
+/* `document.body`. The fix: `pendingConfirmFocusRef` (set in `handleConfirm`) */
+/* + ONE settle effect keyed on primitives (`activeTab?.running`,              */
+/* `hasConfirmation`) that restores focus once the run re-enables the trigger  */
+/* — and ONLY when focus was lost to `body` (never a focus steal).             */
+/*                                                                            */
+/* A test whose second `dbQueryExecute` resolves immediately CANNOT reproduce  */
+/* this: the trigger must still be disabled in the close commit, which the     */
+/* DEFERRED promise below pins.                                                */
+/* -------------------------------------------------------------------------- */
+
+/** A deferred `dbQueryExecute` promise — the controlled in-flight window. */
+function deferredOutcome(): {
+  promise: Promise<DbQueryOutcome>;
+  resolve: (value: DbQueryOutcome) => void;
+} {
+  let resolve: (value: DbQueryOutcome) => void = () => {};
+  const promise = new Promise<DbQueryOutcome>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** The `confirmationRequired` refusal the backend returns for a destructive statement. */
+function confirmationOutcome(statementHash: string, preview: string): DbQueryOutcome {
+  return outcome({
+    confirmationRequired: { statementClass: 'destructive', statementHash, preview },
+  });
+}
+
+describe('QueryTabs — confirm close path focus restore (Q-5 / RC3556-6)', () => {
+  it('returns focus to the Run button AFTER the confirmed statement settles (deferred run)', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    // The Run button is the opening trigger (a focused activation).
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    // The dialog closes and the statement starts in the SAME commit…
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+    expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h-q5']);
+
+    // … so the trigger is DISABLED for the whole in-flight window: this is the
+    // exact state in which the shared primitive's close-focus attempt cannot land.
+    expect(run).toBeDisabled();
+    // DEFECT WORLD, reproduced live: `focus()` on the disabled trigger is a
+    // no-op and focus sits on `document.body` — the round-1 FAIL reading. The
+    // settled assertion below therefore differs between the two worlds.
+    expect(document.activeElement).toBe(document.body);
+    run.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    // Resolve the confirmed run → the settle render re-enables the trigger and
+    // the settle effect hands focus back to it (never `document.body`).
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    await waitFor(() => expect(screen.getByTestId('db-query-run')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(run);
+    expect(run).toBeEnabled();
+    expect(screen.queryByTestId('db-destructive-confirm')).toBeNull();
+  });
+
+  it('returns focus to the Run-all button when THAT was the opening trigger', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-all', 'DROP TABLE qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DROP TABLE qa_3556' } });
+
+    const runAll = screen.getByTestId('db-query-run-all');
+    runAll.focus();
+    fireEvent.click(runAll);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+    // Both run controls are disabled while the statement is in flight.
+    expect(runAll).toBeDisabled();
+    expect(screen.getByTestId('db-query-run')).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    await waitFor(() => expect(screen.getByTestId('db-query-run-all')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('NEVER steals focus the user moved while the confirmed statement ran (no-steal leg)', async () => {
+    const retry = deferredOutcome();
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(confirmationOutcome('h-q5-nosteal', 'DELETE FROM qa_3556'))
+      .mockImplementationOnce(() => retry.promise);
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+
+    // The user moves focus into the editor while the statement is in flight.
+    const textarea = editor();
+    textarea.focus();
+    expect(textarea).toHaveFocus();
+
+    retry.resolve(outcome({ resultSets: [set] }));
+
+    // The statement settled (the trigger is enabled again) and focus STAYED put.
+    await waitFor(() => expect(screen.getByTestId('db-query-run')).toBeEnabled());
+    expect(textarea).toHaveFocus();
+    expect(screen.getByTestId('db-query-run')).not.toHaveFocus();
+  });
+
+  it('keeps the settle restore OUT of the Cancel / Escape paths (the primitive already lands there)', async () => {
+    // A cancel never sets the pending flag, so no later settle can pull focus.
+    dbQueryExecuteMock.mockResolvedValue(
+      confirmationOutcome('h-cancel', 'DELETE FROM users'),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM users' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(run).toHaveFocus());
+
+    // The user then moves on; nothing pending may yank focus back to the Run button.
+    const textarea = editor();
+    textarea.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(textarea).toHaveFocus();
+  });
+
+  it('carries the settle-restore mechanism with planted-defect controls (source pin)', () => {
+    const queryTabs = readFileSync(
+      resolve(process.cwd(), 'src/applications/database-client/components/QueryTabs.tsx'),
+      'utf8',
+    );
+
+    // The three load-bearing facts of the mechanism.
+    const flagDeclared = queryTabs.includes('const pendingConfirmFocusRef = useRef(false)');
+    const handleConfirmBody = queryTabs.slice(
+      queryTabs.indexOf('const handleConfirm = useCallback'),
+      queryTabs.indexOf('const handleCancelConfirm'),
+    );
+    const flagSetBeforeRun =
+      handleConfirmBody.includes('pendingConfirmFocusRef.current = true') &&
+      handleConfirmBody.indexOf('pendingConfirmFocusRef.current = true') <
+        handleConfirmBody.indexOf('void execute(');
+    const SETTLE_EFFECT_DEPS = '}, [activeTab?.running, hasConfirmation]);';
+    const effectStart = queryTabs.indexOf('useEffect(() => {', queryTabs.indexOf('const handleCancelConfirm'));
+    const effectEnd = queryTabs.indexOf(SETTLE_EFFECT_DEPS, effectStart);
+    const settleEffect = effectStart >= 0 && effectEnd > effectStart
+      ? queryTabs.slice(effectStart, effectEnd + SETTLE_EFFECT_DEPS.length)
+      : '';
+    // Primitives only in the deps — never an array `.length` or a fresh object (#523).
+    const primitiveDeps = settleEffect.endsWith(SETTLE_EFFECT_DEPS);
+    const effectRestores = settleEffect.includes('trigger.focus()');
+    const effectGuardsDisabled =
+      settleEffect.includes('!(trigger as HTMLButtonElement).disabled') &&
+      settleEffect.includes('trigger.isConnected');
+    const effectNeverSteals = settleEffect.includes(
+      'if (document.activeElement !== document.body) return;',
+    );
+
+    const mechanismHolds = (source: string): boolean =>
+      source.includes('const pendingConfirmFocusRef = useRef(false)') &&
+      source.includes('pendingConfirmFocusRef.current = true') &&
+      source.includes('}, [activeTab?.running, hasConfirmation]);') &&
+      source.includes('if (document.activeElement !== document.body) return;') &&
+      source.includes('trigger.focus()');
+
+    expect(flagDeclared).toBe(true);
+    expect(flagSetBeforeRun).toBe(true);
+    expect(primitiveDeps).toBe(true);
+    expect(effectRestores).toBe(true);
+    expect(effectGuardsDisabled).toBe(true);
+    expect(effectNeverSteals).toBe(true);
+    expect(mechanismHolds(queryTabs)).toBe(true);
+
+    // PLANTED-DEFECT CONTROL A — the settle effect deleted (the round-1 world):
+    // the predicate reddens, so deleting the mechanism cannot ship green.
+    const noEffect = queryTabs.replace(settleEffect, '');
+    expect(noEffect).not.toBe(queryTabs);
+    expect(mechanismHolds(noEffect)).toBe(false);
+
+    // PLANTED-DEFECT CONTROL B — the pending flag never set in handleConfirm.
+    const noFlagSet = queryTabs.replace(
+      '    pendingConfirmFocusRef.current = true;\n',
+      '',
+    );
+    expect(noFlagSet).not.toBe(queryTabs);
+    expect(mechanismHolds(noFlagSet)).toBe(false);
+
+    // PLANTED-DEFECT CONTROL C — the no-steal guard deleted: a focus steal
+    // would ship. The guard is load-bearing and separately asserted.
+    const noStealGuard = queryTabs.replace(
+      '    if (document.activeElement !== document.body) return;\n',
+      '',
+    );
+    expect(noStealGuard).not.toBe(queryTabs);
+    expect(mechanismHolds(noStealGuard)).toBe(false);
+  });
+});
+
 // ── Spec #3049 (ST-4): the editor ↔ results split (GA-3, GA-5, GA-7) ──────────
 //
 // The QueryTabs-internal split is threaded the committed height as a prop and

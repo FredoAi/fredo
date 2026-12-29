@@ -49,6 +49,19 @@ import type {
  * outside dismiss all reach it and execute nothing); `handleConfirm` echoes the
  * exact `statementHash` and runs at most once.
  *
+ * Spec #3556 ST-5 round 2 (Q-5 / RC3556-6): the CONFIRM close path needs a
+ * second focus attempt. `handleConfirm` nulls `confirmation` and `execute` sets
+ * `running: true` in ONE commit, so the trigger is `disabled` at the exact
+ * commit where the shared primitive focuses `triggerRef.current` — that
+ * `focus()` is a no-op and the dialog unmount leaves focus on `document.body`.
+ * `pendingConfirmFocusRef` + ONE settle effect (keyed on `activeTab?.running`
+ * and `hasConfirmation` — primitives only) restores focus to the captured
+ * trigger once the confirmed run settles and re-enables it, and ONLY when
+ * `document.activeElement === document.body` so it never steals focus the user
+ * moved while the statement ran. The Cancel / Escape / editor-trigger paths are
+ * untouched (their trigger is focusable at the close commit, so the primitive's
+ * own attempt already lands).
+ *
  * GitHub writes and credential handling live elsewhere — this component only
  * consumes the frozen `dbQueryExecute` wrapper.
  */
@@ -184,6 +197,14 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
   // confirmation. Captured SYNCHRONOUSLY in `handleRun`, before `execute`, so
   // the shared primitive's focus-return hand lands on the real trigger.
   const destructiveTriggerRef = useRef<HTMLElement | null>(null);
+
+  // Spec #3556 ST-5 round 2 (Q-5 / RC3556-6, R-2.2) — a confirmed statement is
+  // in flight and the trigger was `disabled` at the close commit, so the shared
+  // primitive's close-focus attempt (`SettingsSectionPrimitives.tsx:752-765`)
+  // was a no-op on it (the same commit that nulls `confirmation` sets
+  // `running: true`, and `SqlEditor` renders the Run button `loading={running}`).
+  // The settle effect below restores focus ONCE the run re-enables the trigger.
+  const pendingConfirmFocusRef = useRef(false);
 
   /**
    * Capture the opening trigger (R-2.2). `document.activeElement` wins when it
@@ -423,6 +444,9 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
     if (!activeTab?.confirmation || !activeTab.pendingRun) return;
     const { mode, selection } = activeTab.pendingRun;
     const hashes = [...activeTab.confirmedHashes, activeTab.confirmation.statementHash];
+    // The confirmed run disables the trigger in the SAME commit that closes the
+    // dialog, so focus must be restored once it settles (Q-5 / RC3556-6).
+    pendingConfirmFocusRef.current = true;
     updateTab(activeTab.id, { confirmation: null, confirmedHashes: hashes });
     void execute(activeTab.id, activeTab.sql, mode, selection, hashes);
   }, [activeTab, execute, updateTab]);
@@ -431,6 +455,37 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
     if (!activeTab) return;
     updateTab(activeTab.id, { confirmation: null });
   }, [activeTab, updateTab]);
+
+  // Spec #3556 ST-5 round 2 (Q-5 / RC3556-6, R-2.2) — the second (and only
+  // working) focus-return attempt on the CONFIRM close path. Keyed on PRIMITIVE
+  // values only (never an array `.length` or a fresh object — AGENTS.md #523):
+  // `running` is false→true at the confirm commit and true→false when the run
+  // settles (success, error, or a re-confirmation), and at that settle commit
+  // the same render re-enables the trigger (`loading={running}` on
+  // `db-query-run`, `disabled={disabled || running}` on `db-query-run-all`).
+  const hasConfirmation =
+    activeTab?.confirmation !== null && activeTab?.confirmation !== undefined;
+  useEffect(() => {
+    if (!pendingConfirmFocusRef.current) return;
+    if (hasConfirmation) {
+      // The confirmed run re-confirmed: a dialog re-opened and owns focus (Cancel).
+      pendingConfirmFocusRef.current = false;
+      return;
+    }
+    if (activeTab?.running) return; // wait for the confirmed run to settle and re-enable the trigger
+    pendingConfirmFocusRef.current = false;
+    // Never steal focus the user moved while the statement ran — restore only
+    // when focus was lost to `body`.
+    if (document.activeElement !== document.body) return;
+    const trigger = destructiveTriggerRef.current;
+    if (
+      trigger instanceof HTMLElement &&
+      trigger.isConnected &&
+      !(trigger as HTMLButtonElement).disabled
+    ) {
+      trigger.focus();
+    }
+  }, [activeTab?.running, hasConfirmation]);
 
   const addTab = useCallback(() => {
     const tab = newTab(tabs.length + 1);
