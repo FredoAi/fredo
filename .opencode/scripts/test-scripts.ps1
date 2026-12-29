@@ -10687,7 +10687,7 @@ Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red;
 #    verbatim (`powershell -File .opencode/tests/*`, #3197). Author and runner are the
 #    two consumers of ONE artifact class, so they hold ONE rule.
 #  * NOT self-test-only. The committed scripts do not share a flag: the agent-memory
-#    fixture takes `-Action SelfTest`, the overlay fixture takes `-SelfTest`, and
+#    fixture takes `-Action SelfTest`, the `overlay-evidence.ps1` fixture takes `-SelfTest`, and
 #    several committed probes (`probe-count-files.ps1`, `probe-machine-refs.ps1`) ARE
 #    the hermetic instrument and take no argument at all. A pattern per convention
 #    would be false precision that refuses the next script.
@@ -18706,15 +18706,15 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
   return "window-a11y: no input-driving API, refusal declared"
 }
 
-# --- Overlay evidence instrument (Spec #3383: the second-round standing gap) ---
-# The companion overlay is a RUNTIME-CREATED webview the MCP JS channel cannot
-# reach (execute_js times out) and a shell screen capture cannot see (it steals
-# focus, so the overlay correctly hides). This fixture closes the gap with a
-# NATIVE viewport capture over the bridge WebSocket (no JS/eval) plus real Win32
-# SendInput. It is committed under .opencode/tests/ so the Tester's existing
+# --- Shared evidence instrument: overlay-evidence.ps1 (Spec #3383; RETAINED) ---
+# A NATIVE viewport capture over the bridge WebSocket (no JS/eval) plus real
+# Win32 SendInput, authored in Spec #3383 for a runtime-created webview the MCP
+# JS channel could not reach (execute_js times out) and a shell screen capture
+# could not see (it steals focus). Spec #3563 retired that window class; the
+# instrument stays at its path (shipped suites cite it cross-suite; no instrument
+# move). It is committed under .opencode/tests/ so the Tester's existing
 # `powershell -File .opencode/tests/*` allow covers it (no new grant). These pins
-# assert its hermetic self-test AND that it exposes no write-and-execute seam: it
-# sends exactly ONE fixed bridge command with typed arguments.
+# assert its hermetic self-test AND that it exposes no write-and-execute seam.
 
 Write-Host "Overlay evidence instrument (Spec #3383):" -ForegroundColor Cyan
 
@@ -21884,9 +21884,9 @@ Test-Script "inspect-webview-config.ps1: a core:* grant on the installed tier FA
     $out = & powershell -NoProfile -File ".opencode/scripts/inspect-webview-config.ps1" -CapabilitiesDir $fixture 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE`n$outStr" }
-    # The FILE SET is still exactly the shipped five (the overlay's
-    # `overlay-commands.json` is part of it since Spec #3383): this FAIL must come
-    # from the permission teeth alone, never from the count check.
+    # The FILE SET is still exactly the shipped four (`default.json`, `mcp-bridge-dev.json`,
+    # `app-commands.json`, `installed-app-commands.json`): this FAIL must come from the
+    # permission teeth alone, never from the count check.
     if ($outStr -notmatch "CHECK capabilities\.expected-files PASS") {
       throw "the file-count check should still PASS on this fixture`n$outStr"
     }
