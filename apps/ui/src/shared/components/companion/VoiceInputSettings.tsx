@@ -26,8 +26,23 @@
  *      no-device / vanished / permission-denied / unavailable sub-states and a
  *      Re-scan control (R-3.2 / R-5.1). A vanished selection is never silently
  *      switched to another device (AC4).
- *   4. DR-10 — ONE persistent polite live region for settings state changes
+ *   4. Spec #3556 (R-1.1) — ONE group-level reset row (`Voice input defaults`),
+ *      last row of the group before the announcer region, hosting a
+ *      `SettingsResetButton variant="text"` (`companion-voice-group-reset`) that
+ *      awaits ONLY the differing setters (`DEFAULT_VOICE_ENABLED`,
+ *      `DEFAULT_VOICE_DEVICE_ID`); `disabled` while BOTH keys sit at their
+ *      defaults. It never passes `confirmLabel`/`acknowledgeLabel` (no default
+ *      reset is a destructive action).
+ *   5. DR-10 — ONE persistent polite live region for settings state changes
  *      (`SettingsStatusRegion`, testid `companion-voice-settings-announcer`).
+ *      Spec #3556 (R-3.2 / R-3.3): EVERY Voice write (enable toggle, device
+ *      select, both per-control resets, the group reset) runs through ONE
+ *      `useSettingsWrite` controller and the region is derived from the SETTLED
+ *      `SettingsWriteResult` — `Saving…` in flight, the confirmed sentence on
+ *      `{ ok: true }` (cleared after the 2500 ms confirmation lifetime), and
+ *      `settingsWriteErrorText(error)` with `tone="alert"` on `{ ok: false }`.
+ *      The pre-write optimistic announcements are retired; the non-write
+ *      informational announcements (Change model / Try again / Re-scan) stay.
  *
  * The group is informational with respect to companion chat: it NEVER feeds
  * `CompanionReadiness.ready` — installing, enabling or removing voice input can
@@ -41,7 +56,7 @@
  * override are removed so the themed recipe ring paints.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
@@ -66,7 +81,17 @@ import {
   SettingsSettingRow,
 } from '../../../applications/settings-app/components/SettingsSectionPrimitives';
 import { SettingsStatusRegion } from '../../../applications/settings-app/components/SettingsSectionStates';
-import { useCompanion } from '../../contexts/CompanionContext';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  settingsWriteErrorText,
+  useSettingsWrite,
+} from '../../../applications/settings/useSettingsWrite';
+import {
+  DEFAULT_VOICE_DEVICE_ID,
+  DEFAULT_VOICE_ENABLED,
+  useCompanion,
+} from '../../contexts/CompanionContext';
 import { useModelAudioCapability } from '../../hooks/useModelAudioCapability';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import type { VoiceErrorCode } from '../../hooks/useVoiceDictation';
@@ -173,6 +198,39 @@ export const VOICE_ENABLE_RESET_LABEL = 'Reset Hold Space to dictate to default'
 
 /** The reset affordance label for the input-device select (R-2.5 / R-2.6). */
 export const VOICE_DEVICE_RESET_LABEL = 'Reset Input device to default';
+
+// ── Spec #3556 R-1.1 — the Voice input GROUP reset row (copy verbatim) ────────
+
+/** The defaults row label (the row the group reset control lives in). */
+export const VOICE_GROUP_RESET_ROW_LABEL = 'Voice input defaults';
+
+/** The defaults row description — names BOTH keys the reset restores (G-475). */
+export const VOICE_GROUP_RESET_DESCRIPTION =
+  'Restore the voice enable switch and input device to their defaults.';
+
+/** The visible + accessible label of the group reset trigger. */
+export const VOICE_GROUP_RESET_LABEL = 'Reset Voice input to defaults';
+
+/** The confirmed outcome sentence announced on `{ ok: true }`. */
+export const VOICE_GROUP_RESET_OUTCOME = 'Voice input reset to defaults.';
+
+/** Saved/error row-slot attribution for the group reset row (R-3.2). */
+export const VOICE_GROUP_RESET_FEEDBACK_TESTID = 'companion-voice-group-reset-feedback';
+export const VOICE_GROUP_RESET_ERROR_TESTID = 'companion-voice-group-reset-error';
+
+/** The confirmed outcomes of the single-key Voice writes (pinned copy). */
+export const VOICE_ENABLE_ON_OUTCOME = 'Voice input is on.';
+export const VOICE_ENABLE_OFF_OUTCOME = 'Voice input is off.';
+export const VOICE_DEVICE_DEFAULT_OUTCOME = 'Input device set to system default.';
+
+/**
+ * The confirmation lifetime of a settled `Saved`/confirmed sentence (R-3.2 —
+ * the same 2500 ms the Behavior group's `SETTINGS_COMMIT_CONFIRMATION_MS` owns).
+ */
+export const VOICE_WRITE_CONFIRMATION_MS = 2500;
+
+/** The write sources this group's ONE controller attributes outcomes to. */
+type VoiceWriteSource = 'voiceEnable' | 'voiceDevice' | 'voiceGroupReset';
 
 /**
  * The status block's `data-state` brush. The block is the ONE tinted inset in the
@@ -362,30 +420,64 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
           ? LuCircleX
           : LuTriangleAlert;
 
-  // ── DR-10 — one persistent polite live region for settings changes ──────────
+  // ── DR-10 / Spec #3556 R-3.2 — ONE write controller for the whole group ─────
+  // Every Voice write (enable toggle, device select, both per-control resets and
+  // the group reset) runs through this ONE controller and the region below is
+  // derived from the SETTLED `SettingsWriteResult`. The pre-write optimistic
+  // announcements are retired, so a failed write can never publish a success
+  // sentence. `clearSaved` maps `saved` -> `idle` only (never clears an error).
+  const {
+    status: writeStatus,
+    error: writeError,
+    source: writeSource,
+    run: runWrite,
+    clearSaved,
+  } = useSettingsWrite();
+
+  /** The non-write informational announcements (Change model / Try again / Re-scan). */
   const [announcement, setAnnouncement] = useState('');
+  /** The confirmed sentence of the most recent SUCCEEDED write (R-3.2). */
+  const [savedSentence, setSavedSentence] = useState<string | null>(null);
+
+  // A settled confirmed sentence clears after the confirmation lifetime (R-3.2 —
+  // 2500 ms). `writeStatus` is a primitive dep (no fresh object reference, #523).
+  useEffect(() => {
+    if (writeStatus !== 'saved') return undefined;
+    const timer = setTimeout(() => {
+      setSavedSentence(null);
+      clearSaved();
+    }, VOICE_WRITE_CONFIRMATION_MS);
+    return () => clearTimeout(timer);
+  }, [writeStatus, clearSaved]);
 
   const handleEnableChange = useCallback(
     (enabled: boolean) => {
-      setVoiceEnabled(enabled);
-      setAnnouncement(enabled ? 'Voice input is on.' : 'Voice input is off.');
       // DR-2 / R-1.1 / R-4.2 — disabling while listening stops + releases the mic.
       if (!enabled && listening) void stop();
+      const sentence = enabled ? VOICE_ENABLE_ON_OUTCOME : VOICE_ENABLE_OFF_OUTCOME;
+      void runWrite(() => setVoiceEnabled(enabled), 'voiceEnable').then((result) => {
+        // R-3.2 — the confirmed sentence is published only AFTER the result settles.
+        if (result.ok) setSavedSentence(sentence);
+      });
     },
-    [setVoiceEnabled, listening, stop],
+    [runWrite, setVoiceEnabled, listening, stop],
   );
 
   // ── R-4 — Model audio status actions (#2897 ST-6 / REQ-7) ──────────────────
   // `Change model` names the actionable path (the companion model is installed
-  // from Companion setup); it never fabricates a selection.
+  // from Companion setup); it never fabricates a selection. These are non-write
+  // informational announcements: they clear a settled `Saved` so the region shows
+  // the sentence immediately, and they never touch the write error state.
   const handleChangeModel = useCallback(() => {
+    clearSaved();
     setAnnouncement(MODEL_AUDIO_CHANGE_MODEL_ANNOUNCEMENT);
-  }, []);
+  }, [clearSaved]);
 
   const handleRetryModelAudio = useCallback(() => {
+    clearSaved();
     setAnnouncement("Checking the companion model's audio support again.");
     refreshModelAudioCapability();
-  }, [refreshModelAudioCapability]);
+  }, [clearSaved, refreshModelAudioCapability]);
 
   // ── C3 — the device selector ───────────────────────────────────────────────
   const selectedId = normalizeDeviceId(voiceDeviceId);
@@ -402,21 +494,34 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   const deviceVanishedOption =
     deviceView.state === 'vanished' && selectedId !== null ? selectedId : null;
 
+  /**
+   * Persist the input device through the ONE controller (R-3.2). The confirmed
+   * sentence carries the device name, or the system-default wording for `''`.
+   */
+  const commitDevice = useCallback(
+    (next: string) => {
+      const sentence = next
+        ? `Input device set to ${next}.`
+        : VOICE_DEVICE_DEFAULT_OUTCOME;
+      void runWrite(() => setVoiceDeviceId(next), 'voiceDevice').then((result) => {
+        if (result.ok) setSavedSentence(sentence);
+      });
+    },
+    [runWrite, setVoiceDeviceId],
+  );
+
   const handleDeviceChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
-      const next = event.target.value;
-      setVoiceDeviceId(next);
-      setAnnouncement(
-        next ? `Input device set to ${next}.` : 'Input device set to system default.',
-      );
+      commitDevice(event.target.value);
     },
-    [setVoiceDeviceId],
+    [commitDevice],
   );
 
   const handleRescanDevices = useCallback(() => {
+    clearSaved();
     setAnnouncement('Re-scanning for microphones.');
     onRescanDevices();
-  }, [onRescanDevices]);
+  }, [clearSaved, onRescanDevices]);
 
   // ── R-2.5 / R-2.6 — per-control resets (declared defaults) ─────────────────
   const handleResetVoiceEnable = useCallback(() => {
@@ -428,8 +533,7 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   }, [handleEnableChange]);
 
   const handleResetDevice = useCallback(() => {
-    setVoiceDeviceId('');
-    setAnnouncement('Input device set to system default.');
+    commitDevice(DEFAULT_VOICE_DEVICE_ID);
     // Focus the row's own control. The reset renders whenever a device id is
     // persisted (`selectedId !== null`) while the select is disabled in
     // `checking` / `no-device` / `unavailable`; a disabled control cannot take
@@ -442,7 +546,71 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
         ? '[data-testid="companion-voice-device-select"]'
         : '[data-testid="companion-voice-device-row"]',
     );
-  }, [setVoiceDeviceId]);
+  }, [commitDevice]);
+
+  // ── Spec #3556 R-1.1 — the Voice input GROUP reset (declared defaults) ──────
+  // Both Voice keys sit at their declared defaults (`false`, `''` → normalizes to
+  // `null`) ⇒ the reset is `disabled` and an activation issues NO write.
+  const voiceAtDefaults = voiceEnabled === DEFAULT_VOICE_ENABLED && selectedId === null;
+
+  /**
+   * Group reset: awaits ONLY the DIFFERING setters — `setVoiceEnabled(false)`
+   * when voice is on, then `setVoiceDeviceId('')` when a device is persisted —
+   * sequentially through the ONE controller (TerminalSettings.tsx:202-225
+   * precedent), returning the first non-ok result. A value already at its
+   * default is not rewritten. Never a destructive confirmation: one activation,
+   * no dialog, no `confirmLabel` / `acknowledgeLabel` (R-1.4).
+   */
+  const handleResetVoiceGroup = useCallback(() => {
+    const needEnable = voiceEnabled !== DEFAULT_VOICE_ENABLED;
+    const needDevice = selectedId !== null;
+    if (!needEnable && !needDevice) return;
+    // The default is OFF, so `needEnable` means the reset disables voice —
+    // stop and release a live dictation session (DR-2 / R-1.1).
+    if (needEnable && listening) void stop();
+    void runWrite(async () => {
+      if (needEnable) {
+        const enableResult = await setVoiceEnabled(DEFAULT_VOICE_ENABLED);
+        if (!enableResult.ok) return enableResult;
+      }
+      if (needDevice) {
+        const deviceResult = await setVoiceDeviceId(DEFAULT_VOICE_DEVICE_ID);
+        if (!deviceResult.ok) return deviceResult;
+      }
+      return { ok: true as const };
+    }, 'voiceGroupReset').then((result) => {
+      if (result.ok) setSavedSentence(VOICE_GROUP_RESET_OUTCOME);
+    });
+  }, [voiceEnabled, selectedId, listening, stop, runWrite, setVoiceEnabled, setVoiceDeviceId]);
+
+  // ── R-3.2 — the initiating row's feedback/error slot (ONE owner per outcome) ─
+  // Exactly ONE of `feedback` / `error` is supplied, attributed through the
+  // controller's `source`, so a failure on one control never paints its sibling.
+  const slotFor = (...sources: VoiceWriteSource[]): { feedback?: string; error?: string } => {
+    if (writeSource === null || !sources.includes(writeSource as VoiceWriteSource)) return {};
+    if (writeStatus === 'saving') return { feedback: SETTINGS_SAVING_FEEDBACK };
+    if (writeStatus === 'saved') return { feedback: SETTINGS_SAVED_FEEDBACK };
+    if (writeStatus === 'error' && writeError !== null) {
+      return { error: settingsWriteErrorText(writeError) };
+    }
+    return {};
+  };
+  const enableRowSlot = slotFor('voiceEnable');
+  const deviceRowSlot = slotFor('voiceDevice');
+  const groupResetSlot = slotFor('voiceGroupReset');
+
+  // ── DR-10 — the ONE region, derived from the SETTLED write state (R-3.2) ────
+  const writeErrorText =
+    writeStatus === 'error' && writeError !== null ? settingsWriteErrorText(writeError) : null;
+  const regionMessage: string | null =
+    writeStatus === 'saving'
+      ? SETTINGS_SAVING_FEEDBACK
+      : writeErrorText !== null
+        ? writeErrorText
+        : writeStatus === 'saved'
+          ? savedSentence
+          : announcement;
+  const regionTone: 'status' | 'alert' = writeStatus === 'error' ? 'alert' : 'status';
 
   return (
     <SettingsSectionGroup title="Voice input" testId="companion-group-voice-input">
@@ -450,6 +618,8 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
       <SettingsSettingRow
         label="Hold Space to dictate"
         description={<span id={VOICE_ENABLE_HELP_ID}>{VOICE_ENABLE_HELP_COPY}</span>}
+        feedback={enableRowSlot.feedback}
+        error={enableRowSlot.error}
         reset={
           voiceEnabled ? (
             <SettingsResetButton
@@ -567,6 +737,8 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
         <SettingsSettingRow
           label="Input device"
           description={<span id={VOICE_DEVICE_HELP_ID}>{deviceView.help}</span>}
+          feedback={deviceRowSlot.feedback}
+          error={deviceRowSlot.error}
           reset={
             selectedId !== null ? (
               <SettingsResetButton label={VOICE_DEVICE_RESET_LABEL} onReset={handleResetDevice} />
@@ -616,9 +788,36 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
         </SettingsSettingRow>
       </Box>
 
+      {/* ── Spec #3556 R-1.1 — the Voice input group reset (last row) ────── */}
+      {/* A SettingsSettingRow whose CHILD is the text reset (LayoutSettings.tsx
+          :747-762 / AppPresentationSettings.tsx:519-530 precedent). The row
+          carries the settled feedback/error slot; the reset never passes
+          `confirmLabel` / `acknowledgeLabel` — no default reset is destructive
+          (R-1.4). `disabled` while BOTH keys sit at their defaults. */}
+      <SettingsSettingRow
+        label={VOICE_GROUP_RESET_ROW_LABEL}
+        description={VOICE_GROUP_RESET_DESCRIPTION}
+        feedback={groupResetSlot.feedback}
+        error={groupResetSlot.error}
+        feedbackTestId={VOICE_GROUP_RESET_FEEDBACK_TESTID}
+        errorTestId={VOICE_GROUP_RESET_ERROR_TESTID}
+      >
+        <SettingsResetButton
+          variant="text"
+          label={VOICE_GROUP_RESET_LABEL}
+          testId="companion-voice-group-reset"
+          disabled={voiceAtDefaults}
+          onReset={handleResetVoiceGroup}
+        />
+      </SettingsSettingRow>
+
       {/* ── DR-10 — ONE persistent polite live region for settings changes ── */}
+      {/* Derived from the SETTLED write state (R-3.2): Saving… → the confirmed
+          sentence (cleared after 2500 ms) → or the verbatim error with
+          tone="alert". Non-write informational announcements pass through. */}
       <SettingsStatusRegion
-        message={announcement}
+        message={regionMessage}
+        tone={regionTone}
         testId="companion-voice-settings-announcer"
       />
     </SettingsSectionGroup>
