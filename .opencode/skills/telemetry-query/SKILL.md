@@ -379,24 +379,29 @@ session **and** the (issue, role, phase) it belongs to. The join key is the sess
 an unmatched span back to a spec would be a fabricated attribution.
 
 **Get the join fragment from the machine, never by hand.** `--action tokens --issue <N>` prints a
-paste-ready `dispatch_join(session_id, role, phase)` block built from the issue's dispatch records;
-paste it **verbatim** into the recipe below. A hand-written fragment is a second derivation of the
-record and cannot be audited. Records whose `session` is `unattributed` or `pending` have no row in
-the fragment **by construction** — they cannot be summed, and they are reported as an unmeasured
-bucket by the machine, never as zero.
+paste-ready `dispatch_join(session_id, role, phase, stream)` block built from the issue's dispatch
+records; paste it **verbatim** into the recipe below. A hand-written fragment is a second derivation
+of the record and cannot be audited. The dispatch record is keyed by `(role, stream)` (Spec #3613):
+two concurrent dispatches of the same role are two records
+(`.opencode/tmp/<issue>/dispatch-<role>.<stream>.json`) and each is its own row here, so the
+`stream` column is what keeps them separately attributable. Records whose `session` is
+`unattributed` or `pending` have no row in the fragment **by construction** — they cannot be summed,
+and the machine reports them as an unmeasured bucket, never as zero, beside the one
+`unattributable: <n> of <m> records (unattributed=<a> pending=<p> unreadable=<u>) — role/stream:
+<comma list | none>` coverage line that names each unattributable record's role/stream.
 
-### Recipe 18: Token sums per (role, phase), joined on the dispatch session
+### Recipe 18: Token sums per (role, phase, stream), joined on the dispatch session
 
-One row per (`role` × `phase`) for the window, with the token families **separately** and the
-provider-reported cost. The `dispatch_join` block below is the shape `--action tokens` prints; the
-values are the issue's own records.
+One row per (`role` × `phase` × `stream`) for the window, with the token families **separately** and
+the provider-reported cost. The `dispatch_join` block below is the shape `--action tokens` prints;
+the values are the issue's own records.
 
 ```sql
-WITH dispatch_join(session_id, role, phase) AS (
-  VALUES ('ses_abc123', 'developer', 'implementation'),
-         ('ses_def456', 'tester',    'testing')
+WITH dispatch_join(session_id, role, phase, stream) AS (
+  VALUES ('ses_abc123', 'developer', 'implementation', 'default'),
+         ('ses_def456', 'tester',    'testing',        'default')
 )
-SELECT j.role, j.phase,
+SELECT j.role, j.phase, j.stream,
        COUNT(*) FILTER (WHERE s.attributes_json::jsonb ? 'gen_ai.usage.input_tokens') AS spans,
        SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.input_tokens')::bigint)        AS input_tokens,
        SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.output_tokens')::bigint)       AS output_tokens,
@@ -406,8 +411,8 @@ FROM telemetry_spans s
 JOIN dispatch_join j ON s.session_id = j.session_id
 WHERE s.span_name = 'fredo.llm'
   AND s.start_time_ns > (EXTRACT(EPOCH FROM now()) - 86400 * 7) * 1000000000
-GROUP BY j.role, j.phase
-ORDER BY 1, 2
+GROUP BY j.role, j.phase, j.stream
+ORDER BY 1, 2, 3
 ```
 
 → Three rules make this read honest, and each is deliberate:
@@ -435,8 +440,8 @@ The same window and the same `dispatch_join` block, inverted — report this cou
 `spans` so `joined + remainder == window total`, and quote all three numbers:
 
 ```sql
-WITH dispatch_join(session_id, role, phase) AS (
-  VALUES ('ses_abc123', 'developer', 'implementation')
+WITH dispatch_join(session_id, role, phase, stream) AS (
+  VALUES ('ses_abc123', 'developer', 'implementation', 'default')
 )
 SELECT COUNT(*) AS unattributed_spans
 FROM telemetry_spans s
@@ -455,7 +460,7 @@ window's total `fredo.llm` span count — otherwise it is a coverage gap, and th
 The `families` read (#3592) rolls token spend up per **feature family**, but the machine holds no
 PostgreSQL client and never contacts the store — so it takes the token figures as an INPUT artifact:
 **this recipe's own `-Format json` output, passed via `--token-export <path>`**. Recipe 18 sums the
-same four figures per (`role`, `phase`) by joining the dispatch session; this recipe sums them
+same four figures per (`role`, `phase`, `stream`) by joining the dispatch session; this recipe sums them
 **ungrouped from the dispatch join and grouped by the span's own session** (`GROUP BY s.session_id`),
 so the machine can fold each session into the family that owns it — a family's attributed sessions are
 the ones its members' dispatch records name, matched by **exact session-id equality**.
