@@ -1076,13 +1076,33 @@ function Invoke-EnvReadingAnnounce {
 }
 
 # Does this failure text belong to the environment reading rather than to the pin?
-# Two arms, one predicate: the shadow's own marker, OR a raw cargo lock signature
-# (a pin that shells out to cargo directly never sees the shadow function).
+# Three arms, one predicate: the shadow's own marker, OR a raw cargo lock signature
+# (a pin that shells out to cargo directly never sees the shadow function), OR a
+# missing-path error INSIDE $env:FREDO_MOCK_STORE while the machine is unavailable.
+# The third arm (Spec #3552 round 2): in the locked world `rust-script` is shadowed,
+# so the machine never re-creates the per-run mock store the sweep removed, and a
+# pin that writes the store root with pure PowerShell first raises a missing-path
+# error (Could not find a part of the path / Cannot find path / DirectoryNotFoundException).
+# That is a consequence of the environment reading, never a broken pin. It is gated
+# on $script:MachineUnavailable AND the store root AND a missing-path form, so the
+# unlocked run is untouched and a genuine failure still reports as FAIL.
 function Test-EnvReadingFailure {
   param([string]$Detail)
   if ([string]::IsNullOrEmpty($Detail)) { return $false }
   if ($Detail.IndexOf($script:ArtifactLockMarker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
   if (Test-ArtifactLockSignature $Detail) { return $true }
+  if ($script:MachineUnavailable) {
+    $storeRoot = [string]$env:FREDO_MOCK_STORE
+    if (-not [string]::IsNullOrEmpty($storeRoot) -and ($Detail.IndexOf($storeRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+      foreach ($form in @(
+        "Could not find a part of the path",
+        "Cannot find path",
+        "DirectoryNotFoundException"
+      )) {
+        if ($Detail.IndexOf($form, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+      }
+    }
+  }
   return $false
 }
 
