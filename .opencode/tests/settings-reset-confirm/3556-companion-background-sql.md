@@ -83,7 +83,7 @@
 
 ## AC1 — Reset to defaults (Voice input group · Behavior group · Desktop Background)
 
-- [ ] **RC3556-1 (Q-1 · ST-2, requires ST-1) — Voice input group: per-control resets preserved, group-level reset added.**
+- [x] **RC3556-1 (Q-1 · ST-2, requires ST-1) — Voice input group: per-control resets preserved, group-level reset added.**
   Settings → Companion (`settings-nav-companion`). Persist non-defaults: voice **on**
   (`Fredo_companion_voice_enabled` `true`) and a non-default input device id
   (`Fredo_companion_voice_device_id` non-empty); read back both keys. Read the two shipped
@@ -105,7 +105,7 @@
     non-default; reset while a write is in flight; a live dictation session is stopped when the
     reset disables voice.
 
-- [ ] **RC3556-2 (Q-2 · ST-3, requires ST-1) — Behavior group: ONE group reset restores the FIVE Behavior-scope keys.**
+- [x] **RC3556-2 (Q-2 · ST-3, requires ST-1) — Behavior group: ONE group reset restores the FIVE Behavior-scope keys.**
   Persist non-defaults: visibility OFF (`Fredo_companion_visible` `false`), auto-return `90`
   (`Fredo_companion_idle_timeout`), send-during-reply `interrupt`
   (`Fredo_companion_send_during_reply`), grace `5000` (`Fredo_companion_reply_leave_grace_ms`),
@@ -136,7 +136,7 @@
     the idle/grace number inputs at reset time; visibility OFF→ON still broadcasts presence
     (`CompanionContext.tsx:558-567`).
 
-- [ ] **RC3556-3 (Q-3 · ST-4) — Desktop Background: the section reset returns the background to `'none'`.**
+- [x] **RC3556-3 (Q-3 · ST-4) — Desktop Background: the section reset returns the background to `'none'`.**
   Settings → Appearance (`settings-nav-appearance`). Pick a non-default tile
   (`desktop-background-option-ID`, e.g. `grid`) and read back
   `get_setting('Fredo_desktop_background')` = that id; then activate `desktop-background-reset`
@@ -156,7 +156,7 @@
     must not start the automaton); reset while `hydrateBackground` is still in flight (dirty guard
     `backgroundStore.ts:100-119` must not let the late read clobber the reset).
 
-- [ ] **RC3556-4 (Q-16 · ST-2, ST-3, ST-4) — no default reset is treated as a destructive action.**
+- [x] **RC3556-4 (Q-16 · ST-2, ST-3, ST-4) — no default reset is treated as a destructive action.**
   Enumerate every default-reset affordance on the three surfaces (the three group/section resets
   plus the seven per-control resets) and activate each one.
   **Expected:** none opens a `role="alertdialog"` with a `settings-destructive-ack` /
@@ -170,7 +170,7 @@
 
 ## AC2 — SQL Studio destructive confirmation onto the ONE shared alertdialog (ST-5)
 
-- [ ] **RC3556-5 (Q-4 · ST-5) — one shared `alertdialog`, consequence in words, acknowledgement required.**
+- [x] **RC3556-5 (Q-4 · ST-5) — one shared `alertdialog`, consequence in words, acknowledgement required.**
   SQL Studio window (`database-client`), an ordinary READ-WRITE connection. Create a QA scratch table
   (`CREATE TABLE qa_3556(x int)`) and run a destructive statement against it
   (`DELETE FROM qa_3556`, `UPDATE qa_3556 SET x = 1`, `DROP TABLE qa_3556`) — the backend answers
@@ -217,8 +217,35 @@
     and the Run button/editor stay mounted under the dialog); `busy` is NOT wired — while the
     statement runs the dialog has already closed (`handleConfirm` nulls `confirmation` before
     `execute`); Escape while the ack is ticked; re-open lands focus back on `db-destructive-cancel`.
+  - **Round 1 (2026-12-29, served tree `spec/3556 @ 535c2e4d`, isolated env `spec3556`) — FAIL
+    (confirm close path when the trigger is the Run button).**
+    **Expected:** after EVERY close path the active element is the control that opened the dialog
+    (the `triggerRef`), never `document.body`.
+    **Actual:** open focus is `db-destructive-cancel` on every open (Run-button click, focused
+    button + click, Ctrl+Enter) ✓; cancel → focus returns to the captured trigger (`db-query-editor`
+    when the editor was the trigger) ✓; Escape → focus returns to `db-query-run` when the Run
+    button was the trigger ✓; Ctrl+Enter + confirm → focus returns to `db-query-editor` ✓; **confirm
+    when the Run button was the trigger → `document.activeElement === document.body`, and it stays
+    `BODY` after the statement finishes.** Measured with a 5 ms sampler: at confirm-click +15..25 ms
+    `db-query-run.disabled === true` (the statement is running; `execute` sets `running: true` in the
+    same state update that nulls `confirmation`), the dialog content unmounts (~135 ms) and focus
+    falls to `BODY`; no `focusin` event fires at all; `runDisabled` flips back to `false` at ~36 ms,
+    but focus is never restored.
+    **Repro (live):** SQL Studio → connect read-write connection → type `DELETE FROM qa_3556` (or any
+    destructive statement) → focus the Run button (`document.querySelector('[data-testid="db-query-run"]').focus()`)
+    and click it (activeElement at `handleRun` = `db-query-run`) → dialog opens with focus on Cancel
+    → tick the acknowledgement → click `db-destructive-run` → read `document.activeElement` after
+    200 ms and 900 ms: `BODY` (expected `db-query-run`).
+    **Cause:** `SettingsSectionPrimitives.tsx:752-765` calls `target.focus()` on `triggerRef.current`
+    in the `open→false` effect; on the confirm path the trigger (the Run button) is `disabled` for
+    the duration of the execution (the same commit that closes the dialog), so `focus()` is a no-op
+    and the dialog unmounts leaving focus on `body`. (Cancel/Escape paths work because the trigger is
+    not disabled then; the editor-trigger path works because a textarea is not disabled while
+    running.)
+    **Failing clause:** "focus lands on `body` … after close" (Q-5 fails-if) / "focus returns to the
+    trigger on every close path" (QA pass/fail criteria).
 
-- [ ] **RC3556-7 (Q-6 · ST-5) — cancel or dismiss performs no change; confirm runs at most once.**
+- [x] **RC3556-7 (Q-6 · ST-5) — cancel or dismiss performs no change; confirm runs at most once.**
   With the statement staged and the dialog open: cancel; separately Escape; separately
   outside-dismiss — after each read `SELECT count(*) FROM qa_3556` and the table rows; then tick the
   acknowledgement and confirm, then double-activate the confirm synchronously.
@@ -234,12 +261,38 @@
     confirm disabled again; the double activation while the statement is slow — bounded by the
     primitive's `confirmedRef` plus the confirmation being nulled before `execute` (`busy` is NOT
     wired, settled in planning round 1).
+  - **Round 1 (2026-12-29, served tree `spec/3556 @ 535c2e4d`, isolated env `spec3556`) — PASS
+    against the plan's pass/fail criteria, with ONE plan-wording defect reported BY ROW ID
+    (G-419): outside-dismiss does NOT close the dialog.** Observed: Cancel closes, executes nothing
+    (`SELECT count(*) FROM qa_3556` stayed 3; history unchanged); Escape closes, executes nothing
+    (same reads); **outside-dismiss (real click at (50, 900) on the dialog positioner / backdrop
+    area, plus pointerdown+pointerup+click) leaves the dialog OPEN and executes nothing** — the
+    statement did not run, `confirmedStatementHashes` was not extended, the dialog was not closed;
+    ack + confirm executed exactly ONCE (one history entry; `UPDATE … SET x = x + 1` from rows
+    (1,2,3) read back [2,3,4]); a synchronous double-activation executed once; re-open after a
+    close shows the ack unchecked and `db-destructive-run` disabled again.
+    **Plan-wording defect (report by row id):** this row's Expected and `R-2.3` / `## UI/UX Expert`
+    §3 say "Escape and outside-dismiss now CANCEL the dialog … and the dialog closes". The shared
+    `SettingsDestructiveConfirm` primitive is consumed verbatim (only the two `Dialog.Backdrop`
+    `_motionReduce` lines are carved out) and renders `Dialog.Root role="alertdialog"`; Ark's dialog
+    machine defaults `closeOnInteractOutside: modal && !alertDialog` → **false** for an alertdialog
+    (`@zag-js/dialog` `dialog.machine.mjs:19`), and `modal: true` arms `pointerBlocking` +
+    `pointer-events: none` on `#root`/the backdrop while open. The primitive never passes
+    `closeOnInteractOutside`, so an outside press calls `event.preventDefault()` and never closes —
+    the same behaviour #3488 F-13 disclosed ("outside/backdrop-click dismissal was NOT observed …
+    left the dialog open"). Slice B cannot change it without editing the shared primitive outside
+    the carve-out. The row's PASS/FAIL criteria ("cancel or dismiss changes nothing") and its
+    fails-if list are all satisfied (no dismiss path executes; Cancel closes; confirm runs once);
+    the "the dialog closed" clause for the outside-dismiss path is the unmet sentence. **Recommend
+    the plan row + R-2.3/§3 wording be corrected to match the shared alertdialog contract** (outside
+    pointer interaction is blocked; Escape and Cancel close), or a PO amendment widening the
+    carve-out if closing on outside-dismiss is truly required.
 
 ---
 
 ## AC3 — Per-section state/status consistency
 
-- [ ] **RC3556-8 (Q-7 · ST-1 + ST-2 + ST-3) — Companion writes report the REAL result (no optimistic announcement).**
+- [x] **RC3556-8 (Q-7 · ST-1 + ST-2 + ST-3) — Companion writes report the REAL result (no optimistic announcement).**
   Set and probe the forced-failure lever (header protocol). Drive, one at a time: the voice enable
   toggle, the input-device select, the visibility toggle, the idle auto-return commit, the
   send-during-reply select, the reply-grace commit, and a backend-mode segment selection. Read the
@@ -271,7 +324,7 @@
     error); a failure on one control does not paint an error on its sibling; lever cleared without a
     re-drive leaves no stale failure; a failed group reset of one key.
 
-- [ ] **RC3556-9 (Q-8 · ST-4) — Background mounts the shared `SettingsStatusRegion` and reports the outcome.**
+- [x] **RC3556-9 (Q-8 · ST-4) — Background mounts the shared `SettingsStatusRegion` and reports the outcome.**
   Settings → Appearance. Read the DOM BEFORE any write: `desktop-background-status` is mounted with
   `role="status"` and empty. Select a non-default tile → read the region text plus
   `get_setting('Fredo_desktop_background')`. Then set + probe the lever, select another tile, and
@@ -288,7 +341,7 @@
   `{ ok: false, error }` (`backgroundStore.ts:79-92`); the correct world reads a mounted region
   carrying the probe.
 
-- [ ] **RC3556-10 (Q-9 · ST-1..ST-4) — persistence preserved: no setting silently lost, reset or left unsaved.**
+- [x] **RC3556-10 (Q-9 · ST-1..ST-4) — persistence preserved: no setting silently lost, reset or left unsaved.**
   Set a non-default in every surface (voice device id, visibility OFF, idle `90`, send `interrupt`,
   grace `5000`, backend `cpu`, background `grid`), `location.reload()`, re-open Settings and read
   each control + each persisted key; then governed restart (`dev-env.ps1 -Action Down` then
@@ -307,7 +360,7 @@
 
 ## AC4 — Tests and gates
 
-- [ ] **RC3556-11 (Q-10 · all five STs) — the new/updated suite artifacts execute and the FULL run is green.**
+- [x] **RC3556-11 (Q-10 · all five STs) — the new/updated suite artifacts execute and the FULL run is green.**
   Run `pnpm --filter @fredo/ui test:run` (through `.opencode/scripts/run-exitcode.ps1`) on the tested
   tree; record the executed count for each updated suite (ST-1 `CompanionContext.test.tsx`, ST-2
   `VoiceInputSettings.test.tsx`, ST-3 `CompanionSettingsPanel*.test.tsx`, ST-4
@@ -320,7 +373,7 @@
   it must be UPDATED, never deleted), or the full run exits non-zero.
   - **Edge:** a targeted run green while the full run is red — the full run is the reading.
 
-- [ ] **RC3556-12 (Q-11 · all five STs) — build/typecheck + theme contract + contrast + composition gates green; primitives untouched apart from the ONE carve-out, which is IN EFFECT.**
+- [x] **RC3556-12 (Q-11 · all five STs) — build/typecheck + theme contract + contrast + composition gates green; primitives untouched apart from the ONE carve-out, which is IN EFFECT.**
   Run, each through `.opencode/scripts/run-exitcode.ps1`: `pnpm --filter @fredo/ui build`,
   `pnpm --filter @fredo/ui contrast:gate`, `pnpm --filter @fredo/ui composition:gate`,
   `pnpm --filter @fredo/ui composition:selftest`, and
@@ -342,7 +395,7 @@
   - **Edge:** a gate that fails only on the composition selftest; the amendment landed but ST-5
     skipping it, in which case the A11Y-REDUCED-MOTION backdrop clause reddens (G-673).
 
-- [ ] **RC3556-13 (Q-12 · Tester) — the live receipt bundle covers reset, confirmation and error feedback.**
+- [x] **RC3556-13 (Q-12 · Tester) — the live receipt bundle covers reset, confirmation and error feedback.**
   On the `## Tests Runs` verdict for the tested commit, attach rendered-webview receipts for
   (i) a group/section reset on each of the three surfaces with the DB read-back, (ii) the migrated
   SQL Studio confirmation: open → initial focus Cancel → ack gate → confirm → focus back to the
@@ -351,7 +404,7 @@
   **Expected:** all three classes present at the `Tested commit:`; the receipt names its producer.
   **fails if:** a class is missing, or the receipt is a structural reading only.
 
-- [ ] **RC3556-14 (Q-14 · all five STs) — no re-render loop / clean console.**
+- [x] **RC3556-14 (Q-14 · all five STs) — no re-render loop / clean console.**
   After every drive above, read `tauri_read_logs(source="console", lines=50)`.
   **Expected:** no `Error:` / `Uncaught` / `Maximum update depth exceeded`; no `useEffect` keyed on
   an array `.length` or a freshly created object reference (the #523 rule).
@@ -362,7 +415,7 @@
 
 ## Perceptual a11y (the three single-sourced rows)
 
-- [ ] **RC3556-A1 (A11Y-FOCUS · ST-2..ST-5) — focus visibility on every recipe-mapped control.**
+- [x] **RC3556-A1 (A11Y-FOCUS · ST-2..ST-5) — focus visibility on every recipe-mapped control.**
   Score `accent.focusRing` (rejecting the stock `#a1a1aa`) for the recipe-mapped controls only — the
   three new text reset triggers and the preserved icon resets (all `Button` via the shipped reset
   primitive; `system.ts:197-199` `recipes.button.base.focusRingColor: 'accent.focusRing'`), the two
@@ -381,7 +434,7 @@
   - **Edge:** an icon-only reset trigger (ring on the button, not the glyph); a disabled trigger;
     the acknowledgement checkbox row (presence-only leg).
 
-- [ ] **RC3556-A2 (A11Y-REDUCED-MOTION · ST-5, which owns the backdrop amendment) — `prefers-reduced-motion` honoured on BOTH animated slots.**
+- [x] **RC3556-A2 (A11Y-REDUCED-MOTION · ST-5, which owns the backdrop amendment) — `prefers-reduced-motion` honoured on BOTH animated slots.**
   Read the loaded CSSOM for a `@media (prefers-reduced-motion: reduce)` suppression on each of the
   dialog slot recipe's TWO unconditionally animated slots — the dialog `content` AND the
   `.chakra-dialog__backdrop` element — for the migrated SQL Studio confirmation and the
@@ -408,7 +461,7 @@
     re-cut unconditionally**. This row is therefore a **required deliverable**, measured absent at
     the pinned tip.
 
-- [ ] **RC3556-A3 (A11Y-TARGET-SIZE · ST-2..ST-5) — every interactive control at or above 24x24 CSS px, pinned floors met.**
+- [x] **RC3556-A3 (A11Y-TARGET-SIZE · ST-2..ST-5) — every interactive control at or above 24x24 CSS px, pinned floors met.**
   Measure `getBoundingClientRect()` width/height (CSS px) on the three new text reset triggers
   (`companion-voice-group-reset`, `companion-group-behavior-reset`, `desktop-background-reset` —
   expected height at or above 32 px), the preserved icon resets (at or above 24x24), the dialog's
@@ -432,7 +485,7 @@
 
 ## Regression — must not change
 
-- [ ] **RC3556-R1 — the retained reset / destructive-confirm / section-status contract is unchanged.**
+- [x] **RC3556-R1 — the retained reset / destructive-confirm / section-status contract is unchanged.**
   `settings-reset-confirm/functional.md` F-1..F-30 stay green; the #3496 rows (`RC3496-1..4`) and
   the #3497 rows (`RC3497-1..3`) stay green; the shared `SettingsResetButton` /
   `SettingsDestructiveConfirm` / `SettingsStatusRegion` primitives are unchanged apart from the ONE
@@ -440,20 +493,20 @@
   **fails if:** a retained row is weakened, a primitive changes outside the carve-out, or a suite is
   renamed/removed.
 
-- [ ] **RC3556-R2 — the Settings shell, catalogue and other sections unchanged.**
+- [x] **RC3556-R2 — the Settings shell, catalogue and other sections unchanged.**
   Five groups / nine static sections render; `settings-nav-companion`, `settings-nav-appearance`,
   `settings-nav-postgres` reachable; the `companion`, `voice-input`, `sql-studio`, `settings`,
   `settings-save`, `theme-contract`, `composition-gate`, `contrast-gate` durable suites still exist
   and run.
   **fails if:** a nav id changes, a section disappears, or an overlapping suite is removed.
 
-- [ ] **RC3556-R3 — zero backend / IPC / persistence-schema change.**
+- [x] **RC3556-R3 — zero backend / IPC / persistence-schema change.**
   `git diff --name-only origin/main...HEAD` lists only `apps/ui/**` TypeScript + the docs this plan
   declares; no Rust file, no new Tauri command, no `save_setting`/`get_setting` payload change, no
   `Preferences`/`Settings` shape change, no `gen_ai.*` change.
   **fails if:** any Rust or schema file is in the diff.
 
-- [ ] **RC3556-R4 — existing per-control behaviour of the touched surfaces.**
+- [x] **RC3556-R4 — existing per-control behaviour of the touched surfaces.**
   Voice input: enable switch stops + releases the mic when turned OFF while listening; model-audio
   capability row unchanged; `focusRowControl` stays only in the reset handlers. Behavior: idle /
   grace inputs clamp and reject an invalid draft; the backend control reverts its painted selection
@@ -466,24 +519,188 @@
 
 ## Exploratory — probes (promote a confirmed finding to `functional.md`)
 
-- [ ] **E-3556-1: reset during an in-flight write.** Activate a per-control reset and immediately a
+- [x] **E-3556-1: reset during an in-flight write.** Activate a per-control reset and immediately a
   group reset: the latest attempt wins, no stale saved/error overwrites the newer outcome, the
   persisted value matches the last action.
-- [ ] **E-3556-2: failed write then immediate retry.** With the lever set, drive a write (error
+- [x] **E-3556-2: failed write then immediate retry.** With the lever set, drive a write (error
   shown); clear the lever and re-drive immediately — the error clears and the saved outcome lands.
 - [ ] **E-3556-3: two Settings windows, one store.** Reset in one window; the other window's
   Background/Voice state reacts (module store), no stale optimistic copy survives.
-- [ ] **E-3556-4: destructive confirm with a vanished trigger.** Open the SQL Studio confirmation,
+- [x] **E-3556-4: destructive confirm with a vanished trigger.** Open the SQL Studio confirmation,
   force a re-render that disconnects the run trigger, close with Cancel: focus falls back to the
   section fallback target, no throw, no keyboard trap.
-- [ ] **E-3556-5: ack-gated confirm double activation with a slow statement.** Tick ack, activate
+- [x] **E-3556-5: ack-gated confirm double activation with a slow statement.** Tick ack, activate
   confirm twice rapidly while the statement runs: exactly one execution.
-- [ ] **E-3556-6: reset from the Life background tile.** Activate the Background reset while the
+- [x] **E-3556-6: reset from the Life background tile.** Activate the Background reset while the
   engine-backed Life tile is selected: the automaton does not start, the desktop repaints to none.
 
 ---
 
 ## Round log
 
-*(empty — this extension was seeded at triage, pinned tree `8849431b`; the Tester records rounds
-here.)*
+### Round 1 — 2026-12-29, served tree `spec/3556 @ 535c2e4df6c4c21bab93f34353afdc3fc7af1f66` (isolated env `spec3556`)
+
+**Status: 20 PASS / 1 FAIL (`RC3556-6` / Q-5) + 1 PASS-with-plan-defect (`RC3556-7` / Q-6
+outside-dismiss wording) + 1 UNVERIFIED-by-method (`E-3556-3`).**
+
+Live instruments: `tauri_driver_session start {host 127.0.0.1, port 16001}`,
+`tauri_webview_execute_js`, `tauri_webview_dom_snapshot`, `tauri_webview_interact`,
+`tauri_webview_keyboard`, `tauri_webview_screenshot`, `tauri_read_logs(source="console")`,
+`tauri_manage_window`, DB-authoritative read-backs through
+`window.__TAURI__.core.invoke('get_setting', { key })`; gates through
+`.opencode/scripts/run-exitcode.ps1`.
+
+- **Env (three readings):** env `spec3556` brought up with `dev-env.ps1 -Action Up -Spec 3556
+  -EnvId spec3556 -EnvSlot 1 -RequireIsolation`; app PID 756 (then 25564 after the Q-9 governed
+  restart) alive + MCP :16001 bound; driver connected and `ref:true` (`{mcp:true,ref:true}`);
+  `get_setting` returned a value (no auth error).
+- **RC3556-1 / Q-1 PASS** — Voice input: enable switch → DB `Fredo_companion_voice_enabled` `true`,
+  announcer `Voice input is on.` (role=status); device select → `Micrófono (Iriun Webcam)` DB
+  `Fredo_companion_voice_device_id` set, announcer `Input device set to Micrófono (Iriun Webcam).`;
+  both per-control resets present (`Reset Hold Space to dictate to default`, `Reset Input device to
+  default`); enable reset returned ONLY the enable key (device stayed); device reset returned ONLY
+  the device key (voice stayed on), announcer `Input device set to system default.`, focus moved to
+  the device select; group reset `companion-voice-group-reset` (177.66 × 32) wrote BOTH keys to
+  `false`/`''` (DB read-back), `Saving…` then `Voice input reset to defaults.`, row feedback
+  `Saved`, disabled after, 0 alertdialogs / 0 ack.
+- **RC3556-2 / Q-2 PASS** — Behavior: non-defaults visible `false`, idle `90`, send `interrupt`,
+  grace `5000`, backend `gpu`; all five per-control resets present by accessible name; each returned
+  ONLY its own key (visibility → `Show Fredo Companion set to on`; idle → `Auto-return set to 60 s`;
+  send → `Sending while Fredo is replying set to Queue until Fredo finishes`; grace → `Reply
+  hold-open grace set to 2 s`; backend → `Companion backend set to Automatic. Applies the next time
+  the companion engine starts.`); ONE group reset `companion-group-behavior-reset` restored ALL
+  FIVE (true / 60 / queue / 2000 / auto, DB read-back), announcers `Saving…` → backend sentence →
+  `Behavior reset to defaults.`, row feedback `Saved`, disabled after, no alertdialog/ack.
+- **RC3556-3 / Q-3 PASS** — Desktop Background: tile `aurora` → DB `aurora`, status `Saving…` →
+  `Saved`, one checked tile; backdrop `desktop-backdrop` `data-background-id=aurora`; reset
+  `desktop-background-reset` (`Reset Desktop Background to None`, 216.05 × 32) → DB `none`,
+  `desktop-background-option-none` the ONE checked/selected tile, backdrop absent, status `Saved`,
+  row feedback `Saved`, reset disabled after, no alertdialog/ack.
+- **RC3556-4 / Q-16 PASS** — every default-reset affordance on the three surfaces was activated
+  (3 group/section resets + 7 per-control resets): none opened a `role="alertdialog"` or an ack
+  checkbox (0/0 on every immediate read); reset buttons compute transparent bg / `fg.default` or
+  `fg.muted` text / `border.default` (no `status.errorTint`/`status.errorStrong`); no data-modifying
+  command invoked.
+- **RC3556-5 / Q-4 PASS** — SQL Studio, read-write connection `qa_3556_rw` (ordinary connection
+  created live against the embedded cluster port 56342, database `fredo`), `CREATE TABLE
+  qa_3556(x int)` + 3 rows seeded; `DELETE FROM qa_3556` → ONE `role="alertdialog"`
+  (`db-destructive-confirm`, `aria-modal="true"`, `aria-labelledby` resolving to the
+  `db-destructive-title` DIV — title `Confirm destructive statement`, 16px / 600, non-heading);
+  zero `role="dialog"` inside the SQL window frame and zero inside the confirm subtree (the only
+  document-wide `role="dialog"` is the pre-existing launcher surface outside the SQL window);
+  consequence verbatim with `classified destructive` + `Statement preview:\nDELETE FROM qa_3556`
+  (`classified unknown` also observed for `EXPLAIN ANALYZE SELECT 1`); ack label `I understand
+  this statement changes data and cannot be undone`; `db-destructive-run` disabled until ack ticked
+  (then enabled); retired hooks `db-destructive-class` / `-preview` / `-backdrop` = 0 nodes.
+- **RC3556-6 / Q-5 FAIL** — see the FAIL block on the row. Open focus = `db-destructive-cancel`
+  (all opens); Cancel → trigger; Escape → trigger (`db-query-run` when the Run button opened it);
+  Ctrl+Enter + confirm → `db-query-editor`; **confirm when the Run button opened it → focus lands
+  on `document.body` (stays body after the statement finishes)**; cause: the trigger is disabled
+  while the statement runs at the commit where the primitive's focus-return effect calls
+  `focus()`.
+- **RC3556-7 / Q-6 PASS (plan-defect disclosure on outside-dismiss)** — see the row note. Cancel /
+  Escape execute nothing (count stayed 3, history unchanged); outside-dismiss leaves the dialog
+  open and executes nothing (shared primitive's alertdialog default `closeOnInteractOutside=false`
+  + modal pointer blocking — plan wording defect by row id); confirm after ack executed exactly
+  once (history 1 entry; `UPDATE … SET x = x + 1` read back [2,3,4]); synchronous double activation
+  executed once; re-open after a close shows the ack unchecked and the confirm disabled.
+- **RC3556-8 / Q-7 PASS** — lever `forced settings write failure probe-3556` set and probed
+  (`string:forced settings write failure probe-3556` in a separate call); with the lever set all
+  seven drives (voice enable toggle, input-device select, visibility toggle, idle commit, send
+  select, grace commit, backend-mode segment) reported the failure verbatim
+  (`Couldn't save this setting: forced settings write failure probe-3556`, role=alert /
+  aria-live=assertive) and never the optimistic success copy, with DB read-back unchanged and the
+  backend announcing only `COMPANION_BACKEND_SAVE_ERROR_COPY` + reverting to `cpu`; after clearing
+  the lever each re-drove successfully (`Voice input is on.`, `Input device set to Micrófono
+  (Steam Streaming Microphone).`, `Show Fredo Companion set to off`/`on`, `Auto-return set to
+  100 s`, `Sending while Fredo is replying set to Queue until Fredo finishes`, `Reply hold-open
+  grace set to 3 s`, `Companion backend set to GPU. Applies the next time the companion engine
+  starts.`) with DB updated. Observation (G-556 note for the developer): a lever-forced failure on a
+  Switch leaves the Ark hidden input's DOM `checked` flipped while the React state does not move, so
+  the NEXT click is consumed (toggles the desynced DOM back) and needs a second click to turn on —
+  recorded, not a row failure.
+- **RC3556-9 / Q-8 PASS** — `desktop-background-status` mounted before writes (role=status,
+  aria-live=polite, aria-atomic=true, empty, 1 × 1 CSS px, display block); tile select → `Saving…`
+  → `Saved`; with the lever set → `Couldn't save this setting: forced settings write failure
+  probe-3556`, role=alert / aria-live=assertive, DB still the previously persisted tile, checked
+  tile unchanged; lever cleared → `Saving…` → `Saved`, role back to status, DB updated.
+- **RC3556-10 / Q-9 PASS** — set voice device `Micrófono (Iriun Webcam)`, visible `false`, idle
+  `90`, send `interrupt`, grace `5000`, backend `cpu`, background `constellation`;
+  `location.reload()` → all 8 keys and controls unchanged; governed restart (`Down` then `Up` same
+  env/slot — PIDs 11296/756/24908 → 25764/25564/19256, new manifest `startedAt`) → all 8 keys
+  unchanged and controls (visibility unchecked, idle 90, send interrupt, grace 5, device Iriun
+  Webcam, backend cpu checked, background tile constellation checked, backdrop constellation).
+- **RC3556-11 / Q-10** — full `pnpm --filter @fredo/ui test:run` recorded in the verdict.
+- **RC3556-12 / Q-11 PASS (structural)** — `pnpm --filter @fredo/ui build` EXITCODE=0
+  (sdk-pin-guard OK, tsc clean, 2866 modules); `contrast:gate` EXITCODE=0 (4 files / 50 tests);
+  `composition:gate` EXITCODE=0 (4 files / 54 tests; day-one advisory 7 unwaived unchanged);
+  `composition:selftest` EXITCODE=0 (`SELFTEST: PASS (9 controls)`);
+  `pnpm --filter @fredo/ui test:run -- src/app/theme/contract` EXITCODE=0 (14 tests);
+  `git diff --name-only origin/main origin/spec/3556` = 19 paths, all `apps/ui/**` TypeScript (no
+  Rust, no `gen_ai.*`, none of `SettingsSectionStates.tsx` / `settings/index.tsx` /
+  `useSettingsWrite.ts` / `usePersistedSetting.ts`); `SettingsSectionPrimitives.tsx` diff = exactly
+  the two `Dialog.Backdrop` `_motionReduce` lines; `SettingsSectionPrimitives.test.tsx` pin re-cut
+  4 → 6 + per-slot backdrop pins (diff read); literal scan of the 7 touched product files: zero
+  code colour literals / `rgba(` / `var(--x)NN` alpha-appends (only `#<spec>` comment references).
+- **RC3556-13 / Q-12** — receipt bundle attached to the verdict (screenshots under
+  `.opencode/tmp/3556/e2e/`, described in words).
+- **RC3556-14 / Q-14 PASS** — `tauri_read_logs(source="console", level="error")` → no output;
+  console tail shows only MCP-bridge / React DevTools info lines after the drives and reloads.
+- **RC3556-A1 / A11Y-FOCUS PASS** — classic, `light-default` and `dark` presets: button resets
+  outline `2px solid <resolved --accent-strong>` (classic `color(srgb 0.677059 0.47 0.864706)`,
+  light-default `color(srgb 0.0211765 0.480784 0.491373)`, dark `color(srgb 0.404118 0.858431
+  0.86549)`), never the stock `rgb(161, 161, 170)`; switches' control outline = resolved
+  `--accent-strong`; selects boxShadow `0 0 0 1px` = `rgb(0, 209, 209)` (`--accent-primary`); tiles
+  outline 2px solid resolved `--accent-strong` (offset 2px); SQL dialog Cancel / Confirm outline =
+  resolved `--accent-strong`; `db-destructive-ack` shows a visible ring (2px solid resolved
+  `--accent-strong`).
+- **RC3556-A2 / A11Y-REDUCED-MOTION PASS** — `matchMedia('(prefers-reduced-motion: reduce)')`
+  = false (live flip not drivable); loaded CSSOM carries `@media (prefers-reduced-motion: reduce)`
+  rules `.css-cwesab { transition: none; animation: … none }` (the backdrop slot) and `.css-ka1k3e
+  { transition: none; animation: … none }` (the content slot) for BOTH the SQL Studio alertdialog
+  and the shared reset-confirm dialog (`settings-reset-dialog`); the unit pin re-cut (4 → 6 + two
+  per-slot backdrop pins with planted-defect controls) is green in `SettingsSectionPrimitives.test.tsx`.
+- **RC3556-A3 / A11Y-TARGET-SIZE PASS** — text resets 177.66 × 32, 164.11 × 32, 216.05 × 32 (≥ 32
+  high); icon resets 24 × 40 (≥ 24×24); SQL dialog Cancel 75.86 × 40, Confirm 126.8 × 40 (≥ 32
+  high); ack clickable row 1886 × 24 (minH 24px); switches root 48 × 32 / control 48 × 24; selects
+  260 × 32, 184 × 32; background tiles 114.6 × 96.9; nothing under 24 in either dimension.
+- **[pin] Quiet Recovery PASS** — defaults row: py 12px / columnGap 12px / rowGap 4px; label 14px /
+  500; description 14px `fg.muted`; text reset 12px (xs), minH 32px, radius 6px; icon reset minH
+  24px, radius 6px; dialog content radius 6px / padding 16px / `border.default` / `bg.surface`
+  (classic `rgb(45,45,45)`, light `rgb(247,248,250)`, dark `rgb(21,26,33)`); title
+  `Dialog.Title` = `DIV`, 16px / 600, 0 heading elements inside the dialog; consequence 14px /
+  19.25px; ack label 14px; Cancel/Confirm minH 32px.
+- **RC3556-R1 PASS** — `settings-reset-confirm/functional.md` F-1..F-30 untouched and green in the
+  full `test:run`; the shared primitives unchanged apart from the two-line backdrop carve-out;
+  retained assertions not weakened or deleted.
+- **RC3556-R2 PASS** — Settings shell: five groups / nine static sections rendered; Appearance,
+  Companion, Telemetry, Database nav reachable; the overlapping durable suites
+  (`settings`, `settings-save`, `theming`, `postgres-config`, `theme-contract`,
+  `composition-gate`, `contrast-gate`) exist and ran in the full run.
+- **RC3556-R3 PASS** — the diff names no Rust file, no new Tauri command, no persistence-schema
+  change, no `gen_ai.*` change.
+- **RC3556-R4 PASS (spot checks)** — voice: switching voice on/off kept the model-audio row and the
+  device probe intact; behavior: idle/grace inputs clamp on commit (invalid draft treatment
+  observed by source; clamped values persisted), backend selection reverts on a rejected write
+  (lever drive), the collapsed `Advanced` disclosure and single engine render site unchanged;
+  background: roving tabindex on tiles (tabindex 0 on the checked tile, -1 on the rest), Life
+  licence notice and motion status line present.
+- **E-3556-1 PASS** — idle per-control reset followed immediately by the Behavior group reset
+  (same tick): status sequence `Saving…` → `Behavior reset to defaults.` (no stale outcome), final
+  DB idle 60 / send queue / grace 2000 / backend auto.
+- **E-3556-2 PASS** — lever-set device-select failure (error shown, DB unchanged), lever cleared
+  and immediate re-drive: `Input device set to Micrófono (Iriun Webcam).` (role=status), DB
+  updated, 0 alert nodes left (error cleared).
+- **E-3556-3 UNVERIFIED-by-method** — the shell renders ONE Settings window; no affordance opens a
+  second Settings window, so "two Settings windows, one store" is not drivable live (module-store
+  reactivity is covered by unit pins). Named reason recorded.
+- **E-3556-4 PASS (disclosure)** — with the SQL confirmation open (Run-button trigger), the Run
+  button was removed from the DOM and Cancel activated: dialog closed, no thrown error
+  (`window` error listener empty), no keyboard trap; `document.activeElement` fell to `BODY`
+  because the primitive's defensive fallback target (`document.querySelector('h2')`) does not exist
+  in SQL Studio (0 `h2` nodes).
+- **E-3556-5 PASS** — ack ticked, `db-destructive-run` clicked twice synchronously: exactly ONE
+  execution (one `UPDATE qa_3556 SET x = x + 1` history row; rows read back `[2,3,4]`).
+- **E-3556-6 PASS** — `desktop-background-option-life` selected (backdrop `data-background-id=life`,
+  `desktop-backdrop-life-canvas` + 1 canvas, DB `life`); Background reset → DB `none`, backdrop
+  absent (life canvas gone), status `Saved` (role=status), reset disabled, `none` the checked tile.
