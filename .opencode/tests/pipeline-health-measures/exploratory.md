@@ -104,11 +104,12 @@ cases.
 
 ## The token join and the export
 
-- **The `dispatch-<role>.json` root.** Point `FREDO_MOCK_STORE` at a fixture store and plant ONLY the
-  record (no `.opencode/tmp/<id>/dispatch-<role>.json`): the token figures must read `absent`, because
-  `dispatch_dir` is NOT redirected (`app/dispatch.rs:139-141`). Then plant the dispatch file and watch
-  the same read turn `present` — a fixture that only plants the record is a false negative, not a
-  finding.
+- **The dispatch-record root.** Point `FREDO_MOCK_STORE` at a fixture store and plant ONLY the
+  record (no dispatch file under `.opencode/tmp/<id>/` — the keyed
+  `dispatch-<role>.<stream>.json`, or a legacy role-keyed `dispatch-<role>.json` projecting
+  `stream = "default"`): the token figures must read `absent`, because `dispatch_dir` is NOT
+  redirected (`app/dispatch.rs:139-141`). Then plant the dispatch file and watch the same read turn
+  `present` — a fixture that only plants the record is a false negative, not a finding.
 - **Duplicate export rows for one session.** Two rows naming the same `session_id`: are they summed
   twice, or deduped? The contract sums "the export's per-session figures"; two rows for one session is
   a producer defect — record the reading and whether the population counts agree
