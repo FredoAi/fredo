@@ -35,15 +35,39 @@
  * section description line (`SettingsSectionHeader variant="description-only"`,
  * `appearance-section-description`), so Appearance reads `h2 → description →
  * h3` on the shared language with exactly one section-description line.
+ *
+ * Spec #3556 ST-4 (plan R-1.3 / R-1.4 / R-3.4):
+ *   - ONE `SettingsStatusRegion` (`desktop-background-status`) mounted from
+ *     first paint inside the group, after the defaults row, reporting the REAL
+ *     `SettingsWriteResult` — `Saving…` in flight, `Saved` on success,
+ *     `Couldn't save this setting: <error>` with `tone="alert"` on failure.
+ *   - the section reset row (`desktop-background-reset`, the LAST row of the
+ *     group, after the licence notice and the motion-status line) restores
+ *     `DEFAULT_BACKGROUND_ID` ('none') through `selectBackground`, disabled
+ *     while the selection already IS the default.
+ *   - every tile selection and the reset route through ONE `useSettingsWrite`
+ *     controller (`source` attributes the line to the initiating control); a
+ *     default reset is never a destructive action (no `confirmLabel`, no
+ *     `acknowledgeLabel`).
  */
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Box, Text } from '@chakra-ui/react';
 import { LuCheck } from 'react-icons/lu';
 import {
+  SettingsResetButton,
   SettingsSectionGroup,
   SettingsSectionHeader,
+  SettingsSettingRow,
 } from '../../../settings-app/components/SettingsSectionPrimitives';
+import { SettingsStatusRegion } from '../../../settings-app/components/SettingsSectionStates';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  settingsWriteErrorText,
+  useSettingsWrite,
+} from '../../../settings/useSettingsWrite';
+import type { SettingsWriteResult } from '../../../settings';
 import {
   BACKGROUND_DESCRIPTORS,
   LIFE_BACKGROUND,
@@ -51,7 +75,12 @@ import {
   getBackgroundDescriptor,
   type BackgroundId,
 } from './backgroundRegistry';
-import { hydrateBackground, selectBackground, useBackgroundId } from './backgroundStore';
+import {
+  DEFAULT_BACKGROUND_ID,
+  hydrateBackground,
+  selectBackground,
+  useBackgroundId,
+} from './backgroundStore';
 import { layerBoxStyle, useBackgroundMotion } from './backgroundMotion';
 import { LIFE_ATTRIBUTION } from './life/lifeConstants';
 import { LifeThumbnail } from './life/LifeThumbnail';
@@ -69,6 +98,16 @@ const LIFE_ATTRIBUTION_ID = 'desktop-background-life-attribution';
 
 /** The Life tile's accessible description (its NAME stays `Life`). */
 const LIFE_DESCRIPTION = "Living Conway's Game of Life";
+
+/** The section reset row's label (visible + accessible name of the trigger). */
+const BACKGROUND_RESET_LABEL = 'Reset Desktop Background to None';
+
+/** The defaults row's copy (Copy appendix, verbatim). */
+const BACKGROUND_RESET_ROW_LABEL = 'Desktop Background defaults';
+const BACKGROUND_RESET_ROW_DESCRIPTION = 'Restore the desktop background to its default (None).';
+
+/** Names Block: the two controls that issue a background write (line attribution). */
+type BackgroundWriteSource = 'backgroundSelect' | 'backgroundReset';
 
 /**
  * Number of rendered grid columns, measured from the live layout (the grid is
@@ -90,6 +129,9 @@ export const BackgroundSettings: React.FC = () => {
   const backgroundId = useBackgroundId();
   const motion = useBackgroundMotion();
   const tileRefs = useRef<Array<HTMLElement | null>>([]);
+  // ONE controller for the whole section: every tile write and the section
+  // reset settle into the same status region (R-3.4).
+  const { status, error, source, run } = useSettingsWrite();
 
   // Restore the persisted selection at first consumer mount. Idempotent (runs
   // once module-wide) and dirty-guarded — a late hydration read can never
@@ -98,9 +140,28 @@ export const BackgroundSettings: React.FC = () => {
     void hydrateBackground();
   }, []);
 
-  const select = useCallback((id: BackgroundId): void => {
-    void selectBackground(id);
-  }, []);
+  /**
+   * Run ONE background write through the shared controller. `run` never
+   * rejects; the write itself moves the module store synchronously inside
+   * `selectBackground`, so the selected tile still repaints on the same tick.
+   */
+  const runBackground = useCallback(
+    (write: () => Promise<SettingsWriteResult>, writeSource: BackgroundWriteSource): void => {
+      void run(write, writeSource);
+    },
+    [run],
+  );
+
+  const select = useCallback(
+    (id: BackgroundId): void => {
+      runBackground(() => selectBackground(id), 'backgroundSelect');
+    },
+    [runBackground],
+  );
+
+  const handleReset = useCallback((): void => {
+    runBackground(() => selectBackground(DEFAULT_BACKGROUND_ID), 'backgroundReset');
+  }, [runBackground]);
 
   const moveFocusAndSelect = useCallback(
     (index: number): void => {
@@ -144,6 +205,34 @@ export const BackgroundSettings: React.FC = () => {
     },
     [moveFocusAndSelect],
   );
+
+  // Settled-outcome copy on the ONE section status region (R-3.4): `Saving…`
+  // in flight, `Saved` on success, `Couldn't save this setting: <error>`
+  // verbatim with `tone="alert"` on failure. A later success clears the prior
+  // error because the controller replaces the whole state on every settle.
+  const regionMessage =
+    status === 'error' && error !== null
+      ? settingsWriteErrorText(error)
+      : status === 'saving'
+        ? SETTINGS_SAVING_FEEDBACK
+        : status === 'saved'
+          ? SETTINGS_SAVED_FEEDBACK
+          : null;
+  const regionTone = status === 'error' ? 'alert' : 'status';
+
+  // The reset row's own feedback / error slot (attributed to the reset write —
+  // a faster tile write in flight must not paint this row's line).
+  const resetFeedback =
+    source === 'backgroundReset' && status === 'saving'
+      ? SETTINGS_SAVING_FEEDBACK
+      : source === 'backgroundReset' && status === 'saved'
+        ? SETTINGS_SAVED_FEEDBACK
+        : undefined;
+  const resetError =
+    source === 'backgroundReset' && status === 'error' && error !== null
+      ? settingsWriteErrorText(error)
+      : undefined;
+  const resetDisabled = backgroundId === DEFAULT_BACKGROUND_ID;
 
   return (
     <Box p={6}>
@@ -289,6 +378,34 @@ export const BackgroundSettings: React.FC = () => {
         >
           {motion === 'animated' ? 'Motion: on' : 'Motion: off (system reduced motion)'}
         </Text>
+        {/* Spec #3556 ST-4 (R-1.3): the section reset row — the LAST row of the
+            group, after the licence notice and the motion-status line. The
+            background is a single-setting section, so this ONE reset row is both
+            its per-control and its section-level reset. Never a destructive
+            action: no `confirmLabel`, no `acknowledgeLabel`. */}
+        <SettingsSettingRow
+          label={BACKGROUND_RESET_ROW_LABEL}
+          description={BACKGROUND_RESET_ROW_DESCRIPTION}
+          feedback={resetFeedback}
+          error={resetError}
+          feedbackTestId="desktop-background-reset-feedback"
+          errorTestId="desktop-background-reset-error"
+        >
+          <SettingsResetButton
+            variant="text"
+            label={BACKGROUND_RESET_LABEL}
+            testId="desktop-background-reset"
+            disabled={resetDisabled}
+            onReset={handleReset}
+          />
+        </SettingsSettingRow>
+        {/* Spec #3556 ST-4 (R-3.4): the ONE section status region — mounted from
+            first paint (empty before any write), never unmounted. */}
+        <SettingsStatusRegion
+          testId="desktop-background-status"
+          message={regionMessage}
+          tone={regionTone}
+        />
       </SettingsSectionGroup>
     </Box>
   );
