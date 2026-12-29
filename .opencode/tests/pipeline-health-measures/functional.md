@@ -469,8 +469,10 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
 > `Invoke-MockHealthStore <store> @("--action","families",...)`. The `--token-export` INPUT files
 > are **committed** under `fixtures/` beside this file (`fixtures/README.md` states the session-id
 > contract). **`FREDO_MOCK_STORE` does NOT redirect `.opencode/tmp/<id>/`** — the token join reads
-> a member's `dispatch-<role>.json` from the REAL scratch path (`app/dispatch.rs:139-141`), so a
-> fixture that plants no dispatch file reads zero attributed sessions.
+> a member's dispatch record from the REAL scratch path (`app/dispatch.rs:139-141`) — at
+> `dispatch-<role>.<stream>.json` (Spec #3613), or a legacy role-keyed `dispatch-<role>.json`
+> projecting `stream = "default"` — so a fixture that plants no dispatch file reads zero attributed
+> sessions.
 
 > **Evidence classes (G-583).** `seam` = a committed in-repo fixture through a committed seam (the
 > mock record + the committed export files; production supplies the event record and the export);
