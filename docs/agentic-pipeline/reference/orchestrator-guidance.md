@@ -491,7 +491,11 @@ brief instead: a round-suffixed flush draft the `implementation → testing` flu
 non-flush-claimed body file posted through `comment` (never both channels). Also check the round's
 `dev-verify` evidence actually reached the timeline before evaluating the exit; the machine lever
 (round-aware idempotency, consume-on-`comment`, never delete a skipped draft) is M-DEVVERIFY-CONSUME
-in the `#3507` batch note (still unlanded).
+in the `#3507` batch note (still unlanded). A developer brief must not spell a `comment` command for
+a `dev-verify-*.md` draft — let the `implementation → testing` flush publish it (the developer
+guidance says the same) — and any literal `comment` command for that path carries `--prefix Status`,
+because the prefix gate is unchanged and the filename only selects the header (#3548: ST-2 and ST-3
+each hit `ERROR: comment requires --prefix`).
 
 **Evidence ordering and channel (G-357, G-569, G-572, G-180).** Take the span receipt BEFORE the
 screenshots — a session that dies between the two leaves unusable images and none of the gate's
