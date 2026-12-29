@@ -324,6 +324,25 @@ a value only the instance under test could have produced. Where the property is 
 a construction proof: an empty diff over the named sources with a command control that does read
 non-empty establishes it more strongly than a second live world the one-root lease makes unobtainable.
 
+**Command provenance (G-687).** A structural row's command has two properties its prose never shows.
+First, quote it from the CI workflow that judges the round: the gate's own clippy invocation and its
+own test-runner invocation, with the profile and flags that file names, because a neighbouring
+spelling can be red at the base tree for reasons the slice did not cause — a lint sweep that widens
+the target set picks up pre-existing findings in untouched test modules, and a runner that executes
+the whole suite in one process trips module-level singletons and sibling races that a
+process-per-test runner does not. A red from such a proxy cannot be attributed to the change, and a
+green claim about it answers the wrong question (#3551: the widened lint sweep measured 44 base
+lints and the one-process runner 9 base failures, none in the landing set, while the gate's own
+nextest invocation passed 2561 tests on the same commit). Second, check the command against the
+committed wrapper's own source before the row binds: the exit-code wrapper writes the caller's text
+verbatim and appends a pipeline operator to its LAST statement, so a compound PowerShell statement
+handed to it directly becomes a syntax error and the leg cannot run at all. The form the transport
+accepts nests the statement in a separate PowerShell invocation inside the wrapper's command
+argument (escape a space or literal parenthesis in the inner pattern), and a deliberately
+non-matching pattern beside it proves the leg returns the failure code. When the plan's spelling is
+corrected in the round, re-cut the durable suite's copy in the same edit — a corrected plan beside a
+stale mirror teaches the old spelling back (G-554).
+
 **Geometry (G-476).** Establish that two surfaces can be co-present in the shipped architecture before
 placing one over the other; two surfaces in different webview contexts can never be composited. When
 the product refuses a tier, the observable is the refusal — the typed refusal with its copy plus the

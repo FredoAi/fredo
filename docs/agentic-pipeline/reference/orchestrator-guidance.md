@@ -318,7 +318,13 @@ and whether the row needs a second concurrent instance of a single-tenant resour
 override's precedence from the resolver, never from the prose. Re-derive every literal constant from
 source — an inherited number is not a validated constant — and re-derive any numeric bound against the
 box model the plan itself mandates. For a negative leg, walk from the fixture write to the asserting
-read and name every step that can recreate the path.
+read and name every step that can recreate the path. Read a structural row's command at both ends of
+its commute as well (G-687): the gate's own invocation quoted from the CI workflow rather than a
+nearby spelling whose base-tree red belongs to untouched modules or to a runner's process model, and
+the committed wrapper's own source, which shows whether the row's text can be executed through its
+verbatim transport at all. A wrapper that adds an operator to the caller's last statement cannot
+carry a compound statement, so recut that row to the nested form its transport accepts, place a
+non-vacuity control beside it, and re-cut the durable suite's copy in the same edit.
 
 **A brief authorizes the governed fresh boot its relaunch rows need (G-655).** When a plan row's
 clause is that a choice survives a relaunch, or that a persisted document is read fail-closed after a
