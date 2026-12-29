@@ -825,6 +825,15 @@ count in the same commit; the design record must not claim a reused control auth
 recipe's slot map is read (#3581: the dialog recipe animates content and backdrop; the backdrop slot carried no
 suppression until the planning cross-review folded it in).
 
+**Close-path focus rows over an animated dialog (G-686).** A row whose pass criterion is that focus
+returns to the trigger on every close path is scored on the settled active element read AFTER the dialog
+has detached — not at a short fixed interval while an exit animation may still be running — and it keeps
+the fail-if that focus landing on the document body after close fails. A committed unit pin only stands
+for that row when it models the exit-presence delay (the dialog stays mounted after the close until the
+test releases it); a test environment that unmounts the dialog synchronously is green on the defect tree,
+so the live read remains the receipt (#3556 rounds 1–3: the close-path focus row failed live twice while
+the round-2 unit pins were green).
+
 **Fixture text extraction and mirror placement.** A row expecting a sentence text beside a named child element states
 which node's text it reads — an element's whole text content includes its child elements' text, so read the sentence
 node, not the element's whole text (#3504: a fixture's note-text helper included the mono code child while the row
