@@ -21,6 +21,14 @@
 
 ## Software Architect
 
+> **Planning-exit checks:** dispatcher-run. The read-only planning-exit checks (`check-plan-drivability.ps1`,
+> which composes `check-ui-surface-declared.ps1`, `check-a11y-rows-declared.ps1` and
+> `check-recorded-metric-cochange.ps1`) and `test-scripts.ps1` are not in the three planning roles'
+> sandboxes (`docs/agentic-pipeline/permissions.md`). The Orchestrator (the dispatcher) runs
+> `powershell -NoProfile -File .opencode/scripts/check-plan-drivability.ps1 -Issue <N>` at the planning exit,
+> and its run is the FIRST executed reading — so write every harness-dependent plan claim in the
+> dispatcher-runs form naming the check, never as UNVERIFIED-at-planning.
+
 ### Triage Census (the cheap band — written FIRST, before any modelling)
 
 - **Triage total:** <N> story points (mechanical surface count — NOT the recorded spec size)
