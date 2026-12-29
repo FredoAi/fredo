@@ -82,22 +82,27 @@ plan's row text for REQ-1d and REQ-2d is superseded by the re-cut durable rows b
   absent (exit 2, `recorded playbook is absent from disk`). Both are FAIL-CLOSED (2),
   never a green: an instrument that cannot judge is not a finding.
 
-- [ ] F-5 (REQ-1d) **seam.** `$MeasuredAt` names a commit that PREDATES the commit
-  carrying the table (G-606), and the governed playbooks are byte-identical between
-  that commit and the tested tip.
+- [ ] F-5 (REQ-1d, **RE-CUT by Spec #3613**) **seam.** The `$MeasuredAt` documented rule is ONE
+  sentence: the stamp names the last commit whose measured files were byte-identical to the
+  table that PRECEDED the landing (the carrying commit's immediate predecessor); the carrying
+  commit is its successor; the empty-diff receipt holds only when the landing touches no
+  measured file.
   Legs: (a) CHECK 5/11 asserts the stamp is a full 40-hex sha and is NOT the
   pre-#3415 stamp `4004fd1e2e938a39da12304bbb0457254cb5a109` - a re-cut that forgets
-  to re-stamp reads exactly that value; (b) the tester runs
-  `git diff --stat <stamp> HEAD -- docs/agentic-pipeline/playbooks` and requires EMPTY
-  output (the empty diff is the receipt); (c) **command control:** the same form over a
+  to re-stamp reads exactly that value; (b) the receipt for a landing that touches NO measured
+  file is the empty diff - `git diff --stat <stamp> HEAD -- docs/agentic-pipeline/playbooks`
+  prints nothing; for an unsplittable same-commit co-change the receipt is the PREDECESSOR
+  relation, not an empty diff (legs (d1)/(d2): the carrying commit `<C>` carries the stamp
+  `<S>`, and `<S>`'s measured files are byte-identical to the table at `<C>`'s immediate
+  predecessor); (c) **command control:** the same form over a
   path the re-cut DID touch - `git diff --stat <stamp> HEAD --
   .opencode/scripts/check-playbook-ceilings.ps1` - must be NON-empty, proving the
   command is aimed and can print; (d) **the carriage relation (G-606 guardrails 1-3,
   resolved by the `### G-606` record id in `references.md`, never by a line address - the store
   grows on every curation pass, so a line citation expires), which is what R-1b actually
-  requires:** `S` := the value at
-  `.opencode/scripts/check-playbook-ceilings.ps1:66` (40 hex;
-  `b73eff2d0c9487a1318382c141412ae2f2072671` at this tree).
+  requires:** `S` := the `$MeasuredAt` literal read from
+  `.opencode/scripts/check-playbook-ceilings.ps1` (40 hex;
+  `b73eff2d0c9487a1318382c141412ae2f2072671` at this tree) - the symbol, not a line address.
   **(d1)** at the stamp, the table does not name itself: `git show
   <S>:.opencode/scripts/check-playbook-ceilings.ps1` must carry `$MeasuredAt = '<E>'`
   with `E != S` (and `E` not the pre-#3415 stamp `4004fd1e...`). Expected at this tree:
