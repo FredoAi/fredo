@@ -6091,6 +6091,165 @@ Test-Script "C-13/AC4: the families verb's emitted leaves are ordered set-equal 
 }
 
 # ============================================================================
+# #3614 ST-2 / AC1 -- the committed families fixture driver and its drift refusal.
+#
+# One committed driver replaces the durable suite's per-round ad-hoc probe
+# (.opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1). The fixture-id
+# namespace is the SHIPPED builder's 936xxx allocation (New-MockHealthFamilyStore, above):
+# this pin asserts SET equality of (builder ids/sessions) == (driver constants) ==
+# (committed export fixtures' matched session ids) == (fixtures/README.md table ids), then
+# runs the driver -Action SelfTest. A drift is REFUSED, never absorbed (G-476/G-516).
+# REDDENING CONTROL: a scratch copy of the driver with ONE id mutated must exit non-zero and
+# print DRIFT: naming the mismatched id, AND this pin's own set-equality must redden on the
+# mutated driver text -- a pin that cannot fail is a plan defect.
+Test-Script "families fixture: committed driver ids/sessions equal the shipped builder and the committed export fixtures (drift refused)" {
+  $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $driverRel = ".opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1"
+  $driverPath = Join-Path $repoRoot $driverRel
+  $fixturesDir = Join-Path $repoRoot ".opencode\tests\pipeline-health-measures\fixtures"
+
+  function Get-FamPinQuotedList([string]$Text, [string]$Pattern, [string]$Label) {
+    $m = [regex]::Match($Text, $Pattern)
+    if (-not $m.Success) { throw "could not read $Label (pattern $Pattern) - the pin would compare an empty set" }
+    $vals = @([regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+    if ($vals.Count -eq 0) { throw "read zero values for $Label - an empty set is a vacuous comparison (G-524)" }
+    return @($vals | Sort-Object -Unique)
+  }
+  function Get-FamPinSetDiff([string[]]$Left, [string[]]$Right) {
+    $l = @($Left | Sort-Object -Unique)
+    $r = @($Right | Sort-Object -Unique)
+    $onlyL = @($l | Where-Object { $r -notcontains $_ })
+    $onlyR = @($r | Where-Object { $l -notcontains $_ })
+    return @{ Ok = ($onlyL.Count -eq 0 -and $onlyR.Count -eq 0); OnlyLeft = $onlyL; OnlyRight = $onlyR; Left = $l; Right = $r }
+  }
+  function Get-FamPinJsonRows([string]$Raw) {
+    $parsed = $Raw | ConvertFrom-Json
+    $rows = @()
+    foreach ($item in $parsed) { $rows += $item }
+    return $rows
+  }
+
+  if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) { throw "the committed families fixture driver is absent: $driverRel" }
+  $driverSrc = [System.IO.File]::ReadAllText($driverPath, [System.Text.Encoding]::UTF8)
+  $testSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot ".opencode\scripts\test-scripts.ps1"), [System.Text.Encoding]::UTF8)
+  $readmeSrc = [System.IO.File]::ReadAllText((Join-Path $fixturesDir "README.md"), [System.Text.Encoding]::UTF8)
+
+  # THE AUTHORITY: the shipped builder New-MockHealthFamilyStore (test-scripts.ps1:5806-5841).
+  $bm = [regex]::Match($testSrc, '(?s)function\s+New-MockHealthFamilyStore\s*\{.*?\n\}')
+  if (-not $bm.Success) { throw "New-MockHealthFamilyStore was not found in test-scripts.ps1 - the namespace authority is absent" }
+  $body = $bm.Value
+  $builderIds = @([regex]::Matches($body, 'Add-MockHealthLog\s+\$store\s+"(\d+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  $builderDispatchIds = @([regex]::Matches($body, '\bid\s*=\s*"(\d+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  $builderSessions = @([regex]::Matches($body, 'session\s*=\s*"(ses_[^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  $builderExportSessions = @([regex]::Matches($body, '"session_id":"(ses_[^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  if ($builderIds.Count -lt 2) { throw "the shipped builder yielded only $($builderIds.Count) id(s) - the extraction is not the population it claims (G-524)" }
+  if ($builderSessions.Count -lt 2) { throw "the shipped builder yielded only $($builderSessions.Count) session id(s) - the extraction is not the population it claims (G-524)" }
+
+  # The DRIVER's declared base constants, the README table, and the committed export fixtures.
+  $driverIds = Get-FamPinQuotedList $driverSrc '\$script:FamIds\s*=\s*@\(([^)]*)\)' "the driver's base id constants"
+  $driverSessions = Get-FamPinQuotedList $driverSrc '\$script:FamSessions\s*=\s*@\(([^)]*)\)' "the driver's base session constants"
+
+  $readmeIds = @()
+  $readmeSessions = @()
+  foreach ($line in @($readmeSrc -split "`r?`n")) {
+    $lm = [regex]::Match($line, '^\|\s*(\d{6})\s*\|.*?(ses_[A-Za-z0-9_]+)')
+    if ($lm.Success) { $readmeIds += $lm.Groups[1].Value; $readmeSessions += $lm.Groups[2].Value }
+  }
+  $readmeIds = @($readmeIds | Sort-Object -Unique)
+  $readmeSessions = @($readmeSessions | Sort-Object -Unique)
+  if ($readmeIds.Count -eq 0 -or $readmeSessions.Count -eq 0) { throw "the fixtures/README.md table yielded zero fixture ids/sessions - the pin would compare an empty set" }
+
+  $matchedRows = Get-FamPinJsonRows ([System.IO.File]::ReadAllText((Join-Path $fixturesDir "families-export-matched.json"), [System.Text.Encoding]::UTF8))
+  $unreadableRows = Get-FamPinJsonRows ([System.IO.File]::ReadAllText((Join-Path $fixturesDir "families-export-unreadable-row.json"), [System.Text.Encoding]::UTF8))
+  $objectRoot = [System.IO.File]::ReadAllText((Join-Path $fixturesDir "families-export-object.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+  $matchedSessions = @($matchedRows | ForEach-Object { [string]$_.session_id } | Where-Object { $_ -ne "" } | Sort-Object -Unique)
+  $unreadableSessions = @($unreadableRows | ForEach-Object { [string]$_.session_id } | Where-Object { $_ -ne "" } | Sort-Object -Unique)
+  $objectSessions = @()
+  foreach ($orow in $objectRoot.rows) { $osid = [string]$orow.session_id; if ($osid -ne "") { $objectSessions += $osid } }
+  $objectSessions = @($objectSessions | Sort-Object -Unique)
+  if ($matchedSessions.Count -eq 0 -or $unreadableSessions.Count -eq 0 -or $objectSessions.Count -eq 0) { throw "a committed export fixture yielded zero session ids - the pin would compare an empty set" }
+
+  # The matched session ids ACROSS the committed export fixtures: each fixture row whose
+  # session id is one of the driver's base sessions. This SET must equal the driver constants.
+  $fixtureMatchedUnion = @()
+  foreach ($sid in @($matchedSessions + $unreadableSessions + $objectSessions)) {
+    if ($driverSessions -contains $sid) { $fixtureMatchedUnion += $sid }
+  }
+  $fixtureMatchedUnion = @($fixtureMatchedUnion | Sort-Object -Unique)
+  $om = [regex]::Match($driverSrc, '\$script:FamOutside\s*=\s*"([^"]+)"')
+  if (-not $om.Success) { throw "could not read the driver's outside-row session constant (`$script:FamOutside)" }
+  $driverOutside = $om.Groups[1].Value
+  $outsideInMatched = @($matchedSessions | Where-Object { $driverSessions -notcontains $_ })
+
+  $drifts = @()
+  foreach ($pair in @(
+    @{ Label = "builder Add-MockHealthLog ids vs driver constants"; L = $builderIds; R = $driverIds },
+    @{ Label = "builder dispatch-table ids vs builder Add-MockHealthLog ids"; L = $builderIds; R = $builderDispatchIds },
+    @{ Label = "builder sessions vs driver constants"; L = $builderSessions; R = $driverSessions },
+    @{ Label = "README table ids vs builder ids"; L = $builderIds; R = $readmeIds },
+    @{ Label = "README table sessions vs builder sessions"; L = $builderSessions; R = $readmeSessions },
+    @{ Label = "committed matched-export session ids vs builder export rows"; L = $builderExportSessions; R = $matchedSessions },
+    @{ Label = "committed export fixtures' matched session ids vs driver constants"; L = $driverSessions; R = $fixtureMatchedUnion }
+  )) {
+    $d = Get-FamPinSetDiff $pair.L $pair.R
+    if (-not $d.Ok) { $drifts += ("DRIFT: " + $pair.Label + " disagree: only-left=[" + ($d.OnlyLeft -join ",") + "] only-right=[" + ($d.OnlyRight -join ",") + "]") }
+  }
+  if ($outsideInMatched.Count -ne 1 -or $outsideInMatched[0] -ne $driverOutside) {
+    $drifts += ("DRIFT: the matched-export fixture's outside row [" + ($outsideInMatched -join ",") + "] is not the driver's outside constant '" + $driverOutside + "'")
+  }
+  if ($unreadableSessions.Count -ne 1 -or ($driverSessions -notcontains $unreadableSessions[0])) {
+    $drifts += ("DRIFT: the unreadable-row export fixture's matched session id [" + ($unreadableSessions -join ",") + "] is not one of the driver's base sessions [" + ($driverSessions -join ",") + "]")
+  }
+  if ($objectSessions.Count -ne 1 -or ($driverSessions -notcontains $objectSessions[0])) {
+    $drifts += ("DRIFT: the object-shaped export fixture's session id [" + ($objectSessions -join ",") + "] is not one of the driver's base sessions [" + ($driverSessions -join ",") + "]")
+  }
+  if ($drifts.Count -gt 0) { throw ($drifts -join " ; ") }
+
+  # The driver's own hermetic self-test: SELFTEST: PASS and both roots swept.
+  $out = & powershell -NoProfile -File $driverPath -Action SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $outText = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "the committed families fixture driver -Action SelfTest exited $code (expected 0): $outText" }
+  if ($outText -notmatch "SELFTEST: PASS") { throw "the driver -Action SelfTest exited 0 but printed no SELFTEST: PASS line: $outText" }
+  foreach ($dirId in $driverIds) {
+    $leftDir = Join-Path $repoRoot (".opencode\tmp\" + $dirId)
+    if (Test-Path -LiteralPath $leftDir) { throw "the driver -Action SelfTest left a dispatch dir behind: $leftDir" }
+  }
+
+  # REDDENING CONTROL: mutate ONE base id in a scratch copy of the driver; the driver's drift
+  # refusal must fire naming DRIFT: and the mutated id, and this pin's set-equality must redden.
+  $scratchRoot = Join-Path $repoRoot (".opencode\tmp\families-pin-" + [Guid]::NewGuid().ToString("N"))
+  try {
+    New-Item -ItemType Directory -Path $scratchRoot -Force | Out-Null
+    $oldId = $driverIds[0]
+    $newId = "900001"
+    $mutatedSrc = $driverSrc.Replace('"' + $oldId + '"', '"' + $newId + '"')
+    if ($mutatedSrc -eq $driverSrc) { throw "the reddening mutation replaced nothing - the control is vacuous" }
+    $scratchDriver = Join-Path $scratchRoot "families-fixture-drift.ps1"
+    [System.IO.File]::WriteAllText($scratchDriver, $mutatedSrc, [System.Text.UTF8Encoding]::new($false))
+    $mout = & powershell -NoProfile -File $scratchDriver -Action SelfTest 2>&1
+    $mcode = $LASTEXITCODE
+    $mtext = if ($mout -is [array]) { $mout -join "`n" } else { "$mout" }
+    if ($mcode -eq 0) { throw "REDDENING CONTROL: a driver copy with id $oldId mutated to $newId still exited 0 - the drift refusal is not reachable" }
+    if ($mtext -notmatch "DRIFT:") { throw "REDDENING CONTROL: the mutated driver exited $mcode but did not name DRIFT: $mtext" }
+    if ($mtext -notmatch [regex]::Escape($newId)) { throw "REDDENING CONTROL: the DRIFT: refusal does not name the mutated id $newId`: $mtext" }
+    $mutIds = Get-FamPinQuotedList $mutatedSrc '\$script:FamIds\s*=\s*@\(([^)]*)\)' "the mutated driver's base id constants"
+    $md = Get-FamPinSetDiff $builderIds $mutIds
+    if ($md.Ok) { throw "REDDENING CONTROL: the pin's set-equality did NOT redden on the mutated driver constants [$($mutIds -join ',')]" }
+  } finally {
+    Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue
+    # The reddening control's child intentionally exits 1; clear the native exit code so
+    # Test-Script reads THIS pin's own status, not the expected-refusal child's.
+    $global:LASTEXITCODE = 0
+  }
+
+  Write-Host ("    set-equality: builder ids [" + ($builderIds -join ",") + "] == driver constants [" + ($driverIds -join ",") + "] == README table ids [" + ($readmeIds -join ",") + "]")
+  Write-Host ("    set-equality: builder sessions [" + ($builderSessions -join ",") + "] == driver constants [" + ($driverSessions -join ",") + "] == README table sessions [" + ($readmeSessions -join ",") + "] == committed export fixtures' matched session ids [" + ($fixtureMatchedUnion -join ",") + "] (matched-export fixture sessions [" + ($matchedSessions -join ",") + "], outside row '" + $driverOutside + "')")
+  Write-Host ("    driver -Action SelfTest SELFTEST: PASS; reddening control (" + $driverIds[0] + " -> " + $newId + ") -> DRIFT:")
+  return "families fixture drift pin: builder ids/sessions == driver constants == export fixtures == README table; driver SelfTest SELFTEST: PASS; reddening control ($oldId -> $newId) -> DRIFT:"
+}
+
+# ============================================================================
 # #3593 ST-5 -- the machine-computed `## Final Status` KPI block.
 #
 # The DEVELOPER owns these PINS (`qa-expert`'s block denies `edit *` and grants no

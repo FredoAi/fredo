@@ -310,6 +310,44 @@ fail-closed error (the exclusion is a POSITIVE presence check, not a subtraction
   reaches it through
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-playbook-ceilings.ps1"`.
 
+## 9. Families fixture driver
+
+```
+powershell -File .opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1 `
+    -Action <Run|Up|Down|SelfTest> [-World <base|extended|one>] [-Issue <N>] [-All] [-Json] `
+    [-TokenExport <repo-relative path>] [-StoreDir <path>]
+```
+
+The committed driver for the `families` fixture world (Spec #3614 AC1) — no per-round
+ad-hoc probe is needed. It lives under `.opencode/tests/pipeline-health-measures/fixtures/`
+and plants BOTH roots the token join reads: the record JSONL under a throwaway
+`FREDO_MOCK_STORE` store and the dispatch records under `<root>/.opencode/tmp/936001/` and
+`936002/`, plus `<store>/families-export.json`; invokes the shipped read with CWD at the
+repo/worktree root; prints the output plus `EXITCODE=<n>`; and sweeps the store and both
+dispatch dirs in `finally`.
+
+- **Actions:** `Run` (default) plants, runs the read and prints `EXITCODE=<n>`;
+  `Up` plants only and prints `STORE=`, `EXPORT=`, `DISPATCH_DIRS=`, `FREDO_MOCK_STORE=`;
+  `Down -StoreDir <path>` sweeps the store and both dispatch dirs; `SelfTest` is hermetic.
+- **Worlds:** `base` (default) = `936001`/`936002`, sessions `ses_fam_936001`/`ses_fam_936002`
+  (the two-slice `revises:#936001` family); `extended` = `936301-936303`, `936310-936311`,
+  `936320`, `936330`, `936340` (dangling -> `936399`), `936401-936403`, `936411-936412`;
+  `one` = `936421`. `extended` and `one` are record-only (NO dispatch dirs).
+- **Namespace rule and drift refusal:** every family fixture id/session is the shipped
+  builder's `936xxx` allocation (`New-MockHealthFamilyStore`,
+  `.opencode/scripts/test-scripts.ps1:5806-5841`). `-Action SelfTest` prints `SELFTEST: PASS`
+  (exit 0) and refuses a mismatch with `DRIFT: <detail>` (exit 1) when its ids/sessions
+  disagree with that builder or with the committed export fixtures' matched session ids — a
+  drift is refused, not absorbed. Exit 2 = the driver could not run (a missing dependency, or
+  a pre-existing dispatch dir — named, never clobbered).
+- **Never concurrent with the harness:** `.opencode/scripts/test-scripts.ps1` takes a RUN
+  LOCK and its C-13 builder plants the same `.opencode/tmp/936001`/`936002` dirs; the driver
+  refuses if either exists.
+- **Reachability:** the tester and the qa-expert hold `powershell -File .opencode/tests/*`
+  (direct); the developer (and the other `run-exitcode.ps1 -Command` holders) reach it with
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1 -Action SelfTest"`.
+  No permission change is owed (`opencode.json` is unchanged).
+
 ## Notes
 
 - Every script here is read-only — it never writes to the repo, the event log, or GitHub.- After editing either script, run `-SelfTest` and then the pipeline harness

@@ -23,12 +23,16 @@ Plan mapping: **F-1 ↔ R-1.1**, **F-2 ↔ R-1.2**, **F-3 ↔ R-1.3**, **F-4 ↔
 > `1815542801bef59673dc17a6151feeb865750a87`, provisional). Re-read the folder before promotion; a
 > collision is re-cut then, never appended beside.
 
-> **Fixtures are committed-helper built, never hand-authored.** Store fixtures come from the
-> committed helpers in `.opencode/scripts/test-scripts.ps1:3367-3458` (`New-MockHealthStore` /
-> `Add-MockHealthLog` / `New-MockHealthEvent` / `Get-MockHealthTs` / `Invoke-MockHealthStore` /
-> `ConvertFrom-MockHealthJson`) under `FREDO_MOCK_STORE`; fixture issue ids are `>= 900000` where
-> ids `0`/`633` would be excluded by name. Hidden-dir reads use exact paths or directory listings
-> (G-024).
+> **Fixtures are committed-helper built, never hand-authored.** Family fixture worlds are driven by
+> the committed driver `.opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1`
+> (`-Action Run|Up|Down|SelfTest`, `-World base|extended|one`), itself built on the committed
+> helpers in `.opencode/scripts/test-scripts.ps1:3937-4037` (`Get-MockHealthTs` /
+> `New-MockHealthEvent` / `New-MockHealthStore` / `Add-MockHealthLog` / `Invoke-MockHealthStore` /
+> `ConvertFrom-MockHealthJson`) under `FREDO_MOCK_STORE`; the fixture-id namespace for the family
+> fixtures is the shipped builder's `936xxx` allocation (`New-MockHealthFamilyStore`,
+> `test-scripts.ps1:5806-5841`; a drift is refused by the driver `-Action SelfTest`). Health-store
+> fixture issue ids sit in the harness's reserved high range where ids `0`/`633` would be excluded
+> by name. Hidden-dir reads use exact paths or directory listings (G-024).
 
 > **Evidence classes (G-583).** `seam` = harness fixture through a committed seam (production
 > supplies the event record); `structural` = committed doc/census/diff read; `live` = the shipped
@@ -463,13 +467,15 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
 > `## Tests Runs` verdict. A pin's word `PASS` alone is not a reading.
 
 > **Fixtures (G-172/G-414).** The RECORD fixtures come from the committed mock-store helpers in
-> `.opencode/scripts/test-scripts.ps1` (`New-MockHealthEvent` `:3624`, `New-MockHealthStore`
-> `:3657`, `Add-MockHealthLog` `:3663`, `Invoke-MockHealthStore` `:3679`,
-> `ConvertFrom-MockHealthJson` `:3706`) under `FREDO_MOCK_STORE`, driven by hand through
-> `Invoke-MockHealthStore <store> @("--action","families",...)`. The `--token-export` INPUT files
-> are **committed** under `fixtures/` beside this file (`fixtures/README.md` states the session-id
-> contract). **`FREDO_MOCK_STORE` does NOT redirect `.opencode/tmp/<id>/`** — the token join reads
-> a member's dispatch record from the REAL scratch path (`app/dispatch.rs:139-141`) — at
+> `.opencode/scripts/test-scripts.ps1` (`New-MockHealthEvent` `:3943`, `New-MockHealthStore`
+> `:3976`, `Add-MockHealthLog` `:3982`, `Invoke-MockHealthStore` `:3998`,
+> `ConvertFrom-MockHealthJson` `:4025`) under `FREDO_MOCK_STORE`; the family fixture worlds are
+> driven by the committed driver
+> `.opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1` (`-Action Run -World
+> base|extended|one ...`, `-Action SelfTest`). The `--token-export` INPUT files are **committed**
+> under `fixtures/` beside this file (`fixtures/README.md` states the session-id contract).
+> **`FREDO_MOCK_STORE` does NOT redirect `.opencode/tmp/<id>/`** — the token join reads a
+> member's dispatch record from the REAL scratch path (`app/dispatch.rs:200-202`) — at
 > `dispatch-<role>.<stream>.json` (Spec #3613), or a legacy role-keyed `dispatch-<role>.json`
 > projecting `stream = "default"` — so a fixture that plants no dispatch file reads zero attributed
 > sessions.
@@ -486,8 +492,9 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
 ---
 
 - [ ] **F-29 (R-1.1 — the JSON contract: the row key set, the 8-key `tokens` object, the population block).**
-  **Steps:** on the ST-3 join-fixture store (`families-base`), run
-  `--action families --json`; flatten `families[0]`, `families[0].tokens` and `population`.
+  **Steps:** on the committed driver's base world (`powershell -File
+  .opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1 -Action Run -World base
+  -Json`), flatten `families[0]`, `families[0].tokens` and `population`.
   **Expected:** `families[0]`'s key set is **exactly** the 13 published row keys —
   `family, join, labels, members, pipeline_active_hrs, pipeline_active_state, slices,
   story_points_provenance, story_points_total, sized_slices, tokens, wall_clock_hrs,
@@ -510,8 +517,9 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   flattened key sequences + the comparator's `Ok`.
 
 - [ ] **F-30 (R-1.1 — the human rendering and the one-binding meaning literals).**
-  **Steps:** on the live real record (and the `families-base` fixture), run `--action families` and
-  `--action families --json`; read every human line and each `population.*_meaning` leaf.
+  **Steps:** on the live real record (and the committed driver's base world,
+  `families-fixture.ps1 -Action Run -World base`), read every human line and each
+  `population.*_meaning` leaf.
   **Expected:** the human block carries `=== Feature families ===` then the six header lines
   `Population: <slices> spec issues over <family_rows> families (<unlinked_rows> unlinked) [record:
   .opencode/state/issues/*.jsonl]`, `Join: <JOIN_RULE>`, `Wall-clock: <WALL_CLOCK_MEANING>`,
@@ -568,22 +576,25 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   the harness `C-1..C-6` result lines.
 
 - [ ] **F-33 (R-1.4 — the `--token-export` present arm, matched-session sums, and `per_story_point`).**
-  **Steps:** on the `families-base` fixture (whose members 900010/900011/900012 carry the fixed
-  dispatch sessions in `fixtures/README.md`), run `--action families --json --token-export
+  **Steps:** on the committed driver's base world (members 936001/936002 carrying the fixed
+  dispatch sessions `ses_fam_936001`/`ses_fam_936002` in `fixtures/README.md`), run
+  `powershell -File .opencode/tests/pipeline-health-measures/fixtures/families-fixture.ps1
+  -Action Run -World base -Json -TokenExport
   .opencode/tests/pipeline-health-measures/fixtures/families-export-matched.json`; then the
-  **unmatched** control; then the **unreadable-row** fixture.
-  **Expected:** matched leg — `tokens.state: "present"`, `tokens.input_tokens: 1500`,
-  `tokens.output_tokens: 600`, `tokens.reasoning_tokens: 150`, `tokens.cost_usd: 1.80` (the sums over
-  the THREE matched sessions only; the `sess-other-spec` row is parsed but NOT summed),
-  `tokens.rows_contributed: 3`, `tokens.sessions_matched: 3`, `population.token_export` is the path
-  as given, `population.token_export_rows: 4`, `population.token_export_matched: 3`,
+  **unmatched** control (`-TokenExport .../families-export-unmatched.json`); then the
+  **unreadable-row** fixture (`-TokenExport .../families-export-unreadable-row.json`).
+  **Expected:** matched leg — `tokens.state: "present"`, `tokens.input_tokens: 1200`,
+  `tokens.output_tokens: 400`, `tokens.reasoning_tokens: 100`, `tokens.cost_usd: 1.20` (the sums over
+  the TWO matched sessions only; the `ses_other_spec` row is parsed but NOT summed),
+  `tokens.rows_contributed: 2`, `tokens.sessions_matched: 2`, `population.token_export` is the path
+  as given, `population.token_export_rows: 3`, `population.token_export_matched: 2`,
   `population.token_export_unreadable: 0`, `population.token_window: "undeclared"`;
-  `tokens.per_story_point: 450.0` = `(1500+600+150)/5` (the family's story points are 3+2=5, one
-  slice unsized), measured **iff** `state=="present"` AND the three sums are non-null AND
+  `tokens.per_story_point: 340.0` = `(1200+400+100)/5` (the family's story points are 3+2=5, both
+  slices sized), measured **iff** `state=="present"` AND the three sums are non-null AND
   `story_points_total > 0`. Unmatched control — `sessions_matched: 0`, `state: "absent"`, all four
   figures `null`, `per_story_point: null`, exit 0. Unreadable-row leg — `token_export_unreadable: 2`
-  (surfaced, never dropped), `sessions_matched: 1`, `input_tokens: 1000`.
-  **Fails if:** a sum includes an UNMATCHED session (the matched leg reading input `101499` **is**
+  (surfaced, never dropped), `sessions_matched: 1`, `input_tokens: 800`.
+  **Fails if:** a sum includes an UNMATCHED session (the matched leg reading input `8977` **is**
   the population-leak defect), `rows_contributed` counts the whole file, `per_story_point` prints
   while `state == "absent"` or `story_points_total == 0`, a blank-`session_id` row is silently
   dropped instead of counted, or a JSON `null`/absent optional key is coerced to `0`.
@@ -591,11 +602,12 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   accepted grammar); posted verdict quoting all three legs + the arithmetic + the exit codes.
 
 - [ ] **F-34 (R-2 — the `revises` lineage arm, transitive, live + fixture).**
-  **Steps:** on a fixture `create-issue` chain `revises:"none"` (root 900001) -> `"900001"` (child
-  900002) -> `"900002"` (grandchild 900003), run `--action families --json`; then over the LIVE real
-  record read a multi-member `revises:#<root>` family.
-  **Expected:** ONE row `family: "revises:#900001"`, `join: "revises"`,
-  `members: ["900001","900002","900003"]`, `slices: 3` (the edge is TRANSITIVE — the grandchild joins
+  **Steps:** on the committed driver's `-World extended` fixture
+  (`families-fixture.ps1 -Action Run -World extended -Json`), a `create-issue` chain
+  `revises:"none"` (root 936401) -> `"936401"` (child 936402) -> `"936402"` (grandchild 936403);
+  then over the LIVE real record read a multi-member `revises:#<root>` family.
+  **Expected:** ONE row `family: "revises:#936401"`, `join: "revises"`,
+  `members: ["936401","936402","936403"]`, `slices: 3` (the edge is TRANSITIVE — the grandchild joins
   through the child); live leg: a `revises:#<root>` family read at the tested commit with its members
   quoted from the record (the Architect measured the `3568 -> 3505` edge; re-derive at read time,
   never hardcode).
@@ -607,9 +619,9 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   the base it was read at.
 
 - [ ] **F-35 (R-2 — the `feature:*` LABEL arm — PLANTED FIXTURE ONLY, never claimed live).**
-  **Steps:** on a fixture with >=2 synthetic `create-issue` events carrying a PLANTED
-  `featureLabels` attribute sharing ONE slug (900004/900005 with `featureLabels:"fam-alfa"`), run
-  `--action families --json`.
+  **Steps:** on the committed driver's `-World extended` fixture with >=2 synthetic `create-issue`
+  events carrying a PLANTED `featureLabels` attribute sharing ONE slug (936411/936412 with
+  `featureLabels:"fam-alfa"`), run `families-fixture.ps1 -Action Run -World extended -Json`.
   **Expected:** ONE row `family: "feature:fam-alfa"`, `join: "feature-label"`,
   `labels: ["fam-alfa"]`, `members` = both ids ascending numeric. **This arm has ZERO live data:**
   the write side exists (`app/issues.rs:461`) but the Architect measured `"featureLabels":"[^"]`
@@ -623,15 +635,16 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   attribute's member count.
 
 - [ ] **F-36 (R-2 — key precedence and the dangling reference).**
-  **Steps:** on the `families-base` fixture: family P — 900010 `featureLabels:"zulu,alfa"`, 900011
-  `featureLabels:"alfa,zulu"`, 900012 `revises:"900010"`; family Q — 900020 root / 900021 child
-  (no label); family R — 900030 `featureLabels:"solo"` alone; family S — 900040 unlinked; a member
-  900050 whose `revises` names `900099`, an id with NO `create-issue` event. Run
-  `--action families --json`.
+  **Steps:** on the committed driver's `-World extended` fixture
+  (`families-fixture.ps1 -Action Run -World extended -Json`): family P — 936301
+  `featureLabels:"zulu,alfa"`, 936302 `featureLabels:"alfa,zulu"`, 936303 `revises:"936301"`;
+  family Q — 936310 root / 936311 child (no label); family R — 936320 `featureLabels:"solo"`
+  alone; family S — 936330 unlinked; a member 936340 whose `revises` names `936399`, an id with NO
+  `create-issue` event.
   **Expected:** P's key is `feature:alfa` (the **lexicographically-FIRST** shared slug — code-unit
-  order, no locale compare — which also **beats** the `revises:#900010` form its own member carries);
-  Q's key is `revises:#900020`; R's key is `feature:solo`; S's key is `unlinked:#900040`; the
-  dangling id `900099` appears in NO `members` array and `population.dangling_refs >= 1` (surfaced,
+  order, no locale compare — which also **beats** the `revises:#936301` form its own member carries);
+  Q's key is `revises:#936310`; R's key is `feature:solo`; S's key is `unlinked:#936330`; the
+  dangling id `936399` appears in NO `members` array and `population.dangling_refs >= 1` (surfaced,
   never merged).
   **Fails if:** `revises` wins over a shared slug, the lexicographically-SECOND slug wins
   (`feature:zulu`), insertion order decides, a dangling id is merged into a member list, or
@@ -713,7 +726,9 @@ Plan mapping: **F-29 ↔ R-1.1**, **F-30 ↔ R-1.1**, **F-31 ↔ R-1.2**, **F-32
   the `C-6`/`C-13` returned messages and the three re-cut literals.
 
 - [ ] **F-41 (R-5 — the AC5 edges: single-slice, in-flight, unknown id).**
-  **Steps:** (a) on a fixture with a one-member family, run both renderings; (b) on the LIVE record
+  **Steps:** (a) on the committed driver's `-World one` fixture (the single member 936421,
+  `revises:"none"`, no labels; `families-fixture.ps1 -Action Run -World one` with and without
+  `-Json`), run both renderings; (b) on the LIVE record
   run `--action families --issue <a live member whose latest phase.started is active and which
   carries no terminal event>` (re-derive the id at test time — the Architect measured `#3587` in
   flight) and read its family's `wall_clock_hrs` right edge against that member's LAST recorded
