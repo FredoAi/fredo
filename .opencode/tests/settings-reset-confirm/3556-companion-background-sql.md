@@ -244,6 +244,46 @@
     running.)
     **Failing clause:** "focus lands on `body` … after close" (Q-5 fails-if) / "focus returns to the
     trigger on every close path" (QA pass/fail criteria).
+  - **Round 2 (RETRY, 2026-12-29, served tree `spec/3556 @ 4fc39fd1` after the re-serve, isolated env
+    `spec3556`) — FAIL (STILL). The round-2 fix (`pendingConfirmFocusRef` + settle effect in
+    `QueryTabs.tsx`) does not restore focus live.**
+    **Expected (round 2):** after the confirm close path, once the statement settles,
+    `document.activeElement` is the captured trigger (`db-query-run` / `db-query-run-all` /
+    `db-query-editor`), never `document.body`.
+    **Actual (three live drives, all identical):** open focus `db-destructive-cancel` ✓; Cancel →
+    `db-query-run` ✓; Escape → `db-query-run` ✓; Ctrl+Enter + confirm → `db-query-editor` ✓;
+    **confirm with the Run button as the trigger → `document.body` at 1.5 s after settle** (5 ms
+    sampler, three runs: `16 ms db-destructive-ack|runDisabled=true|dialogs=1` → `37 ms
+    db-destructive-ack|runDisabled=false|dialogs=1` (settle commit) → `127 ms BODY|dialogs=0` →
+    stays `BODY`; zero `focusin` events). **The `db-query-run-all` trigger leg is the same:**
+    `17 ms db-destructive-ack|runAllDisabled=true|dialogs=1` → `38 ms
+    db-destructive-ack|runAllDisabled=false|dialogs=1` → `125 ms BODY|dialogs=0` → stays `BODY`.
+    **The confirm-button-focused activation (focus on `db-destructive-run`, the real mouse/keyboard
+    state) is the same:** `22 ms db-destructive-run|runDisabled=true|dialogs=1` → `44 ms
+    db-destructive-run|runDisabled=false|dialogs=1` → `115 ms BODY|dialogs=0` → stays `BODY`.
+    **Cause (live):** the settle effect runs in the commit where `running` flips true→false
+    (~37–44 ms). At that commit the Ark dialog's exit `Presence` has NOT yet unmounted the dialog
+    (it unmounts at ~115–127 ms after the exit animation), so `document.activeElement` is still the
+    dialog's focused control (`db-destructive-ack` or `db-destructive-run`) — **not `body`**. The
+    effect's no-steal guard (`if (document.activeElement !== document.body) return;`) therefore
+    returns early **and the line before it has already cleared `pendingConfirmFocusRef.current =
+    false`**, so no second attempt ever runs; when the exit `Presence` unmounts the dialog, focus
+    falls to `document.body` and stays there. The jsdom unit pins (`QueryTabs.test.tsx` 32 passed,
+    including the deferred-promise focus test) are green because jsdom unmounts the dialog
+    synchronously on `open=false` (no exit animation), so the guard passes there; the real browser
+    exit animation separates the settle from the unmount. **Fix direction for round 3:** keep the
+    pending flag until focus is actually restored (don't clear it when the guard returns), and
+    restore after the dialog content is gone — e.g. wait for the dialog element/unmount (rAF or the
+    primitive's exit-complete / `role="alertdialog"` gone) with a bounded retry, then focus the
+    trigger when `document.activeElement === document.body` (or the dialog is detached) and the
+    trigger is connected and enabled.
+    **Repro (live):** open SQL Studio at `4fc39fd1` → connect the read-write connection → type a
+    destructive statement → focus `db-query-run` and activate it → dialog opens (focus on Cancel) →
+    tick the acknowledgement → activate `db-destructive-run` → sample `document.activeElement` every
+    5 ms: it is `db-destructive-run`/`db-destructive-ack` at the settle (`disabled` false, dialog
+    still in DOM), then `BODY` once the dialog unmounts, and stays `BODY` (expected `db-query-run`).
+    **Failing clause:** Q-5 fails-if "focus lands on `body` … after close" / "focus returns to the
+    trigger on every close path".
 
 - [x] **RC3556-7 (Q-6 · ST-5) — cancel or dismiss performs no change; confirm runs at most once.**
   With the statement staged and the dialog open: cancel; separately Escape; separately
@@ -287,6 +327,20 @@
     the plan row + R-2.3/§3 wording be corrected to match the shared alertdialog contract** (outside
     pointer interaction is blocked; Escape and Cancel close), or a PO amendment widening the
     carve-out if closing on outside-dismiss is truly required.
+  - **Round 2 (2026-12-29, served tree `spec/3556 @ 4fc39fd1`, isolated env `spec3556`) — PASS on
+    the CORRECTED wording (recorded in the posted `## Fix Plan (round 2)`): outside pointer
+    interaction is blocked by the modal alertdialog (the dialog stays open and nothing executes);
+    Escape and Cancel close the dialog; both perform no change; confirm runs at most once.**
+    Live re-drive at `4fc39fd1`: Cancel closes, focus returns to `db-query-run`, history unchanged
+    (19 → 19); Escape closes, focus `db-query-run`, history unchanged (20 → 20); outside pointer
+    interaction (real click at (50, 900) on `.chakra-dialog__positioner` + pointerdown/pointerup/
+    click) leaves the dialog OPEN (`alertdialogs` 1, 2 runs), focus stays `db-destructive-cancel`,
+    history unchanged (20 → 20); the backdrop/`#root` compute `pointer-events: none` while open;
+    ack + synchronous double activation of `db-destructive-run` executed ONCE (history 20 → 21,
+    `UPDATE qa_3556 SET x = x + 4` read back [11,12,13] — +4 once, not +8); re-open after a close
+    shows `db-destructive-ack` unchecked and `db-destructive-run` disabled, open focus
+    `db-destructive-cancel`; Cancel then returns focus to `db-query-run` and adds no history entry
+    (22 → 22). No product change was made for the wording correction; AC2 is unchanged.
 
 ---
 
@@ -704,3 +758,60 @@ Live instruments: `tauri_driver_session start {host 127.0.0.1, port 16001}`,
 - **E-3556-6 PASS** — `desktop-background-option-life` selected (backdrop `data-background-id=life`,
   `desktop-backdrop-life-canvas` + 1 canvas, DB `life`); Background reset → DB `none`, backdrop
   absent (life canvas gone), status `Saved` (role=status), reset disabled, `none` the checked tile.
+
+### Round 2 (RETRY) — 2026-12-29, served tree `spec/3556 @ 4fc39fd19243dbff3288918e56b343656228741f` (isolated env `spec3556`, re-served after `Down` then `Up`)
+
+**Scope of this round:** re-drive the round-1 failing row (`RC3556-6` / Q-5) + a regression sweep of
+the fixed surface (SQL Studio destructive confirmation) + structural gates; all other round-1 PASS
+rows stand on unchanged surfaces (diff of the round-2 delta = `QueryTabs.tsx` + `QueryTabs.test.tsx`
+only; `SettingsSectionPrimitives.tsx` diff still exactly the two `Dialog.Backdrop` `_motionReduce`
+lines).
+
+**Status: RC3556-6 / Q-5 STILL FAIL (live) — verified three times; regression sweep PASS
+(RC3556-5 / Q-4, RC3556-7 / Q-6 per the corrected wording, E-3556-4, E-3556-5); gates green.**
+
+- **Env / liveness:** `Down` then `Up -Spec 3556 -EnvId spec3556 -EnvSlot 1 -RequireIsolation`
+  (app PID 25304, launcher 18468, Vite 3364; manifest `servedCommit` `4fc39fd1`); driver connected,
+  `{mcp:true, ref:true}`; `get_setting` returned `none` (no auth error); the webview painted ~35 s
+  after env-ready (booting webview, G-386) — disclosed. The persisted `qa_3556_rw` connection's
+  port was stale (56342; the restarted embedded cluster bound 58853) → edited the connection's port
+  live to 58853 (Edit, blank password = unchanged) and connected (`Connected · PostgreSQL 18.6`);
+  the `qa_3556` table (3 rows) and history survived the restart.
+- **RC3556-6 / Q-5 — FAIL (round-2 fix does not restore focus live; see the Round 2 block on the
+  row).** Open focus `db-destructive-cancel` ✓ on every open; Cancel → `db-query-run` ✓; Escape →
+  `db-query-run` ✓; Ctrl+Enter + confirm → `db-query-editor` ✓; **Run-button confirm →
+  `document.body` after settle (3 drives: settle at 37 ms / 38 ms / 44 ms while the dialog is still
+  mounted and focus is on `db-destructive-ack` / `db-destructive-run`, unmount at 115–127 ms →
+  `BODY`, stays `BODY` at 1.5 s, zero `focusin`)**; **`db-query-run-all` confirm → `BODY`** (same
+  shape: settle 38 ms `dialogs=1`, unmount 125 ms → `BODY`). Cause: the settle effect runs before
+  the Ark exit `Presence` unmounts the dialog; the no-steal guard sees focus inside the still-mounted
+  dialog (not `body`) and clears `pendingConfirmFocusRef` before the unmount. jsdom unit pins are
+  green (`QueryTabs.test.tsx` 32 passed) because jsdom unmounts the dialog synchronously.
+- **RC3556-5 / Q-4 PASS (regression)** — one `role="alertdialog"` (`db-destructive-confirm`,
+  `aria-modal="true"`, `aria-labelledby` → `db-destructive-title` DIV, 16 px / 600, 0 headings in
+  the dialog); zero `role="dialog"` inside the SQL window frame and inside the confirm subtree (the
+  only document-wide `role="dialog"` is the shell launcher surface); consequence carries
+  `classified destructive` + `Statement preview:` verbatim; ack label / Cancel / Run statement
+  labels and testids unchanged; `db-destructive-run` disabled before ack, enabled after; retired
+  hooks `db-destructive-class` / `-preview` / `-backdrop` = 0 nodes; dialog content radius 6 px,
+  padding 16 px; ack row 24 px high (minH 24 px); Run minH 32 px.
+- **RC3556-7 / Q-6 PASS (corrected wording)** — Cancel closes + nothing executes (history 19 → 19);
+  Escape closes + nothing executes (20 → 20); outside pointer interaction (real click at (50, 900)
+  on the positioner + pointerdown/pointerup/click) leaves the dialog OPEN and executes nothing
+  (history 20 → 20; `#root` and backdrop `pointer-events: none`); ack + synchronous double
+  activation of `db-destructive-run` executed ONCE (history 20 → 21; `UPDATE … SET x = x + 4`
+  [7,8,9] → [11,12,13]); re-open after a close: ack unchecked, confirm disabled, focus Cancel;
+  Cancel → `db-query-run`, history unchanged.
+- **E-3556-4 PASS (disclosure, unchanged)** — Run button removed from the DOM with the dialog open,
+  Cancel: dialog closes, no thrown error, no trap; focus falls to `BODY` (SQL Studio renders 0 `h2`).
+- **E-3556-5 PASS** — double activation executed once (above).
+- **Gates at `4fc39fd1`:** `pnpm --filter @fredo/ui build` EXITCODE=0 (sdk-pin-guard OK, tsc clean,
+  2866 modules); `contrast:gate` EXITCODE=0 (4 files / 50 tests); `composition:gate` EXITCODE=0
+  (4 files / 54 tests; day-one advisory 7 unwaived unchanged); `composition:selftest` EXITCODE=0
+  (`SELFTEST: PASS (9 controls)`); `test:run -- src/app/theme/contract` EXITCODE=0 (14 tests);
+  `QueryTabs.test.tsx` + `DestructiveConfirm.test.tsx` 2 files / 44 tests passed (32 + 12); full
+  `test:run` recorded in the round-2 verdict; round-2 delta `git diff --stat 9c0af977 4fc39fd1` =
+  `QueryTabs.tsx` (+55) + `QueryTabs.test.tsx` (+243); `git diff --stat origin/main origin/spec/3556`
+  = 19 files all `apps/ui/**` TypeScript; `SettingsSectionPrimitives.tsx` diff = the two
+  `_motionReduce` lines; literal scan of the 7 touched product files = comment `#<spec>` references
+  only (no code colour literals / `rgba(` / alpha-appends); console error log empty.
