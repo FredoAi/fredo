@@ -6,8 +6,10 @@
   directory it read, so the pair can never be built from two different dirs by accident.
   `fredo_lib.lib` exists in BOTH live target dirs, so the dir is a PARAMETER and is printed.
 
-  Default target dir: the shared isolated dir C:\Code\fredo\.opencode\state\cargo-target
-  (the dir `cargo-isolated.ps1` builds into). Pass -TargetDir for the other one.
+  Default target dir: the CONVERGED SHARED dir C:\Code\fredo\apps\tauri\src-tauri\target
+  (since Spec #3548 the dir that plain `cargo` and `cargo-isolated.ps1`'s default BOTH
+  resolve). The legacy out-of-tree dir C:\Code\fredo\.opencode\state\cargo-target is now
+  the EXPLICIT escape hatch only - pass it with -TargetDir.
 
   Exit codes (argument contract; never a default):
     0 = the artifact was measured; prints SIZE_BYTES=<n>.
@@ -17,14 +19,14 @@
 
   Usage:
     powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1
-    powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -TargetDir C:\Code\fredo\apps\tauri\src-tauri\target
+    powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -TargetDir C:\Code\fredo\.opencode\state\cargo-target
     powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -ProfileName release -Artifact fredo.exe
 
   ASCII only: PowerShell 5.1 decodes a BOM-less .ps1 through the local ANSI code page.
 #>
 [CmdletBinding()]
 param(
-  [string]$TargetDir = 'C:\Code\fredo\.opencode\state\cargo-target',
+  [string]$TargetDir = 'C:\Code\fredo\apps\tauri\src-tauri\target',
   # `-ProfileName`, not `-Profile`: `$PROFILE` is a PowerShell AUTOMATIC variable, and a
   # parameter of that name shadows it (the G-306 class - a local colliding with an automatic).
   [string]$ProfileName = 'debug',
