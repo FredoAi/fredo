@@ -270,10 +270,18 @@ pub enum StopOutcome {
     HardKilled { elapsed_ms: u128 },
 }
 
+/// The shared first-line parse rule for `postmaster.pid` (used by
+/// [`read_postmaster_pid`] and by the sweep's observation): first line, trimmed,
+/// decimal u32.
+pub fn parse_postmaster_pid(contents: &str) -> Option<u32> {
+    contents.lines().next()?.trim().parse::<u32>().ok()
+}
+
 /// Read the postmaster PID from `<data_dir>/postmaster.pid` (first line).
 pub fn read_postmaster_pid(data_dir: &Path) -> Option<u32> {
-    let contents = std::fs::read_to_string(data_dir.join("postmaster.pid")).ok()?;
-    contents.lines().next()?.trim().parse::<u32>().ok()
+    let contents =
+        std::fs::read_to_string(data_dir.join(super::sweep::POSTMASTER_PID_FILENAME)).ok()?;
+    parse_postmaster_pid(&contents)
 }
 
 /// The query PostgreSQL evaluates to produce the ESCAPED `ALTER USER … PASSWORD`
@@ -757,6 +765,11 @@ impl PgRuntime {
                 "FREDO_PG_FORCE_START_FAIL is set: forced start failure (test seam)"
             ));
         }
+        // Spec #3551 ST-2: a stale or malformed lock file from a prior run is
+        // quarantined (or a live `postgres.exe` reclaimed) BEFORE `pg.start`, so
+        // the boot reaches ready instead of failing closed on the stale file.
+        super::sweep::recover_postmaster_pid_file(&self.data_dir)
+            .context("recovering the PostgreSQL postmaster.pid lock file")?;
         let pg = &mut self.pg;
         run_bounded(PG_START_BOUND, "pg.start", async move {
             pg.start().await?;
@@ -2071,5 +2084,53 @@ mod tests {
         assert_eq!(reference_sql_literal("a'b\\c"), "'a''b\\c'");
         // A `'` in the password is doubled so it cannot terminate the literal.
         assert_eq!(reference_sql_literal("O'Brien"), "'O''Brien'");
+    }
+
+    // ── ST-2 (#3551): the shared `postmaster.pid` first-line parse rule ──────
+
+    /// Q-13 (Spec #3551 ST-2): `parse_postmaster_pid` is the ONE first-line
+    /// parse rule (trimmed decimal u32) and `read_postmaster_pid` delegates to
+    /// it — the temp-dir parity leg pins both to the same result.
+    #[test]
+    fn parse_postmaster_pid_matches_read_postmaster_pid() {
+        assert_eq!(parse_postmaster_pid("4242\n"), Some(4242));
+        assert_eq!(parse_postmaster_pid("  4242  \r\n"), Some(4242));
+        assert_eq!(parse_postmaster_pid("0042"), Some(42));
+        for raw in ["not-a-pid\n", "", "12abc", "-1", "0x10", "4294967296"] {
+            assert_eq!(
+                parse_postmaster_pid(raw),
+                None,
+                "input {raw:?} must not parse as a PID"
+            );
+        }
+        // Edge cases: garbage on line 2 is ignored (line-1 rule); u32::MAX parses.
+        assert_eq!(parse_postmaster_pid("4242\ngarbage\n"), Some(4242));
+        assert_eq!(parse_postmaster_pid("4294967295"), Some(u32::MAX));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        for contents in [
+            "4242\n",
+            "  4242  \r\n",
+            "0042",
+            "not-a-pid\n",
+            "",
+            "   \n",
+            "12abc",
+            "-1",
+            "0x10",
+            "4294967296",
+            "4242\ngarbage\n",
+        ] {
+            std::fs::write(
+                dir.path().join(super::super::sweep::POSTMASTER_PID_FILENAME),
+                contents,
+            )
+            .expect("write postmaster.pid");
+            assert_eq!(
+                read_postmaster_pid(dir.path()),
+                parse_postmaster_pid(contents),
+                "read_postmaster_pid must delegate to parse_postmaster_pid for {contents:?}"
+            );
+        }
     }
 }

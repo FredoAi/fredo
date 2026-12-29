@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;
 
-use crate::infrastructure::ipc::{send_cli_command, CliCommand, CliResponse};
+use crate::infrastructure::ipc::{send_cli_command, CliCommand, CliIpcTimeout, CliResponse};
 use commands::companion_probe::CompanionArgs;
 use commands::doom_export::{DoomArgs, DoomCommand};
 use commands::emit::EmitArgs;
@@ -64,7 +64,16 @@ async fn run_async(cli: Cli) -> Result<()> {
         }
         other => {
             let ipc_cmd = build_ipc_command(other);
-            let response = send_cli_command(&ipc_cmd).await?;
+            let response = match send_cli_command(&ipc_cmd).await {
+                Ok(response) => response,
+                Err(error) => match cli_ipc_timeout_outcome(&error) {
+                    Some((code, line)) => {
+                        eprintln!("{line}");
+                        std::process::exit(code);
+                    }
+                    None => return Err(error),
+                },
+            };
 
             match exit_code_for_response(response.as_ref()) {
                 0 => {
@@ -100,6 +109,21 @@ async fn run_async(cli: Cli) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The CLI's outcome for a failed IPC call (Spec #3551, R-1): `Some((exit_code,
+/// stderr_line))` iff the error chain carries [`CliIpcTimeout`]; `None` for every
+/// other error (propagated to `main.rs` unchanged, exit 1).
+///
+/// The shipped rendering for the typed timeout is exit code `1` and the one line
+/// `fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the
+/// command but did not answer (the app may be hung)` (the line delegates to the
+/// typed error's Display, so the ms figure is derived from its `bound`).
+pub fn cli_ipc_timeout_outcome(error: &anyhow::Error) -> Option<(i32, String)> {
+    let timeout = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<CliIpcTimeout>())?;
+    Some((1, format!("fredo: {timeout}")))
 }
 
 /// The CLI process exit code for an IPC round trip:
@@ -482,5 +506,45 @@ mod tests {
             export_help.contains("[default: raw]"),
             "`fredo doom export-dataset --help` must name the raw default:\n{export_help}"
         );
+    }
+
+    /// Q-2 (Spec #3551, R-1): the typed IPC timeout maps to exit code 1 and the
+    /// ONE pinned stderr line — even when the timeout is nested under context
+    /// (the chain walk, not a top-level downcast).
+    #[test]
+    fn cli_ipc_timeout_outcome_is_one_and_the_pinned_stderr_line() {
+        use crate::infrastructure::ipc;
+
+        let error = anyhow::Error::new(ipc::CliIpcTimeout {
+            bound: ipc::CLI_IPC_TIMEOUT,
+        })
+        .context("sending the command over the IPC pipe failed");
+        assert_eq!(
+            cli_ipc_timeout_outcome(&error),
+            Some((
+                1,
+                "fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)".to_string(),
+            ))
+        );
+
+        // The ms figure is derived from the typed error's own bound.
+        assert_eq!(
+            ipc::CliIpcTimeout {
+                bound: std::time::Duration::from_secs(5),
+            }
+            .to_string(),
+            "IPC call timed out after 5000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)"
+        );
+    }
+
+    /// Q-2's negative pin: an ordinary error is never mislabelled as a timeout
+    /// (`run_async` propagates it to `main.rs` unchanged).
+    #[test]
+    fn cli_ipc_timeout_outcome_is_none_for_other_errors() {
+        assert_eq!(cli_ipc_timeout_outcome(&anyhow::anyhow!("boom")), None);
+
+        let wrapped =
+            anyhow::anyhow!("boom").context("sending the command over the IPC pipe failed");
+        assert_eq!(cli_ipc_timeout_outcome(&wrapped), None);
     }
 }
