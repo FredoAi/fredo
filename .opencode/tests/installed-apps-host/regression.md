@@ -21,11 +21,14 @@
   `the_built_in_capability_still_targets_the_whole_built_in_class`. FAIL if a built-in capability gains
   or loses a window or permission.
 
-- [ ] **R-3 — The overlay class stays shipped and untouched (#3563).** `capabilities/overlay-commands.json`
-  present with its shipped 7 permissions; `companion_overlay.rs`, `CompanionOverlayHost.tsx`,
-  `command_manifest.rs`'s overlay exemption unchanged; the overlay-class guard pins (G-O1..G-O8,
-  C1..C11) green. #3502 does NOT require the overlay class's retirement; a row that demands its
-  retirement is a plan defect, not a regression. FAIL if the overlay capability or pins change.
+- [ ] **R-3 — The overlay class is RETIRED (Spec #3563 — the #3502 claim "the overlay class stays
+  shipped and untouched" is falsified by the retirement).** `capabilities/overlay-commands.json` is
+  ABSENT and the capability directory holds exactly four files (`app-commands.json`, `default.json`,
+  `installed-app-commands.json`, `mcp-bridge-dev.json`); the overlay host module, its UI surface and
+  the `command_manifest.rs` overlay exemption are deleted; no overlay-class guard pin (G-O1..G-O5, the
+  overlay branch of G-O6, C1..C7, `the_overlay_class_is_exactly_the_committed_third_class`) survives,
+  and the replacement absence assertion is green. FAIL if the overlay capability or any class carrier
+  survives, or a fifth capability file appears.
 
 - [ ] **R-4 — The #3463 acknowledgement gate is unchanged.** `installed_app_open` on an unacknowledged
   app resolves `"acknowledgement_required"` and builds no window; the gate sits after record
@@ -68,9 +71,10 @@
 - [ ] **R-10 — No new command, permission id, or capability file.** `installed_app_open` remains the
   ONE async window-creating command with three parameters (`app`, `app_id`, `acknowledge`) and no
   `tokio::spawn`; `COMMAND_MANIFEST`, `DISPATCH_TABLE` (8 rows), `HOST_ONLY_CAPABILITIES` (1),
-  `CapabilityId::ALL` (5) and the five shipped capability files are unchanged in count; no new
+  `CapabilityId::ALL` (4) and the four shipped capability files (Spec #3563 retired the #3383
+  `overlay-commands.json` third-class file) are unchanged in count; no new
   permission id is added to `permissions/app/default.toml`'s permission list; `allow-llm-chat-with-skills`
-  is NOT added (no production caller). FAIL if a sixth capability file, a new command or a new
+  is NOT added (no production caller). FAIL if a fifth capability file, a new command or a new
   permission id appears.
 
 - [ ] **R-11 — The installed-apps security check and Settings surface are unchanged.** The advisory
@@ -96,8 +100,10 @@
   rows stay green and are this suite's R-8/R-9 controls.
 - `.opencode/tests/companion-overlay/` — R-2 ("the installed tier is byte-unchanged") and rows
   asserting that an arrival at `installed-*` creates a `companion-overlay` window are SUPERSEDED by
-  #3502 ST-3/ST-4 (the capability widening and the retired re-address). The overlay class's own
-  build/route/capability rows stay green (#3563) and are this suite's R-3 control.
+  #3502 ST-3/ST-4 (the capability widening and the retired re-address). Spec #3563 RETIRED that
+  suite in place (its `RETIRED.md`; its shared fixtures `overlay-evidence.ps1` / `window-control.ps1`
+  stay at their paths) and replaced it with `.opencode/tests/companion-overlay-retirement/`, which is
+  this suite's R-3 control.
 - `.opencode/tests/webview-security-boundary/` — F-9's CSP baseline reading gains the one appended
   `frame-src http://fredoapp.localhost fredoapp:` directive on both host policies (#3502 ST-3); every
   other directive stays byte-identical. Re-read and record the new baseline; the shell / bridge /
@@ -128,11 +134,16 @@ re-cut rows named), never as regressions.
 
 ## Round 1 results — tester, 2026-12-21 (tip `aacc0155c61e8feeb8b563553cfcc0fe021da19c`)
 
+> **HISTORICAL RECORD — SUPERSEDED by Spec #3563** (the #3383 `companion-overlay` window class is
+> RETIRED): the "overlay class untouched / 5 capability files / overlay pins green" cells below are the
+> historical #3502 reading, never a current expectation. See R-3 and
+> `.opencode/tests/companion-overlay-retirement/`.
+
 | Row | Verdict | Evidence |
 |---|---|---|
 | R-1 | PASS | Built-in companion path unchanged: main home seat avatar + companion surface present; teleport to `app-wireframe` mounted `Fredo companion -- idle` on-screen + composer + `Hold Space to speak` (voice on), a turn answered there (`Hi there! How can I help you with your wireframe today?`); teleport to `terminal` mounted on-screen; built-in capability files unchanged (diff empty). |
-| R-2 | PASS | `capabilities/app-commands.json` `windows:["main","terminal","doom","app-*"]`, `permissions:["default"]`; `default.json`, `permissions/app/default.toml`, `mcp-bridge-dev.json`, `overlay-commands.json` unchanged (git diff empty); capability dir = 5 files. Built-in pins green: `the_built_in_capability_still_targets_the_whole_built_in_class`, `every_other_capability_matches_no_installed_label` (capability_guard 23 passed). |
-| R-3 | PASS | `capabilities/overlay-commands.json` 7 perms unchanged; `companion_overlay.rs`, `CompanionOverlayHost.tsx`, `command_manifest.rs` unchanged (diff empty); overlay pins green (`the_overlay_class_is_exactly_the_committed_third_class`, `control_c1..c9` — 23 passed). |
+| R-2 | PASS | HISTORICAL #3502 reading (SUPERSEDED by Spec #3563: capability dir = FOUR files, `overlay-commands.json` retired): `capabilities/app-commands.json` `windows:["main","terminal","doom","app-*"]`, `permissions:["default"]`; `default.json`, `permissions/app/default.toml`, `mcp-bridge-dev.json` unchanged (git diff empty). Built-in pins green: `the_built_in_capability_still_targets_the_whole_built_in_class`, `every_other_capability_matches_no_installed_label` (capability_guard 23 passed). |
+| R-3 | PASS | HISTORICAL #3502 reading (SUPERSEDED by Spec #3563: the overlay class is RETIRED — `overlay-commands.json`, `companion_overlay.rs`, `CompanionOverlayHost.tsx` and the `command_manifest.rs` exemption are deleted; the overlay pins are gone with the class). |
 | R-4 | PASS | F-13 live: unacknowledged open → `acknowledgement_required`, no window, no serve line; decline opens nothing; acknowledged open → `opened` + ack recorded; F-14 pins green in `applications::installed_apps` (525 passed). |
 | R-5 | PASS | F-15 live: backend launched before window, mirror `state=running port=55182 token=present`, `HTTP=401` without token, close → `LISTENERS=0`; consent-revoke reload (F-18) re-created the iframe and stopped the backend; F-16 pins green (capability_guard + scheme tests in the 525). |
 | R-6 | PASS | Binding `{appId, hostingId}` shape observed (`qa3147-valid` → `installed-qa3147-valid`; `wireframe` → `app-wireframe`; `terminal`); `isTeleportDestinationLabel("installed-<id>")` true (vitest); teleports mounted in the destination only, main away. |
@@ -199,8 +210,9 @@ zero warnings. No regression recorded.
   8-entry set; `every_other_capability_matches_no_installed_label`; the four widening controls
   (`the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
   `control_c9_the_installed_tier_widenings_still_redden_g_o8`) still fail closed; the generated schema
-  lists the same 8 permissions. FAIL if a permission is added/reordered, a sixth capability file appears,
-  or a reddening control returns zero violations.
+  lists the same 8 permissions. FAIL if a permission is added/reordered, a fifth capability file appears
+  (Spec #3563 retired the third-class file, so the directory holds four), or a reddening control
+  returns zero violations.
 
 - [ ] **R-15 — The #3504 local-backend consent and per-document CSP are unchanged.** The declaring fixture
   `qa3504-backend` still launches its backend on loopback with the bearer token, stops on close and on
@@ -258,8 +270,9 @@ zero warnings. No regression recorded.
   still happens before the broadcast. FAIL if a script tag/config key is added to the document markup, a
   seam global is renamed or its shape changes, or a second bootstrap route appears.
 
-- [ ] **R-18 — No new Tauri command, event, permission, capability file or CSP directive.** The five
-  capability files stay five; `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
+- [ ] **R-18 — No new Tauri command, event, permission, capability file or CSP directive.** The four
+  capability files stay four (Spec #3563 retired the #3383 `overlay-commands.json` third-class file);
+  `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
   `the_dispatch_table_is_an_ordered_exact_set`, `every_registered_command_is_in_the_manifest` and
   `every_registered_command_is_granted_to_the_built_in_windows` stay green; `tauri.conf.json`'s
   `app.security.csp` and `app.security.devCsp` keep exactly `frame-src http://fredoapp.localhost fredoapp:`

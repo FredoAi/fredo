@@ -69,14 +69,16 @@
 
 ## 3. The ACL and the command set (the AC6 baseline, re-read not remembered)
 
-- [ ] **R-12 (RE-CUT by Spec #3502) — nothing under `apps/tauri/` changed BY THE TERMINAL-ORDER SLICE.**
-  Attribute every hunk against `origin/main` over the six named artifacts (F-31):
+- [ ] **R-12 (RE-CUT by Spec #3502; RE-CUT by Spec #3563) — nothing under `apps/tauri/` changed BY THE TERMINAL-ORDER SLICE.**
+  Attribute every hunk against `origin/main` over the five named artifacts (F-31):
   `permissions/app/default.toml`, `capabilities/app-commands.json`,
-  `capabilities/installed-app-commands.json`, `capabilities/overlay-commands.json`, the command
+  `capabilities/installed-app-commands.json`, the command
   manifest, and `lib.rs`. `capabilities/installed-app-commands.json` carries the Spec #3502 re-cut
   ordered 8-entry named companion-host permission set (quote the per-path diffstat and attribute the
-  hunk); the other five are byte-unchanged; `allow-write-pty-input` and `allow-get-pty-buffer` keep
-  their entries; no permission is added, removed or narrowed.
+  hunk); the other four are byte-unchanged; `allow-write-pty-input` and `allow-get-pty-buffer` keep
+  their entries; no permission is added, removed or narrowed. (Spec #3563 retired the #3383
+  `companion-overlay` window class, so `capabilities/overlay-commands.json` no longer exists and is
+  not one of the named artifacts.)
 - [ ] **R-13 (RE-CUT by Spec #3502) — the installed tier's capability is the re-cut ordered 8-entry
   named companion-host set.** `cargo test -p fredo capability_guard` and
   `cargo test -p fredo command_manifest` are green with the census's file count quoted (F-32's re-cut

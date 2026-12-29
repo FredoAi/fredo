@@ -202,14 +202,16 @@
   - FAIL IF: the dialog omits the app name, no dialog renders, the copy differs from the shared
     install-context body plus the app-name prefix, or acknowledge has initial focus.
 
-- [ ] **F-15 (R-3.2) [live]** — Launcher acknowledge opens the app; send-over acknowledge proceeds to the overlay.
+- [ ] **F-15 (R-3.2) [live]** — Launcher acknowledge opens the app; send-over acknowledge proceeds to the `installed-<id>` host window (RE-CUT by Spec #3563 — the #3383 overlay class is retired).
   Steps (leg A): from F-14's dialog activate `third-party-warning-acknowledge`.
   Steps (leg B): reset the store to `acknowledged: []`, open the launcher, click send-over, and
   activate `third-party-warning-acknowledge`.
   - EXPECTED (A): dialog closes; `installed-qa3147-valid` appears in `tauri_manage_window action="list"`
     (title `QA3147 Valid`); the store lists `qa3147-valid`; no `launcher-installed-app-open-declined`.
-  - EXPECTED (B): same window appears AND a `companion-overlay` window appears in the window list
-    (the teleport arrival); no declined message.
+  - EXPECTED (B): same window appears AND the companion mounts IN that `installed-<id>` host window
+    (the teleport arrival — `[data-testid="fredo-companion-surface"]` present there) with NO second
+    window in the list (the `companion-overlay` class is retired by Spec #3563 — no label can create
+    such a window); no declined message.
   - FAIL IF: acknowledge does not open the window, the send-over binds/teleports only after
     acknowledgement is missing, or the acknowledgement is not recorded.
 
@@ -360,7 +362,8 @@
 
 - [ ] **F-25 (R-4.1) [structural]** — The installed-tier boundary pins are the #3502 re-cut ones and green (the control).
   Steps: `cargo test --lib --locked` from `apps/tauri/src-tauri`; quote the pass lines and the
-  capability population read (the five shipped capability files, enumerated by directory listing).
+  capability population read (the four shipped capability files, enumerated by directory listing —
+  Spec #3563 retired the #3383 `overlay-commands.json` third-class file).
   - EXPECTED: these named tests pass —
     `runtime::capability_guard::exactly_one_capability_reaches_the_installed_tier`,
     `runtime::capability_guard::every_other_capability_matches_no_installed_label`,

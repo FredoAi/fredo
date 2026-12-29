@@ -68,7 +68,7 @@
 - `.opencode/tests/installed-apps-security-check/regression.md` — the #3491/#3531 advisory security check.
 - `.opencode/tests/installed-order/regression.md` — the `orderActions` declaration (the `manifestVersion` precedent) and the installed-order pins.
 - `.opencode/tests/app-intelligibility/regression.md` — the one-command claim and the `INSTALLED_APP_CSP` constant rows.
-- `.opencode/tests/companion-overlay/regression.md` — the third window class and the `INSTALLED_APP_CSP` constant row.
+- `.opencode/tests/companion-overlay-retirement/regression.md` — the retired #3383 `companion-overlay` window class (the third window class is gone; `INSTALLED_APP_CSP` is an unchanged shipped constant — R-5). The former `.opencode/tests/companion-overlay/` suite is RETIRED in place (see its `RETIRED.md`); its shared fixtures `overlay-evidence.ps1` / `window-control.ps1` stay at their paths.
 - `.opencode/tests/webview-security-boundary/regression.md` — the scheme handler's confinement and the child policy.
 - `.opencode/tests/settings/regression.md` and `.opencode/tests/settings-save/regression.md` — the Third-party apps pane's consent section.
 - `.opencode/tests/theming/regression.md` and `.opencode/tests/a11y-row-discipline/regression.md` — the global `:focus-visible` rule and the Button recipe focus ring.

@@ -24,9 +24,9 @@ Architect's stale-set search is the executed one).
 |---|---|
 | `apps/tauri/src-tauri/src/lib.rs` | the `companion_overlay_ready` `generate_handler![]` entry |
 | `apps/tauri/src-tauri/src/runtime/command_manifest.rs` | the manifest entry and the `overlay_only` exemption |
-| `apps/tauri/src-tauri/src/runtime/capability_guard.rs` | the overlay class constants, G-O1..G-O8, controls C1..C10, `SHIPPED_CAPABILITY_FILES` 5→4 |
+| `apps/tauri/src-tauri/src/runtime/capability_guard.rs` | the overlay class constants, G-O1..G-O5, the overlay branch of G-O6, controls C1..C7, `SHIPPED_CAPABILITY_FILES` 5→4; G-O7, G-O8 and control C9 are RETAINED, C8 is re-cut to the built-in-only allowlist, and the replacement absence assertion + its reddening control are added (ST-2) |
 | `apps/tauri/src-tauri/src/applications/companion_binding/commands.rs` | the `companion_overlay::close_overlay` call and import |
-| `apps/tauri/src-tauri/src/applications/companion_binding/state.rs` | C11 and the retired-label fixtures |
+| `apps/tauri/src-tauri/src/applications/companion_binding/state.rs` | the four production doc comments re-cut and the live-fixture `TargetNotAddressable` test re-cut to `app-`; the two absence rows (the teleport-destination vocabulary test and C11) are RETAINED byte-identical |
 | `apps/ui/src/shared/window-system/windowIdentity.ts` | `COMPANION_OVERLAY_WINDOW_LABEL`, `isCompanionOverlayWindow`, the `?view=overlay` mapping |
 | `apps/ui/src/app/routes/Router.tsx` | the `?view=overlay` branch and import |
 | `apps/ui/src/main.tsx`, `apps/ui/src/app/providers/ThemeProvider.tsx`, `apps/ui/src/shared/contexts/CompanionContext.tsx`, `apps/ui/src/shared/components/companion/CompanionEntity.tsx`, `apps/ui/src/shared/components/companion/FredoCompanion.tsx` | the `isCompanionOverlayWindow()` gate halves and the overlay surface-report effect |
