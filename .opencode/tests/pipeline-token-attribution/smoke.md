@@ -42,17 +42,21 @@ rather than plausibly.
   without stating which store and which `PG_PASSWORD_SOURCE=` channel produced it. Fast form of
   F-6/F-7/F-8/F-9's gate.
 
-- [ ] **S-6: The record shape moved, and the read side projects it.** Read `.opencode/tmp/3361/`
-  (directory listing) and open each `dispatch-<role>.json` written after the change: `session` is
-  present with one of the three **written** literals (and never `legacy`). The **pre-change** records
-  (the planning-round roles, not re-dispatched) still carry six fields — expected. Then run
-  `rust-script .opencode/scripts/pipeline-state.rs --action tokens --issue 3361` and confirm those
-  pre-change records appear under `unattributed` with **`reason=legacy`** (fast form of F-17), and
-  that a clean directory prints **`unreadable: 0 (roles: none)`** rather than omitting the line (fast
-  form of F-18).
-  **Reddens when:** the writer omitted `session` (a post-change record reads `legacy`), the reader
-  drops the pre-change records instead of projecting them, or the `unreadable` coverage line is
-  missing.
+- [ ] **S-6: The record shape moved, and the read side projects it.** Read `.opencode/tmp/<issue>/`
+  (directory listing) and open each `dispatch-<role>.<stream>.json` written after the change:
+  `session` is present with one of the three **written** literals (and never `legacy`), and `stream`
+  matches `^[a-z0-9][a-z0-9-]{0,31}$` (`default` when `--stream` was omitted). The **pre-change**
+  records — a legacy role-keyed `dispatch-<role>.json` (the planning-round roles, not re-dispatched)
+  — still carry six fields and project `stream = "default"` — expected. Then run
+  `rust-script .opencode/scripts/pipeline-state.rs --action tokens --issue <issue>` and confirm
+  those pre-change records appear under `unattributed` with **`reason=legacy`** and
+  `role/stream=<role>/default` (fast form of F-17), that the `unattributable: <n> of <m> records
+  (unattributed=<a> pending=<p> unreadable=<u>) — role/stream: <comma list or none>` line is
+  printed, and that a clean directory prints **`unattributable: 0 of 0 records (unattributed=0
+  pending=0 unreadable=0) — role/stream: none`** rather than omitting the line (fast form of F-18).
+  **Reddens when:** the writer omitted `session` or `stream` (a post-change record reads `legacy` or
+  loses its stream), the reader drops the pre-change records instead of projecting them, or the
+  `unattributable:` / `unreadable` coverage line is missing.
 
 ---
 
