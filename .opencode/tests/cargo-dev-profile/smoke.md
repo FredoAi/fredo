@@ -16,8 +16,10 @@ and the CI-parity set is green.
       `SUITE(cargo-dev-profile/scripts/probe-artifact-size.ps1)`.
       EXPECTED: exit 0, `READING=ok`, `TARGET_DIR_RESOLVED=` and `SIZE_BYTES=` above 0.
       EDGE: exit 2 naming a missing artifact is the expected reading BEFORE ST-A1's rebuild lands;
-      record it as "not yet built" rather than a failure. The default dir is the shared isolated
-      dir, which is where `cargo-isolated.ps1` builds.
+      record it as "not yet built" rather than a failure. Since Spec #3548 the default dir is the
+      CONVERGED SHARED dir `apps/tauri/src-tauri/target` (the one plain `cargo` and
+      `cargo-isolated.ps1`'s default both resolve); the legacy out-of-tree dir
+      `.opencode/state/cargo-target` is the EXPLICIT escape hatch and is read with `-TargetDir`.
 
 - [ ] S-3 The two probe scripts parse under PowerShell 5.1.
       `SUITE(build-output-gc/scripts/probe-script-static.ps1 -Script
