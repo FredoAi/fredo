@@ -22,11 +22,18 @@
               own manifest PIDs, image-guarded (R-3.1/R-3.3): no port-owner
               enumeration, no global image-name kill. Legacy mode stops the
               single instance by port owner.
-  Status   -- Read-only check: running / starting / stopped. Env mode also
+  Status   -- Read-only check: running / degraded / starting / stopped. A bound
+              port is NOT serving: the app probe (app process alive AND an HTTP
+              status on the Vite port) and the store probe (a real `SELECT 1`
+              through telemetry-query.ps1, wall-clock bounded) must BOTH answer
+              for `running` (both ports bound + both answered); both ports bound
+              with either probe not answering is `degraded`. Prints the probe
+              line `  probes: app=TOKEN store=TOKEN` (answered / not-answered)
+              immediately after the state line in BOTH arms. Env mode also
               prints an `isolation` line: the result of the read-only
               verify-env-isolation.ps1 continuous invariant check (distinct
               data roots, disjoint ports, each recorded endpoint owned by its
-              own manifest PID). Status semantics are unchanged.
+              own manifest PID).
   Restart  -- Down then Up.
   Logs     -- Tail process stdout/stderr.
   Clean    -- Env mode only: stop the environment, then remove ONLY its
@@ -1636,9 +1643,177 @@ function Get-EnvIsolationLine {
   }
 }
 
+# -- Status serving probes (Spec #3552) ---------------------------------------
+#
+# A bound port is NOT serving: the app can be dead behind a live socket and the
+# embedded store can be down behind free ports. Status therefore probes BOTH
+# dimensions -- the app (process alive AND an HTTP status on the Vite port) and
+# the store (a real `SELECT 1` through telemetry-query.ps1) -- and degrades the
+# state when either does not answer (R-1/R-2). Read-only and wall-clock bounded
+# (G-263): the store probe is capped at $script:StatusProbeTimeoutSecs with a
+# child PGCONNECT_TIMEOUT, the HTTP probe is bounded by Get-HttpStatus.
+$script:StatusProbeTimeoutSecs = 5
+
+# Pure state resolver: ports + probe tokens -> the Status state token. Truth
+# table: neither port -> stopped; exactly one port -> starting; both ports ->
+# running ONLY when BOTH probes answered, else degraded. No side effects and no
+# script-scope reads (AST-extractable in isolation).
+function Resolve-StatusState {
+  param([bool]$ViteBound, [bool]$McpBound, [string]$AppProbe, [string]$StoreProbe)
+  if (-not $ViteBound -and -not $McpBound) { return "stopped" }
+  if (-not ($ViteBound -and $McpBound)) { return "starting" }
+  if (($AppProbe -eq "answered") -and ($StoreProbe -eq "answered")) { return "running" }
+  return "degraded"
+}
+
+# App probe: the app process is alive AND the Vite port answers HTTP. Env mode
+# ($ManifestPath set) requires a manifest `app`-role record whose PID is alive
+# and whose live image matches fredo.exe (the stale-PID guard); legacy mode uses
+# the Up predicate (a `fredo` process). A process-only or port-only read is NOT
+# the probe: the HTTP status must be greater than 0.
+function Test-AppServing {
+  param([int]$VitePort, [string]$ManifestPath = "")
+  $alive = $false
+  if ($ManifestPath) {
+    $manifest = Read-EnvManifest $ManifestPath
+    if ($manifest) {
+      foreach ($rec in @(Get-ManifestRoleRecords -Manifest $manifest -Roles @("app"))) {
+        if (-not $rec) { continue }
+        $procId = 0
+        if (-not [int]::TryParse([string]$rec.pid, [ref]$procId) -or $procId -le 0) { continue }
+        $image = Get-ProcessImageName $procId
+        if (-not $image) { continue }
+        if (-not (Test-RoleImageMatch -Role "app" -Image $image)) { continue }
+        $alive = $true
+        break
+      }
+    }
+  } else {
+    $alive = [bool](Get-Process -Name "fredo" -ErrorAction SilentlyContinue)
+  }
+  if (-not $alive) { return $false }
+  if ($VitePort -le 0) { return $false }
+  return ((Get-HttpStatus -Port $VitePort) -gt 0)
+}
+
+# Legacy-mode store port: the shared cluster identity through the SAME
+# FREDO_SHARED_APPDATA_DIR seam the isolation guard uses, defaulting to
+# %APPDATA%\com.fredo.app when unset (never %APPDATA% directly). The product's
+# cluster-dir rule: <shared>\postgres when it holds postgresql.conf, else
+# <shared>\postgres\cluster. The port is line 4 of CLUSTERDIR\postmaster.pid
+# (0 when absent/unresolved).
+function Get-LegacyPgPort {
+  $sharedRaw = [Environment]::GetEnvironmentVariable("FREDO_SHARED_APPDATA_DIR", "Process")
+  if ([string]::IsNullOrWhiteSpace($sharedRaw)) {
+    $appDataRoot = $env:APPDATA
+    if ([string]::IsNullOrWhiteSpace($appDataRoot)) { $appDataRoot = [Environment]::GetFolderPath("ApplicationData") }
+    $sharedRaw = Join-Path $appDataRoot "com.fredo.app"
+  }
+  $sharedDir = $sharedRaw
+  try { $sharedDir = [System.IO.Path]::GetFullPath($sharedRaw) } catch {}
+  $pgHome = Join-Path $sharedDir "postgres"
+  $clusterDir = $pgHome
+  if (-not (Test-Path -LiteralPath (Join-Path $pgHome "postgresql.conf") -PathType Leaf)) {
+    $clusterDir = Join-Path $pgHome "cluster"
+  }
+  $pidFile = Join-Path $clusterDir "postmaster.pid"
+  if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) { return 0 }
+  try {
+    $lines = @(Get-Content -LiteralPath $pidFile)
+  } catch {
+    return 0
+  }
+  if ($lines.Count -lt 4) { return 0 }
+  $raw = "$($lines[3])".Trim()
+  if ($raw -notmatch '^\d+$') { return 0 }
+  $port = [int]$raw
+  if ($port -lt 1 -or $port -gt 65535) { return 0 }
+  return $port
+}
+
+# Store probe: a REAL query (`SELECT 1`) through the committed read helper
+# (.opencode/skills/telemetry-query/telemetry-query.ps1), wall-clock bounded by
+# -TimeoutSecs (child env PGCONNECT_TIMEOUT=5; WaitForExit then Kill on timeout).
+# Env mode passes -Manifest; legacy mode passes -PgPort (from Get-LegacyPgPort).
+# Port resolution delegates to the ONE resolver (pg-credential.psm1
+# Resolve-PgPort, which repairs a stale ports.pg = 0 from postmaster.pid line
+# 4), never a hand-rolled ladder. Timeout, non-zero exit, unresolved port, or a
+# missing helper is not-answered.
+function Get-StoreProbe {
+  param([string]$ManifestPath = "", [int]$LegacyPgPort = 0, [int]$TimeoutSecs = 5)
+  $result = @{ Answered = $false; Port = 0; Source = "unresolved" }
+
+  if ($LegacyPgPort -gt 0) {
+    $result.Port = $LegacyPgPort
+    $result.Source = "postmaster.pid"
+  } elseif ($ManifestPath) {
+    $manifest = Read-EnvManifest $ManifestPath
+    $manifestPgPort = 0
+    if ($manifest -and $manifest.ports) {
+      $pgProp = $manifest.ports.PSObject.Properties["pg"]
+      if ($pgProp -and $pgProp.Value) { $manifestPgPort = [int]$pgProp.Value }
+    }
+    $credModule = Join-Path $PSScriptRoot "pg-credential.psm1"
+    if (Test-Path -LiteralPath $credModule -PathType Leaf) {
+      try {
+        Import-Module $credModule -Force -ErrorAction Stop | Out-Null
+        $portResolution = Resolve-PgPort -ManifestPort $manifestPgPort -Manifest $ManifestPath
+        $result.Port = [int]$portResolution.Port
+        $result.Source = [string]$portResolution.Source
+      } catch {
+        $result.Port = 0
+        $result.Source = "unresolved"
+      }
+    }
+  }
+  if ($result.Port -le 0) { return $result }
+
+  $helperPath = Join-Path $PSScriptRoot "..\skills\telemetry-query\telemetry-query.ps1"
+  if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) { return $result }
+
+  $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = "powershell.exe" }
+
+  $argLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $helperPath + '" -Query "SELECT 1"'
+  if ($ManifestPath -and ($LegacyPgPort -le 0)) {
+    $argLine += ' -Manifest "' + $ManifestPath + '"'
+  } else {
+    $argLine += (' -PgPort ' + $result.Port)
+  }
+
+  $outFile = [System.IO.Path]::GetTempFileName()
+  $errFile = [System.IO.Path]::GetTempFileName()
+  $prevPgConnectTimeout = $env:PGCONNECT_TIMEOUT
+  $env:PGCONNECT_TIMEOUT = "5"
+  try {
+    $timeoutMs = [Math]::Max(1, $TimeoutSecs) * 1000
+    $proc = Start-Process -FilePath $psExe -ArgumentList $argLine -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    try { $null = $proc.Handle } catch {}
+    if ($proc.WaitForExit($timeoutMs)) {
+      try { $proc.WaitForExit() } catch {}
+      $result.Answered = ([int]$proc.ExitCode -eq 0)
+    } else {
+      try { $proc.Kill() } catch {}
+      $result.Answered = $false
+    }
+  } catch {
+    $result.Answered = $false
+  } finally {
+    if ($null -ne $prevPgConnectTimeout) {
+      $env:PGCONNECT_TIMEOUT = $prevPgConnectTimeout
+    } else {
+      Remove-Item Env:PGCONNECT_TIMEOUT -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+  }
+  return $result
+}
+
 # Env-aware Status (Spec #2944 ST-6): env id + ports + manifest currency. The
 # switch branches on $IsEnvMode first, so the legacy (unset -EnvId) Status
-# strings stay byte-identical.
+# strings stay byte-identical. Spec #3552: the state is proven by the app and
+# store probes (Resolve-StatusState) and the probe line follows the state line.
 function Invoke-EnvStatus {
   $manifest = Read-EnvManifest $ManifestPath
 
@@ -1661,11 +1836,16 @@ function Invoke-EnvStatus {
   }
 
   $ports = Test-BothPorts $vVite $vMcp
-  $state = "stopped"
-  if ($ports.Vite -and $ports.Mcp) { $state = "running" }
-  elseif ($ports.Vite -or $ports.Mcp) { $state = "starting" }
+  # Spec #3552: prove SERVING -- a bound port alone is degraded, never running.
+  $appProbe = "not-answered"
+  if (Test-AppServing -VitePort $vVite -ManifestPath $ManifestPath) { $appProbe = "answered" }
+  $storeProbe = "not-answered"
+  $storeResult = Get-StoreProbe -ManifestPath $ManifestPath -TimeoutSecs $script:StatusProbeTimeoutSecs
+  if ($storeResult.Answered) { $storeProbe = "answered" }
+  $state = Resolve-StatusState -ViteBound ([bool]$ports.Vite) -McpBound ([bool]$ports.Mcp) -AppProbe $appProbe -StoreProbe $storeProbe
 
   Write-Host "env $EnvId (issue $displayIssue) -- $state"
+  Write-Host "  probes: app=$appProbe store=$storeProbe"
   Write-Host "  ports            : Vite $vVite  MCP $vMcp  OTLP/gRPC $vGrpc  OTLP/HTTP $vHttp"
   Write-Host "  pipe             : $vPipe"
   Write-Host "  serving checkout : $vServing"
@@ -2292,12 +2472,19 @@ switch ($Action) {
     }
 
     $ports = Test-BothPorts $VitePort $McpPort
+    # Spec #3552: prove SERVING -- a bound port alone is degraded, never running.
+    $appProbe = "not-answered"
+    if (Test-AppServing -VitePort $VitePort) { $appProbe = "answered" }
+    $storeProbe = "not-answered"
+    $legacyStore = Get-StoreProbe -LegacyPgPort (Get-LegacyPgPort) -TimeoutSecs $script:StatusProbeTimeoutSecs
+    if ($legacyStore.Answered) { $storeProbe = "answered" }
+    $state = Resolve-StatusState -ViteBound ([bool]$ports.Vite) -McpBound ([bool]$ports.Mcp) -AppProbe $appProbe -StoreProbe $storeProbe
 
-    if ($ports.Vite -and $ports.Mcp) {
+    if ($state -eq "running" -or $state -eq "degraded") {
       $branch = (git rev-parse --abbrev-ref HEAD).Trim()
       $head   = (git rev-parse HEAD).Trim()
-      Write-Host "running (repo root on $branch @ $($head.Substring(0, [Math]::Min(8, $head.Length))))"
-    } elseif ($ports.Vite -or $ports.Mcp) {
+      Write-Host "$state (repo root on $branch @ $($head.Substring(0, [Math]::Min(8, $head.Length))))"
+    } elseif ($state -eq "starting") {
       $up = @()
       if ($ports.Vite) { $up += "Vite" }
       if ($ports.Mcp)  { $up += "MCP" }
@@ -2305,6 +2492,7 @@ switch ($Action) {
     } else {
       Write-Host "stopped"
     }
+    Write-Host "  probes: app=$appProbe store=$storeProbe"
   }
 
   # -- Restart -----------------------------------------------------------------

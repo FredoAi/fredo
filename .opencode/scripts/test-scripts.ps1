@@ -1015,6 +1015,164 @@ $failed = 0
 $skipped = 0
 $results = @()
 
+# ── ENVIRONMENT READING: an unreplaceable `pipeline.exe` (Spec #3552) ────────
+#
+# A machine-driving pin runs `& rust-script .opencode/scripts/pipeline-state.rs
+# ...`, a cargo shim. While another process holds the crate's artifact
+# (`TARGETDIR\debug\pipeline.exe`) cargo cannot replace it and fails with
+# `failed to remove file ... pipeline.exe` plus `Access is denied (os error 5)` /
+# `being used by another process (os error 32)`. Before this block ONE held
+# artifact wore N failure rows and exit 1, which reads as N broken pins when the
+# truth is that the machine could not be replaced at all.
+#
+# The contract (R-3 / R-4 / R-5):
+#   * a BOUNDED, read-only pre-flight probes the machine once (after the RUN LOCK
+#     is held and before the first pin). A probe that cannot start, times out, or
+#     fails WITHOUT the lock signature is NOT locked -- the run is unchanged;
+#   * a lock signature prints ONE environment reading line and defines a
+#     `rust-script` FUNCTION, which shadows the external command for every pin
+#     body and helper in this script (no pin source changes);
+#   * a pin whose failure text carries the reading marker OR the lock signature is
+#     marked SKIP, counted under Skipped and never under Failed;
+#   * Total = Passed + Failed + Skipped; exit 2 when nothing failed but a pin was
+#     skipped (the harness did not validate the machine), exit 1 when anything
+#     genuinely failed -- the environment reading never swallows a real failure.
+$script:MachineUnavailable = $false
+$script:EnvReadingPrinted = $false
+$script:ArtifactProbeTimeoutSecs = 120
+$script:ArtifactLockMarker = "HARNESS ENV READING: pipeline.exe UNREPLACEABLE"
+$script:ArtifactReadingLine = "HARNESS ENV READING: pipeline.exe UNREPLACEABLE -- cargo could not replace the pipeline artifact (locked: os error 32/5); dependent pins SKIPPED (counted as Skipped, not Failed)"
+
+# The artifact-lock signature: the text NAMES the artifact AND carries a lock
+# token. Either half alone is NOT a lock -- `pipeline.exe` is ordinary output of a
+# healthy build, and a lock token is ordinary text in the dev-environment skill's
+# own cargo-wrapper documentation.
+function Test-ArtifactLockSignature {
+  param([string]$Text)
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+  if ($Text.IndexOf("pipeline.exe", [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+  foreach ($token in @(
+    "failed to remove file",
+    "os error 32",
+    "os error 5",
+    "Access is denied",
+    "being used by another process"
+  )) {
+    if ($Text.IndexOf($token, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  }
+  return $false
+}
+
+# Print the ONE reading line (once per run) and record that the machine is
+# unavailable. Reached from the pre-flight AND from a pin that discovers the lock
+# first: `$script:EnvReadingPrinted` is the single gate, so a later locked pin
+# prints NO second reading.
+function Invoke-EnvReadingAnnounce {
+  $script:MachineUnavailable = $true
+  if (-not $script:EnvReadingPrinted) {
+    $script:EnvReadingPrinted = $true
+    Write-Host $script:ArtifactReadingLine -ForegroundColor Yellow
+  }
+}
+
+# Does this failure text belong to the environment reading rather than to the pin?
+# Three arms, one predicate: the shadow's own marker, OR a raw cargo lock signature
+# (a pin that shells out to cargo directly never sees the shadow function), OR a
+# missing-path error INSIDE $env:FREDO_MOCK_STORE while the machine is unavailable.
+# The third arm (Spec #3552 round 2): in the locked world `rust-script` is shadowed,
+# so the machine never re-creates the per-run mock store the sweep removed, and a
+# pin that writes the store root with pure PowerShell first raises a missing-path
+# error (Could not find a part of the path / Cannot find path / DirectoryNotFoundException).
+# That is a consequence of the environment reading, never a broken pin. It is gated
+# on $script:MachineUnavailable AND the store root AND a missing-path form, so the
+# unlocked run is untouched and a genuine failure still reports as FAIL.
+function Test-EnvReadingFailure {
+  param([string]$Detail)
+  if ([string]::IsNullOrEmpty($Detail)) { return $false }
+  if ($Detail.IndexOf($script:ArtifactLockMarker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  if (Test-ArtifactLockSignature $Detail) { return $true }
+  if ($script:MachineUnavailable) {
+    $storeRoot = [string]$env:FREDO_MOCK_STORE
+    if (-not [string]::IsNullOrEmpty($storeRoot) -and ($Detail.IndexOf($storeRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+      foreach ($form in @(
+        "Could not find a part of the path",
+        "Cannot find path",
+        "DirectoryNotFoundException"
+      )) {
+        if ($Detail.IndexOf($form, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+      }
+    }
+  }
+  return $false
+}
+
+# ONE failure report for both pin runners: the environment-reading disposition
+# FIRST (a locked artifact is not a broken pin), then the unchanged FAIL report.
+function Write-PinFailure {
+  param([string]$Name, [string]$Detail, [string]$Display)
+  if (Test-EnvReadingFailure $Detail) {
+    Write-Host "SKIP (env: pipeline.exe unreplaceable)" -ForegroundColor DarkGray
+    $global:skipped++
+    $global:results += @{ Name = $Name; Status = "SKIP"; Detail = "env: pipeline.exe unreplaceable" }
+    Invoke-EnvReadingAnnounce
+    return
+  }
+  Write-Host $Display -ForegroundColor Red
+  $global:failed++
+  $global:results += @{ Name = $Name; Status = "FAIL"; Detail = $Detail }
+}
+
+# The BOUNDED pre-flight (read-only: it writes nothing to the repo or the store and
+# never enumerates or kills the artifact's holder). It runs the SAME shim every
+# machine pin runs (`--action help` is read-only) under a wall-clock bound, killed
+# on timeout. A probe that cannot start, times out, or fails WITHOUT the lock
+# signature is NOT locked: no reading, no shadow, `$script:MachineUnavailable`
+# stays false, and the run proceeds exactly as it did before.
+function Get-PipelineArtifactReading {
+  $reading = @{ Locked = $false; Output = "" }
+  $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = "powershell.exe" }
+  $outFile = [System.IO.Path]::GetTempFileName()
+  $errFile = [System.IO.Path]::GetTempFileName()
+  try {
+    $argLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& rust-script .opencode/scripts/pipeline-state.rs --action help"'
+    $timeoutMs = [Math]::Max(1, $script:ArtifactProbeTimeoutSecs) * 1000
+    $proc = Start-Process -FilePath $psExe -ArgumentList $argLine -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    try { $null = $proc.Handle } catch { }
+    if (-not $proc.WaitForExit($timeoutMs)) {
+      # A probe past the bound is NOT a lock reading: kill it and leave the run
+      # untouched (a timeout is an environment fault, never an artifact lock).
+      try { $proc.Kill() } catch { }
+      return $reading
+    }
+    try { $proc.WaitForExit() } catch { }
+    # Read BOTH captured streams (cargo writes the lock text to stderr; the shim
+    # may write to stdout), then judge the COMBINED text -- never a console
+    # rendering, which can split one message across lines.
+    $outText = ""
+    $errText = ""
+    try { $outText = [System.IO.File]::ReadAllText($outFile) } catch { $outText = "" }
+    try { $errText = [System.IO.File]::ReadAllText($errFile) } catch { $errText = "" }
+    $combined = $outText + "`n" + $errText
+    $reading.Output = $combined
+    if (-not (Test-ArtifactLockSignature $combined)) { return $reading }
+    $reading.Locked = $true
+    Invoke-EnvReadingAnnounce
+    # A function shadows the external command for every pin body and helper in
+    # this script. Its throw carries the marker the pin runners match, so each
+    # dependent pin is SKIPPED instead of counted as a failure.
+    function global:rust-script {
+      throw "HARNESS ENV READING: pipeline.exe UNREPLACEABLE -- the pipeline artifact cannot be replaced (locked: os error 32/5); this machine pin is SKIPPED"
+    }
+    return $reading
+  } catch {
+    return $reading
+  } finally {
+    Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Test-Script {
   param(
     [string]$Name,
@@ -1029,18 +1187,16 @@ function Test-Script {
     $exitCode = if ($LASTEXITCODE) { $LASTEXITCODE } else { 0 }
     $resultStr = if ($result -is [array]) { $result -join "`n" } else { "$result" }
     if ($exitCode -ne $ExpectedExitCode) {
-      Write-Host "FAIL (expected exit $ExpectedExitCode, got $exitCode)" -ForegroundColor Red
-      $global:failed++
-      $global:results += @{ Name = $Name; Status = "FAIL"; Detail = "expected exit $ExpectedExitCode, got $exitCode" }
+      # Spec #3552: an environment reading routes HERE (SKIP), never into the
+      # FAIL report; any other failure is reported exactly as before.
+      Write-PinFailure -Name $Name -Detail "expected exit $ExpectedExitCode, got $exitCode" -Display "FAIL (expected exit $ExpectedExitCode, got $exitCode)"
     } else {
       Write-Host "PASS" -ForegroundColor Green
       $global:passed++
       $global:results += @{ Name = $Name; Status = "PASS"; Detail = $resultStr.Substring(0, [Math]::Min(80, $resultStr.Length)) }
     }
   } catch {
-    Write-Host "FAIL ($($_.Exception.Message))" -ForegroundColor Red
-    $global:failed++
-    $global:results += @{ Name = $Name; Status = "FAIL"; Detail = $_.Exception.Message }
+    Write-PinFailure -Name $Name -Detail $_.Exception.Message -Display "FAIL ($($_.Exception.Message))"
   }
 }
 
@@ -1052,9 +1208,7 @@ function Test-Script-Syntax {
   $global:tests++
   Write-Host -NoNewline "  $Name ... "
   if (-not (Test-Path $FilePath)) {
-    Write-Host "FAIL (file not found: $FilePath)" -ForegroundColor Red
-    $global:failed++
-    $global:results += @{ Name = $Name; Status = "FAIL"; Detail = "File not found: $FilePath" }
+    Write-PinFailure -Name $Name -Detail "File not found: $FilePath" -Display "FAIL (file not found: $FilePath)"
     return
   }
   try {
@@ -1079,13 +1233,19 @@ function Test-Script-Syntax {
     $global:passed++
     $global:results += @{ Name = $Name; Status = "PASS"; Detail = "Valid PowerShell script" }
   } catch {
-    Write-Host "FAIL ($($_.Exception.Message))" -ForegroundColor Red
-    $global:failed++
-    $global:results += @{ Name = $Name; Status = "FAIL"; Detail = $_.Exception.Message }
+    # Spec #3552: the same environment-reading disposition as Test-Script.
+    Write-PinFailure -Name $Name -Detail $_.Exception.Message -Display "FAIL ($($_.Exception.Message))"
   }
 }
 
 $ps = ".opencode/scripts/pipeline-state.rs"
+
+# Spec #3552: the ENVIRONMENT READING pre-flight. It runs AFTER the RUN LOCK is
+# held (a probe before the lock would read a machine another run may be holding)
+# and BEFORE the first pin (a locked artifact must never read as N broken pins).
+# On a locked artifact it prints the ONE reading line and shadows `rust-script`;
+# on a healthy machine it changes nothing at all.
+$pipelineArtifactReading = Get-PipelineArtifactReading
 
 Write-Host ""
 Write-Host "=== Pipeline State Machine Validation ==="
@@ -23581,6 +23741,230 @@ Test-Script "doc-sync.md folds into ONE ## Final Status at the done close (AC-5;
   }
 }
 
+# --- Environment instruments (Spec #3552): the six NEW harness pins ---
+#
+# These pins are STRUCTURAL: they assert the shipped surface that the QA Plan's
+# F-7 / F-8 / F-14 rows read, never the behaviour. The behavioural proofs are the
+# tester's lever rows (F-1..F-6 for `dev-env.ps1 -Action Status`, F-9..F-12 for
+# the harness environment reading). P1/P2 assert ST-2's own surface, P3/P4 assert
+# ST-1's `dev-env.ps1` Status probe surface, P5/P6 assert ST-3's two skill docs.
+Write-Host ""
+Write-Host "Environment instruments (Spec #3552):" -ForegroundColor Cyan
+
+# Shared AST helpers: a pin that extracts the SHIPPED function text (never a copy
+# of it) is the only way the assertion cannot drift from the code it names.
+function Get-PowerShellAst {
+  param([string]$Path)
+  $tokens = $null
+  $parseErrors = $null
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Path).Path, [ref]$tokens, [ref]$parseErrors)
+  if ($parseErrors -and $parseErrors.Count -gt 0) { throw "parse errors in ${Path}: $($parseErrors[0].Message)" }
+  return $ast
+}
+
+function Get-FunctionDefinition {
+  param([string]$Path, [string]$FunctionName)
+  $ast = Get-PowerShellAst $Path
+  $found = @($ast.FindAll({
+    param($node)
+    $node.GetType().Name -eq "FunctionDefinitionAst" -and $node.Name -eq $FunctionName
+  }, $true))
+  if ($found.Count -ne 1) { throw "expected EXACTLY ONE function $FunctionName in ${Path}, found $($found.Count)" }
+  return $found[0]
+}
+
+function Get-FunctionBodyScriptBlock {
+  param([string]$Path, [string]$FunctionName)
+  $fn = Get-FunctionDefinition -Path $Path -FunctionName $FunctionName
+  $bodyText = $fn.Body.Extent.Text
+  if (-not ($bodyText.StartsWith("{") -and $bodyText.EndsWith("}"))) { throw "could not scope the body of $FunctionName in ${Path}" }
+  return [scriptblock]::Create($bodyText.Substring(1, $bodyText.Length - 2))
+}
+
+Test-Script "test-scripts.ps1: environment-reading surface present (pre-flight, shadow, SKIP disposition, exit 2)" {
+  $src = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
+  # The scan universe EXCLUDES this pins block: the pin list quotes the very tokens
+  # it asserts, so scanning the whole file would satisfy every needle from the pin
+  # text alone (the self-reference hole G-431/G-520 forbids).
+  # Both anchors are built by ASSEMBLY, never written whole here, so the pin cannot
+  # satisfy (or bound) its own search (G-431).
+  $pinsHead = "# --- Environment instruments " + "(Spec #3552): the six NEW harness pins ---"
+  $summaryHead = "# --- " + "Summary ---"
+  $pinStart = $src.IndexOf($pinsHead)
+  $pinEnd = $src.LastIndexOf($summaryHead)
+  if ($pinStart -lt 0 -or $pinEnd -le $pinStart) { throw "cannot scope the environment-instruments pins block (start=$pinStart end=$pinEnd)" }
+  $impl = $src.Substring(0, $pinStart) + $src.Substring($pinEnd)
+  foreach ($needle in @(
+    'function Test-ArtifactLockSignature',
+    'function Get-PipelineArtifactReading',
+    '$script:MachineUnavailable',
+    '$script:EnvReadingPrinted',
+    '$script:ArtifactProbeTimeoutSecs = 120',
+    'HARNESS ENV READING: pipeline.exe UNREPLACEABLE -- cargo could not replace the pipeline artifact (locked: os error 32/5); dependent pins SKIPPED (counted as Skipped, not Failed)',
+    'SKIP (env: pipeline.exe unreplaceable)',
+    'INCOMPLETE: ',
+    'exit 2'
+  )) {
+    if ($impl.IndexOf($needle) -lt 0) { throw "environment-reading surface missing outside the pins block: $needle" }
+  }
+  # The shadow and the SKIP disposition must be WIRED, not merely declared: the
+  # locked path defines the `rust-script` FUNCTION (which shadows the shim for
+  # every pin), and both pin runners report through the ONE failure helper.
+  foreach ($needle in @('function global:rust-script', 'Test-EnvReadingFailure', 'Write-PinFailure')) {
+    if ($impl.IndexOf($needle) -lt 0) { throw "the environment-reading mechanism is not wired: missing $needle" }
+  }
+  # ORDER: the pre-flight must sit AFTER the Enter-RunLock CALL and BEFORE the
+  # first pin. A pre-flight before the lock would probe a machine another run may
+  # be holding; one after the first pin would already have reported the lock as
+  # failures.
+  $lines = @($src -split "`r?`n")
+  $lockLine = -1
+  $preflightLine = -1
+  $firstPinLine = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    $t = $lines[$i].Trim()
+    if ($t -eq 'Enter-RunLock') { $lockLine = $i }
+    if ($t -match '^\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*Get-PipelineArtifactReading\s*$') { $preflightLine = $i }
+    if ($firstPinLine -lt 0 -and $t.StartsWith('Test-Script-Syntax "test-scripts.ps1 itself parses"')) { $firstPinLine = $i }
+  }
+  if ($lockLine -lt 0) { throw "the Enter-RunLock call was not found in test-scripts.ps1" }
+  if ($preflightLine -lt 0) { throw "the Get-PipelineArtifactReading pre-flight invocation was not found in test-scripts.ps1" }
+  if ($firstPinLine -lt 0) { throw "the first pin (test-scripts.ps1 itself parses) was not found in test-scripts.ps1" }
+  if (-not (($lockLine -lt $preflightLine) -and ($preflightLine -lt $firstPinLine))) {
+    throw "the pre-flight (line $($preflightLine + 1)) must run AFTER the Enter-RunLock call (line $($lockLine + 1)) and BEFORE the first pin (line $($firstPinLine + 1))"
+  }
+  return "surface present; pre-flight at line $($preflightLine + 1) (after Enter-RunLock line $($lockLine + 1), before the first pin line $($firstPinLine + 1))"
+}
+
+Test-Script "test-scripts.ps1: Test-ArtifactLockSignature matches the lock signature (both directions)" {
+  $sb = Get-FunctionBodyScriptBlock -Path ".opencode/scripts/test-scripts.ps1" -FunctionName "Test-ArtifactLockSignature"
+  # POSITIVE: the text NAMES the artifact AND carries a lock token.
+  $positives = @(
+    'error: failed to remove file C:\Code\fredo\apps\tauri\src-tauri\target\debug\pipeline.exe',
+    'failed to remove file `C:\Code\fredo\apps\tauri\src-tauri\target\debug\pipeline.exe`: Access is denied (os error 5)',
+    'could not replace pipeline.exe: being used by another process (os error 32)',
+    'pipeline.exe: os error 32',
+    'pipeline.exe: os error 5',
+    'pipeline.exe - Access is denied',
+    'pipeline.exe - being used by another process'
+  )
+  foreach ($p in $positives) {
+    $got = & $sb -Text $p
+    if (-not $got) { throw "Test-ArtifactLockSignature read FALSE for a lock signature: $p" }
+  }
+  # NEGATIVE: the artifact name alone (ordinary build output) is NOT a lock, and
+  # a lock token alone (text the artifact is not named in) is NOT a lock either.
+  $negatives = @(
+    "",
+    "   ",
+    "pipeline.exe",
+    "Compiling pipeline.exe ... Finished",
+    "os error 32",
+    "failed to remove file",
+    "Access is denied (os error 5)",
+    "being used by another process (os error 32)"
+  )
+  foreach ($n in $negatives) {
+    $got = & $sb -Text $n
+    if ($got) { throw "Test-ArtifactLockSignature read TRUE for text that is not an artifact lock: [$n]" }
+  }
+  $gotNull = & $sb -Text $null
+  if ($gotNull) { throw "Test-ArtifactLockSignature read TRUE for empty text" }
+  return "7 lock signatures -> true; pipeline.exe alone, lock tokens without the artifact, and empty -> false"
+}
+
+Test-Script "dev-env.ps1: Status probe surface present (degraded + probes line + Resolve-StatusState)" {
+  $devEnvSrc = Get-Content ".opencode/scripts/dev-env.ps1" -Raw
+  foreach ($needle in @(
+    'function Resolve-StatusState',
+    'function Test-AppServing',
+    'function Get-StoreProbe',
+    'function Get-LegacyPgPort',
+    '$script:StatusProbeTimeoutSecs = 5',
+    'SELECT 1',
+    'telemetry-query.ps1',
+    'degraded',
+    '  probes: app='
+  )) {
+    if ($devEnvSrc.IndexOf($needle) -lt 0) { throw "dev-env.ps1 Status probe surface missing: $needle" }
+  }
+  $ast = Get-PowerShellAst ".opencode/scripts/dev-env.ps1"
+  $probeLiteral = "  probes: app="
+  $fnBodies = @{}
+  foreach ($fn in @($ast.FindAll({ param($n) $n.GetType().Name -eq "FunctionDefinitionAst" }, $true))) {
+    $fnBodies[[string]$fn.Name] = $fn.Body.Extent.Text
+  }
+  # An arm EMITS the probe line when its body carries the literal directly, or
+  # calls a same-file helper whose body carries it. The OTHER arm is never a
+  # helper here: the legacy arm calls Invoke-EnvStatus on its env-mode branch, and
+  # counting that would let a legacy arm that prints no probe line pass on the env
+  # arm's emission.
+  $emitsProbeLine = {
+    param([string]$BodyText, [string[]]$NotAHelper = @())
+    if ([string]::IsNullOrEmpty($BodyText)) { return $false }
+    if ($BodyText.IndexOf($probeLiteral) -ge 0) { return $true }
+    foreach ($fnName in $fnBodies.Keys) {
+      if ($NotAHelper -contains [string]$fnName) { continue }
+      if (($fnBodies[$fnName].IndexOf($probeLiteral) -ge 0) -and ($BodyText -match ('\b' + [regex]::Escape([string]$fnName) + '\b'))) { return $true }
+    }
+    return $false
+  }
+  $envStatusFns = @($ast.FindAll({
+    param($n)
+    $n.GetType().Name -eq "FunctionDefinitionAst" -and $n.Name -eq "Invoke-EnvStatus"
+  }, $true))
+  if ($envStatusFns.Count -ne 1) { throw "expected EXACTLY ONE Invoke-EnvStatus in dev-env.ps1, found $($envStatusFns.Count)" }
+  if (-not (& $emitsProbeLine $envStatusFns[0].Body.Extent.Text @("Invoke-EnvStatus"))) { throw "the env-aware Status arm (Invoke-EnvStatus) does not emit the probe line" }
+  $statusArms = @()
+  foreach ($sw in @($ast.FindAll({ param($n) $n.GetType().Name -eq "SwitchStatementAst" }, $true))) {
+    foreach ($clause in @($sw.Clauses)) {
+      if ($null -eq $clause.Item1) { continue }
+      $condText = $clause.Item1.Extent.Text.Trim()
+      if ($condText -eq '"Status"' -or $condText -eq "'Status'") { $statusArms += $clause }
+    }
+  }
+  if ($statusArms.Count -ne 1) { throw "expected EXACTLY ONE 'Status' switch arm in dev-env.ps1, found $($statusArms.Count)" }
+  if (-not (& $emitsProbeLine $statusArms[0].Item2.Extent.Text @("Invoke-EnvStatus"))) { throw "the legacy Status switch arm does not emit the probe line" }
+  # Non-vacuity: the predicate must redden on a body carrying no probe line.
+  if (& $emitsProbeLine 'Write-Host "hello"' @("Invoke-EnvStatus")) { throw "the probe-line predicate matched a body that carries no probe line" }
+  return "probe surface present; the probe line is emitted from Invoke-EnvStatus and from the legacy Status switch arm"
+}
+
+Test-Script "dev-env.ps1: Resolve-StatusState maps ports+probes to running/degraded/starting/stopped" {
+  $sb = Get-FunctionBodyScriptBlock -Path ".opencode/scripts/dev-env.ps1" -FunctionName "Resolve-StatusState"
+  $cases = @(
+    @{ Label = "both ports, both answered"; Vite = $true; Mcp = $true; App = "answered"; Store = "answered"; Expect = "running" },
+    @{ Label = "both ports, app not-answered"; Vite = $true; Mcp = $true; App = "not-answered"; Store = "answered"; Expect = "degraded" },
+    @{ Label = "both ports, store not-answered"; Vite = $true; Mcp = $true; App = "answered"; Store = "not-answered"; Expect = "degraded" },
+    @{ Label = "both ports, both not-answered"; Vite = $true; Mcp = $true; App = "not-answered"; Store = "not-answered"; Expect = "degraded" },
+    @{ Label = "Vite only"; Vite = $true; Mcp = $false; App = "answered"; Store = "answered"; Expect = "starting" },
+    @{ Label = "MCP only"; Vite = $false; Mcp = $true; App = "answered"; Store = "answered"; Expect = "starting" },
+    @{ Label = "no port, both answered"; Vite = $false; Mcp = $false; App = "answered"; Store = "answered"; Expect = "stopped" },
+    @{ Label = "no port, both not-answered"; Vite = $false; Mcp = $false; App = "not-answered"; Store = "not-answered"; Expect = "stopped" }
+  )
+  foreach ($c in $cases) {
+    $got = & $sb -ViteBound ([bool]$c.Vite) -McpBound ([bool]$c.Mcp) -AppProbe ([string]$c.App) -StoreProbe ([string]$c.Store)
+    if ("$got" -ne [string]$c.Expect) { throw "Resolve-StatusState ($($c.Label)) returned '$got', expected '$($c.Expect)'" }
+  }
+  return "8 truth-table cases matched: running / degraded (all three not-answered combinations) / starting (one port) / stopped (no port)"
+}
+
+Test-Script "dev-environment skill pins the Status probe vocabulary (degraded + probes line)" {
+  $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
+  foreach ($tok in @('degraded', '  probes: app=', 'answered', 'not-answered', 'running', 'starting', 'stopped')) {
+    if ($src.IndexOf($tok) -lt 0) { throw "dev-environment skill missing Status probe vocabulary token: $tok" }
+  }
+  return "dev-environment skill: degraded + the probe line + answered/not-answered + running/starting/stopped pinned"
+}
+
+Test-Script "pipeline-state skill pins the harness environment reading (SKIP + exit 2)" {
+  $src = Get-Content ".opencode/skills/pipeline-state/SKILL.md" -Raw
+  foreach ($tok in @('HARNESS ENV READING:', 'SKIP (env: pipeline.exe unreplaceable)', 'Skipped', 'INCOMPLETE:', 'exit 2', 'pipeline.exe')) {
+    if ($src.IndexOf($tok) -lt 0) { throw "pipeline-state skill missing harness environment-reading token: $tok" }
+  }
+  return "pipeline-state skill: reading line + SKIP disposition + Skipped accounting + INCOMPLETE + exit 2 pinned"
+}
+
 # --- Summary ---
 Write-Host ""
 Write-Host "=== Results ===" -ForegroundColor Cyan
@@ -23597,13 +23981,21 @@ if ($failed -gt 0) {
   }
 }
 
-if ($failed -eq 0) {
+# Spec #3552: the exit set is 0 / 1 / 2. A genuine failure ALWAYS wins (exit 1):
+# the environment reading never swallows one. Exit 2 is reserved for a run where
+# nothing failed but pins were SKIPPED by an environment reading -- the harness
+# did not validate the machine, and a green 0 would say it had.
+if ($failed -eq 0 -and $skipped -eq 0) {
   Write-Host "All pipeline scripts validated." -ForegroundColor Green
   Exit-RunLock
   exit 0
-} else {
+} elseif ($failed -gt 0) {
   Exit-RunLock
   exit 1
+} else {
+  Write-Host "INCOMPLETE: $skipped pin(s) SKIPPED by an environment reading (pipeline.exe unreplaceable) -- the harness did not validate the machine." -ForegroundColor Yellow
+  Exit-RunLock
+  exit 2
 }
 
 

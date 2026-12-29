@@ -254,17 +254,35 @@ reason, never PASS.
   `.opencode/scripts/setup-version-shim.ps1` (backed up to
   `.opencode/tmp/3552/planted-setup-version-shim.ps1.bak`, restored in `finally` with a
   SHA-256 check).
-  **Expected:** `RESULT=PASS`; `READING_COUNT=1`; `PLANTED_PIN_FAIL_ROWS=1` (the
-  `setup-version-shim.ps1` syntax pin prints `FAIL (parse errors in ...)`);
-  `PLANTED_IN_FAILURES=True` (the `Failures:` list names `setup-version-shim.ps1`);
-  `FAIL_ROWS=1`; `LOCK_SIGNATURE_FAIL_ROWS=0`; `SUMMARY_FAILED=1`; `SKIP_ROWS` =
-  `SUMMARY_SKIPPED` > 0; `ACCOUNTING_OK=True`; `HARNESS_EXITCODE=1` (Failed > 0 outranks
-  the exit-2 arm); `RESTORED=True`; `RESTORE_HASH_MATCH=True`.
-  **fails if:** the exit code is 0 or 2; `Failed:` is absent; the planted pin is not
-  named in `Failures:`; the reading line is repeated; a lock-signature FAIL row appears;
-  or `RESTORED=False` / `RESTORE_HASH_MATCH=False` (the planted defect was not removed -
-  unconditional FAIL).
+  **Expected:** `RESULT=PASS`; `READING_COUNT=1`; `FAIL_ROWS=3` and
+  `PLANTED_PIN_FAIL_ROWS=3` (the planted defect's genuine blast radius: its own
+  `setup-version-shim.ps1 ... FAIL (parse errors in ...)` syntax pin +
+  `shim: -ShimDir shadowing drops the host opencode (fixture wins)` +
+  `shim: no installed opencode -> SHADOWED=none (no false shadow)`);
+  `PLANTED_TITLE_HITS=3`; `STORE_PATH_FAIL_ROWS=0` (the 7 mock-store-path rows of the
+  same locked run are SKIPs, never FAILs); `PLANTED_IN_FAILURES=True` (all three named
+  in the `Failures:` list); `LOCK_SIGNATURE_FAIL_ROWS=0`; `SUMMARY_FAILED=3`;
+  `SKIP_ROWS` = `SUMMARY_SKIPPED` > 0 (342 after the ST-2-R2 fix: 335 marker SKIPs +
+  7 store-path SKIPs); `ACCOUNTING_OK=True` (`Total = Passed + Failed + Skipped`;
+  after the fix `531 = 186 + 3 + 342`); `HARNESS_EXITCODE=1` (Failed > 0 outranks the
+  exit-2 arm); `RESTORED=True`; `RESTORE_HASH_MATCH=True`; `MTIME_RESTORED=True`.
+  **fails if:** the exit code is 0 or 2; `Failed:` is absent; any of the three
+  planted-defect pins is not named in `Failures:`; `FAIL_ROWS` is not 3 (a fix that
+  swallows the planted failures reads `FAIL_ROWS=0` and exit 2; a fix that leaves the
+  mock-store rows FAILing reads `FAIL_ROWS=10` with `STORE_PATH_FAIL_ROWS=7`); the
+  reading line is repeated; a lock-signature FAIL row appears; or `RESTORED=False` /
+  `RESTORE_HASH_MATCH=False` (the planted defect was not removed - unconditional FAIL).
   **Evidence class:** `seam`.
+
+  > **Round-2 re-cut (QA-R2, Fix Plan round 2 — Fix Scope item 2):** the planted parse
+  > error's real blast radius is 3 pins, not 1, so the previous expectation
+  > (`FAIL_ROWS=1`, `PLANTED_PIN_FAIL_ROWS=1`, `SUMMARY_FAILED=1`) was an expectation
+  > mismatch, not a product defect. AC4 is NOT narrowed: the row still requires genuine
+  > failures to be reported as failures (exit 1, the `Failed:` line, named in
+  > `Failures:`); only the expected COUNT moved to the count the planted defect actually
+  > produces. The row stays discriminating: the 7 store-path rows of the same run must
+  > be SKIPs (a fix that leaves them FAILing reddens via `STORE_PATH_FAIL_ROWS` /
+  > `FAIL_ROWS=10`). **F-9 needs no re-cut.**
 
 - [ ] **F-11 (R-5, ST-2 - the RUN LOCK behaviour and its pins are preserved; the new path adds no second `.lock` spelling).**
   **Tree:** served `spec/3552` tree at the tested tip.

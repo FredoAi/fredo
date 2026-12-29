@@ -53,8 +53,10 @@
                                    FAIL row for the lock, exit 2, INCOMPLETE.
     HarnessLockedWithFailure       (F-10) as HarnessLocked PLUS a planted parse
                                    error in setup-version-shim.ps1 (restored in
-                                   finally); expect Failed: 1, exit 1, the
-                                   planted pin named in Failures:.
+                                   finally); expect Failed: 3 (the planted
+                                   defect's blast radius: the syntax pin + the
+                                   two shim forwarder pins), exit 1, all three
+                                   named in Failures:, zero store-path FAIL rows.
     RunLockLiveHolderRefuses       (F-11 leg b) write a live holder record (this
                                    process's own PID) into the run lock and run
                                    test-scripts.ps1; expect exit 1, the refusal
@@ -341,7 +343,7 @@ if ($Lever -eq "List") {
   Write-Host "  StatusLegacyStoppedAndStarting (F-6: legacy arm stopped + starting, probe line in both)"
   Write-Host "  StatusStoreTimeout             (E-1: silent store port -> bounded, store=not-answered)"
   Write-Host "  HarnessLocked                  (F-9: locked pipeline.exe -> one reading, SKIPs, exit 2)"
-  Write-Host "  HarnessLockedWithFailure       (F-10: locked + planted parse error -> Failed: 1, exit 1)"
+  Write-Host "  HarnessLockedWithFailure       (F-10: locked + planted parse error -> Failed: 3, exit 1, store rows SKIP)"
   Write-Host "  RunLockLiveHolderRefuses       (F-11 leg b: live lock holder -> REFUSED naming the holder)"
   Write-Kv "RESULT" "PASS"
   exit 0
@@ -703,6 +705,21 @@ if ($Lever -eq "HarnessLocked" -or $Lever -eq "HarnessLockedWithFailure") {
   if ($incomplete -match '^INCOMPLETE:\s+(\d+)\s+pin\(s\) SKIPPED') { $incompleteN = [int]$Matches[1] }
   $accountingOk = (($total -gt 0) -and ($total -eq ($passed + $failed + $skipped)))
   $plantedPinFail = @($failRows | Where-Object { $_ -match 'setup-version-shim\.ps1' }).Count
+  # The planted defect's genuine blast radius is THREE pins (its own syntax pin +
+  # the two shim-consuming forwarder pins); a mock-store-path FAIL row in the
+  # locked run is NOT the planted defect (the 7 store-path rows must be SKIPs).
+  $plantedTitlePatterns = @(
+    '^\s*setup-version-shim\.ps1\s+\.\.\. FAIL',
+    'shim: -ShimDir shadowing drops the host opencode \(fixture wins\)',
+    'shim: no installed opencode -> SHADOWED=none \(no false shadow\)'
+  )
+  $plantedTitleHits = 0
+  foreach ($pat in $plantedTitlePatterns) {
+    if (@($failRows | Where-Object { $_ -match $pat }).Count -ge 1) { $plantedTitleHits++ }
+  }
+  $storePathFailRows = @($failRows | Where-Object {
+    ($_ -match 'fredo-mock-repo') -and (($_ -match 'Could not find a part of the path') -or ($_ -match 'Cannot find path') -or ($_ -match 'DirectoryNotFoundException'))
+  })
   $plantedInFailures = $false
   for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '^Failures:') {
@@ -732,6 +749,8 @@ if ($Lever -eq "HarnessLocked" -or $Lever -eq "HarnessLockedWithFailure") {
   Write-Kv "INCOMPLETE_LINE" $incomplete
   Write-Kv "INCOMPLETE_N" "$incompleteN"
   Write-Kv "PLANTED_PIN_FAIL_ROWS" "$plantedPinFail"
+  Write-Kv "PLANTED_TITLE_HITS" "$plantedTitleHits"
+  Write-Kv "STORE_PATH_FAIL_ROWS" "$($storePathFailRows.Count)"
   Write-Kv "PLANTED_IN_FAILURES" "$plantedInFailures"
   Write-Kv "RESTORED" "$restored"
   Write-Kv "RESTORE_HASH_MATCH" "$restoreHashMatch"
@@ -754,10 +773,13 @@ if ($Lever -eq "HarnessLocked" -or $Lever -eq "HarnessLockedWithFailure") {
     if ($incomplete -eq "") { $reasons += "no INCOMPLETE: closing line printed" }
     if ($incompleteN -ne $skipped) { $reasons += "INCOMPLETE N=$incompleteN != Skipped:$skipped" }
   } else {
-    if ($failRows.Count -ne 1) { $reasons += "expected exactly 1 genuine FAIL row (the planted one), got $($failRows.Count)" }
-    if ($plantedPinFail -ne 1) { $reasons += "the planted pin setup-version-shim.ps1 did not FAIL (rows=$plantedPinFail)" }
+    if ($failRows.Count -ne 3) { $reasons += "expected 3 genuine FAIL rows (the planted defect's blast radius), got $($failRows.Count)" }
+    if ($plantedPinFail -ne 3) { $reasons += "expected 3 FAIL rows naming setup-version-shim.ps1, got $plantedPinFail" }
+    if ($failRows.Count -ne $plantedPinFail) { $reasons += "FAIL rows not naming setup-version-shim.ps1: $($failRows.Count - $plantedPinFail) (a mock-store FAIL row means the env-reading disposition missed a store-path row)" }
+    if ($storePathFailRows.Count -ne 0) { $reasons += "$($storePathFailRows.Count) mock-store-path FAIL row(s) in the locked run (the store-path rows must be SKIPs, not FAILs)" }
+    if ($plantedTitleHits -ne 3) { $reasons += "planted-defect pins that FAILed: $plantedTitleHits of 3 (setup-version-shim.ps1 syntax pin + the two shim forwarder pins)" }
     if (-not $plantedInFailures) { $reasons += "the Failures: list does not name setup-version-shim.ps1" }
-    if ($failed -ne 1) { $reasons += "Failed:$failed, expected 1" }
+    if ($failed -ne 3) { $reasons += "Failed:$failed, expected 3" }
     if ($res.ExitCode -ne 1) { $reasons += "exit code $($res.ExitCode), expected 1 (Failed>0 outranks the exit-2 arm)" }
     if (-not $restored) { $reasons += "the planted defect was NOT restored (unconditional FAIL)" }
     if (-not $restoreHashMatch) { $reasons += "restored setup-version-shim.ps1 hash differs from the pre-run hash" }
