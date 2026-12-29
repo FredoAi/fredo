@@ -1,11 +1,16 @@
 # pipeline-token-attribution — Functional
 
-Durable suite for **per-spec / per-role / per-phase token attribution** (Spec #3361): the dispatch
-record carries the identifier of the session it started (`session`, three **written** literals — plus
-the read-side `legacy` projection for pre-change records), the machine's read action `tokens` renders
-the attributed / unattributed / pending buckets, the `unreadable: N (roles…)` coverage line and a
-paste-ready `dispatch_join(session_id, role, phase)` fragment, and Recipe 18 in
-`.opencode/skills/telemetry-query/SKILL.md` sums the joined `gen_ai.usage.*` attributes.
+Durable suite for **per-spec / per-role / per-phase token attribution** (Spec #3361; **RE-CUT by
+Spec #3613** for the `(role, stream)` dispatch record): the dispatch record carries the identifier
+of the session it started (`session`, three **written** literals — plus the read-side `legacy`
+projection for pre-change records) and its `stream` (`default` when absent or on a legacy
+role-keyed record), the machine's read action `tokens` renders the attributed / unattributed /
+pending buckets, the `unreadable` coverage line naming each record stem `<role>.<stream>` (legacy:
+`<role>.default`), the `unattributable: <n> of <m> records (unattributed=<a> pending=<p>
+unreadable=<u>) — role/stream: <comma list or none>` line and a paste-ready
+`dispatch_join(session_id, role, phase, stream)` fragment, and Recipe 18 in
+`.opencode/skills/telemetry-query/SKILL.md` sums the joined `gen_ai.usage.*` attributes grouped by
+`j.role, j.phase, j.stream`.
 
 Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA-3 (R-1c)**,
 **F-4 ↔ QA-4 (R-2/AC-2)**, **F-5 ↔ QA-5 (R-2b/AC-5)**, **F-6 ↔ QA-6 (R-3/AC-3)**,
@@ -52,16 +57,19 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
 
 - [ ] **F-1 (R-1 / AC-1) — a real dispatch names the session, and the spans carry that same id.**
   **Executor:** TESTER (reads the Orchestrator's write).
-  **Steps:** (1) read `.opencode/tmp/3361/dispatch-developer.json` (the round's implementation
-  dispatch; substitute the role actually settled); (2) take the store read for that id.
+  **Steps:** (1) list `.opencode/tmp/<issue>/` (directory listing, not a glob) and read the record
+  for the role actually settled — `dispatch-<role>.<stream>.json` written after this slice, or the
+  legacy role-keyed `dispatch-<role>.json` (which projects `stream = "default"`); (2) take the store
+  read for that id.
   **Expected:** the record's `session` is a non-empty, whitespace-free opencode session id (observed
   shape `ses_…`; **no hard regex** — an over-strict pattern would refuse a legitimate future id),
   equal to the id the Orchestrator settled; the store returns **≥ 1** row with
   `span_name = 'fredo.llm'` and `session_id` = that id, and `gen_ai.agent.name` on those rows is the
   role.
   **Control / world it differs from:** today's record carries six fields and **no** `session` —
-  proved live by `.opencode/tmp/3361/dispatch-software-architect.json` (six keys, `recordedAt` last).
-  Reverting the writer makes this row red.
+  proved by the legacy role-keyed `.opencode/tmp/3361/dispatch-software-architect.json` (six keys,
+  `recordedAt` last; a legacy record reads `stream = "default"`). Reverting the writer makes this
+  row red.
   **Fails if:** `session` is missing / `null` / `""` / `"pending"` for a role that ran, **or** the id
   resolves to zero spans while the role's turns exist under a different id (a mis-binding is a
   *fabricated* attribution — worse than a missing one).
@@ -70,14 +78,17 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
 
 - [ ] **F-2 (R-1b) — every record written by the new writer carries exactly one of three literals
   (WRITE side).**
-  **Steps:** list `.opencode/tmp/3361/` (directory listing, not a glob) and read each
-  `dispatch-<role>.json` written **after** the change (the round's developer/tester records); read
-  the matching `dispatch.recorded` line in `.opencode/state/issues/3361.jsonl`.
+  **Steps:** list `.opencode/tmp/<issue>/` (directory listing, not a glob) and read each
+  `dispatch-<role>.<stream>.json` written **after** the change (a legacy role-keyed
+  `dispatch-<role>.json` projects `stream = "default"`); read the matching `dispatch.recorded` line
+  in `.opencode/state/issues/<issue>.jsonl`.
   **Expected:** the `session` key is **present** in every such record and in the event's attributes;
   its value is one of the three **written** literals (a session id, `unattributed`, `pending`) —
-  never absent, never `null`, never `""`, and **never `legacy`**.
-  **Fails if:** a record written by the new writer lacks the key (the pre-change shape), or carries
-  `null`/`""`/`legacy`.
+  never absent, never `null`, never `""`, and **never `legacy`**; the `stream` key is **present**
+  in every such record and event and matches `^[a-z0-9][a-z0-9-]{0,31}$` (`default` when `--stream`
+  was omitted).
+  **Fails if:** a record written by the new writer lacks the `session` or `stream` key (the
+  pre-change shape), or carries `null`/`""`/`legacy` for `session`.
   **Write vs read:** `legacy` is a **read-side** projection of an absent key and is unreachable from
   any writer — so a **post-change** record reading `legacy` means the writer omitted the field and
   reddens this row. A **pre-change** record legitimately reads `legacy`; that is F-17's subject.
@@ -97,12 +108,14 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   **Data:** ST-2 (fragment) + ST-3 (recipe) + the live store read (D-8).
 
 - [ ] **F-4 (R-2 / AC-2) — an undeterminable session is a named absence, and it is surfaced.**
-  **Steps:** read `.opencode/tmp/3361/dispatch-<role>.json` for the role the Orchestrator settled
-  `--unattributed --reason "…"`; read the `dispatch.session` line for it; run
-  `rust-script .opencode/scripts/pipeline-state.rs --action tokens --issue 3361`.
+  **Steps:** list `.opencode/tmp/<issue>/` and read the record for the role the Orchestrator
+  settled `--unattributed --reason "…"` (`dispatch-<role>.<stream>.json`, or the legacy role-keyed
+  `dispatch-<role>.json` projecting `stream = "default"`); read the `dispatch.session` line for it;
+  run `rust-script .opencode/scripts/pipeline-state.rs --action tokens --issue <n>`.
   **Expected:** the record's `session` == `unattributed`; the issue log carries a `dispatch.session`
-  event with `session=unattributed` **and a non-empty `reason`**; the report's `unattributed:` block
-  counts that record, prints **`reason=declared`**, and prints `spend=unmeasured`.
+  event with `session=unattributed`, the record's `stream`, **and a non-empty `reason`**; the
+  report's `unattributed:` block counts that record, prints **`reason=declared`** and its
+  `role/stream=<role>/<stream>` detail, and prints `spend=unmeasured`.
   **Fails if:** the record reads `pending`/`legacy`/a guessed id, the reason is empty, the report drops
   the record, prints `0`, or prints it with **`reason=legacy`** (a derived absence must never be read
   as the dispatcher's declaration).
@@ -112,16 +125,20 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   **Data:** ST-1's `--unattributed --reason` path (D-2).
 
 - [ ] **F-5 (R-2b / AC-5) — an all-unattributed spec reports the bucket, never `0`.**
-  **Fixture:** author `.opencode/tmp/993361/dispatch-tester.json` and `…/dispatch-developer.json`
-  in the record's exact shape with `"session": "unattributed"`; run
-  `--action tokens --issue 993361`.
+  **Fixture:** author `.opencode/tmp/993361/dispatch-tester.default.json` and
+  `…/dispatch-developer.default.json` in the record's exact shape with `"session": "unattributed"`
+  and `"stream": "default"`; run `--action tokens --issue 993361`.
   **Expected:** the output prints the literal `unattributed:` bucket with `records: 2`, **each
-  carrying `reason=declared`**, and `spend=unmeasured`; **no token field anywhere reads `0`**;
-  `total:` reads `absent`.
-  **Control (the same command's other world):** `.opencode/tmp/993362/dispatch-developer.json` with
-  `"session": "ses_absent_probe"` (an id with no spans) → the **`attributed`** bucket appears with
-  `spans=0` and every token field `absent` (F-7's reading) — so a report that lumps both fixtures
-  into `unattributed` reddens.
+  carrying `reason=declared` and `role/stream=<role>/<stream>`**, and `spend=unmeasured`; the
+  `unattributable:` line reads `unattributable: 2 of 2 records (unattributed=2 pending=0
+  unreadable=0) — role/stream: developer/default, tester/default`; **no token field anywhere reads
+  `0`**; `total:` reads `absent`.
+  **Control (the same command's other world):** `.opencode/tmp/993362/dispatch-developer.default.json`
+  with `"session": "ses_absent_probe"` and `"stream": "default"` (an id with no spans) → the
+  **`attributed`** bucket appears with `spans=0` and every token field `absent` (F-7's reading),
+  and the `unattributable:` line reads `unattributable: 0 of 1 records (unattributed=0 pending=0
+  unreadable=0) — role/stream: none` — so a report that lumps both fixtures into `unattributed`
+  reddens.
   **Fails if:** the report prints `total: 0` (the defect world — an implementation that only sums
   what it can join), or omits the bucket (a dropped bucket reads exactly like a spec that spent
   nothing), or prints `0` in a token field, or omits the per-record `reason` (the frozen
@@ -134,10 +151,10 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   defect** to record, not a fallback to improvise.
 
 - [ ] **F-6 (R-3 / AC-3) — the per-(role, phase) token read, with the billed-output identity.**
-  **Steps:** run `--action tokens --issue 3361`; paste its `dispatch_join(…) VALUES` block
+  **Steps:** run `--action tokens --issue <n>`; paste its `dispatch_join(…) VALUES` block
   **verbatim** into Recipe 18 and run it through the granted wrapper.
-  **Expected:** one row per (role, phase) with `input` / `output` / `reasoning` / `output_billed` /
-  `total` / `spans`; per row `output_billed = output + reasoning` **and**
+  **Expected:** one row per `(role, phase, stream)` with `input` / `output` / `reasoning` /
+  `output_billed` / `total` / `spans`; per row `output_billed = output + reasoning` **and**
   `total = input + output_billed`; the report prints the literal statement
   `Reasoning: billed as output (output_billed = output + reasoning)`; two back-to-back reads are
   identical (no agent turn between them).
@@ -194,10 +211,10 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   **Expected:** `--action help` lists `dispatch-session` (gate `orchestrator`) **and** `tokens`
   (gate `any`); the harness prints `PASS` for
   `A2-a: run_action arms are calls, set-equal to the dispatched actions` with its count line
-  `dispatcher arms=N == ACTION_SPECS-minus-context=N`; and `PASS` for ST-1's settle pins
-  (`dispatch-session: settles pending, refuses an unrecorded role, refuses a conflicting id, and
-  NO-OPs on an identical repeat` **and** `dispatch-session: refuses a legacy record (it predates the
-  session field)`).
+  `dispatcher arms=N == ACTION_SPECS-minus-context=N`; and `PASS` for the re-cut settle pins whose
+  titles name `dispatch-session` (settles pending, refuses an unrecorded role, refuses a
+  conflicting id, NO-OPs on an identical repeat, and refuses a legacy record that predates the
+  `session` field — the re-cut pin keyed by `(role, stream)`).
   **Fails if:** the action is in help but not routed (A2-a red) or vice versa; or a settle overwrites
   an existing **different** id (a dispatch starts exactly one session); or a `legacy` record is
   settled into an id (F-17's second leg).
@@ -225,9 +242,9 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
 
 - [ ] **F-13 (seam) — the `dispatch_join` fragment runs unmodified.**
   **Steps:** paste the block `--action tokens --issue 3361` prints into Recipe 18 and run it.
-  **Expected:** the block's values are exactly the records' `(session, role, phase)` triples
-  (cross-read the records); the query executes with the fragment pasted **unmodified** — no edit for
-  syntax, quoting or column order.
+  **Expected:** the block's values are exactly the records' `(session, role, phase, stream)`
+  quadruples (cross-read the records; `stream` = `default` when absent); the query executes with the
+  fragment pasted **unmodified** — no edit for syntax, quoting or column order.
   **Fails if:** the fragment needs editing, or a value differs from the record (a hand-written
   fragment).
   **Data:** ST-2 (producer) + ST-3 (consumer).
@@ -236,9 +253,10 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   untouched.**
   **Steps:** read `.opencode/skills/telemetry-query/SKILL.md` Recipe 18 and Recipe 17.
   **Expected:** Recipe 18's `input` / `output` / `reasoning` sums **and** its `cost_usd` sum carry no
-  `COALESCE`; `output_billed = output + reasoning` is stated in the prose; Recipe 17's text is
-  unchanged (it still COALESCEs to `0` — the **control** proving this row is scoped, not a global
-  ban).
+  `COALESCE`; `output_billed = output + reasoning` is stated in the prose; Recipe 18 selects
+  `j.role, j.phase, j.stream` and groups `GROUP BY j.role, j.phase, j.stream ORDER BY 1, 2, 3`;
+  Recipe 17's text is unchanged (it still COALESCEs to `0` — the **control** proving this row is
+  scoped, not a global ban).
   **Fails if:** Recipe 18 coalesces a token sum (then `absent` can never print and F-7 is
   unsatisfiable), or Recipe 17 was edited (a scope violation of the neighbour spec's read).
   **Data:** ST-3.
@@ -256,9 +274,10 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
 
 - [ ] **F-16 (regression) — the existing dispatch mechanism is byte-identical.**
   **Steps:** `powershell -File .opencode/scripts/test-scripts.ps1`.
-  **Expected:** `Passed:` equals `Total:` with **no** `Failed:` line; `PASS` for
-  `dispatch: records the target; context reports CURRENT, then STALE on a moved tip` and
-  `dispatch-superseded: places the marker, context reports SUPERSEDED, re-dispatch clears it`.
+  **Expected:** `Passed:` equals `Total:` with **no** `Failed:` line; `PASS` for the re-cut pins
+  whose titles name `dispatch` (records the target; context reports CURRENT, then STALE on a moved
+  tip) and `dispatch-superseded` (places the marker, context reports SUPERSEDED, re-dispatch clears
+  it).
   **Fails if:** either pin reddens (the four verdicts, the supersession marker/clearing, or the
   `none recorded` line moved), or `Total:` shrinks (lost coverage).
   **Population:** the whole harness summary — quote `Total:`/`Passed:`, not the two named pins alone.
@@ -267,12 +286,15 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
 - [ ] **F-17 (R-1d, read side) — a record written by the PRE-change writer reads `legacy`, and is
   never dropped or settled.**
   **Fixture:** copy the exact six-field shape of
-  `.opencode/tmp/3361/dispatch-software-architect.json` into
-  `.opencode/tmp/993363/dispatch-developer.json` (tester-authored, in-repo, deterministic); control
-  dir `.opencode/tmp/993364/` holds the **post-change** shape with a session id.
+  `.opencode/tmp/3361/dispatch-software-architect.json` into the legacy role-keyed
+  `.opencode/tmp/993363/dispatch-developer.json` (tester-authored, in-repo, deterministic; the
+  legacy name projects `stream = "default"`); control dir `.opencode/tmp/993364/` holds the
+  **post-change** shape `dispatch-developer.default.json` with a session id and
+  `"stream": "default"`.
   **Steps:** run `--action tokens --issue 993363` and `--action tokens --issue 993364`; then (second
   leg) attempt `dispatch-session --role developer --session-id ses_x --issue 993363`.
-  **Expected:** the legacy record appears in the **`unattributed`** bucket with **`reason=legacy`** —
+  **Expected:** the legacy record appears in the **`unattributed`** bucket with **`reason=legacy`**
+  and `role/stream=developer/default` —
   **not** `pending` (nothing will ever settle it) and **not** `attributed` — **or** it is named in the
   `unreadable: N (roles…)` line; it **never vanishes**; the control dir lists its record under
   `attributed`. The second leg **REFUSES**, naming the record as predating the `session` field.
@@ -292,19 +314,20 @@ Plan mapping: **F-1 ↔ QA-1 (R-1/AC-1)**, **F-2 ↔ QA-2 (R-1b)**, **F-3 ↔ QA
   **Data:** ST-1's read contract + the `legacy` projection + the refusal (D-6).
 
 - [ ] **F-18 (R-1d, coverage) — a record that does not parse is COUNTED, not dropped.**
-  **Fixture:** `.opencode/tmp/993365/dispatch-developer.json` with truncated JSON (a copy of the
-  record's shape with its last 20 characters removed) beside a valid post-change record
-  `.opencode/tmp/993365/dispatch-tester.json`.
+  **Fixture:** `.opencode/tmp/993365/dispatch-developer.default.json` with truncated JSON (a copy
+  of the record's shape with its last 20 characters removed) beside a valid post-change record
+  `.opencode/tmp/993365/dispatch-tester.default.json`.
   **Steps:** run `--action tokens --issue 993365`.
-  **Expected:** the report prints **`unreadable: 1 (roles: developer)`** — the count **and** the role
-  — **and** still lists the valid record under `attributed`; the run completes and prints the report
-  (an unparseable record is a reading, never fatal).
-  **Fails if:** the count reads `0` while the malformed file is present, the role is not named, the
+  **Expected:** the report prints the `unreadable` coverage line with the count **`1`** and the
+  record stem **`developer.default`** (the re-cut stem is `<role>.<stream>`, legacy
+  `<role>.default`), **and** still lists the valid record under `attributed`; the run completes and
+  prints the report (an unparseable record is a reading, never fatal).
+  **Fails if:** the count reads `0` while the malformed file is present, the stem is not named, the
   valid record is also lost (one bad file must not suppress its neighbours), or the action errors out
   instead of reporting.
   **World it differs from:** `read_dispatch_records` drops the bad record silently, so a pre-change
   tree prints no `unreadable` line at all — a report that omits the key is indistinguishable from a
   clean directory, which is why the key's **presence with a non-zero count** is the discriminator;
-  F-5's control run supplies the `unreadable: 0 (roles: none)` zero case.
+  F-5's control run supplies the `unreadable` zero case (count `0`, stems `none`).
   **Population:** every `dispatch-` record in that dir — 2 files, 1 malformed.
   **Data:** ST-2's coverage line (D-10).
