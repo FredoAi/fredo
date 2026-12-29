@@ -8,6 +8,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { QueryTabs } from '../QueryTabs';
 import type { DbQueryOutcome, DbResultSet } from '../../lib/types';
@@ -252,8 +255,10 @@ describe('QueryTabs — dropped connection (R-3.8)', () => {
   });
 });
 
-describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
-  it('opens the confirm dialog and echoes the hash only after an explicit confirm', async () => {
+describe('QueryTabs — destructive confirmation (R-5.3 UI; #3556 ST-5 re-cut)', () => {
+  const DESTRUCTIVE_ACK = 'I understand this statement changes data and cannot be undone';
+
+  it('opens the shared alertdialog and echoes the hash only after ack + an explicit confirm', async () => {
     dbQueryExecuteMock
       .mockResolvedValueOnce(
         outcome({
@@ -271,18 +276,41 @@ describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
 
     fireEvent.click(screen.getByTestId('db-query-run'));
 
-    await waitFor(() => expect(screen.getByTestId('db-destructive-confirm')).toBeDefined());
-    expect(screen.getByTestId('db-destructive-class')).toHaveTextContent('destructive');
-    expect(screen.getByTestId('db-destructive-preview')).toHaveTextContent('DELETE FROM users');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAttribute('data-testid', 'db-destructive-confirm');
+    // ZERO role=dialog nodes: the migration replaced the bespoke dialog.
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0);
+
+    // The ONE consequence string carries the class word AND the preview.
+    const consequence = screen.getByTestId('db-destructive-consequence');
+    expect(consequence).toHaveTextContent(
+      'This statement is classified destructive. Running it can modify or delete data and cannot be undone. Nothing runs until you confirm.',
+    );
+    expect(consequence).toHaveTextContent('DELETE FROM users');
+
+    // The retired bespoke hooks render ZERO nodes.
+    expect(screen.queryByTestId('db-destructive-class')).toBeNull();
+    expect(screen.queryByTestId('db-destructive-preview')).toBeNull();
+    expect(screen.queryByTestId('db-destructive-backdrop')).toBeNull();
+
     // Nothing was executed on the first call beyond the refusal.
     expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
     expect(dbQueryExecuteMock.mock.calls[0][0].confirmedStatementHashes).toEqual([]);
 
+    // The acknowledgement gates Run statement.
+    expect(screen.getByTestId('db-destructive-ack')).not.toBeChecked();
+    expect(screen.getByTestId('db-destructive-run')).toBeDisabled();
+    expect(screen.getByText(DESTRUCTIVE_ACK)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('db-destructive-run'));
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
     fireEvent.click(screen.getByTestId('db-destructive-run'));
 
     await waitFor(() => expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2));
     expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h1']);
-    expect(screen.queryByTestId('db-destructive-confirm')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
   });
 
   it('cancelling closes the dialog and executes nothing further', async () => {
@@ -299,11 +327,142 @@ describe('QueryTabs — destructive confirmation (R-5.3 UI)', () => {
     fireEvent.change(editor(), { target: { value: 'VACUUM' } });
 
     fireEvent.click(screen.getByTestId('db-query-run'));
-    await waitFor(() => expect(screen.getByTestId('db-destructive-confirm')).toBeDefined());
+    await screen.findByRole('alertdialog');
+    expect(screen.getByTestId('db-destructive-consequence')).toHaveTextContent('VACUUM');
 
     fireEvent.click(screen.getByTestId('db-destructive-cancel'));
     await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
     expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+    // `confirmedStatementHashes` is never extended by a cancel.
+    expect(dbQueryExecuteMock.mock.calls[0][0].confirmedStatementHashes).toEqual([]);
+  });
+
+  it('Escape and overlay dismissal both CANCEL (deliberate change) and execute nothing', async () => {
+    const user = userEvent.setup();
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'ddl',
+          statementHash: 'h3',
+          preview: 'DROP TABLE qa_3556',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DROP TABLE qa_3556' } });
+
+    fireEvent.click(screen.getByTestId('db-query-run'));
+    await screen.findByRole('alertdialog');
+    // Even with the acknowledgement ticked, Escape performs nothing.
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures the Run button as the trigger and returns focus to it on close (R-2.2)', async () => {
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'destructive',
+          statementHash: 'h4',
+          preview: 'DELETE FROM users',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM users' } });
+
+    const run = screen.getByTestId('db-query-run');
+    run.focus();
+    fireEvent.click(run);
+
+    await screen.findByRole('alertdialog');
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // The primitive stayed mounted across open → closed, so focus returns to the
+    // captured trigger — never document.body.
+    await waitFor(() => expect(run).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('captures the editor as the trigger on the Ctrl+Enter path (R-2.2)', async () => {
+    dbQueryExecuteMock.mockResolvedValue(
+      outcome({
+        confirmationRequired: {
+          statementClass: 'write',
+          statementHash: 'h5',
+          preview: 'UPDATE users SET active = true',
+        },
+      }),
+    );
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'UPDATE users SET active = true' } });
+
+    const textarea = editor();
+    textarea.focus();
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+
+    await screen.findByRole('alertdialog');
+    await waitFor(() => expect(screen.getByTestId('db-destructive-cancel')).toHaveFocus());
+
+    fireEvent.click(screen.getByTestId('db-destructive-cancel'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(textarea).toHaveFocus());
+  });
+
+  it('a confirmed run echoes the exact statementHash and confirms at most once (R-2.3)', async () => {
+    dbQueryExecuteMock
+      .mockResolvedValueOnce(
+        outcome({
+          confirmationRequired: {
+            statementClass: 'destructive',
+            statementHash: 'h-exact',
+            preview: 'DELETE FROM qa_3556',
+          },
+        }),
+      )
+      .mockResolvedValue(outcome({ resultSets: [set] }));
+
+    renderWithChakra(<QueryTabs connectionId="c1" />);
+    fireEvent.change(editor(), { target: { value: 'DELETE FROM qa_3556' } });
+    fireEvent.click(screen.getByTestId('db-query-run'));
+    await screen.findByRole('alertdialog');
+
+    fireEvent.click(screen.getByTestId('db-destructive-ack'));
+    await waitFor(() => expect(screen.getByTestId('db-destructive-run')).toBeEnabled());
+    const confirm = screen.getByTestId('db-destructive-run');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2));
+    expect(dbQueryExecuteMock.mock.calls[1][0].confirmedStatementHashes).toEqual(['h-exact']);
+    // The dialog closed while the statement ran (the confirmation is nulled
+    // BEFORE execute), so a second activation cannot re-run it.
+    await waitFor(() => expect(screen.queryByTestId('db-destructive-confirm')).toBeNull());
+    expect(dbQueryExecuteMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes the captured triggerRef to the migrated adapter (source pin)', () => {
+    const queryTabs = readFileSync(
+      resolve(process.cwd(), 'src/applications/database-client/components/QueryTabs.tsx'),
+      'utf8',
+    );
+    // The trigger is captured SYNCHRONOUSLY in handleRun, before execute.
+    expect(queryTabs).toContain('captureDestructiveTrigger()');
+    const handleRunStart = queryTabs.indexOf('const handleRun = useCallback');
+    const handleRunBody = queryTabs.slice(handleRunStart, queryTabs.indexOf('const handleChangeSql'));
+    expect(handleRunBody.indexOf('captureDestructiveTrigger()')).toBeGreaterThan(-1);
+    expect(handleRunBody.indexOf('captureDestructiveTrigger()')).toBeLessThan(
+      handleRunBody.indexOf('void execute('),
+    );
+    // …and the ref is wired into the adapter.
+    expect(queryTabs).toContain('triggerRef={destructiveTriggerRef}');
   });
 });
 

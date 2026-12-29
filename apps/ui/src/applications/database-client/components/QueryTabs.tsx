@@ -37,6 +37,18 @@ import type {
  * R-3.9: completions are derived from the loaded `db_schema_list` nodes (ST-3)
  * passed in by the shell.
  *
+ * Spec #3556 ST-5 (plan R-2.2 / R-2.3): the opening trigger is captured
+ * SYNCHRONOUSLY in `handleRun` — before `execute` — into `destructiveTriggerRef`
+ * (`document.activeElement` when it is a connected `HTMLElement` other than
+ * `body` — the `db-query-run` button on click, the `db-query-editor` textarea on
+ * Ctrl+Enter — else `document.querySelector('[data-testid="db-query-run"]')`),
+ * and passed to the migrated `DestructiveConfirm` so the shared primitive's
+ * focus-return hand lands on the control that opened the dialog (never
+ * `document.body`). The `openRequest.run` auto-execute path uses the same
+ * fallback. `handleCancelConfirm` clears `confirmation` ONLY (Cancel, Escape and
+ * outside dismiss all reach it and execute nothing); `handleConfirm` echoes the
+ * exact `statementHash` and runs at most once.
+ *
  * GitHub writes and credential handling live elsewhere — this component only
  * consumes the frozen `dbQueryExecute` wrapper.
  */
@@ -167,6 +179,25 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
   const [liveEditorHeight, setLiveEditorHeight] = useState<number | null>(null);
   const workspaceBodyRef = useRef<HTMLDivElement | null>(null);
   const [bodyHeight, setBodyHeight] = useState(0);
+
+  // Spec #3556 ST-5 (R-2.2) — the control that opened the destructive
+  // confirmation. Captured SYNCHRONOUSLY in `handleRun`, before `execute`, so
+  // the shared primitive's focus-return hand lands on the real trigger.
+  const destructiveTriggerRef = useRef<HTMLElement | null>(null);
+
+  /**
+   * Capture the opening trigger (R-2.2). `document.activeElement` wins when it
+   * is a connected `HTMLElement` other than `body` — the `db-query-run` button
+   * on a click, the `db-query-editor` textarea on Ctrl+Enter — else the Run
+   * button is the fallback (never `document.body`).
+   */
+  const captureDestructiveTrigger = useCallback((): void => {
+    const active = document.activeElement;
+    destructiveTriggerRef.current =
+      active instanceof HTMLElement && active !== document.body && active.isConnected
+        ? active
+        : document.querySelector<HTMLElement>('[data-testid="db-query-run"]');
+  }, []);
 
   useEffect(() => {
     const el = workspaceBodyRef.current;
@@ -340,6 +371,11 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
     setTabs((previous) => [...previous, tab]);
     setActiveId(tab.id);
     if (openRequest.run && connectionId) {
+      // R-2.2: the `openRequest.run` auto-execute path uses the same fallback
+      // — the Run button of the freshly-activated tab, never `document.body`.
+      destructiveTriggerRef.current = document.querySelector<HTMLElement>(
+        '[data-testid="db-query-run"]',
+      );
       void execute(tab.id, openRequest.sql, 'all', null, []);
     }
   }, [openRequest, connectionId, execute, tabs.length]);
@@ -347,9 +383,12 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
   const handleRun = useCallback(
     (request: SqlRunRequest) => {
       if (!activeTab || activeTab.running || !connectionId) return;
+      // Capture the trigger BEFORE execute — `execute` is async but the
+      // activeElement is only the opening control synchronously.
+      captureDestructiveTrigger();
       void execute(activeTab.id, activeTab.sql, request.mode, request.selection, activeTab.confirmedHashes);
     },
-    [activeTab, connectionId, execute],
+    [activeTab, captureDestructiveTrigger, connectionId, execute],
   );
 
   const handleChangeSql = useCallback(
@@ -573,6 +612,7 @@ export const QueryTabs: React.FC<QueryTabsProps> = ({
         confirmation={activeTab?.confirmation ?? null}
         onConfirm={handleConfirm}
         onCancel={handleCancelConfirm}
+        triggerRef={destructiveTriggerRef}
       />
     </Flex>
   );

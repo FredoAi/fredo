@@ -1090,9 +1090,149 @@ describe('#3526 retry round 2 — acknowledgement label-row 24 px target floor (
 describe('#3471 ST-2 — reduced-motion suppression pin (A11Y-REDUCED-MOTION)', () => {
   it('every animated node in SettingsSectionPrimitives carries _motionReduce with transition+animation none', () => {
     const suppression = /_motionReduce=\{\{ transition: 'none', animation: 'none' \}\}/g;
-    expect(PRIMITIVES_SOURCE.match(suppression) ?? []).toHaveLength(4);
-    expect(PRIMITIVES_SOURCE.match(/_motionReduce=/g) ?? []).toHaveLength(4);
+    // Spec #3556 ST-5 (PO-executed "Named carve-out — shared-primitives landing
+    // set"): the two `Dialog.Backdrop` slots of the shared dialogs joined the
+    // suppression set, so the file-wide count moved 4 → 6 on BOTH counts.
+    expect(PRIMITIVES_SOURCE.match(suppression) ?? []).toHaveLength(6);
+    expect(PRIMITIVES_SOURCE.match(/_motionReduce=/g) ?? []).toHaveLength(6);
     // The one animated transition (the chevron rotation) is suppressed for reduced motion.
     expect(PRIMITIVES_SOURCE).toContain('transition="transform 150ms ease"');
+  });
+});
+
+// ── Spec #3556 ST-5 — per-slot Dialog.Backdrop reduced-motion pins ───────────
+//
+// The `dialog` slot recipe animates exactly TWO slots unconditionally (content
+// and backdrop; `@chakra-ui/react` 3.34.0 `esm/theme/recipes/dialog.js:9-25,
+// 38-57,188-194`). The content slots carried `_motionReduce` since #3471; the
+// two `Dialog.Backdrop` slots (`<Dialog.Backdrop bg="overlay.scrim" />`) did
+// not — so a backdrop still faded under `prefers-reduced-motion: reduce`.
+//
+// ONE file-wide count is NOT enough: it would be satisfied by a suppression on
+// any other node, and it cannot tell which slot is unguarded. Each dialog gets
+// its OWN pin, anchored on that slot's own opening tag, each with a planted
+// defect control (drop `_motionReduce` from THAT backdrop → its pin reddens
+// while the sibling's stays green) — G-673.
+
+/** The exact suppression fragment both dialog slots must carry. */
+const BACKDROP_SUPPRESSION = "_motionReduce={{ transition: 'none', animation: 'none' }}";
+
+interface BackdropSlot {
+  /** The slot's own opening tag, `<Dialog.Backdrop … />`. */
+  readonly tag: string;
+  /** Its byte offset in the source (occurrence-based — the two tags are identical). */
+  readonly start: number;
+}
+
+/** Every `Dialog.Backdrop` element's own opening tag, in file order, with offsets. */
+function backdropSlots(source: string): BackdropSlot[] {
+  const slots: BackdropSlot[] = [];
+  const re = /<Dialog\.Backdrop\b[\s\S]*?\/>/g;
+  let match = re.exec(source);
+  while (match !== null) {
+    slots.push({ tag: match[0], start: match.index });
+    match = re.exec(source);
+  }
+  return slots;
+}
+
+/** The nth `Dialog.Backdrop` element's own opening tag ('' when absent). */
+function backdropTag(source: string, slot: number): string {
+  return backdropSlots(source)[slot]?.tag ?? '';
+}
+
+/** The two dialog declarations in file order: reset-confirm, then destructive. */
+const DESTRUCTIVE_DECL = 'export const SettingsDestructiveConfirm';
+
+/** The slot's own starting offset inside the source. */
+function backdropOffset(source: string, slot: number): number {
+  return backdropSlots(source)[slot]?.start ?? -1;
+}
+
+/** Does THIS slot carry the suppression? (the per-slot predicate) */
+function backdropSuppressed(source: string, slot: number): boolean {
+  const tag = backdropTag(source, slot);
+  return tag.length > 0 && tag.includes(BACKDROP_SUPPRESSION);
+}
+
+/** Replace THIS slot's opening tag, leaving the rest of the file byte-identical. */
+function rewriteBackdropSlot(
+  source: string,
+  slot: number,
+  transform: (tag: string) => string,
+): string {
+  const entry = backdropSlots(source)[slot];
+  if (entry === undefined) throw new Error(`no Dialog.Backdrop slot ${slot}`);
+  const next = transform(entry.tag);
+  if (next === entry.tag) throw new Error(`slot ${slot} was not rewritten by the mutation`);
+  return source.slice(0, entry.start) + next + source.slice(entry.start + entry.tag.length);
+}
+
+/**
+ * The DEFECT world for one slot: that backdrop loses `_motionReduce`, the rest
+ * of the file byte-identical. Returns the mutated source.
+ */
+function dropSuppressionFromBackdrop(source: string, slot: number): string {
+  return rewriteBackdropSlot(source, slot, (tag) => {
+    const without = tag.replace(` ${BACKDROP_SUPPRESSION}`, '');
+    if (without === tag) throw new Error(`slot ${slot} carries no suppression to drop`);
+    return without;
+  });
+}
+
+describe('#3556 ST-5 — per-slot Dialog.Backdrop reduced-motion pins (A11Y-REDUCED-MOTION)', () => {
+  it('the file carries exactly TWO Dialog.Backdrop slots, in the pinned dialog order', () => {
+    const tags = PRIMITIVES_SOURCE.match(/<Dialog\.Backdrop\b[\s\S]*?\/>/g) ?? [];
+    expect(tags).toHaveLength(2);
+    // Slot 0 is the reset-confirm dialog's backdrop (inside SettingsResetButton);
+    // slot 1 is the destructive-confirm dialog's (inside SettingsDestructiveConfirm).
+    const destructiveDecl = PRIMITIVES_SOURCE.indexOf(DESTRUCTIVE_DECL);
+    expect(destructiveDecl).toBeGreaterThan(0);
+    expect(backdropOffset(PRIMITIVES_SOURCE, 0)).toBeLessThan(destructiveDecl);
+    expect(backdropOffset(PRIMITIVES_SOURCE, 1)).toBeGreaterThan(destructiveDecl);
+    // NON-VACUITY: both captures are really the backdrop element's opening tag.
+    for (const slot of [0, 1]) {
+      expect(backdropTag(PRIMITIVES_SOURCE, slot)).toContain('bg="overlay.scrim"');
+      expect(backdropTag(PRIMITIVES_SOURCE, slot).split('_motionReduce')).toHaveLength(2);
+    }
+  });
+
+  it('the RESET-CONFIRM dialog backdrop carries the suppression (drops reddens this pin only)', () => {
+    expect(backdropSuppressed(PRIMITIVES_SOURCE, 0)).toBe(true);
+
+    // Planted defect: drop `_motionReduce` from THIS backdrop.
+    const defectWorld = dropSuppressionFromBackdrop(PRIMITIVES_SOURCE, 0);
+    expect(defectWorld).not.toBe(PRIMITIVES_SOURCE);
+    expect(backdropTag(defectWorld, 0)).not.toContain('_motionReduce');
+    expect(backdropSuppressed(defectWorld, 0)).toBe(false);
+    // The sibling slot's pin is untouched — the two pins are independent.
+    expect(backdropSuppressed(defectWorld, 1)).toBe(true);
+    // …and the other two suppressions of the file are untouched too.
+    expect(defectWorld.match(/_motionReduce=/g) ?? []).toHaveLength(5);
+  });
+
+  it('the DESTRUCTIVE-CONFIRM dialog backdrop carries the suppression (drops reddens this pin only)', () => {
+    expect(backdropSuppressed(PRIMITIVES_SOURCE, 1)).toBe(true);
+
+    // Planted defect: drop `_motionReduce` from THIS backdrop.
+    const defectWorld = dropSuppressionFromBackdrop(PRIMITIVES_SOURCE, 1);
+    expect(defectWorld).not.toBe(PRIMITIVES_SOURCE);
+    expect(backdropTag(defectWorld, 1)).not.toContain('_motionReduce');
+    expect(backdropSuppressed(defectWorld, 1)).toBe(false);
+    // The sibling slot's pin is untouched.
+    expect(backdropSuppressed(defectWorld, 0)).toBe(true);
+    expect(defectWorld.match(/_motionReduce=/g) ?? []).toHaveLength(5);
+  });
+
+  it('a WEAKENED backdrop condition (a bare animation-only form) does not satisfy either pin', () => {
+    for (const slot of [0, 1]) {
+      const weakened = rewriteBackdropSlot(PRIMITIVES_SOURCE, slot, (tag) =>
+        tag.replace(BACKDROP_SUPPRESSION, "_motionReduce={{ animation: 'none' }}"),
+      );
+      expect(weakened).not.toBe(PRIMITIVES_SOURCE);
+      expect(backdropSuppressed(weakened, slot)).toBe(false);
+      // …and the sibling slot is untouched by this mutation.
+      expect(backdropSuppressed(weakened, slot === 0 ? 1 : 0)).toBe(true);
+    }
   });
 });

@@ -1,133 +1,118 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { Box, Button, Dialog, HStack, Icon, Text, VStack } from '@chakra-ui/react';
-import { LuTriangleAlert } from 'react-icons/lu';
-import type { DbConfirmationRequired } from '../lib/types';
-
 /**
  * DestructiveConfirm — blocking confirmation for a destructive/unknown statement
- * (Spec #2950, ST-5; R-5.3 UI).
+ * (Spec #2950, ST-5; R-5.3 UI; **Spec #3556 ST-5** — a thin adapter over the
+ * shared `SettingsDestructiveConfirm` primitive, the same shape as
+ * `RemoveInstalledAppDialog.tsx:88-122`).
  *
  * The backend returns `confirmationRequired` (class + statement hash + preview)
  * instead of executing. This dialog names the detected class and shows the
  * preview, then requires an EXPLICIT confirm — it never auto-confirms:
  *
- *   - the backdrop is not dismissible and Escape is disabled;
- *   - initial focus lands on Cancel (least destructive);
+ *   - the shared primitive owns `role="alertdialog"`, initial focus on Cancel,
+ *     the acknowledgement gate, Cancel/Escape/dismiss calling `onCancel` and
+ *     performing nothing, at-most-once `onConfirm` (its `confirmedRef`), and
+ *     focus return to `triggerRef`;
+ *   - the acknowledgement (`DESTRUCTIVE_ACK_LABEL`) gates "Run statement" — a
+ *     SQL statement that reaches this dialog is irreversible;
  *   - the parent echoes `statementHash` back via `confirmedStatementHashes` only
- *     after the user presses "Run statement".
+ *     after the user acknowledges AND presses "Run statement".
  *
- * Token-only presentation: semantic tokens, never a hex/rgba literal.
+ * The primitive stays MOUNTED across the open → closed transition with
+ * `open={confirmation !== null}` so its focus-return effect sees the close —
+ * returning `null` on `confirmation === null` would unmount it before the
+ * effect could hand focus back to `triggerRef`.
+ *
+ * Deliberate behaviour change (Spec #3556, plan R-2.3): the retired bespoke
+ * dialog set `closeOnInteractOutside={false}` and `closeOnEscape={false}`; the
+ * shared primitive closes on Escape / overlay dismiss and calls `onCancel`,
+ * which clears the confirmation and performs nothing.
+ *
+ * `busy` is NOT wired: the parent nulls `confirmation` before it executes, so
+ * the dialog has already closed while the statement runs and the primitive
+ * renders `busy={false}`. `error` is passed as `undefined` — a post-confirm
+ * execution error renders in the editor / results grid as it does today.
+ *
+ * Token-only presentation comes from the shared primitive — no hex, no rgba,
+ * no new contrast pair.
  */
 
+import React, { useRef } from 'react';
+import type { DbConfirmationRequired } from '../lib/types';
+import { SettingsDestructiveConfirm } from '../../settings-app/components/SettingsSectionPrimitives';
+
+/** The dialog title (unchanged from the bespoke dialog; Copy appendix). */
+const DESTRUCTIVE_CONFIRM_TITLE = 'Confirm destructive statement';
+
+/** The acknowledgement sentence gating the confirm (PO decision: irreversible). */
+export const DESTRUCTIVE_ACK_LABEL =
+  'I understand this statement changes data and cannot be undone';
+
+/** The confirm button's visible label (also its accessible name). */
+const DESTRUCTIVE_CONFIRM_LABEL = 'Run statement';
+
+/** The cancel button's visible label (also its accessible name). */
+const DESTRUCTIVE_CANCEL_LABEL = 'Cancel';
+
+/**
+ * The ONE `consequence: string` the shared primitive renders. It carries the
+ * detected statement class word AND the full preview verbatim — the primitive
+ * has a single consequence line, so both live in this one string (the retired
+ * `db-destructive-class` / `db-destructive-preview` hooks have no counterpart).
+ */
+function destructiveStatementConsequence(confirmation: DbConfirmationRequired): string {
+  return (
+    `This statement is classified ${confirmation.statementClass}. ` +
+    'Running it can modify or delete data and cannot be undone. ' +
+    'Nothing runs until you confirm.\n\n' +
+    `Statement preview:\n${confirmation.preview}`
+  );
+}
+
 export interface DestructiveConfirmProps {
-  /** `null` renders nothing (no pending confirmation). */
-  confirmation: DbConfirmationRequired | null;
-  onConfirm: () => void;
-  onCancel: () => void;
+  /** `null` → the dialog is closed (the primitive stays mounted). */
+  readonly confirmation: DbConfirmationRequired | null;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+  /**
+   * The control that opened the dialog; the shared primitive returns focus to
+   * it on every close path. A local fallback ref is used when omitted.
+   */
+  readonly triggerRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const DestructiveConfirm: React.FC<DestructiveConfirmProps> = ({
   confirmation,
   onConfirm,
   onCancel,
+  triggerRef,
 }) => {
-  const titleId = useId();
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-
-  // Deterministic focus contract: Cancel wins even after Ark's mount focus.
-  useEffect(() => {
-    if (!confirmation) return;
-    const frame = window.requestAnimationFrame(() => cancelRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
-  }, [confirmation]);
-
-  if (!confirmation) return null;
+  const fallbackTriggerRef = useRef<HTMLElement | null>(null);
+  // The last non-null confirmation keeps the title / consequence props valid
+  // during the exit paint, when `confirmation` is already null.
+  const lastConfirmationRef = useRef<DbConfirmationRequired | null>(null);
+  if (confirmation !== null) lastConfirmationRef.current = confirmation;
+  const shown = confirmation ?? lastConfirmationRef.current;
+  const open = confirmation !== null;
 
   return (
-    <Dialog.Root
-      open
-      role="dialog"
-      ids={{ title: titleId }}
-      closeOnInteractOutside={false}
-      closeOnEscape={false}
-      restoreFocus={false}
-      trapFocus
-      initialFocusEl={() => cancelRef.current}
-      onOpenChange={(details) => {
-        if (!details.open) onCancel();
-      }}
-    >
-      <Dialog.Backdrop data-testid="db-destructive-backdrop" bg="overlay.scrim" />
-      <Dialog.Positioner>
-        <Dialog.Content
-          data-testid="db-destructive-confirm"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          bg="bg.surface"
-          borderWidth="1px"
-          borderColor="border.default"
-          borderRadius="md"
-          boxShadow="shadow.dialog"
-          maxW="lg"
-        >
-          <Dialog.Header>
-            <HStack gap={2} align="center">
-              <Icon as={LuTriangleAlert} boxSize="16px" color="status.error" />
-              <Dialog.Title id={titleId} color="fg.default" fontSize="md" fontWeight="600">
-                Confirm destructive statement
-              </Dialog.Title>
-            </HStack>
-          </Dialog.Header>
-
-          <Dialog.Body>
-            <VStack align="stretch" gap={3}>
-              <Text fontSize="sm" color="fg.default">
-                This statement is classified{' '}
-                <Text as="span" data-testid="db-destructive-class" fontWeight="700" color="status.error" textTransform="uppercase">
-                  {confirmation.statementClass}
-                </Text>{' '}
-                and will modify data. Nothing runs until you confirm.
-              </Text>
-              <Box
-                data-testid="db-destructive-preview"
-                bg="bg.subtle"
-                borderWidth="1px"
-                borderColor="border.default"
-                borderRadius="sm"
-                p={2}
-                maxHeight="180px"
-                overflowY="auto"
-              >
-                <Text fontFamily="mono" fontSize="xs" color="fg.default" whiteSpace="pre-wrap" wordBreak="break-word">
-                  {confirmation.preview}
-                </Text>
-              </Box>
-            </VStack>
-          </Dialog.Body>
-
-          <Dialog.Footer gap={2}>
-            <Button
-              ref={cancelRef}
-              data-testid="db-destructive-cancel"
-              size="sm"
-              variant="ghost"
-              onClick={onCancel}
-            >
-              Cancel
-            </Button>
-            <Button
-              data-testid="db-destructive-run"
-              size="sm"
-              variant="solid"
-              bg="status.error"
-              color="white"
-              onClick={onConfirm}
-            >
-              Run statement
-            </Button>
-          </Dialog.Footer>
-        </Dialog.Content>
-      </Dialog.Positioner>
-    </Dialog.Root>
+    <SettingsDestructiveConfirm
+      open={open}
+      title={DESTRUCTIVE_CONFIRM_TITLE}
+      consequence={shown !== null ? destructiveStatementConsequence(shown) : ''}
+      acknowledgeLabel={DESTRUCTIVE_ACK_LABEL}
+      confirmLabel={DESTRUCTIVE_CONFIRM_LABEL}
+      cancelLabel={DESTRUCTIVE_CANCEL_LABEL}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+      triggerRef={triggerRef ?? fallbackTriggerRef}
+      error={undefined}
+      testId="db-destructive-confirm"
+      titleTestId="db-destructive-title"
+      consequenceTestId="db-destructive-consequence"
+      ackTestId="db-destructive-ack"
+      cancelTestId="db-destructive-cancel"
+      confirmTestId="db-destructive-run"
+      errorTestId="db-destructive-error"
+    />
   );
 };
