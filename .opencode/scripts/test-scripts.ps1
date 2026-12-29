@@ -1025,6 +1025,15 @@ function Mock-Cleanup([int]$IssueNum) {
   foreach ($currencyMarker in @("root-behind-trunk", "root-ahead-trunk", "root-currency-fail")) {
     Remove-Item (Join-Path $env:FREDO_MOCK_STORE $currencyMarker) -Force -ErrorAction SilentlyContinue
   }
+  # The #3624 Status-option store override and its two provisioning markers are GLOBAL
+  # to the store (not namespaced by issue): an un-swept `project-status-options.json`
+  # leaks a seeded subset field into every later pin's Status-field read, and an un-swept
+  # marker turns every later provisioning sync into a forced failure / lying server.
+  # Swept here, the one per-test teardown hook (G-565).
+  Remove-Item (Join-Path $env:FREDO_MOCK_STORE "project-status-options.json") -Force -ErrorAction SilentlyContinue
+  foreach ($provisionMarker in @("project-status-provision-fail", "project-status-provision-noop")) {
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE $provisionMarker) -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
@@ -1082,6 +1091,29 @@ function Mock-ProjectStatusJournal([int]$IssueNum) {
   $lines = @(Get-Content $f | Where-Object { $_.Trim().Length -gt 0 })
   if ($lines.Count -eq 0) { return @() }
   return @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { "$($_.issue)" -eq "$IssueNum" })
+}
+
+# The PROJECT-LEVEL view of `<store>/project-graphql-journal.jsonl` (#3624 ST-3): every
+# `op -eq "provision"` row. The provisioning row carries NO `issue` key (it is project-
+# level, not per-issue), so it never appears in `Mock-ProjectStatusJournal <N>` — and
+# this accessor takes NO arguments for the same reason. ONE accessor, so no pin re-parses
+# the journal with a different shape.
+function Mock-ProjectProvisionJournal {
+  $f = Mock-StorePath "project-graphql-journal.jsonl"
+  if (-not (Test-Path $f)) { return @() }
+  $lines = @(Get-Content $f | Where-Object { $_.Trim().Length -gt 0 })
+  if ($lines.Count -eq 0) { return @() }
+  return @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.op -eq "provision" })
+}
+
+# Seed `<store>/project-status-options.json` — the mock's Status-field override
+# (`{ "fieldId": "...", "options": [ { id, name, description?, color? }, … ] }`) (#3624
+# ST-3). The ONE seeding spelling: a pin that seeds a SUBSET field writes it here, and
+# `Mock-Cleanup` sweeps it, so an override never leaks into a later pin. Omitted
+# `description`/`color` are filled by the mock on read (`""` / `GRAY`).
+function Set-MockStatusOptions([string]$Json) {
+  $f = Mock-StorePath "project-status-options.json"
+  [System.IO.File]::WriteAllText($f, $Json, [System.Text.UTF8Encoding]::new($false))
 }
 
 # The issue's RECORDED phase, read through the machine's own context block (#3590):
@@ -13518,15 +13550,27 @@ Test-Script "AC3 forced sync failure surfaces + records, phase still advances" {
   }
 }
 
-# AC3 (R-3.2): the done sync fails LOUDLY when the Status field has no `Done` option —
-# the literal names the missing option and the failure is recorded (never a silent skip).
-Test-Script "AC3 the done sync fails loudly when the Status field lacks the Done option" {
-  $url = Mock-IssueCreate "temp: ac3 missing done" "ac3 missing-done scratch" "cleanup"
+# PS-6 (re-cut of the retired missing-`Done` fail-loud pin, #3624 ST-3 / QA-09):
+# the done sync PROVISIONS a missing `Done` Status option — the retired world (fail loud,
+# `option 'Done' not found in the Status field options`) is INVERTED. The sync appends
+# `Done` through ONE `updateProjectV2Field` mutation, re-reads, sets the item's Status
+# `Done`, records the non-failure `project.status_provisioned` event and prints the
+# `PROJECT STATUS PROVISIONED:` literal; the close still completes. The fail-loud arm
+# survives only through the provisioning-failure / re-read-still-missing reasons (PS-2,
+# PS-3), NOT through a converged-or-provisionable field.
+# REDDENING CONTROL (in-body): the seeded field really LACKS `Done` before the drive (the
+# precondition assertion), and the pre-change machine on this same fixture reads
+# `PROJECT STATUS SYNC FAILED: #<N> done -> Done: option 'Done' not found in the Status
+# field options` with ZERO `provision` rows — so every discriminator here (the provision
+# row, the `project.status_provisioned` event, the provisioned literal) reddens pre-change.
+Test-Script "PS-6 the done sync provisions a missing Done option and sets Status Done (#3624)" {
+  $url = Mock-IssueCreate "temp: ps6 provision done" "ps6 missing-done scratch" "cleanup"
   if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
   $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
   $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
   $dir = ".opencode/tmp/$issueNum"
   $opts = Mock-StorePath "project-status-options.json"
+  $provBefore = @(Mock-ProjectProvisionJournal).Count
   try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
@@ -13534,23 +13578,53 @@ Test-Script "AC3 the done sync fails loudly when the Status field lacks the Done
     [System.IO.File]::WriteAllText("$dir/decision.md", "## Audit Verdict`n`nVerdict: **SUCCESS**`n`n*Authored by Auditor*", [System.Text.UTF8Encoding]::new($false))
     & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $dir/decision.md" 2>&1 | Out-Null
     # The Status field has every binding name EXCEPT `Done`.
+    $existing = @("Backlog", "Planning", "Implementation", "Testing", "Audit", "Post-audit", "Cleanup", "Canceled")
     $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
     $seed += '{"id":"opt-backlog","name":"Backlog"},{"id":"opt-planning","name":"Planning"},'
     $seed += '{"id":"opt-implementation","name":"Implementation"},{"id":"opt-testing","name":"Testing"},'
     $seed += '{"id":"opt-audit","name":"Audit"},{"id":"opt-post-audit","name":"Post-audit"},'
     $seed += '{"id":"opt-cleanup","name":"Cleanup"},{"id":"opt-canceled","name":"Canceled"}]}'
-    [System.IO.File]::WriteAllText($opts, $seed, [System.Text.UTF8Encoding]::new($false))
+    Set-MockStatusOptions $seed
+    # PRECONDITION (the world under test): the seeded field really omits `Done`.
+    $seededNames = @(((Get-Content $opts -Raw | ConvertFrom-Json).options) | ForEach-Object { $_.name })
+    if ($seededNames -contains "Done") { throw "the PS-6 fixture must seed a field WITHOUT 'Done', got: $($seededNames -join ',')" }
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
-    if ($LASTEXITCODE -ne 0) { throw "the close must survive a failed done sync, got exit ${LASTEXITCODE}: $outStr" }
-    if ($outStr -notmatch "PROJECT STATUS SYNC FAILED:") { throw "expected the PROJECT STATUS SYNC FAILED: literal, got: $outStr" }
-    if ($outStr -notmatch "Done") { throw "the failure reason must name the missing 'Done' option, got: $outStr" }
-    $fail = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
-    if ($fail.Count -eq 0) { throw "the missing-Done failure must be recorded, not silent" }
-    if ($fail[-1].attributes.status -ne "Done") { throw "the recorded failure must carry Status 'Done', got: $($fail[-1].attributes.status)" }
+    if ($LASTEXITCODE -ne 0) { throw "the done close must complete when provisioning succeeds, got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -match "PROJECT STATUS SYNC FAILED:") { throw "a provisionable missing 'Done' must NOT fail loud (the retired world), got: $outStr" }
+    $lit = "PROJECT STATUS PROVISIONED: #$issueNum done -> Done: Done"
+    if (-not $outStr.Contains($lit)) { throw "expected the stdout literal '$lit', got: $outStr" }
+    if ($outStr.IndexOf($lit) -gt $outStr.IndexOf("[project-status] #$issueNum")) { throw "the provisioned literal must precede the [project-status] line, got: $outStr" }
+    # ONE provisioning row: the eight existing NAMEs echoed first, then the missing `Done`.
+    $prov = @(Mock-ProjectProvisionJournal)
+    if (($prov.Count - $provBefore) -ne 1) { throw "expected ONE provision row for the done close, got $($prov.Count - $provBefore)" }
+    $prow = $prov[-1]
+    if (($prow.options -join ",") -ne (($existing + @("Done")) -join ",")) { throw "provision row options must echo existing first then append Done, got: $($prow.options -join ',')" }
+    if (($prow.added -join ",") -ne "Done") { throw "provision row added must name exactly 'Done', got: $($prow.added -join ',')" }
+    if ($prow.PSObject.Properties.Name -contains "issue") { throw "the provision row must be project-level (no issue key)" }
+    # The store keeps the eight existing ids and now carries Done bound to its minted id.
+    $stored = @((Get-Content $opts -Raw | ConvertFrom-Json).options)
+    $doneOpt = @($stored | Where-Object { $_.name -eq "Done" })
+    if ($doneOpt.Count -ne 1) { throw "the store must carry exactly ONE 'Done' option after the done close, got $($doneOpt.Count)" }
+    if ($doneOpt[0].id -ne "opt-done") { throw "the minted Done id must be opt-done, got: $($doneOpt[0].id)" }
+    foreach ($pair in @(@("Backlog", "opt-backlog"), @("Planning", "opt-planning"), @("Implementation", "opt-implementation"), @("Testing", "opt-testing"), @("Audit", "opt-audit"), @("Post-audit", "opt-post-audit"), @("Cleanup", "opt-cleanup"), @("Canceled", "opt-canceled"))) {
+      $hit = @($stored | Where-Object { $_.name -eq $pair[0] })
+      if ($hit.Count -ne 1 -or $hit[0].id -ne $pair[1]) { throw "seeded option '$($pair[0])' must survive with id '$($pair[1])', got: $($hit[0].id)" }
+    }
+    # The item's update carries Status 'Done' on the minted option id.
+    $upd = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -eq 0 -or $upd[-1].status -ne "Done") { throw "the done close must journal Status 'Done', got: $(@($upd | ForEach-Object { $_.status }) -join ',')" }
+    if ($upd[-1].optionId -ne "opt-done") { throw "the update optionId must be the store's id for Done (opt-done), got: $($upd[-1].optionId)" }
+    # The visible non-failure event + zero sync failures.
+    $evts = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $pevt = @($evts | Where-Object { $_.event_name -eq "project.status_provisioned" })
+    if ($pevt.Count -ne 1) { throw "expected EXACTLY ONE project.status_provisioned event, got $($pevt.Count)" }
+    if ($pevt[-1].attributes.status -ne "Done" -or $pevt[-1].attributes.provisioned -ne "Done" -or $pevt[-1].phase -ne "done") { throw "the provisioned event must carry phase done, status Done, provisioned Done, got: $($pevt[-1].phase)/$($pevt[-1].attributes.status)/$($pevt[-1].attributes.provisioned)" }
+    $fails = @($evts | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fails.Count -ne 0) { throw "a successful provisioning must record ZERO sync-project-status failures, got $($fails.Count)" }
     $st = Mock-IssueState $issueNum
-    if ($st.State -ne "CLOSED") { throw "the close still completes despite the failed sync, got state $($st.State)" }
-    return "AC3: a Status field without 'Done' fails the done sync loudly (#$issueNum)"
+    if ($st.State -ne "CLOSED") { throw "the close still completes once Done is provisioned, got state $($st.State)" }
+    return "PS-6: missing 'Done' provisioned + Status 'Done' set, event + literal recorded, close completes (#$issueNum)"
   } finally {
     Remove-Item $opts -Force -ErrorAction SilentlyContinue
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -13594,6 +13668,376 @@ Test-Script "AC4 done close keeps Status Done and applies NO archive op" {
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
   }
+}
+
+# ==============================================================================
+# Spec #3624 ST-3 — the self-healing Project Status provisioning pins (PS-1..PS-5;
+# PS-6 is the re-cut missing-`Done` pin above). R-5.1 / QA-01..QA-13. The harness is
+# OFFLINE (FREDO_MOCK_GH=1): every drive runs against the mock GitHub store.
+# ==============================================================================
+
+# PS-1 (R-1.1/R-1.2/R-2.1/R-3.1/R-3.2 — QA-01/QA-06/QA-07): a Status field MISSING the
+# mapped option NAME is PROVISIONED by the sync itself — ONE `updateProjectV2Field`
+# append that echoes the existing options with their ids and appends the missing
+# pipeline NAMEs in canonical order, the re-read resolves the mapped option, and the
+# item is set in the SAME run. Records the non-failure `project.status_provisioned`
+# event and prints `PROJECT STATUS PROVISIONED: #<N> <phase> -> <Status>: <names>`
+# before the `[project-status]` line. The field carries all nine pipeline NAMEs after.
+# REDDENING CONTROL (in-body): the precondition asserts the seeded field really OMITS
+# the mapped NAME — the pre-change tree on this same fixture reads `PROJECT STATUS SYNC
+# FAILED: option 'Planning' not found in the Status field options`, journals ZERO
+# `provision` rows and ZERO `update` rows (sibling control: PS-3's unchanged store).
+# NOTE the journal is RUN-SCOPED (project-level rows are not swept per pin), so the
+# provision-row reading is the DELTA this drive added.
+Test-Script "PS-1 missing Status option is provisioned and the item updated in one run (#3624)" {
+  $url = Mock-IssueCreate "temp: ps1 provision" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $opts = Mock-StorePath "project-status-options.json"
+  $expectedMissing = "Planning,Implementation,Testing,Audit,Post-audit,Cleanup"
+  $allNine = @("Backlog", "Planning", "Implementation", "Testing", "Audit", "Post-audit", "Cleanup", "Done", "Canceled")
+  Set-MockProjectItem -IssueNum $issueNum -ItemId "PVTI_ps1"
+  $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
+  $seed += '{"id":"opt-backlog","name":"Backlog"},{"id":"opt-done","name":"Done"},{"id":"opt-canceled","name":"Canceled"}]}'
+  Set-MockStatusOptions $seed
+  $provBefore = @(Mock-ProjectProvisionJournal).Count
+  try {
+    # PRECONDITION (the world under test): the seeded field really lacks `Planning`.
+    $seededNames = @(((Get-Content $opts -Raw | ConvertFrom-Json).options) | ForEach-Object { $_.name })
+    if ($seededNames -contains "Planning") { throw "PS-1 must seed a field WITHOUT 'Planning', got: $($seededNames -join ',')" }
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "transition failed: $outStr" }
+    # exactly ONE provisioning mutation for THIS drive, project-level (no issue key)
+    $prov = @(Mock-ProjectProvisionJournal)
+    if (($prov.Count - $provBefore) -ne 1) { throw "expected ONE provision row for this drive, got $($prov.Count - $provBefore)" }
+    $prow = $prov[-1]
+    if ($prow.field -ne "Status") { throw "provision row field must be 'Status', got: $($prow.field)" }
+    if ($prow.fieldId -ne "PVTSSF_lADOERTI7c4BZqwrzhUn1e0") { throw "provision row fieldId wrong: $($prow.fieldId)" }
+    if ($prow.PSObject.Properties.Name -contains "issue") { throw "the provision row must be project-level (no issue key)" }
+    if (($prow.options -join ",") -ne "Backlog,Done,Canceled,$expectedMissing") { throw "provision row options must echo existing first then the missing NAMEs in canonical order, got: $($prow.options -join ',')" }
+    if (($prow.added -join ",") -ne $expectedMissing) { throw "provision row added must name exactly the missing NAMEs, got: $($prow.added -join ',')" }
+    # the re-read resolved the mapped option and set the seeded item in the SAME run
+    $upd = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -ne 1) { throw "expected ONE update row for this drive, got $($upd.Count)" }
+    if ($upd[-1].status -ne "Planning") { throw "the update must carry Status 'Planning', got: $($upd[-1].status)" }
+    if ($upd[-1].itemId -ne "PVTI_ps1") { throw "the update must target the seeded item PVTI_ps1, got: $($upd[-1].itemId)" }
+    $stored = @((Get-Content $opts -Raw | ConvertFrom-Json).options)
+    $planning = @($stored | Where-Object { $_.name -eq "Planning" })
+    if ($planning.Count -ne 1) { throw "the store must hold exactly ONE 'Planning' option after provisioning, got $($planning.Count)" }
+    if ($planning[0].id -ne "opt-planning") { throw "the minted Planning id must be opt-planning, got: $($planning[0].id)" }
+    if ($upd[-1].optionId -ne $planning[0].id) { throw "the update optionId must be the store's id for Planning, got: $($upd[-1].optionId)" }
+    $namesAfter = @($stored | ForEach-Object { $_.name })
+    foreach ($n in $allNine) {
+      if ($namesAfter -notcontains $n) { throw "the Status field must carry all nine pipeline NAMEs after provisioning; missing: $n" }
+    }
+    # the binding stdout literal, BEFORE the [project-status] line
+    $lit = "PROJECT STATUS PROVISIONED: #$issueNum planning -> Planning: $expectedMissing"
+    if (-not $outStr.Contains($lit)) { throw "expected the stdout literal '$lit', got: $outStr" }
+    $appliedPos = $outStr.IndexOf("[project-status] #$issueNum")
+    if ($appliedPos -lt 0 -or $outStr.IndexOf($lit) -gt $appliedPos) { throw "the provisioned literal must precede the [project-status] line, got: $outStr" }
+    # the visible non-failure event
+    $evts = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $pevt = @($evts | Where-Object { $_.event_name -eq "project.status_provisioned" })
+    if ($pevt.Count -ne 1) { throw "expected EXACTLY ONE project.status_provisioned event, got $($pevt.Count)" }
+    if ($pevt[-1].actor -ne "pipeline-state") { throw "event actor must be pipeline-state, got: $($pevt[-1].actor)" }
+    if ($pevt[-1].outcome -ne "success") { throw "event outcome must be success, got: $($pevt[-1].outcome)" }
+    if ($pevt[-1].phase -ne "planning") { throw "event phase must be the synced phase key 'planning', got: $($pevt[-1].phase)" }
+    if ($pevt[-1].attributes.site -ne "sync-project-status") { throw "event site attr wrong: $($pevt[-1].attributes.site)" }
+    if ($pevt[-1].attributes.phase -ne "planning") { throw "event phase attr wrong: $($pevt[-1].attributes.phase)" }
+    if ($pevt[-1].attributes.status -ne "Planning") { throw "event status attr wrong: $($pevt[-1].attributes.status)" }
+    if ($pevt[-1].attributes.provisioned -ne $expectedMissing) { throw "event provisioned attr must be the comma-separated NAMEs in append order, got: $($pevt[-1].attributes.provisioned)" }
+    if ($pevt[-1].attributes.PSObject.Properties.Name -contains "reason") { throw "the success event must carry no reason attribute" }
+    $fails = @($evts | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fails.Count -ne 0) { throw "a provisioning success must record ZERO sync-project-status failures, got $($fails.Count)" }
+    return "PS-1: missing 'Planning' provisioned (ONE updateProjectV2Field append, existing ids echoed), item updated in the same run, event + literal recorded (#$issueNum)"
+  } finally {
+    Remove-Item $opts -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "project-items.json") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$issueNum") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# PS-2 (R-4.1 — QA-08): the provisioning mutation FAILS (`project-status-provision-fail`
+# marker) and the sync fails LOUD and PHASE-SAFE: the printed literal carries the
+# `Status option provisioning failed` reason, ONE `state_machine.failure` (site / phase /
+# status / reason) is recorded, ZERO `project.status_provisioned` events, ZERO `provision`
+# rows, ZERO `update` rows — and the transition still exits 0 with the phase advanced.
+# REDDENING CONTROL (in-body): the marker file really exists (precondition) and the
+# status-field read BEFORE the mutation still answers — only the provisioning arm fails;
+# a failure treated as fatal aborts before `phase.started` (the phase-advance clause).
+Test-Script "PS-2 provisioning failure fails loud and phase-safe (#3624)" {
+  $url = Mock-IssueCreate "temp: ps2 provision fail" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $opts = Mock-StorePath "project-status-options.json"
+  $marker = Mock-StorePath "project-status-provision-fail"
+  $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
+  $seed += '{"id":"opt-backlog","name":"Backlog"},{"id":"opt-done","name":"Done"},{"id":"opt-canceled","name":"Canceled"}]}'
+  Set-MockStatusOptions $seed
+  New-Item -ItemType File -Path $marker -Force | Out-Null
+  $provBefore = @(Mock-ProjectProvisionJournal).Count
+  try {
+    if (-not (Test-Path $marker)) { throw "PS-2 precondition: the project-status-provision-fail marker must exist" }
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "a provisioning failure must never abort the phase action, got exit ${LASTEXITCODE}: $outStr" }
+    $litPrefix = "PROJECT STATUS SYNC FAILED: #$issueNum planning -> Planning: Status option provisioning failed"
+    if (-not $outStr.Contains($litPrefix)) { throw "expected the failure literal prefixed '$litPrefix', got: $outStr" }
+    $evts = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $fail = @($evts | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fail.Count -ne 1) { throw "expected ONE state_machine.failure (site=sync-project-status), got $($fail.Count)" }
+    if ($fail[-1].attributes.phase -ne "planning") { throw "the recorded failure must carry the phase, got: $($fail[-1].attributes.phase)" }
+    if ($fail[-1].attributes.status -ne "Planning") { throw "the recorded failure must carry Status 'Planning', got: $($fail[-1].attributes.status)" }
+    if (-not "$($fail[-1].attributes.reason)".StartsWith("Status option provisioning failed")) { throw "the failure reason must start 'Status option provisioning failed', got: $($fail[-1].attributes.reason)" }
+    if ("$($fail[-1].attributes.reason)" -notmatch "Planning") { throw "the failure reason must name the mapped option, got: $($fail[-1].attributes.reason)" }
+    $pevt = @($evts | Where-Object { $_.event_name -eq "project.status_provisioned" })
+    if ($pevt.Count -ne 0) { throw "a provisioning failure must record ZERO project.status_provisioned events, got $($pevt.Count)" }
+    if ((@(Mock-ProjectProvisionJournal).Count - $provBefore) -ne 0) { throw "a rejected provisioning mutation must journal ZERO provision rows" }
+    $upd = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -ne 0) { throw "a provisioning failure must journal ZERO update rows, got $($upd.Count)" }
+    $phase = Get-MachinePhase $issueNum
+    if ($phase -ne "planning") { throw "the phase must still advance on a provisioning failure, got: $phase" }
+    return "PS-2: provisioning failure prints the literal (Status option provisioning failed), records ONE failure, zero provision/update rows, phase advanced (#$issueNum)"
+  } finally {
+    Remove-Item $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item $opts -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$issueNum") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# PS-3 (R-4.2 — QA-09): the mutation ANSWERS OK but writes nothing
+# (`project-status-provision-noop` marker — the lying server), so the re-read still
+# lacks the mapped option: the sync fails LOUD with the `after provisioning` reason,
+# the provision row IS journaled, the store is byte-UNCHANGED, ZERO `update` rows,
+# the phase advances.
+# REDDENING CONTROL (in-body): the store text is captured before and asserted
+# byte-identical after (the marker left it untouched); the pre-change tree fails at the
+# field read with the SHORT reason and journals ZERO `provision` rows — the provision-row
+# delta and the `after provisioning` tail separate the two worlds.
+Test-Script "PS-3 post-provision re-read still missing the option fails loud (#3624)" {
+  $url = Mock-IssueCreate "temp: ps3 provision noop" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $opts = Mock-StorePath "project-status-options.json"
+  $marker = Mock-StorePath "project-status-provision-noop"
+  $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
+  $seed += '{"id":"opt-backlog","name":"Backlog"},{"id":"opt-done","name":"Done"},{"id":"opt-canceled","name":"Canceled"}]}'
+  Set-MockStatusOptions $seed
+  New-Item -ItemType File -Path $marker -Force | Out-Null
+  $provBefore = @(Mock-ProjectProvisionJournal).Count
+  try {
+    if (-not (Test-Path $marker)) { throw "PS-3 precondition: the project-status-provision-noop marker must exist" }
+    $storeBefore = Get-Content $opts -Raw
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "a provisioning failure must never abort the phase action, got exit ${LASTEXITCODE}: $outStr" }
+    $reason = "option 'Planning' not found in the Status field options after provisioning"
+    if (-not $outStr.Contains("PROJECT STATUS SYNC FAILED: #$issueNum planning -> Planning: $reason")) { throw "expected the after-provisioning reason literal, got: $outStr" }
+    $prov = @(Mock-ProjectProvisionJournal)
+    if (($prov.Count - $provBefore) -ne 1) { throw "the noop world must journal ONE provision row, got $($prov.Count - $provBefore)" }
+    $storeAfter = Get-Content $opts -Raw
+    if ($storeAfter -ne $storeBefore) { throw "the noop mutation must leave the option store UNCHANGED (store text differed)" }
+    $namesAfter = @(((Get-Content $opts -Raw | ConvertFrom-Json).options) | ForEach-Object { $_.name })
+    if ($namesAfter -contains "Planning") { throw "the noop store must still lack 'Planning', got: $($namesAfter -join ',')" }
+    $evts = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+    $fail = @($evts | Where-Object { $_.event_name -eq "state_machine.failure" -and $_.attributes.site -eq "sync-project-status" })
+    if ($fail.Count -ne 1) { throw "expected ONE state_machine.failure (site=sync-project-status), got $($fail.Count)" }
+    if ("$($fail[-1].attributes.reason)" -ne $reason) { throw "the recorded reason must be '$reason', got: $($fail[-1].attributes.reason)" }
+    $pevt = @($evts | Where-Object { $_.event_name -eq "project.status_provisioned" })
+    if ($pevt.Count -ne 0) { throw "a post-provision miss must record ZERO project.status_provisioned events, got $($pevt.Count)" }
+    $upd = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd.Count -ne 0) { throw "a post-provision miss must journal ZERO update rows, got $($upd.Count)" }
+    $phase = Get-MachinePhase $issueNum
+    if ($phase -ne "planning") { throw "the phase must still advance on a post-provision miss, got: $phase" }
+    return "PS-3: noop provisioning journals ONE provision row, store unchanged, failure names 'after provisioning', zero update rows, phase advanced (#$issueNum)"
+  } finally {
+    Remove-Item $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item $opts -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$issueNum") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# PS-4 (R-2.1/R-2.3 — QA-03/QA-05): existing options and their ids are PRESERVED — a
+# seeded subset plus a legacy `Coding` option (and a seeded item) survives with the same
+# id; the provision row echoes the existing options FIRST (in the field's order) then
+# appends the missing pipeline NAMEs; the update optionId is the id bound to the mapped
+# name. A SECOND, converged drive (a `planning -> implementation` transition on the SAME
+# issue) adds ZERO provision rows and leaves the option list BYTE-IDENTICAL (no duplicate).
+# REDDENING CONTROL (in-body, the mock's replace semantics): after the assertions the
+# pin drives the provisioning mutation DIRECTLY with a payload that OMITS the seeded
+# options (`[{name:"Solo",...}]`) and asserts the store is REPLACED — every seeded option
+# (including `Coding`) is dropped. An implementation that sends only the missing NAMEs
+# would therefore redden the preservation clause above.
+Test-Script "PS-4 provisioning preserves existing options/ids and is idempotent on a converged field (#3624)" {
+  $url = Mock-IssueCreate "temp: ps4 preserve" (Get-MockIntakeBody) ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $opts = Mock-StorePath "project-status-options.json"
+  $expectedMissing = @("Planning", "Implementation", "Testing", "Audit", "Post-audit", "Cleanup")
+  Set-MockProjectItem -IssueNum $issueNum -ItemId "PVTI_ps4"
+  $seed = '{"fieldId":"PVTSSF_lADOERTI7c4BZqwrzhUn1e0","options":['
+  $seed += '{"id":"legacy-coding","name":"Coding","description":"legacy coding","color":"PURPLE"},'
+  $seed += '{"id":"opt-backlog","name":"Backlog","description":"the backlog","color":"GRAY"},'
+  $seed += '{"id":"opt-done","name":"Done"},'
+  $seed += '{"id":"opt-canceled","name":"Canceled"}]}'
+  Set-MockStatusOptions $seed
+  $provBefore = @(Mock-ProjectProvisionJournal).Count
+  try {
+    # DRIVE 1 — backlog -> planning on a subset field.
+    $out1 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition 2>&1
+    $out1s = if ($out1 -is [array]) { $out1 -join "`n" } else { "$out1" }
+    if ($LASTEXITCODE -ne 0) { throw "drive 1 (backlog -> planning) failed: $out1s" }
+    $prov = @(Mock-ProjectProvisionJournal)
+    if (($prov.Count - $provBefore) -ne 1) { throw "drive 1 must journal ONE provision row, got $($prov.Count - $provBefore)" }
+    $prow = $prov[-1]
+    $expectedOrder = @("Coding", "Backlog", "Done", "Canceled") + $expectedMissing
+    if (($prow.options -join ",") -ne ($expectedOrder -join ",")) { throw "the provision row must echo existing options first (field order) then the missing NAMEs, got: $($prow.options -join ',')" }
+    if (($prow.added -join ",") -ne ($expectedMissing -join ",")) { throw "added must name exactly the missing NAMEs, got: $($prow.added -join ',')" }
+    # every seeded (id,name) survives with the SAME id; appended entries carry GRAY/"".
+    $stored = @((Get-Content $opts -Raw | ConvertFrom-Json).options)
+    $byName = @{}
+    foreach ($o in $stored) { $byName["$($o.name)"] = $o }
+    if (-not $byName.ContainsKey("Coding") -or $byName["Coding"].id -ne "legacy-coding") { throw "the legacy 'Coding' option must survive with id legacy-coding" }
+    if ($byName["Coding"].description -ne "legacy coding" -or $byName["Coding"].color -ne "PURPLE") { throw "the legacy 'Coding' option's description/color must be echoed verbatim, got: $($byName['Coding'].description)/$($byName['Coding'].color)" }
+    if ($byName["Backlog"].id -ne "opt-backlog" -or $byName["Backlog"].description -ne "the backlog") { throw "the seeded 'Backlog' option must survive with id opt-backlog and its description" }
+    if ($byName["Done"].id -ne "opt-done") { throw "the seeded 'Done' option must survive with id opt-done" }
+    foreach ($m in $expectedMissing) {
+      if (-not $byName.ContainsKey($m)) { throw "appended option '$m' is missing from the store" }
+      if ($byName[$m].color -ne "GRAY") { throw "appended option '$m' must carry color GRAY, got: $($byName[$m].color)" }
+      if ("$($byName[$m].description)" -ne "") { throw "appended option '$m' must carry an empty description, got: $($byName[$m].description)" }
+    }
+    if ($stored.Count -ne 10) { throw "drive 1 must leave exactly 10 options (4 seeded + 6 appended), got $($stored.Count)" }
+    if ($byName["Canceled"].id -ne "opt-canceled") { throw "the seeded 'Canceled' option must survive with id opt-canceled" }
+    $upd1 = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd1.Count -ne 1 -or $upd1[-1].status -ne "Planning") { throw "drive 1 must journal ONE Status 'Planning' update, got $($upd1.Count)/$($upd1[-1].status)" }
+    if ($upd1[-1].optionId -ne $byName["Planning"].id) { throw "drive 1's optionId must be the id bound to Planning, got: $($upd1[-1].optionId)" }
+    # DRIVE 2 — converged field: a second transition on the SAME issue provisions nothing.
+    $storeBefore = Get-Content $opts -Raw
+    $provBefore2 = @(Mock-ProjectProvisionJournal).Count
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $plan = @(
+      "# Implementation Plan #$issueNum - ps4 converge", "", "## Software Architect", "", "### Domain Model (file:line)", "scratch",
+      "", "### Requirements", "scratch", "", "### API Contracts & Data Models", "scratch",
+      "", "### Sub-issue Decomposition + Effort Estimates", "", "- [ ] Sub-task 1: widget",
+      "", "## UI/UX Expert", "", "### Design Assets (or N/A)", "N/A",
+      "", "## QA Expert", "", "### QA Plan", "",
+      "| REQ | Test case | Expected | Edge cases |", "|-----|-----------|----------|------------|",
+      "| REQ-1 | widget | pass | none |",
+      "", "## Summary", "goal", "", "## Staffing Plan", "1 developer",
+      "", "## Deployment Notes", "none", "", "## Risks & Mitigations", "none",
+      "", "## Discussion", "", "", "## Convergence: agreed", ""
+    ) -join "`n"
+    [System.IO.File]::WriteAllText("$dir/triage.md", $plan, [System.Text.UTF8Encoding]::new($false))
+    $out2 = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase implementation 2>&1
+    $out2s = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -ne 0) { throw "drive 2 (planning -> implementation) failed: $out2s" }
+    if ((@(Mock-ProjectProvisionJournal).Count - $provBefore2) -ne 0) { throw "a converged field must add ZERO provision rows on the second drive" }
+    $storeAfter = Get-Content $opts -Raw
+    if ($storeAfter -ne $storeBefore) { throw "the option list must be BYTE-IDENTICAL across the converged drive" }
+    $namesAfter = @(((Get-Content $opts -Raw | ConvertFrom-Json).options) | ForEach-Object { $_.name })
+    if ($namesAfter.Count -ne 10) { throw "the converged option list must stay 10 entries, got $($namesAfter.Count)" }
+    $distinctAfter = @($namesAfter | Sort-Object -Unique)
+    if ($distinctAfter.Count -ne 10) { throw "no option NAME may appear twice after repeated syncs: $($namesAfter -join ',')" }
+    $upd2 = @(Mock-ProjectStatusJournal $issueNum | Where-Object { $_.op -eq "update" })
+    if ($upd2.Count -ne 2 -or $upd2[-1].status -ne "Implementation") { throw "drive 2 must journal a Status 'Implementation' update, got $($upd2.Count)/$($upd2[-1].status)" }
+    if ($upd2[-1].optionId -ne $byName["Implementation"].id) { throw "drive 2's optionId must be the store's id for Implementation, got: $($upd2[-1].optionId)" }
+    # REDDENING CONTROL (in-body): the mock's REPLACE semantics — a payload that omits
+    # the seeded options DROPS them, so an un-echoing implementation reddens drive 1.
+    $replaceArgs = 'api graphql -f query=mutation($f:ID!){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:[{name:"Solo",description:"",color:GRAY}]}){projectV2Field{...on ProjectV2SingleSelectField{id options{id name}}}}} -f f=PVTSSF_lADOERTI7c4BZqwrzhUn1e0'
+    & rust-script $ps --action mock-gh --ghargs $replaceArgs 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the replace-semantics control mutation failed" }
+    $global:LASTEXITCODE = 0
+    $replaced = @((Get-Content $opts -Raw | ConvertFrom-Json).options)
+    if ($replaced.Count -ne 1 -or $replaced[0].name -ne "Solo") { throw "REDDENING CONTROL: replace semantics did not drop the omitted options (got $($replaced.Count): $(@($replaced | ForEach-Object { $_.name }) -join ','))" }
+    return "PS-4: legacy Coding + subset preserved with ids, existing echoed first, converged second drive adds zero provision rows with a byte-stable 10-name list; replace-semantics control drops an un-echoed option (#$issueNum)"
+  } finally {
+    Remove-Item $opts -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "project-items.json") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# PS-5 (R-5.1 — QA-12/QA-13): the BOUND source symbols are present, read PER FILE.
+# `Get-MachineSource` concatenates EVERY `.rs` under `.opencode/scripts/pipeline/src`, so
+# a whole-tree match cannot tell `app/transitions.rs` from `adapters/mock/github.rs` (and
+# `updateProjectV2Field` occurs in BOTH). This pin reads the two files SEPARATELY (two
+# examined files, recorded), asserts each file's OWN symbols on NON-COMMENT lines, and
+# asserts the mock's `updateProjectV2Field` arm is matched BEFORE the
+# `ProjectV2SingleSelectField` arm and the `updateProjectV2ItemFieldValue` arm.
+# REDDENING CONTROL (in-body): the cross-file discrimination — a transitions-only symbol
+# is ABSENT from the mock file and a mock-only symbol is ABSENT from the transitions file,
+# while the whole-tree `Get-MachineSource` carries BOTH (so the whole-tree read cannot
+# satisfy the per-file split). A symbol present only in a comment is also caught: every
+# required symbol is asserted on the non-comment view of its owning file.
+Test-Script "PS-5 bound provisioning symbols exist per-file and the mock arm is matched first (#3624)" {
+  $root = ".opencode/scripts/pipeline/src"
+  $tPath = Join-Path $root "app/transitions.rs"
+  $mPath = Join-Path $root "adapters/mock/github.rs"
+  foreach ($p in @($tPath, $mPath)) {
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "missing machine source file: $p" }
+  }
+  $tree = Get-MachineSource
+  $allFiles = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.rs)
+  if ($allFiles.Count -eq 0) { throw "no .rs files under $root" }
+  $tSrc = [System.IO.File]::ReadAllText($tPath)
+  $mSrc = [System.IO.File]::ReadAllText($mPath)
+  $examined = 2
+  # Non-comment view (line-prefix filter): a symbol found only in a comment does not count.
+  $tCode = (@(($tSrc -split "`r?`n") | Where-Object { $_.TrimStart() -notmatch '^(//|/\*|\*)' })) -join "`n"
+  $mCode = (@(($mSrc -split "`r?`n") | Where-Object { $_.TrimStart() -notmatch '^(//|/\*|\*)' })) -join "`n"
+  # transitions.rs — the machine-side bound symbols (QA-12).
+  $tSymbols = @(
+    "struct StatusOption", "read_status_field", "required_status_option_names",
+    "missing_status_option_names", "status_options_literal", "provision_status_options",
+    "project.status_provisioned", "PROJECT STATUS PROVISIONED:",
+    "Status option provisioning failed", "not found in the Status field options after provisioning",
+    "updateProjectV2Field", "GRAY"
+  )
+  foreach ($sym in $tSymbols) {
+    if ($tCode.IndexOf($sym) -lt 0) { throw "transitions.rs is missing the bound symbol (non-comment): $sym" }
+  }
+  # the StatusOption struct carries the four fields (id, name, description, color).
+  $mStruct = [regex]::Match($tCode, "(?s)struct\s+StatusOption\s*\{(.*?)\}")
+  if (-not $mStruct.Success) { throw "transitions.rs: struct StatusOption block not found" }
+  foreach ($field in @("id", "name", "description", "color")) {
+    if ($mStruct.Groups[1].Value -notmatch ("\b" + $field + "\s*:")) { throw "StatusOption is missing the '$field' field" }
+  }
+  # mock/github.rs — the mock-side bound symbols (QA-12).
+  foreach ($sym in @("project-status-provision-fail", "project-status-provision-noop", '"provision"', "updateProjectV2Field")) {
+    if ($mCode.IndexOf($sym) -lt 0) { throw "mock/github.rs is missing the bound symbol (non-comment): $sym" }
+  }
+  # QA-13 — the provisioning arm is matched BEFORE the Status-field arm and the item-update arm.
+  $provIdx = $mSrc.IndexOf('query.contains("updateProjectV2Field")')
+  $sfIdx = $mSrc.IndexOf('query.contains("ProjectV2SingleSelectField")')
+  $itemIdx = $mSrc.IndexOf('query.contains("updateProjectV2ItemFieldValue")')
+  if ($provIdx -lt 0) { throw "mock/github.rs: the updateProjectV2Field dispatch condition was not found" }
+  if ($sfIdx -lt 0) { throw "mock/github.rs: the ProjectV2SingleSelectField dispatch condition was not found" }
+  if ($itemIdx -lt 0) { throw "mock/github.rs: the updateProjectV2ItemFieldValue dispatch condition was not found" }
+  if (-not ($provIdx -lt $sfIdx)) { throw "the updateProjectV2Field arm (index $provIdx) must be matched BEFORE the ProjectV2SingleSelectField arm (index $sfIdx)" }
+  if (-not ($provIdx -lt $itemIdx)) { throw "the updateProjectV2Field arm (index $provIdx) must be matched BEFORE the updateProjectV2ItemFieldValue arm (index $itemIdx)" }
+  # REDDENING CONTROL (in-body): per-file discrimination — the two files are DISTINCT
+  # worlds; the whole-tree view carries both symbols a per-file split keeps apart.
+  if ($mSrc.IndexOf("fn provision_status_options") -ge 0) { throw "CONTROL: a transitions-only symbol leaked into mock/github.rs -- the per-file split would be meaningless" }
+  if ($tSrc.IndexOf("project-status-provision-fail") -ge 0) { throw "CONTROL: a mock-only symbol leaked into transitions.rs -- the per-file split would be meaningless" }
+  if ($tree.IndexOf("fn provision_status_options") -lt 0 -or $tree.IndexOf("project-status-provision-fail") -lt 0) { throw "CONTROL: the whole-tree source must carry BOTH symbols (a whole-tree match cannot tell the files apart)" }
+  return "PS-5: per-file symbol census on $examined of $($allFiles.Count) .rs files (transitions.rs machine symbols + mock/github.rs markers/provision; arm order $provIdx < $sfIdx and < $itemIdx), cross-file discrimination holds"
 }
 
 # --- Project-field pins (#3600 ST-5) -----------------------------------------
