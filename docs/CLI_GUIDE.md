@@ -5,7 +5,7 @@ The `fredo` binary is installed alongside the desktop app and added to your syst
 1. **GUI mode** (no arguments) — launches the Fredo desktop window
 2. **CLI mode** (with arguments) — forwards commands to the running Fredo process via the local IPC socket
 
-> **Prerequisite**: The Fredo **process** must be running for CLI commands to work — a window is not required — except `fredo companion probe` and `fredo companion score`, which are self-contained. If no Fredo process is running, a CLI command prints an error to stderr and exits with code `2`.
+> **Prerequisite**: The Fredo **process** must be running for CLI commands to work — a window is not required — except `fredo companion probe` and `fredo companion score`, which are self-contained. If no Fredo process is running, a CLI command prints an error to stderr and exits with code `2`. A running process whose IPC listener accepts the command but never answers within the 30 s IPC client bound fails instead with exit code `1` and one stderr line naming the timeout (see [Fallback Behaviour](#fallback-behaviour)).
 
 ## How Fredo runs
 
@@ -87,7 +87,7 @@ fredo open-app "Mission Monitor"
 fredo open-app "OPEN MISSION MONITOR"
 ```
 
-> The CLI never blocks unbound: the app confirmation is bounded at 5 s and the spawned child is bounded at 10 s, after which the outcome degrades to `unavailable`.
+> The CLI's own IPC client is bounded at 30 s (`CLI_IPC_TIMEOUT`, one connect/write/read, no retry): if the app's IPC listener accepts the command but never answers inside that bound, the CLI prints one stderr line — `fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)` — and exits with code `1` instead of hanging. Within that, the app confirmation is bounded at 5 s and the spawned child is bounded at 10 s, after which the outcome degrades to `unavailable`.
 
 ### `fredo open-terminal`
 
@@ -372,4 +372,10 @@ If no Fredo **process** is running, CLI commands exit with code `2` and print:
 ```
 Fredo app is not running. Start it first with `fredo` (no arguments), then retry.
 Tip: run `fredo` to launch the desktop app.
+```
+
+A closed or absent IPC listener — connect refused or not found, or the connection closing before a reply line — is still the exit-`2` "app not running" path above, unchanged by the IPC client bound. When a listener **does** accept the command but never answers within the 30 s IPC client bound (`CLI_IPC_TIMEOUT`), the CLI exits with code `1` and prints the timeout line to stderr instead of hanging:
+
+```
+fredo: IPC call timed out after 30000 ms: the app's IPC listener accepted the command but did not answer (the app may be hung)
 ```
