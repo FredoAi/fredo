@@ -155,6 +155,12 @@ it satisfies, and the files it owns. Developers work these checklist items on th
 
 - [ ] Sub-task 1: <intent → why; non-goals; EARS #; **Files owned:** `<path>`, `<path>`>
 
+> **One line per capsule (the planning-exit co-change gate reads line by line).** A capsule bullet and
+> its `Files owned:` marker stay on the SAME `- [ ]` line — a wrapped bullet whose marker sits on a
+> continuation line is read as no capsule, and the gate fails closed on a plan whose file list names a
+> recording table. The gate-side continuation parse is routed as M-CAPSULE-LINE-PARSER in the `#3552`
+> machine-batch note.
+
 ---
 
 ## UI/UX Expert
