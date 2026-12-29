@@ -8,6 +8,7 @@ use interprocess::local_socket::{
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use crate::infrastructure::storage::memory_projection::MemoryProjection;
@@ -477,6 +478,37 @@ async fn dispatch_emit_event(
 
 // ── CLI client helper (used by the CLI path in main.rs) ───────────────────────
 
+/// The wall-clock bound on ONE IPC round trip from the app's own client path.
+///
+/// 30 s: exceeds every bounded server-side handler leg (APP_OPEN_CONFIRM_TIMEOUT
+/// 5 s, APP_OPEN_CLI_TIMEOUT 10 s, pool acquire 5 s) and bounds the pre-fix
+/// unbounded read (`lines.next_line().await`). Applied once, inside
+/// [`send_cli_command_on_with`] — never a retry loop.
+pub const CLI_IPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Typed failure returned when the listener accepted the command but did not
+/// answer within the bound.
+///
+/// Display renders (the bound in ms, `30000` for the shipped constant), as one
+/// line: `IPC call timed out after 30000 ms: the app's IPC listener accepted the
+/// command but did not answer (the app may be hung)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliIpcTimeout {
+    pub bound: Duration,
+}
+
+impl std::fmt::Display for CliIpcTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "IPC call timed out after {} ms: the app's IPC listener accepted the command but did not answer (the app may be hung)",
+            self.bound.as_millis()
+        )
+    }
+}
+
+impl std::error::Error for CliIpcTimeout {}
+
 /// Connect to the running Fredo app IPC socket, send a command, and return the response.
 /// Returns `None` if the app is not running.
 pub async fn send_cli_command(cmd: &CliCommand) -> Result<Option<CliResponse>> {
@@ -490,41 +522,100 @@ pub async fn send_cli_command(cmd: &CliCommand) -> Result<Option<CliResponse>> {
 /// ([`crate::infrastructure::single_instance`]) be pinned against an explicit
 /// pipe without mutating process environment, which is process-global and would
 /// make the pins order-dependent. Same connect / write / read / `Ok(None)`
-/// semantics — this is the client, never a second transport.
+/// semantics — this is the client, never a second transport. Bounded by
+/// [`CLI_IPC_TIMEOUT`] through [`send_cli_command_on_with`].
 pub(crate) async fn send_cli_command_on(
     socket: &str,
     cmd: &CliCommand,
 ) -> Result<Option<CliResponse>> {
-    let name = match socket.to_fs_name::<GenericFilePath>() {
-        Ok(n) => n,
-        Err(e) => return Err(anyhow::anyhow!("Invalid socket name: {e}")),
-    };
+    send_cli_command_on_with(socket, cmd, CLI_IPC_TIMEOUT).await
+}
 
-    let conn = match Stream::connect(name).await {
-        Ok(c) => c,
-        Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::ConnectionRefused => {
-            return Ok(None); // App not running
+/// The bound-parameterised core of [`send_cli_command_on`] (Spec #3551, R-1/R-2).
+///
+/// ONE bound wraps the single connect → write → read. Expiry is the typed
+/// [`CliIpcTimeout`] carrying the requested `bound`; `NotFound` /
+/// `ConnectionRefused` stay `Ok(None)` (the app is not running, CLI exit 2);
+/// EOF before a line stays `Ok(None)`. A timed-out call never re-issues the
+/// command — one command line is written per call.
+pub(crate) async fn send_cli_command_on_with(
+    socket: &str,
+    cmd: &CliCommand,
+    bound: Duration,
+) -> Result<Option<CliResponse>> {
+    let exchange = async {
+        let name = match socket.to_fs_name::<GenericFilePath>() {
+            Ok(n) => n,
+            Err(e) => return Err(anyhow::anyhow!("Invalid socket name: {e}")),
+        };
+
+        let conn = match Stream::connect(name).await {
+            Ok(c) => c,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::ConnectionRefused =>
+            {
+                return Ok(None); // App not running
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        let (reader, mut writer) = tokio::io::split(conn);
+        let mut json = serde_json::to_string(cmd)?;
+        json.push('\n');
+        writer.write_all(json.as_bytes()).await?;
+
+        let mut lines = BufReader::new(reader).lines();
+        if let Some(line) = lines.next_line().await? {
+            let resp: CliResponse = serde_json::from_str(&line)?;
+            Ok(Some(resp))
+        } else {
+            Ok(None)
         }
-        Err(e) => return Err(e.into()),
     };
 
-    let (reader, mut writer) = tokio::io::split(conn);
-    let mut json = serde_json::to_string(cmd)?;
-    json.push('\n');
-    writer.write_all(json.as_bytes()).await?;
-
-    let mut lines = BufReader::new(reader).lines();
-    if let Some(line) = lines.next_line().await? {
-        let resp: CliResponse = serde_json::from_str(&line)?;
-        Ok(Some(resp))
-    } else {
-        Ok(None)
+    match tokio::time::timeout(bound, exchange).await {
+        Ok(outcome) => outcome,
+        Err(_elapsed) => Err(anyhow::Error::new(CliIpcTimeout { bound })),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use tokio::time::{sleep, timeout};
+
+    // The seam is aliased so the structural pin counting production call
+    // sites of the bound-parameterised core (definition + ONE production
+    // caller) stays exact; the tests exercise the same function.
+    use super::send_cli_command_on_with as send_bounded;
+
+    /// Distinguishes the pipes bound by this suite's own tests.
+    static PIPE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    /// A pipe name that no other test (or the running app) can be using.
+    fn unique_pipe(tag: &str) -> String {
+        let sequence = PIPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        format!(
+            r"\\.\pipe\fredo-ipc-test-{}-{sequence}-{tag}",
+            std::process::id()
+        )
+    }
+
+    /// Bind a tokio listener on `pipe` — the server side of the client seam.
+    fn bind_listener(pipe: &str) -> interprocess::local_socket::tokio::Listener {
+        let name = pipe
+            .to_fs_name::<GenericFilePath>()
+            .expect("a Windows pipe path is a valid local-socket name");
+        ListenerOptions::new()
+            .name(name)
+            .create_tokio()
+            .expect("bind a test pipe")
+    }
 
     #[test]
     fn open_app_command_serializes_with_snake_case_tag() {
@@ -956,6 +1047,190 @@ mod tests {
         assert!(
             !off_wire.contains("\"block\""),
             "the Off reply must carry no `block` key at all, got {off_wire}"
+        );
+    }
+
+    /// Q-1 (Spec #3551, R-1): a listener that accepts the command and never
+    /// answers resolves the typed [`CliIpcTimeout`] — the pre-fix client blocked
+    /// forever on the read, so the 5 s harness guard is the reddening control.
+    #[tokio::test]
+    async fn silent_listener_returns_cli_ipc_timeout() {
+        let pipe = unique_pipe("silent-timeout");
+        let listener = bind_listener(&pipe);
+        let cmd = CliCommand::Ping;
+        let bound = Duration::from_millis(150);
+
+        let started = Instant::now();
+        let client = timeout(Duration::from_secs(5), send_bounded(&pipe, &cmd, bound));
+        let server = async {
+            let connection = listener.accept().await.expect("accept the command");
+            let (reader, writer) = tokio::io::split(connection);
+            let mut lines = BufReader::new(reader).lines();
+            let line = lines.next_line().await.expect("read the command line");
+            assert_eq!(line.as_deref(), Some(r#"{"type":"ping"}"#));
+            // Hold the connection open, answering nothing, well past the bound.
+            sleep(Duration::from_millis(1000)).await;
+            drop(writer);
+        };
+        let (outcome, ()) = tokio::join!(client, server);
+        let elapsed = started.elapsed();
+
+        let resolved = outcome.expect("the client bound must fire inside the 5 s harness guard");
+        let error = resolved.expect_err("a silent listener must never resolve Ok");
+        let typed = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<CliIpcTimeout>());
+        assert_eq!(
+            typed,
+            Some(&CliIpcTimeout { bound }),
+            "the chain must carry the typed timeout with the requested bound: {error:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "a bounded client returns inside the harness guard, took {elapsed:?}"
+        );
+    }
+
+    /// Q-3 (Spec #3551, R-2): ONE call writes exactly ONE command line over
+    /// exactly ONE connection — expiry never re-issues the command.
+    #[tokio::test]
+    async fn silent_listener_receives_exactly_one_command_line() {
+        let pipe = unique_pipe("one-line");
+        let listener = bind_listener(&pipe);
+        let cmd = CliCommand::Ping;
+        let bound = Duration::from_millis(150);
+        let accepted = AtomicUsize::new(0);
+        let received = AtomicUsize::new(0);
+
+        let started = Instant::now();
+        let client = timeout(Duration::from_secs(5), send_bounded(&pipe, &cmd, bound));
+        let server = async {
+            let connection = listener.accept().await.expect("accept the command");
+            accepted.fetch_add(1, Ordering::SeqCst);
+            let (reader, writer) = tokio::io::split(connection);
+            let mut lines = BufReader::new(reader).lines();
+            let line = lines.next_line().await.expect("read the command line");
+            received.fetch_add(1, Ordering::SeqCst);
+            // Stay silent past the client's bound, then watch a further window
+            // for a second connection that a retry loop would open.
+            sleep(Duration::from_millis(400)).await;
+            let second = timeout(Duration::from_millis(300), listener.accept()).await;
+            assert!(
+                second.is_err(),
+                "a retry loop would open a second connection"
+            );
+            drop(writer);
+            line
+        };
+        let (outcome, line) = tokio::join!(client, server);
+
+        let resolved = outcome.expect("the client bound must fire inside the 5 s harness guard");
+        let error = resolved.expect_err("a silent listener must never resolve Ok");
+        assert_eq!(
+            error.downcast_ref::<CliIpcTimeout>(),
+            Some(&CliIpcTimeout { bound })
+        );
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            1,
+            "exactly one connection is accepted per call"
+        );
+        assert_eq!(
+            received.load(Ordering::SeqCst),
+            1,
+            "exactly one command line is written per call"
+        );
+        assert_eq!(line.as_deref(), Some(r#"{"type":"ping"}"#));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the whole exchange stays inside the harness guard"
+        );
+    }
+
+    /// Q-4 leg (a) (Spec #3551, R-1): the shipped bound is 30 s, and the
+    /// single-instance probe's 1500 ms outer cap stays the tighter bound, so a
+    /// silent listener can never hold a cold start for the IPC client bound.
+    #[test]
+    fn cli_ipc_timeout_is_30s_and_exceeds_the_probe_timeout() {
+        assert_eq!(CLI_IPC_TIMEOUT, Duration::from_secs(30));
+        assert!(
+            crate::infrastructure::single_instance::PROBE_TIMEOUT < CLI_IPC_TIMEOUT,
+            "PROBE_TIMEOUT ({:?}) must stay below CLI_IPC_TIMEOUT ({:?})",
+            crate::infrastructure::single_instance::PROBE_TIMEOUT,
+            CLI_IPC_TIMEOUT
+        );
+    }
+
+    /// Q-5 (Spec #3551, R-2): the pre-existing outcomes are unchanged by the
+    /// bound — an absent pipe is still `Ok(None)` (CLI exit 2), an answering
+    /// listener still resolves `Ok(Some)` with `ok == true`, and EOF before a
+    /// line is still `Ok(None)` (never a timeout).
+    #[tokio::test]
+    async fn absent_pipe_and_answering_listener_are_unchanged() {
+        let cmd = CliCommand::Ping;
+        let harness = Duration::from_secs(5);
+
+        // 1 — a pipe nobody bound: Ok(None), within the bound (app not running).
+        let absent_pipe = unique_pipe("absent");
+        let bound = Duration::from_millis(500);
+        let started = Instant::now();
+        let outcome = timeout(harness, send_bounded(&absent_pipe, &cmd, bound))
+            .await
+            .expect("an absent pipe must resolve inside the harness guard");
+        assert!(
+            matches!(&outcome, Ok(None)),
+            "an absent pipe keeps the `app not running` contract, got {outcome:?}"
+        );
+        assert!(
+            started.elapsed() < harness,
+            "the absent-pipe path is not delayed by the bound"
+        );
+
+        // 2 — a listener that answers: Ok(Some(response)) with ok == true.
+        let pipe = unique_pipe("answering");
+        let listener = bind_listener(&pipe);
+        let answer_bound = Duration::from_millis(1500);
+        let client = timeout(harness, send_bounded(&pipe, &cmd, answer_bound));
+        let server = async {
+            let connection = listener.accept().await.expect("accept the command");
+            let (reader, mut writer) = tokio::io::split(connection);
+            let mut lines = BufReader::new(reader).lines();
+            let _line = lines.next_line().await.expect("read the command line");
+            writer
+                .write_all(b"{\"ok\":true,\"data\":{}}\n")
+                .await
+                .expect("write the answer");
+            drop(writer);
+        };
+        let (outcome, ()) = tokio::join!(client, server);
+        let response = outcome
+            .expect("an answering listener must not time the client out")
+            .expect("an answering listener resolves Ok")
+            .expect("an answered command resolves Some");
+        assert!(
+            response.ok,
+            "the answering listener's response keeps `ok: true`"
+        );
+
+        // 3 — accept-then-close with no line: EOF stays Ok(None), not a timeout.
+        let pipe = unique_pipe("eof");
+        let listener = bind_listener(&pipe);
+        let client = timeout(harness, send_bounded(&pipe, &cmd, answer_bound));
+        let server = async {
+            let connection = listener.accept().await.expect("accept the command");
+            let (reader, writer) = tokio::io::split(connection);
+            let mut lines = BufReader::new(reader).lines();
+            let _line = lines.next_line().await.expect("read the command line");
+            drop(writer);
+            drop(lines);
+        };
+        let (outcome, ()) = tokio::join!(client, server);
+        let outcome = outcome
+            .expect("EOF must resolve inside the harness guard")
+            .expect("EOF before a line is not an error");
+        assert!(
+            outcome.is_none(),
+            "an accepted connection that closes with no line stays Ok(None), got {outcome:?}"
         );
     }
 }
