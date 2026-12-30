@@ -973,6 +973,16 @@ never as a quoted receipt. A mismatch discovered at test time belongs to the pla
 row inside the same round (G-550, G-554) and put the erratum on the channel its reader consumes
 (G-599).
 
+**Worked case — the same literal, authored again (G-643; #3540, 2026-12-30).** Twelve days after
+#3510 a QA plan row pinned the same guard's zero-hit rendering of its `HITS:` line and a prose
+paraphrase of its `RESULT:` line, while the shipped script's own output statement prints its
+allowlist branch — the exact mismatch the paragraph above quotes. Both developers flagged the row
+independently and the tester carried the correction, but the posted plan comment stayed stale and
+the correction arrived at testing. The derivation is a READ, not an execution: open the named
+script, find the statement that prints the receipt, and copy its format — a rendering no statement
+in the script can produce is never a literal, however plausible; where the quoted receipt is not in
+that statement, write the graded property and mark the expectation as authored.
+
 **Identity and reachability (G-371, G-372, G-024, G-093).** For a rename, every enumerated surface's
 row asserts the new name is present; removing the old name is necessary and not sufficient, and an
 absence-only or tool-neutral copy is not a pass for that surface. Confirm the executing role can reach

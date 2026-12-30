@@ -20,6 +20,14 @@ Planning is done when the technical section is written under your `## Software A
   the gate. A census that is right about both contract docs and silent about the FAQ is not a
   near-miss: it is a category the plan never opened.
 
+- **A CITED product-doc path is not an EDITED one (census false positive; G-524, M-SURFACE-CENSUS-CITED-VS-EDITED).** The
+  UI-surface census treats every backticked `docs/*.md` token in your `## Software Architect` section as a
+  product doc the slice edits, and it does not separate a citation from an edit: naming a product doc you
+  only READ (in a requirement sentence, say) in backticks obliges a full copy contract the slice does not
+  owe. Two occurrences so far — #3307 cost an architect correction dispatch, and #3540 carried a complete
+  copy contract for a slice that edits no product doc. Until the census is repaired, name a read-only
+  product-doc path un-backticked in prose inside your section.
+
 - **EARS REQ IDs are AC-aligned** — number them R-1..R-5 to match AC1..AC5 1:1 (a multi-behavior AC gets sub-clauses under the SAME REQ id). The QA Expert keys its rows to your ids; if they drift the tester's mapping breaks (G-022).
 - **Sub-task ids are a cross-section join key (G-493).** A renumber, re-scope or split of the
   decomposition is a cross-section change: announce it in `## Discussion` in the same pass so the QA
