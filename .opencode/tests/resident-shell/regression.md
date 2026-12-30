@@ -135,15 +135,15 @@
   the AC1 leg proves against, plus the single-owner/quit census (seeded #3194; replaces the retired
   `headless-ingest/`).
 - `.opencode/tests/webview-security-boundary/` — capability boundary. **Updated by #3146; RE-CUT by
-  Spec #3502:** there are five capability files across the window classes — `default.json`,
-  `mcp-bridge-dev.json` and `app-commands.json` target only the built-in labels
-  (`main`/`terminal`/`doom`/`app-*`), `overlay-commands.json` targets only `companion-overlay`, and
-  `installed-app-commands.json` targets only `installed-*` and grants the ordered 8-entry named
-  companion-host permission set (`core:event:allow-listen`, `core:event:allow-unlisten`,
-  `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
-  `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every
-  `core:*` entry inside the 3-entry `core:event` allowlist). Any overlap between the classes is a FAIL
-  (F-2.5/F-2.6).
+  Spec #3502; RE-CUT by Spec #3563:** there are four capability files across the two window classes —
+  `default.json`, `mcp-bridge-dev.json` and `app-commands.json` target only the built-in labels
+  (`main`/`terminal`/`doom`/`app-*`), and `installed-app-commands.json` targets only `installed-*` and
+  grants the ordered 8-entry named companion-host permission set (`core:event:allow-listen`,
+  `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+  `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+  `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist).
+  Spec #3563 retired the third window class, so no capability file targets any label outside those two
+  classes. Any overlap between the classes is a FAIL (F-2.5/F-2.6).
 - `.opencode/tests/fredo-cli/` — the `fredo` CLI client and its per-env `FREDO_CLI_PIPE` resolution.
 
 ## Suite-level pass/fail

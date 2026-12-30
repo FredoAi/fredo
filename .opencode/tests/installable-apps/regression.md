@@ -81,9 +81,9 @@ code. "No change" without a quoted artifact is not evidence._
     matcher's result for EVERY file beside that file's `windows` array.
   - EXPECT (no widening — a separate, still strict assertion): every **other** capability's `windows`
     array is exactly `["main","terminal","doom","app-*"]` **or a strict subset of those four labels**
-    (or the overlay class's single `["companion-overlay"]` label, Spec #3383), and the same holds for
-    any `webviews` array. No capability outside the installed tier targets a window/webview pattern
-    outside those pre-existing sets. **A capability whose whole purpose is to grant the app-manifest
+    (Spec #3563 retired the #3383 `companion-overlay` window class and its capability file, so the
+    four-file set has no third-class label), and the same holds for any `webviews` array. No capability
+    outside the installed tier targets a window/webview pattern outside those pre-existing sets. **A capability whose whole purpose is to grant the app-manifest
     `default` permission set (`permissions/app/default.toml`) to exactly those four pre-existing
     built-in patterns is EXPECTED and is NOT a violation** — that is `capabilities/app-commands.json`.
     A capability that ADDS a window pattern, or that grants anything beyond the ordered 8-entry named
@@ -804,7 +804,7 @@ the file:line and the assertion; a live case quotes the observed value._
 
 - [ ] **R-12.3 — no refusal code was added, and no capability/command was added to carry the caps** (extends **R-8.2** and **R-1.3**; neither is re-cut).
   - **EXPECT (vocabulary):** the four committed count pins green and quoted — `InstalledAppRefusalCode::ALL.len() == 22` (`mod.rs:359`) and the distinct-wire-string pin (`:378`); `refusals.test.ts` `toHaveLength(22)` ×2 (`:34`, `:89`), `Set(sentences).size === 22` (`:44`), exact key-set vs `INSTALL_REFUSAL_COPY` (`:47`); `docs/authoring-applications.md` §7 still **22** code rows; `x-fredo-refusal-codes` still the 22 strings (`manifest.rs:2087-2090`). **R-8.2 is NOT re-cut** — the reuse decision means no churn is owed.
-  - **EXPECT (reach):** `capabilities/` enumerated by **directory listing** shows **exactly one** file matching `installed-*` — `installed-app-commands.json`, granting the ordered 8-entry named companion-host permission set re-cut by Spec #3502 (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist; no `webviews`, no `remote`) — and **every other** capability's `windows` is `["main","terminal","doom","app-*"]` or a strict subset (or the overlay class's single `["companion-overlay"]` label) — R-1.3's property, quoted. `DISPATCH_TABLE` is still **8** actions in order (`dispatch.rs:87-96`).
+  - **EXPECT (reach):** `capabilities/` enumerated by **directory listing** shows **exactly one** file matching `installed-*` — `installed-app-commands.json`, granting the ordered 8-entry named companion-host permission set re-cut by Spec #3502 (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist; no `webviews`, no `remote`) — and **every other** capability's `windows` is `["main","terminal","doom","app-*"]` or a strict subset (Spec #3563 retired the #3383 `companion-overlay` third-class file, so the directory holds exactly four capability files) — R-1.3's property, quoted. `DISPATCH_TABLE` is still **8** actions in order (`dispatch.rs:87-96`).
   - **EDGE / FAIL:** a 23rd code, a new `capabilities/*.json`, or a new dispatch action ⇒ **FAIL and plan defect** — AC4's precondition is **recorded, not built**, and no capsule may implement a pin. **`field` is not asserted here as a set** — it is free-form by contract; do not add a closure over field values.
 
 - [ ] **R-12.4 — the built-in path's retention behaviour is unchanged** (cross-runs `.opencode/tests/application-data/`, whose **R-6** is extended in place).
@@ -842,8 +842,9 @@ the file:line and the assertion; a live case quotes the observed value._
     `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
     `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry
     `core:event` allowlist); every other capability's `windows` is `["main","terminal","doom","app-*"]`
-    or a strict subset (or the overlay class's single `["companion-overlay"]` label). Quote the
-    per-file matcher result beside each file's `windows` array.
+    or a strict subset (Spec #3563 retired the #3383 `companion-overlay` third-class file; the
+    directory holds exactly four capability files). Quote the per-file matcher result beside each
+    file's `windows` array.
   - **CONTROL:** the matcher applied to `app-terminal` matches `app-*`, and `installed-x` matches `installed-*`
     but NOT `app-*` — the two tiers stay separable.
   - **FAIL:** a NEW capability file, a permission outside the ordered named set, a `core:*` outside the

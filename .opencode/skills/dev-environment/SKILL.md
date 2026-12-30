@@ -290,36 +290,39 @@ Notes:
 > 1. **Hash comparison (proves byte-equality → currency):** `Get-FileHash ~\.config\opencode\plugins\fredo.js` vs `Get-FileHash apps\opencode-plugin\dist\index.js`. Equal SHA256 hashes prove the installed plugin is byte-identical to the built bundle — no further symbol check is needed.
 > 2. **`Select-String -LiteralPath` with BUNDLE-FORM anchors:** if hashes differ, check the fix's symbol via `Select-String -LiteralPath "$env:USERPROFILE\.config\opencode\plugins\fredo.js" -Pattern '<anchor>'`. Anchors MUST be in **bundle form** — bundling may flatten source expressions (e.g. source `pending.startMs <= time.created` → bundle `startMs <= createdAt`), so derive the anchor from the built `apps/opencode-plugin/dist/index.js` (grep THAT file, not the source), never from `src/*.ts`.
 
-### Runtime-created webviews (the companion overlay) — evidence without the JS channel
+### Runtime-created webviews — evidence without the JS channel
 
-A webview the app creates at RUNTIME (e.g. the companion overlay, `companion-overlay`, built by
-`infrastructure/companion_overlay.rs`) is **not reachable through the MCP JS channel**. This is a
-boundary fact, not a wedge (measured live across two rounds of #3383):
+A webview the app creates at RUNTIME (a window label the MCP client-side ready gate cannot
+resolve) is **not reachable through the MCP JS channel**. This is a boundary fact, not a wedge
+(measured live across two rounds of #3383; the window class Spec #3383 was written for was retired
+by Spec #3563 — the boundary and the evidence route below are unchanged):
 
-- `tauri_webview_execute_js` / `dom_snapshot` / `read_logs(source="console")` against the overlay
-  **time out** (`Request timeout after 2000ms`) even while the window reads `visible:true`, and an
-  injected script never runs (a `localStorage` side-effect written from the overlay is absent when
-  read from `main`, same origin). The app's OWN bundle in the overlay DOES run (it reports
-  `companion_overlay_ready`, the host logs `surface reported`).
-- **Why `tauri_webview_screenshot(windowId="companion-overlay")` fails too:** the tool calls the
+- `tauri_webview_execute_js` / `dom_snapshot` / `read_logs(source="console")` against such a
+  webview **time out** (`Request timeout after 2000ms`) even while the window reads `visible:true`,
+  and an injected script never runs (a `localStorage` side-effect written from that webview is
+  absent when read from `main`, same origin). The app's OWN bundle in that webview DOES run (its
+  own surface report reaches the host).
+- **Why `tauri_webview_screenshot(windowId="<window-label>")` fails too:** the tool calls the
   native command, but only AFTER its client-side `ensureReady()` gate runs `execute_js`
   (`registerScript` + `waitForResolveRefHelper`) in the target window — which is exactly what times
   out. The native capture path itself is fine; the client gate is the blocker.
 
-**The committed evidence instrument.** `.opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1`
-speaks the bridge WebSocket directly and sends ONE fixed command, `capture_native_screenshot`
+**The shared evidence instrument.** `.opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1`
+(kept at its path — several shipped suites cite it; no instrument move) speaks the bridge WebSocket
+directly and sends ONE fixed command, `capture_native_screenshot`
 (`{format, quality, maxWidth, windowLabel}`), whose handler resolves `windowLabel` to a
 `WebviewWindow` and calls the plugin's **native** viewport capture (Windows: WebView2
 `CapturePreview`) — no JS, no `eval`. It therefore captures a webview whose JS channel is wedged, and
-it never touches the desktop foreground (a shell screen capture does, so the overlay correctly hides).
+it never touches the desktop foreground (a shell screen capture does, so a focus-stealing capture
+hides the target).
 It also carries real Win32 `SendInput` (click + keyboard) so a turn can be driven, and it is committed
 under `.opencode/tests/` so the Tester's existing `powershell -File .opencode/tests/*` allow covers it
 (no new grant).
 
 ```
-# Native capture of the overlay's OWN viewport, from the app process (no focus steal)
+# Native capture of the target window's OWN viewport, from the app process (no focus steal)
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
-    -Action Capture -WindowLabel companion-overlay -OutPath .opencode/tmp/<issue>/e2e/overlay-composer.png
+    -Action Capture -WindowLabel <window-label> -OutPath .opencode/tmp/<issue>/e2e/window-composer.png
 
 # Drive a turn in ONE process (PREFERRED: no new shell can re-steal the foreground
 # between the click and the keystrokes) - click composer, wait, locate the child HWND,
@@ -352,7 +355,7 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
     -Action Turn -X 640 -Y 520 -Text "a1b2c3" -Mode Vk
 
 # Let a late-populating composer catch up: -ReadbackTimeoutMs (default 2000) bounds the
-# receiving-side read. It must stay inside the overlay's ~60 s auto-hide, as must
+# receiving-side read. It must stay inside the target window's ~60 s auto-hide, as must
 # -FocusWaitMs (default 1500).
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
     -Action Turn -X 640 -Y 520 -Text "a1b2c3" -ReadbackTimeoutMs 3000
@@ -360,7 +363,7 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
 # The same steps as separate invocations (each hides its own console; use only if
 # you need to inspect an intermediate state):
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Click -X 640 -Y 520
-powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the overlay"
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the target"
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Enter
 
 # OS READ-BACK: send one known key and print the vkCode the OS assigned to it (the
@@ -405,14 +408,14 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
   fewer events than planned, the cursor could not be placed, **or the input was sent but the delivered
   text was not observed in the receiving side** (the exit-3 section below names all of it).
 - **Focus / console:** the CAPTURE does not steal focus. The OS INPUT deliberately activates the
-  overlay when you click it — that is the interactivity, and the overlay's own focus is excluded from
-  the covering test. **Every invocation is a new shell, and its console takes the OS foreground**, so
+  target window when you click it — that is the interactivity, and that window's own focus is excluded
+  from the covering test. **Every invocation is a new shell, and its console takes the OS foreground**, so
   `Click`/`Type`/`Key` HIDE this process's console first (`GetConsoleWindow` + `ShowWindow(SW_HIDE)`)
   and then wait a bounded moment (`-FocusWaitMs`, default 1500) for a NON-CONSOLE foreground window
   before sending. The receipt shows `CONSOLE_HIDDEN=…`, `CONSOLE_VISIBLE_AFTER=…`,
   `FOREGROUND_AFTER_CLICK=<hwnd> title=[…]` (or `FOREGROUND_AFTER_CLICK=none`) and `TYPED_EVENTS=<n>`
   — pair the foreground line with the app's `composer-focus` edge to confirm the keys went to the
-  overlay, not the console. `-KeepConsole` disables the hide (debugging), `-DetachConsole` also calls
+  target window, not the console. `-KeepConsole` disables the hide (debugging), `-DetachConsole` also calls
   `FreeConsole`, `-ForegroundTitleMatch "Fredo"` narrows the wait. **A hidden console that still does
   not hand the foreground to the app is a NAMED gap**: the receipt reads `FOREGROUND_AFTER_CLICK=none`
   and the turn does not land — report that, do not treat `EVENTS_SENT` alone as success. The
@@ -438,7 +441,7 @@ forge a second `KEY=value` line):
 | 6 | `CLICK_SENT=<x>,<y>` | the click that opened/focused the composer |
 | 7 | `CLICK_EVENTS_SENT=<n>` | how many of the click's 2 events the OS took |
 | 8 | `FOREGROUND_AFTER_CLICK=0x<hex> title=[…]` or `none` | which NON-CONSOLE window took the foreground. `none` is what the delivery gate REFUSES on (`REASON=foreground-not-target`), so it is never silently "the keys landed somewhere" |
-| 9 | `TOP_HWND=0x<hex>` or `none` | the overlay's top-level window — `GetAncestor(WindowFromPoint(X,Y), GA_ROOT)` |
+| 9 | `TOP_HWND=0x<hex>` or `none` | the target window's top-level window — `GetAncestor(WindowFromPoint(X,Y), GA_ROOT)` |
 | 10 | `CHILD_HWND=0x<hex>` or `none` | the child HWND the route TARGETED (`none` when the point is not over a child) |
 | 11 | `CHILD_HWND_CLASS=<class>` or `none` | **DATA, never an expectation** (see below) |
 | 12 | `FOCUS_THREAD_ID=<n>` | **DATA** — the DECIMAL thread id that owns the focus target (`GetWindowThreadProcessId`'s RETURN value), i.e. the input queue every focus read below was taken on |
@@ -561,7 +564,7 @@ The exit-code SET stays `{0, 1, 2, 3}`. Exit `3` (`FAILED_DRIVE`) now covers TWO
   - `delivered-text-not-observed` — the read happened and did not find the expected text (this is also
     the `-WithholdDelivery` control arm's code);
   - `receiving-element-absent` — the composer is not open: no `Edit` node named `Instruction for Fredo`
-    in the overlay's accessibility tree;
+    in the target webview's accessibility tree;
   - `receiving-value-unreadable` — the tree is reachable but the control exposes no value pattern.
 
 **A failed read never presses the submit key**, so a receipt carrying any of those three observation
@@ -569,29 +572,20 @@ reasons has NO `KEY=` / `VK=` / `KEY_EVENTS_SENT=` line: the route reads the tur
 never fires on input it could not see. An absence is a first-class reading (`REASON=…` with exit 2 or
 3), never a `PASS`.
 
-#### Why the product's DOM report cannot be this read
+#### Why the value is read from the rendered document, not from a product report
 
-The overlay's own report is not a candidate channel for the typed value, and that is a property of the
-report rather than a preference:
-
-- `apps/ui/src/shared/components/companion/FredoCompanion.tsx:249-259` — the report is a rAF-coalesced
-  invoke whose dedupe key is `` `${width}x${height}|${present}|${composerOpen}` ``. Typing changes NONE
-  of those three inputs, so a typed value produces **no fresh report at all**.
-- `apps/ui/src/applications/companion-overlay/overlaySurfaceReport.ts:94-119` — the payload
-  (`OverlayRenderedFacts`) carries the reply surface's text LENGTH (`replyTextLength`, `:108`) and the
-  focused element's stable name (`activeElement`, `:118`), and **no field carries the composer input's
-  VALUE**.
-
-Making the report carry the value would need BOTH a new payload field and a per-keystroke dedupe key —
-a product behaviour change this instrument must not require. So the **value** is read from the
-product's own rendered document: its UI Automation projection, in the SAME process as the typing, via
-`ValuePattern.Value` (else `LegacyIAccessiblePattern.Value`) — a GETTER only, never `SetValue`. The
-focused element's **identity** is already readable from the product's report (`activeElement=` on the
-host's `rendered=` line, `infrastructure/companion_overlay.rs:237-249`), which is why the route reads
-its value from the tree and its identity from the report.
+No product surface report is a candidate channel for the typed value, and that is a property of the
+report shape rather than a preference. The report that accompanied the window class Spec #3563
+retired carried the reply surface's text LENGTH and the focused element's stable name, and **no field
+carried the composer input's VALUE** — it is gone with that class; the shipped windows' reports do not
+carry a composer value either. Making a report carry the value would need BOTH a new payload field and
+a per-keystroke dedupe key — a product behaviour change this instrument must not require. So the
+**value** is read from the product's own rendered document: its UI Automation projection, in the SAME
+process as the typing, via `ValuePattern.Value` (else `LegacyIAccessiblePattern.Value`) — a GETTER
+only, never `SetValue`.
 
 > **NEVER `await` a window-creating command inside `execute_js`.** A command that CREATES a window
-> (`open_installed_app_window`, `companion_overlay_show`, `open_app_window`, ...) does its work on the
+> (`open_installed_app_window`, `open_app_window`, ...) does its work on the
 > native side while the calling webview's JS thread is still inside your awaited promise. The bridge's
 > `execute_js` timeout (2 s / 7 s) then fires and the driver reports a TIMEOUT, so a perfectly healthy
 > product freeze reads as a driver failure — it cost #3383 a round. Invoke a window-creating command
@@ -608,12 +602,12 @@ delivers `keydown`/`keyup` with `defaultPrevented:false` but runs NO native butt
 (no click on Enter/Space) and NO Tab traversal — it cannot prove the keyboard-only clauses.
 
 **Why not OS SendInput (the localised failed-drive layer, G-527).** The committed Win32 SendInput
-route (`overlay-evidence.ps1`) is the companion-overlay instrument. Its standalone `-Action Key`
+route (`overlay-evidence.ps1`) is the shared evidence instrument. Its standalone `-Action Key`
 has no target-window selector and reads NO keyboard focus: it waits only for a non-console
 foreground window and then injects keys into whatever holds the OS input focus. On #3470 it
 reported `FOREGROUND_AFTER_CLICK=<hwnd> title=[Fredo [spec3470]]` and events sent, yet the main
 Settings webview recorded ZERO DOM keydowns: foreground named the MAIN window, but nothing proved
-the target WebView2 child HWND held the per-thread keyboard focus (the premise the overlay
+the target WebView2 child HWND held the per-thread keyboard focus (the premise the
 `-Action Turn` route reads and gates on). The failed-drive layer is therefore that unverified
 focus premise, not SendInput itself.
 

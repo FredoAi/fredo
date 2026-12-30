@@ -2,8 +2,8 @@
  * Spec #3383 ST-3R-12 — the LIVE-stamp pin for the composer's reported box.
  *
  * The box the overlay reports is `data-composer-box`, stamped from the composer's
- * CURRENT `textHeight`. A pin that feeds `overlayContentBox` constants cannot see
- * the defect this row exists for: at the overlay's 96 × 96 floor the card is
+ * CURRENT `textHeight`. A pin that feeds precomputed box-model constants cannot
+ * see the defect this row exists for: at the overlay's 96 × 96 floor the card is
  * width-clamped to ~80 px, which starves the field to a near-zero content box;
  * its `overflow-wrap: break-word` then stacks the placeholder one character per
  * line and `scrollHeight` latches to the cap — so the stamp reported the LATCHED

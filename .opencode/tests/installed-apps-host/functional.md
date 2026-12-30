@@ -140,9 +140,9 @@
     list is unresolved or the app is not listed; an invalid or absent id renders
     `installed-app-host-unknown` with no iframe and no button; `InstalledAppHost` renders no companion
     element (no second `FredoCompanion` mount); a Router test renders `InstalledAppHost` for
-    `view=installed-app` and keeps `view=app` -> `StandaloneAppWindow`, `view=overlay` ->
-    `CompanionOverlayHost`, `view=terminal` -> `TerminalWindow`, `view=doom` -> `DoomWindow`, no view
-    -> `Home`.
+    `view=installed-app` and keeps `view=app` -> `StandaloneAppWindow`, `view=terminal` ->
+    `TerminalWindow`, `view=doom` -> `DoomWindow`, no view -> `Home` (Spec #3563 retired the
+    `?view=overlay` branch and its `CompanionOverlayHost` host with the overlay class).
   - FAIL IF: a route branch changes, the component mounts a second companion, the title falls back
     empty, or no committed test covers the fallback.
 
@@ -164,17 +164,18 @@
     or the frame disappears.
 
 - [x] **F-7 (R-1.2, ST-2) [seam]** — Identity pins: `labelFromSearch`, `isInstalledAppHostWindow`,
-  teleport-destination and overlay predicates.
+  teleport-destination and overlay predicates. *(RE-CUT by Spec #3563 — `isCompanionOverlayWindow`
+  and `COMPANION_OVERLAY_WINDOW_LABEL` are removed with the retired overlay class.)*
   Instrument: `pnpm --filter @fredo/ui test:run` (the committed `windowIdentity` tests).
   - EXPECTED: `labelFromSearch` maps `?view=installed-app&id=qa3147-valid` to `installed-qa3147-valid`
     and a blank id to `main`; `isInstalledAppHostWindow()` true for `installed-qa3147-valid` and false
-    for `main`, `app-foo`, `terminal`, `doom`, `companion-overlay`; `isTeleportDestinationLabel("installed-qa3147-valid")`
-    true (unchanged); `isCompanionOverlayWindow()` false for an `installed-*` label; a
-    `companion-teleport` naming `installed-qa3147-valid` mounts the companion in that window
-    (component test).
+    for `main`, `app-foo`, `terminal`, `doom`; `isTeleportDestinationLabel("installed-qa3147-valid")`
+    true (unchanged) and false for the retired `companion-overlay` label (the retained refusal
+    element); a `companion-teleport` naming `installed-qa3147-valid` mounts the companion in that
+    window (component test).
   - FAIL IF: the fallback maps to `main`, `isInstalledAppHostWindow` is true for a non-installed label,
-    `isTeleportDestinationLabel` or `isCompanionOverlayWindow` changed, or no committed test covers
-    the identity.
+    `isTeleportDestinationLabel` changed, the retired label became a destination, or no committed
+    test covers the identity.
 
 - [x] **F-8 (R-1.3, ST-2, ST-3) [live]** — A turn addressed to the companion in the host window
   dispatches and answers there. *(RE-CUT by Fix Plan round 2 — re-driven after ST-2-FIX-1 with the
@@ -219,16 +220,20 @@
     is created (the pre-change branch), or the companion mounts in the overlay instead of the host window.
 
 - [x] **F-10 (R-1.4, ST-4) [structural]** — The retired `installed-*` -> overlay re-address branch is
-  gone from the host binding module.
+  gone from the host binding module. *(RE-CUT by Spec #3563 — the `companion_overlay` module itself
+  is deleted, so the module reference is zero, not just the `run_arrival` call.)*
   Steps: Read/Grep `apps/tauri/src-tauri/src/applications/companion_binding/commands.rs`; grep
-  `companion_overlay::run_arrival` over `apps/tauri/src-tauri/src`; `cargo test --lib --locked`.
-  - EXPECTED: zero `starts_with("installed-")` branch and zero `companion_overlay::run_arrival` call in
-    `companion_binding/commands.rs`; zero production callers of `companion_overlay::run_arrival` in
-    `apps/tauri/src-tauri/src`; `companion_overlay::close_overlay(app)` remains in `raise_loss`;
-    `cargo test --lib --locked` green with the `state.rs` label and destination tests unchanged
-    (`is_known_window_label`, `is_teleport_destination_label`, `app_id_for_label`).
-  - FAIL IF: the `installed-*` branch or a `run_arrival` production caller remains, `close_overlay` left
-    `raise_loss`, or a companion-binding state test reddens.
+  `companion_overlay` over `apps/tauri/src-tauri/src`; `cargo test --lib --locked`.
+  - EXPECTED: zero `starts_with("installed-")` branch and ZERO `companion_overlay` reference in
+    `companion_binding/commands.rs` (neither the module import nor the former `close_overlay` call in
+    `raise_loss` — Spec #3563 ST-1 removes both); zero production reference to
+    `companion_overlay` in `apps/tauri/src-tauri/src` (the two retained `#[cfg(test)]` absence rows in
+    `companion_binding/state.rs` are the only occurrences); `cargo test --lib --locked` green with the
+    `state.rs` absence rows retained byte-identical (`the_teleport_destination_vocabulary_is_the_set_of_application_windows`,
+    `the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination`) and the
+    TargetNotAddressable fixture re-cut to a known non-destination label (`app-`).
+  - FAIL IF: the `installed-*` branch or a `companion_overlay` production reference remains, a
+    companion-binding state test reddens, or one of the two absence rows was deleted.
 
 - [x] **F-11 (R-1.5, ST-2) [live]** — The host-window companion offers no voice hold-to-talk promise
   and no order-confirmation control.
@@ -384,18 +389,21 @@
   - FAIL IF: a built-in teleport destination refuses the companion, the companion does not mount in
     the built-in window, or the host-window gates are true for a built-in label.
 
-- [x] **F-21 (R-2.2, ST-3) [structural]** — The built-in capability surface and the overlay class are
-  untouched.
+- [x] **F-21 (R-2.2, ST-3) [structural]** — The built-in capability surface is unchanged and the
+  retired overlay class leaves four capability files. *(RE-CUT by Spec #3563 — the overlay class and
+  its capability file are RETIRED, so the reading is four files and no overlay capability.)*
   Steps: Read `capabilities/app-commands.json`, `capabilities/default.json`,
-  `capabilities/overlay-commands.json`, `permissions/app/default.toml`; `cargo test --lib --locked`.
+  `permissions/app/default.toml`; a DIRECTORY LISTING of `capabilities/`; `cargo test --lib --locked`.
   - EXPECTED: `capabilities/app-commands.json` keeps `windows: ["main","terminal","doom","app-*"]` and
     `permissions: ["default"]`; `capabilities/default.json` unchanged; `permissions/app/default.toml`'s
-    permission list unchanged; `capabilities/overlay-commands.json` unchanged (shipped 7 permissions);
-    no other capability matches `installed-*`; `the_built_in_capability_still_targets_the_whole_built_in_class`,
-    `every_other_capability_matches_no_installed_label` and the overlay-class pins (G-O1..G-O8, C1..C11)
-    are green.
+    permission list unchanged; the capability directory holds exactly FOUR files (`app-commands.json`,
+    `default.json`, `installed-app-commands.json`, `mcp-bridge-dev.json` — the #3383
+    `overlay-commands.json` is deleted with its window class); no other capability matches `installed-*`;
+    `the_built_in_capability_still_targets_the_whole_built_in_class`,
+    `every_other_capability_matches_no_installed_label` and the surviving capability-guard assertions
+    (G-O7, G-O8, C8, C9 and the replacement absence assertion) are green.
   - FAIL IF: any built-in capability gains or loses a window or permission, a second capability matches
-    `installed-*`, the overlay capability changed, or an overlay or built-in pin reddens.
+    `installed-*`, a fifth capability file appears, or a built-in or installed-tier pin reddens.
 
 - [x] **F-22 (R-2.3, ST-2) [seam]** — The built-in `?view=app` route and `StandaloneAppWindow` are
   unchanged.
@@ -418,7 +426,8 @@
   8-permission set, the core allowlist, the byte literal, the host-route window build and the host
   frame-src.
   Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` via `run-exitcode.ps1`; quote
-  the pass lines and the capability population (the five shipped capability files).
+  the pass lines and the capability population (the four shipped capability files — Spec #3563
+  retired the #3383 `overlay-commands.json` third-class file).
   - EXPECTED: `exactly_one_capability_reaches_the_installed_tier` (exactly ONE capability matches
     `installed-*` = `installed-app-commands.json`; `windows == ["installed-*"]`; no `webviews`; no
     `remote`; `permissions == INSTALLED_CAPABILITY_PERMISSIONS` the ordered 8-entry set; every `core:*`
@@ -533,19 +542,20 @@
   - FAIL IF: any [NEW] claim is absent from either doc, a wrong permission or capability is named, or
     a retained #3463 or #3504 sentence was rewritten or removed.
 
-- [x] **F-31 (R-3.6, ST-4) [structural]** — The overlay class stays shipped and untouched and the
-  stale launcher comment is re-cut.
-  Steps: Read at the spec tip: `capabilities/overlay-commands.json`, `companion_overlay.rs`,
-  `CompanionOverlayHost.tsx`, `command_manifest.rs`, `companion_binding/commands.rs`,
+- [x] **F-31 (R-3.6, ST-4) [structural]** — The overlay class is RETIRED (Spec #3563 inverted this
+  row: the #3502 claim "the overlay class stays shipped and untouched" is falsified by the
+  retirement) and the launcher comment names no removed capability.
+  Steps: Read at the spec tip: `capabilities/`, `companion_binding/commands.rs`,
   `LauncherInstalledAppsSection.tsx`; `cargo test --lib --locked`.
-  - EXPECTED: `capabilities/overlay-commands.json` present with its shipped 7-permission set;
-    `companion_overlay.rs`, `CompanionOverlayHost.tsx` and the `command_manifest.rs` overlay exemption
-    unchanged; the overlay-class pins (G-O1..G-O8, C1..C11) green; the retired branch is gone from
-    `companion_binding/commands.rs` (F-10); the stale re-address comment is gone from
-    `apps/ui/src/applications/home/components/launcher/LauncherInstalledAppsSection.tsx` (zero hits
-    for the re-address sentence).
-  - FAIL IF: the overlay capability is widened or removed, an overlay pin reddens, the re-address
-    branch or its stale launcher comment remains.
+  - EXPECTED: `capabilities/overlay-commands.json` is ABSENT and the capability directory holds four
+    files; the overlay host module and its UI surface are deleted; the `command_manifest.rs` overlay
+    exemption is gone; the retired branch is gone from `companion_binding/commands.rs` (F-10); the
+    launcher file `apps/ui/src/applications/home/components/launcher/LauncherInstalledAppsSection.tsx`
+    carries the retained `Send Fredo over` lever addressing `installed-<id>` and no re-address comment
+    naming the retired overlay; the capability-guard's replacement absence assertion is green.
+  - FAIL IF: the overlay capability or any class carrier survives, an overlay exemption remains in
+    `command_manifest.rs`, the re-address branch or its stale launcher comment remains, or the
+    `Send Fredo over` lever was removed.
 
 ---
 
@@ -691,6 +701,13 @@ F-24/F-26/F-27/F-28 blocks AC-3; a failing F-20/F-21/F-22/F-23 blocks AC-2. Reco
 
 ## Round 1 results — tester, 2026-12-21 (tested tip `aacc0155c61e8feeb8b563553cfcc0fe021da19c`)
 
+> **HISTORICAL RECORD — SUPERSEDED by Spec #3563.** These round-1/round-2 receipts were taken in the
+> #3502 world, where the #3383 `companion-overlay` window class still shipped. Spec #3563 RETIRED that
+> class (host module, capability file, command, route host, UI surface, guard pins) — read any
+> "overlay class untouched / 5 capability files / overlay pins green" cell below as the historical
+> #3502 reading, never as a current expectation. The current baseline is
+> `.opencode/tests/companion-overlay-retirement/`.
+
 Env: isolated `spec3502` (slot 21: vite 16200, mcp 16201, otlp 16202/16203, PG 54476). Live child-window
 receipts: the MCP bridge's JS channel (`execute_js`/`dom_snapshot`/`read_logs`) times out at 2000 ms against
 the healthy `installed-*` / `app-*` child windows (the documented child-window boundary — the bridge's
@@ -709,10 +726,10 @@ read of the shipped route was needed it was taken by rendering the SAME bundle r
 | F-4 | UNVERIFIED | Named blocker: the fallback reload lever is `execute_js` in `installed-qa3147-valid`, and the MCP bridge's JS channel times out against the healthy child window (2000 ms; the bridge `script_result` invoke is not granted to `installed-*`). Corroboration (substitution, not the named producer): the same shipped route rendered in `main` — `index.html?view=installed-app&id=BAD%20ID` and `id=` both render `[data-testid="installed-app-host-unknown"]`, zero iframe, zero focusable controls in the whole document, heading `This app window can't be opened`, body `This window has no valid installed-app id, so there is no app to show here. Close this window and open the app again from Fredo.`; committed `InstalledAppHost.test.tsx` covers absent/blank/uppercase/underscore/leading-dash/dot-segment/space-bearing ids. Control: `installed_app_close` + `installed_app_open` restored the `installed-qa3147-valid` window with fresh serve lines. |
 | F-5 | PASS | targeted vitest `InstalledAppHost.test.tsx` (root+iframe displayName title, raw-id fallback while unresolved/unlisted, empty list still renders frame, fallback exact copy, no companion element, no authored motion, cross-source pin) + `Router.test.tsx` (view=installed-app → InstalledAppHost; view=app/overlay/terminal/doom/no-view unchanged). |
 | F-6 | **FAIL** | Launcher lever `[data-testid="launcher-installed-app-send-over"][data-app-id="qa3147-valid"]` clicked in `main`: binding `{appId:"qa3147-valid", hostingId:"installed-qa3147-valid"}`; window list has no `companion-overlay`; main shows away state (0 `.fredo-companion-avatar`, 0 companion surface); host-window a11y tree shows the companion nodes (Group `Tell Fredo what to change`, Edit `Instruction for Fredo`, Button `Send instruction`, Button `Close instruction box`, Group `Fredo companion -- idle`). **FAIL:** the avatar is positioned OFF-SCREEN — a11y bounds `Group Fredo companion -- idle 2086,1206,80x80 offscreen=1` and composer `682,1300,400x10 offscreen=1` against the host window rect `182,182,916x639` (content 190,213,900x600); the native capture shows only the framed fixture, no avatar. Root cause: `sendFredoOver` computes `landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 }` from the LAUNCHER window (1920×1017 → 1896,993) and the destination window's away overlay keeps the payload verbatim (no clamp to the destination window). Expected the screenshot to show the avatar over the third-party app; actual the avatar is unreachable off-screen. Repro: open `qa3147-valid` (900×600 host window), engage the launcher, click `launcher-installed-app-send-over`, read `window-a11y.ps1 -TitleLike "QA3147"`. |
-| F-7 | PASS | targeted vitest `windowIdentity.test.ts`: `labelFromSearch` `?view=installed-app&id=<id>` → `installed-<id>` (blank → main); `isInstalledAppHostWindow` true only for `installed-*`; `isTeleportDestinationLabel("installed-<id>")` true unchanged; `isCompanionOverlayWindow` false for it. |
+| F-7 | PASS | targeted vitest `windowIdentity.test.ts`: `labelFromSearch` `?view=installed-app&id=<id>` → `installed-<id>` (blank → main); `isInstalledAppHostWindow` true only for `installed-*`; `isTeleportDestinationLabel("installed-<id>")` true unchanged. (HISTORICAL: the `isCompanionOverlayWindow` predicate named in this cell is removed with the class by Spec #3563.) |
 | F-8 | UNVERIFIED | Named blocker: blocked by the F-6 defect — the host-window companion composer is positioned at screen y=1300 (window bottom 813), so no turn can be addressed there, and the host window's JS channel/console are unreachable. Corroboration: the companion turn path is healthy in a built-in window — `overlay-evidence.ps1 -Action Turn` typed `say hi` into `app-wireframe` (`DELIVERY_MATCH=true`, RESULT=OK) and the reply settled on the window (`Fredo's reply` group; Text `Hi there! How can I help you with your wireframe today?`). |
 | F-9 | PASS | `companion_binding_get` from main = `{appId:"qa3147-valid", hostingId:"installed-qa3147-valid"}`; window list contains no `companion-overlay`; host log has zero overlay create lines for the boot. |
-| F-10 | PASS (structural + cargo) | `git grep run_arrival apps/tauri/src-tauri/src` → only `companion_overlay.rs` definition/comments (zero production callers); `installed-` in `companion_binding/commands.rs` → zero hits; `companion_overlay::close_overlay(app)` at `commands.rs:74`. `companion_binding` filter: 17 passed, 0 failed (incl. `the_teleport_destination_vocabulary_is_the_set_of_application_windows`, `the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination`). |
+| F-10 | PASS (structural + cargo) | HISTORICAL #3502 reading — SUPERSEDED by Spec #3563: `git grep run_arrival apps/tauri/src-tauri/src` → only `companion_overlay.rs` definition/comments (zero production callers; the module is now deleted by Spec #3563); `installed-` in `companion_binding/commands.rs` → zero hits; the former `companion_overlay::close_overlay(app)` at `commands.rs:74` is removed by Spec #3563 ST-1. `companion_binding` filter: 17 passed, 0 failed (incl. the two retained absence rows `the_teleport_destination_vocabulary_is_the_set_of_application_windows`, `the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination`). |
 | F-11 | PASS | Voice enabled (`get_setting Fredo_companion_voice_enabled = true` + localStorage true). Host window (`installed-qa3147-valid`, voice on): companion composer nodes present, NO `Hold Space to speak` text node and no order-confirmation control node. Control (built-in `app-wireframe` window, voice on): a11y shows Text `Hold Space to speak` and the capture shows the composer placeholder `Hold Space to speak`; committed `CompanionEntity.installedAppHostGate.test.tsx` (host label voiceUsable false + OrderConfirmation null; main/app-foo/terminal/doom unchanged; overlay unchanged). |
 | F-12 | PASS | targeted vitest `CompanionEntity.installedAppHostGate.test.tsx` 6 tests passed. |
 | F-13 | PASS | Ack store set `{"version":1,"acknowledged":[]}` → `installed_app_open` resolves `"acknowledgement_required"`; window list has no `installed-qa3147-valid`; no new serve line; launcher tile opens `third-party-warning-dialog`; `third-party-warning-decline` → dialog closes, strip `The app was not opened — you declined the third-party app warning.`, no window; control `{acknowledge:true}` → `"opened"`, window built, serve lines 00:06:03, ack store records `qa3147-valid`. |
@@ -723,13 +740,13 @@ read of the shipped route was needed it was taken by rendering the SAME bundle r
 | F-18 | UNVERIFIED | Consent-revoke leg PASS: revoke `high-risk.local-backend` on open `qa3504-backend` → new current-boot serve lines (00:06:43, bytes 7768 vs 7819) = host window reloaded/re-created the iframe; a11y mirror reads `state=consent_required` + the consent note; probe `LISTENERS=0`. Beacon read/act leg UNVERIFIED: blocked by the F-6 defect (no turn/snapshot read can be addressed in the host window) and the host-window console is unreachable. |
 | F-19 | PASS (structural) | `theme_push.rs`, `beacon.rs`, `commands_consent.rs` unchanged vs `origin/main` (git diff empty); `InstalledAppHost.tsx`/`CompanionEntity.tsx` have zero `postMessage`/`eval(`/`contentWindow` hits; capability grants exactly the ordered 8 entries; host `frame-src` names only `http://fredoapp.localhost fredoapp:`. |
 | F-20 | PASS | Teleport to `app-wireframe` (same `companion-teleport` event + `companion_binding_teleport`): binding `{appId:"wireframe", hostingId:"app-wireframe"}`, main away state (0 avatar/surface), a11y `app-wireframe` shows `Fredo companion -- idle` 616,539,80x80 offscreen=0 + composer + Text `Hold Space to speak` (voice on), capture shows the avatar + composer over Wireframe; a turn typed via OS input answered in that window (`Hi there! How can I help you with your wireframe today?`). Terminal: `open_app_window terminal` → window `terminal` (`view=terminal`), companion mounted (`Fredo companion -- idle` offscreen=0, composer, `Hold Space to speak`). |
-| F-21 | PASS (structural + targeted cargo) | `capabilities/app-commands.json` `windows:["main","terminal","doom","app-*"]`, `permissions:["default"]`; `default.json`, `permissions/app/default.toml`, `mcp-bridge-dev.json`, `overlay-commands.json` (7 perms) unchanged (git diff empty); capability dir = 5 files; capability_guard `every_other_capability_matches_no_installed_label`, `the_built_in_capability_still_targets_the_whole_built_in_class`, `the_overlay_class_is_exactly_the_committed_third_class`, `control_c1..c9` all passed (23 passed, 0 failed). |
+| F-21 | PASS (structural + targeted cargo) | `capabilities/app-commands.json` `windows:["main","terminal","doom","app-*"]`, `permissions:["default"]`; `default.json`, `permissions/app/default.toml`, `mcp-bridge-dev.json` unchanged (git diff empty); capability dir = 5 files in the #3502 world (SUPERSEDED by Spec #3563: the `overlay-commands.json` file and its class are RETIRED, the directory now holds FOUR files); capability_guard `every_other_capability_matches_no_installed_label`, `the_built_in_capability_still_targets_the_whole_built_in_class` passed (23 passed, 0 failed; the overlay-class pins named in this historical cell are deleted by Spec #3563). |
 | F-22 | PASS | targeted vitest `Router.test.tsx`: `?view=app` → StandaloneAppWindow; `infrastructure/app_window.rs:180` builds `WebviewUrl::App(format!("index.html?view=app&id={app_id}"))` (file unchanged vs main; `infrastructure::app_window` 17 tests passed). |
 | F-23 | PASS | `open_app_window {appId:"wireframe"}` → window `app-wireframe`, url `http://localhost:16200/index.html?view=app&id=wireframe`; a11y shows the Wireframe app UI (Insert, Wireframe canvas, Undo/Redo…); no installed-app-host/iframe (single Document `Fredo`). |
 | F-24..F-28 | PASS (structural + targeted cargo) | Structural reads: `installed-app-commands.json` ordered 8 entries (`core:event:allow-listen`, `allow-unlisten`, `allow-emit`, `allow-companion-binding-get`, `-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`), `windows:["installed-*"]`, no `webviews`/`remote`; `gen/schemas/capabilities.json` `installed-app-commands` entry lists the same 8; `tauri.conf.json` `csp`+`devCsp` each carry exactly `frame-src http://fredoapp.localhost fredoapp:`; guard consts `INSTALLED_CAPABILITY_PERMISSIONS[8]`, `INSTALLED_CAPABILITY_CORE_PERMISSIONS[3]` (derived), `INSTALLED_HOST_FRAME_SRC`, `audit_host_frame_src`, `audit_installed_window_build`. `cargo test --lib capability_guard`: **23 passed, 0 failed**: `exactly_one_capability_reaches_the_installed_tier`, `every_other_capability_matches_no_installed_label`, `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`, `control_c9_the_installed_tier_widenings_still_redden_g_o8`, `a_folder_sourced_apps_window_is_built_at_the_host_route_like_any_installed_one` (the window-build audit + inverted External control), `the_host_csp_frames_only_the_fredoapp_origin`, `the_csp_is_the_baseline_plus_one_exact_port`, `the_local_backend_*`, `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`, `the_manifest_pin_is_recorded_and_verified`. |
 | F-29 | UNVERIFIED | Named blocker: the dev-served document carries NO Content-Security-Policy — `fetch(location.href)` response headers have no `content-security-policy`, and no `<meta http-equiv>` is injected (Tauri applies the CSP on the production bundle protocol; the dev server does not). Appending `<iframe src="https://example.com/">` to the host-route document produced no `frame-src` refusal and no console violation; the shipped `installed-app-frame` kept painting. Guard `the_host_csp_frames_only_the_fredoapp_origin` (F-28) covers the config. |
 | F-30 | PASS | `docs/ARCHITECTURE.md` + `docs/SECURITY.md`: framed document shares the named companion-host set incl. `core:event:allow-emit` + everything outside ACL-refused; host `frame-src`; host-route window build + retired `WebviewUrl::External`; retired re-address; overlay class pending #3563; interim eval-seam degradation pending #3564; #3463 warning condition extended; #3504 statements retained. |
-| F-31 | PASS (structural + targeted cargo) | overlay class files unchanged (diff empty for `companion_overlay.rs`, `CompanionOverlayHost.tsx`, `command_manifest.rs`, `overlay-commands.json`); re-address branch gone (F-10); `LauncherInstalledAppsSection.tsx` comment re-cut to the destination-window mount; overlay pins green (`the_overlay_class_is_exactly_the_committed_third_class`, `control_c1..c7` — 23 passed). |
+| F-31 | PASS (structural + targeted cargo) | HISTORICAL #3502 reading — SUPERSEDED by Spec #3563: the overlay class is RETIRED (the host module, `CompanionOverlayHost.tsx`, `overlay-commands.json` and the `command_manifest.rs` exemption are deleted; the overlay pins are gone with the class); re-address branch gone (F-10); `LauncherInstalledAppsSection.tsx` names the destination-window mount and carries no removed-capability comment. |
 | F-32 | UNVERIFIED | Named blocker (pre-scoped by the plan): the fallback render lever is `execute_js` in the host window (child-window JS channel times out). Corroboration (substitution, same shipped route in `main`): fallback card computed `borderRadius 8px` (=0.5rem radii.lg), padding 16px, gap 12px, heading fontFamily `Lexend…` (=`--font-primary`), body `Inter…` (=`--font-base`), `transitionDuration 0s` / `animationName none` on the card and root; valid-id frame computed inset 0, border 0, `transitionDuration 0s`, `animationName none`, `position fixed`; capture shows the centered card + warning chip, no button. Committed `InstalledAppHost.test.tsx` pins the same. |
 | A11Y-FOCUS F-33 | UNVERIFIED | Named blockers: the host-window companion controls are off-screen (F-6 defect) and the host-window JS channel cannot focus/read them; fallback clause PASS (0 focusable controls in the card/document in the same-route render); committed `globalFocusVisible` theme test green in the 5737-test run. |
 | A11Y-REDUCED-MOTION F-34 | PASS (substitution disclosed) | Same-route main render: frame/root/fallback computed `transition-duration 0s`, `animation-name none`; `matchMedia('(prefers-reduced-motion: reduce)').matches` false; loaded CSSOM carries 3 `prefers-reduced-motion` rules (incl. `companion.css:140`); committed `InstalledAppHost.test.tsx` pins no authored transition/animation. Host-window CSSOM read unreachable (JS channel) — same bundle/styles. |
@@ -744,6 +761,10 @@ A11Y-FOCUS (each with its named blocker above).
 ---
 
 ## Round 2 results — tester, 2026-12-21 (tip `45c477b0d0dad358141a34c70cb64b12fd5aa3a1`)
+
+> **HISTORICAL RECORD — SUPERSEDED by Spec #3563** (the retired `companion-overlay` window class):
+> read every "no `companion-overlay` window" cell below as an absence reading that STILL HOLDS, and
+> every "overlay class unchanged / pins green / 5 files" cell as the historical #3502 reading.
 
 Round-2 change: `42a1be4` (UI-only: `FredoCompanion.tsx` destination-side clamp + `InstalledAppHost.tsx` mount
 store refresh, + their tests); `45c477b` merges origin/main (the QA re-cut suite). Env `spec3502` re-served

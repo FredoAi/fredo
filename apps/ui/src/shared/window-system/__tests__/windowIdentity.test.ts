@@ -27,7 +27,7 @@
  * Spec #3465 ST-1 extends the suite with the teleport-destination predicate pin:
  * `isTeleportDestinationLabel` is the exact frontend mirror of the host's
  * `is_teleport_destination_label` — application windows are destinations, home
- * (`main`), the overlay label, an empty/prefix-only id and any other label are not.
+ * (`main`), an empty/prefix-only id and any other label are not.
  *
  * The `?view=` LABEL fallback (`labelFromSearch`) is this round's CONTROL: it is a
  * dev-server/vitest label derivation (never a companion membership) and it stays
@@ -41,7 +41,6 @@ import { fileURLToPath } from 'node:url';
 import { adapterBridge } from '../../utils/adapterBridge';
 import {
   hostingIdFromLabel,
-  isCompanionOverlayWindow,
   isInstalledAppHostWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
@@ -244,30 +243,6 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       expect(readHostingWebviewId()).toBe('doom');
     });
 
-    // ── Spec #3383 ST-4 — the companion overlay identity ─────────────────────
-    it('resolves the `?view=overlay` fallback to the overlay label, never `main`', () => {
-      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(null);
-      window.history.replaceState({}, '', '?view=overlay');
-      resetHostingWebviewIdForTests();
-      expect(readHostingWebviewId()).toBe('companion-overlay');
-      expect(readHostingWebviewId()).not.toBe('main');
-    });
-
-    it('isCompanionOverlayWindow is true ONLY in the overlay window', () => {
-      // The shipped build reads the real Tauri label.
-      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('companion-overlay');
-      resetHostingWebviewIdForTests();
-      expect(isCompanionOverlayWindow()).toBe(true);
-
-      // Every other window keeps today's answer (false) — the predicate's
-      // other direction is what keeps the suppression scoped.
-      for (const label of ['main', 'terminal', 'doom', 'app-wireframe', 'installed-alpha']) {
-        vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(label);
-        resetHostingWebviewIdForTests();
-        expect(isCompanionOverlayWindow()).toBe(false);
-      }
-    });
-
     it('caches the identity module-scoped after the first resolve', () => {
       const spy = vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('app-wireframe');
       resetHostingWebviewIdForTests();
@@ -309,8 +284,8 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
   // ONE rule, two mirrors: this is the exact frontend twin of the host's
   // `is_teleport_destination_label` (`companion_binding/state.rs`). Application
   // windows are destinations; home (`main`) is NOT (the host refuses it as
-  // `homeDestination`), and neither are the overlay surface, the empty string,
-  // a prefix-only id or any other label.
+  // `homeDestination`), and neither are the empty string, a prefix-only id or
+  // any other label.
   describe('isTeleportDestinationLabel — the apps-only destination vocabulary (ST-1)', () => {
     it('accepts every application-window label (terminal, doom, app-<id>, installed-<id>)', () => {
       for (const label of [
@@ -324,7 +299,7 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       }
     });
 
-    it('refuses home (`main`), the overlay, blank/prefix-only ids and unknown labels', () => {
+    it('refuses home (`main`), blank/prefix-only ids and unknown labels', () => {
       for (const label of [
         'main',
         'companion-overlay',
@@ -394,7 +369,7 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       resetHostingWebviewIdForTests();
       expect(isInstalledAppHostWindow()).toBe(true);
 
-      for (const label of ['main', 'app-foo', 'terminal', 'doom', 'companion-overlay']) {
+      for (const label of ['main', 'app-foo', 'terminal', 'doom']) {
         vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(label);
         resetHostingWebviewIdForTests();
         expect(isInstalledAppHostWindow(), label).toBe(false);
@@ -408,12 +383,8 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       expect(isInstalledAppHostWindow()).toBe(true);
     });
 
-    it('isTeleportDestinationLabel admits `installed-<id>` (unchanged) and isCompanionOverlayWindow stays false for it', () => {
+    it('isTeleportDestinationLabel admits `installed-<id>` (unchanged)', () => {
       expect(isTeleportDestinationLabel('installed-qa3147-valid')).toBe(true);
-
-      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('installed-qa3147-valid');
-      resetHostingWebviewIdForTests();
-      expect(isCompanionOverlayWindow()).toBe(false);
     });
   });
 

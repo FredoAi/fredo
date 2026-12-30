@@ -3,7 +3,7 @@ import { Portal } from '@chakra-ui/react';
 import { useCompanion } from '../../contexts/CompanionContext';
 import type { CompanionPosition, CompanionState } from '../../contexts/CompanionContext';
 import { SpeechBubble } from './SpeechBubble';
-import { completeAvatarRect, overlayAvatarSeat, REPLY_BASE_H, REPLY_BASE_W } from './replySurfaceLayout';
+import { completeAvatarRect } from './replySurfaceLayout';
 import type { ReplyAvatarRect, ReplySurfaceBounds } from './replySurfaceLayout';
 import { TicTacToe } from './features/tictactoe';
 import {
@@ -62,7 +62,6 @@ import type {
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
 import {
-  isCompanionOverlayWindow,
   isInstalledAppHostWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
@@ -177,14 +176,6 @@ export const ANIM_DURATION: Record<CompanionState, number> = {
   'teleport-out':  TELEPORT_OUT_MS,
   'teleport-in':   TELEPORT_IN_MS,
 };
-
-/**
- * Spec #3465 ST-3 — the Tic-Tac-Toe game card's declared box (the `SpeechBubble`
- * game-card tier, 208 × 268). The normal response reply part is the layout
- * module's base card (`REPLY_BASE_W` × `REPLY_BASE_H`, 240 × 120).
- */
-const OVERLAY_GAME_CARD_W = 208;
-const OVERLAY_GAME_CARD_H = 268;
 
 // #2854 — status-flow hold durations. These are the EXISTING windows (the joke's
 // 5 s hold and the TicTacToe onDone/outcome 4 s hold) — only the rendered
@@ -1332,46 +1323,11 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
 
     // Prefer the live streaming message; fall back to context message.
     // Strip any model control tokens that may leak through (e.g. <end_of_turn>).
-    // Computed HERE (above the reply-part/seat effects) so the card-presence
-    // predicate below is the SAME one `SpeechBubble` mounts its card under
-    // (`message || children`), and still above every hook and the surface gate.
+    // Computed HERE so the card-presence predicate below is the SAME one
+    // `SpeechBubble` mounts its card under (`message || children`), and still
+    // above every hook and the surface gate.
     const displayMessage = (streamingMessage ?? message)
       ?.replace(/<end_of_turn>|<start_of_turn>/g, '').trimEnd() || null;
-
-    // Spec #3465 ST-3 — the reply part the stacked overlay box is built from: the
-    // response SpeechBubble card (240 × 120 base) or the 208 × 268 Tic-Tac-Toe
-    // card, `null` when neither card is on screen. Keyed on presence (never a
-    // fresh object per render), so the seat recomputes when a card appears or
-    // leaves and on resize — never in a loop (AGENTS.md #523).
-    const hasReplyCard = displayMessage != null;
-    const overlayReplyPart = useMemo(
-      () =>
-        showTicTacToe
-          ? { width: OVERLAY_GAME_CARD_W, height: OVERLAY_GAME_CARD_H }
-          : hasReplyCard
-            ? { width: REPLY_BASE_W, height: REPLY_BASE_H }
-            : null,
-      [showTicTacToe, hasReplyCard],
-    );
-
-    // Spec #3383 ST-3R-8 / #3465 ST-2/ST-3 — the COMPANION-OVERLAY window keeps
-    // its avatar at the reply-aware top-left seat of the stacked column. The host
-    // derives the window origin from the REPORTED seat (`avatarSeatX`/`avatarSeatY`)
-    // so the avatar's screen anchor stays fixed as the box grows around it. The
-    // reply part (normal reply 240 × 120, game card 208 × 268, or `null`) moves
-    // the seat down by its 22 px offset + height; presence/resize recompute it.
-    useEffect(() => {
-      if (surface !== 'overlay' || !isCompanionOverlayWindow()) return;
-      const applySeat = () => {
-        const seat = overlayAvatarSeat({ reply: overlayReplyPart });
-        setDisplayPos((previous) =>
-          previous.x === seat.x && previous.y === seat.y ? previous : seat,
-        );
-      };
-      applySeat();
-      window.addEventListener('resize', applySeat);
-      return () => window.removeEventListener('resize', applySeat);
-    }, [surface, overlayReplyPart]);
 
     // Respond to context animState (message show -> 'talk', hide -> 'idle').
     // Ignore during an active teleport sequence.
@@ -1428,16 +1384,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // Spec #3293 ST-3 round 3 (P-1) — this entry owns the teleport timer: clear
       // any previous teleport release before arming this one.
       clearTeleportTimer();
-      // Spec #3383 ST-3R-8 / #3465 ST-2/ST-3 — in the COMPANION-OVERLAY window the
-      // avatar is anchored to the stacked column's reply-aware seat (8 + 80 + 22
-      // + reply height + 14 at the floor; no reply ⇒ `(8, 8)`). The away overlay
-      // inside a BUILT-IN window keeps the payload verbatim.
-      const seat =
-        surface === 'overlay' && isCompanionOverlayWindow()
-          ? overlayAvatarSeat({ reply: overlayReplyPart })
-          : dest;
-      teleport(seat.x, seat.y);
-      setDisplayPos(seat);
+      // Spec #3465 ST-2/ST-3 — the away overlay seat inside a window keeps the
+      // payload verbatim.
+      teleport(dest.x, dest.y);
+      setDisplayPos(dest);
       playAnim('teleport-in');
       // Spec #3465 ST-3-R1 — the settle timer is armed by the `[teleportInSeq]`
       // effect below, NOT here: an imperative arm inside this callback was
@@ -1446,7 +1396,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // re-armed, leaving the arrival stuck in `teleport-in` forever. Bumping
       // the token makes the effect re-run (and re-arm) after the replay.
       setTeleportInSeq((n) => n + 1);
-    }, [clearTimer, clearTeleportTimer, teleport, playAnim, surface, overlayReplyPart]);
+    }, [clearTimer, clearTeleportTimer, teleport, playAnim]);
 
     // Spec #3465 ST-3-R1 — the ONE owner of the teleport-in settle timer.
     // Effect-owned so a React.StrictMode setup→cleanup→setup replay cancels and
@@ -3036,14 +2986,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             onAnnounce={setA11yAnnouncement}
             // FAIL CLOSED: the gesture is offered only when voice is enabled and
             // Doom Mode is not suppressing it, and a reply is not in flight.
-            // Spec #3383 ST-4 — the companion overlay offers NO mic: it holds no
-            // voice grant there, so `voiceUsable={false}` (the shipped
-            // false-capability path) removes the hold-to-talk promise entirely.
             // Spec #3502 ST-2 — the installed third-party app HOST window gets the
-            // same fail-closed treatment: its named capability set grants no STT,
+            // fail-closed treatment: its named capability set grants no STT,
             // so no hold-to-talk promise is offered there either.
             voiceUsable={
-              !isCompanionOverlayWindow() &&
               !isInstalledAppHostWindow() &&
               voiceEnabled &&
               !isPerformanceGateActive()
@@ -3077,20 +3023,17 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             an undecided confirmation down. `onConfirm` is wired to
             `confirmOrderExecution` — the ONLY non-test entry into `confirmOrder`,
             i.e. the user's own click. There is deliberately no keyboard path.
-            Spec #3383 ST-4 — SUPPRESSED in the companion overlay: it holds no
-            order-action grant there, so an order can never be confirmed from that
-            surface (the control would only refuse). Spec #3502 ST-2 — SUPPRESSED
-            in the installed-app HOST window for a BUILT-IN-target run (its named
-            capability set grants no order-action command). Spec #3564 ST-6 — an
-            INSTALLED-target pending run renders the dialog in the host window:
-            its act leg rides the relay + beacon + `allow-installed-app-invoke`,
-            all in the named 8-entry set, so no order-action command is needed;
-            the suppression therefore holds only when the pending run's target is
-            NOT an installed app (or there is no pending run). */}
-        {isCompanionOverlayWindow() ||
-        (isInstalledAppHostWindow() &&
-          (pendingConfirmation === null ||
-            locateAppDescriptionSource(pendingConfirmation.appId)?.origin !== 'installed')) ? null : (
+            Spec #3502 ST-2 — SUPPRESSED in the installed-app HOST window for a
+            BUILT-IN-target run (its named capability set grants no order-action
+            command). Spec #3564 ST-6 — an INSTALLED-target pending run renders the
+            dialog in the host window: its act leg rides the relay + beacon +
+            `allow-installed-app-invoke`, all in the named 8-entry set, so no
+            order-action command is needed; the suppression therefore holds only
+            when the pending run's target is NOT an installed app (or there is no
+            pending run). */}
+        {isInstalledAppHostWindow() &&
+        (pendingConfirmation === null ||
+          locateAppDescriptionSource(pendingConfirmation.appId)?.origin !== 'installed') ? null : (
           <OrderConfirmation
             invocation={pendingConfirmation}
             // ST-FP3 — the decision's OWN app name, never a read off the flight.
@@ -3134,15 +3077,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           data-state={displayAnim}
           data-avatar-anim={animationSource}
           data-streaming={isStreaming || undefined}
-          // Spec #3383 ST-4 — the overlay does not advertise a gesture it does not
-          // support: Ctrl+right-click teleport does not exist there (no
-          // `core:event:allow-emit`), so the clause is dropped. Every other window
-          // keeps the full title byte-identically.
-          title={
-            isCompanionOverlayWindow()
-              ? 'Click to chat | Double-click to play Tic-Tac-Toe'
-              : 'Click to chat | Double-click to play Tic-Tac-Toe | Ctrl+right-click to teleport'
-          }
+          title="Click to chat | Double-click to play Tic-Tac-Toe | Ctrl+right-click to teleport"
           aria-label={`Fredo companion -- ${displayAnim}`}
           className="fredo-companion-avatar"
           style={{

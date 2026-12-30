@@ -212,8 +212,10 @@
       (e.g. `terminal` when the terminal is closed) → `windowClosed`; (d) the `windowMinimized` arm
       if a live minimized target can be driven — record the minimized fact, otherwise record it
       UNVERIFIED-by-method, never PASS; (e) `targetNotAddressable` via a LIVE non-destination window
-      label with an empty `appId` — the `companion-overlay` window while it exists and is up
-      (`appId: ''`; the host resolves its app id empty) — record the exact label/state used. (The old
+      label with an empty `appId` — a known non-destination label such as `app-` (`is_known_window_label`
+      true, `app_id_for_label` `None`; the same `TargetNotAddressable` arm — RE-CUT by Spec #3563: the
+      retired `companion-overlay` window no longer exists to be a live fixture) — record the exact
+      label/state used. (The old
       "Ctrl+right-click on empty space in `main` ⇒ `targetNotAddressable`" leg is INERT now: home is
       not a teleport destination; do not use it.) `homeDestination` must win over every other arm
       when the label is `main`.
@@ -697,10 +699,13 @@
     `decide_teleport` precedence = blank → `UnknownWindow`; `main` → `HomeDestination` (independent
     of window facts); `!exists` → `WindowClosed` for a known label else `UnknownWindow`; minimized →
     `WindowMinimized`; empty resolved app id → `TargetNotAddressable`; else `Bound`. `TargetNotAddressable`
-    is still REACHABLE and pinned through a live non-destination label (record which: e.g.
-    `companion-overlay` while the overlay window exists, or an empty-app-id destination) — never
-    through `main` (which now returns `HomeDestination`). `is_known_window_label`/`app_id_for_label`
-    keep `companion-overlay` OUTSIDE the vocabulary (byte-unchanged pins).
+    is still REACHABLE and pinned through a live non-destination label — the RE-CUT fixture is a
+    known non-destination label such as `app-` (`is_known_window_label("app-")` true,
+    `app_id_for_label("app-")` `None` — Spec #3563 retired the `companion-overlay` window the prior
+    fixture used) — never through `main` (which returns `HomeDestination`). The two absence pins are
+    RETAINED byte-identical: `is_known_window_label`/`app_id_for_label` keep `companion-overlay`
+    OUTSIDE the vocabulary, and the teleport-destination vocabulary test keeps the label in its
+    non-destination list (G-444/G-469 — a retired label must stay un-addressable).
   - **Mutation leg (round-2 re-cut — Developer-executed, Tester reads the receipt):** the Tester holds no
     product-source edit grant (`opencode.json` tester `edit` deny on `*`), so the mutation accepting `main`
     on either mirror belongs to the Developer in the owning ST's verification and is recorded in
@@ -730,8 +735,9 @@
 - [ ] **F-34 [live] The teleported composer is the clean input surface — removed controls ABSENT with a positive non-vacuity control.**
       In `app-wireframe` after Ctrl+right-click (away surface, DOM readable), open the composer and
       read the composer root `[data-testid="fredo-companion-composer"]`: its `querySelectorAll('[data-testid]')`
-      set, its attributes, and its visible text; repeat in the `companion-overlay` path through the
-      product's own report (`regionControl=`) + a native Capture.
+      set, its attributes, and its visible text; repeat in the `installed-<id>` host window (the #3502
+      destination) reading the composer root the same way (Spec #3563 retired the overlay-window leg
+      and its `regionControl=` report).
   - **Expected:** NONE of `fredo-companion-composer-target`, `-bound`, `-region`, `-region-badge`,
     `-region-clear` is present; no `data-region-scope`/`data-region-rect` on the root; no
     `for <App>`/`bound to <App>`/`No app in front of Fredo`/`Point at an area` text; the retained
@@ -739,8 +745,7 @@
     `…-dismiss` (Close), and the order ticker row while an order is in flight (drive the shipped
     `llm-skill-call {skill:'order', …}` booking THEN its `llm-done {}` turn boundary — the F-371 round-2
     re-cut; a bare selection stays buffered and opens no flight); the composer card's resting
-    `data-composer-box` is `400x64` (with ticker `400x92`) — the context row leaves the height; the
-    overlay report reads `regionControl=false`.
+    `data-composer-box` is `400x64` (with ticker `400x92`) — the context row leaves the height.
   - **FAIL if:** any removed testid, copy or `data-region-*` attribute is present in the teleported
     composer; the retained nodes are absent (a FAILED INSTRUMENT — an empty-world pass); the resting
     card is still 92 px (the retired subject-row term) or the ticker stops rendering when an order
@@ -778,8 +783,9 @@
       raw retired testid strings. Record files examined, exclusions, hit count and a
       planted-occurrence control (the scan must COMPLETE — exit recorded).
   - **Expected:** ZERO hits for every retired export in `apps/ui/src` (product AND the re-cut code
-    tests); the raw retired testid strings appear ONLY in `overlaySurfaceReport.ts`'s three
-    absence-probe selectors (ST-2 preserves them) — the allowlist is exactly those three selector
-    literals plus the durable QA suites and the plan; the planted occurrence matches exactly once.
+    tests); the raw retired testid strings appear ONLY in the durable QA suites and the plan (Spec
+    #3563 deleted `overlaySurfaceReport.ts` with the overlay class, so its three absence-probe
+    selectors are gone and NO product source may carry the raw testid strings); the planted
+    occurrence matches exactly once.
   - **FAIL if:** a retired export or raw testid survives outside the named allowlist; or the scan
     did not complete (an abandoned scan and a complete zero-hit scan print the same nothing).

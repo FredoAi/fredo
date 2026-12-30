@@ -112,23 +112,23 @@
       **Non-vacuity close:** the same scan must match a PLANTED occurrence, so a scan that reads zero
       because it looked nowhere is a FAILED instrument. **FAIL if:** the derivation reappears anywhere
       in `apps/ui/src`, or the membership is re-pointed back onto it.
-- [ ] **R-21 (RE-CUT by Spec #3502).** The **installed tier**'s ACL surface is the ordered 8-entry named
-      companion-host capability set (`installed-app-commands.json` — `windows: ["installed-*"]`, no
-      `webviews`, no `remote`, `core:event:allow-listen`, `core:event:allow-unlisten`,
-      `core:event:allow-emit`, `allow-companion-binding-get`, `allow-companion-binding-teleport`,
-      `allow-installed-apps-list`, `allow-llm-chat-with-status`, `allow-installed-app-invoke`; every
-      `core:*` entry inside the 3-entry `core:event` allowlist) — no new command beyond that set;
-      `INSTALLED_APP_CSP` (`scheme.rs:79`) is byte-identical; `default.json`'s grant set is unchanged.
-      **The clause's subject is the INSTALLED tier: a capability that targets a NON-installed label is
-      not an installed-tier widening.** Spec #3383 adds an **overlay** command
-      (`companion_overlay_ready`) and an **overlay** capability
-      (`capabilities/overlay-commands.json`, identifier `overlay-commands`) as a SEPARATE, THIRD window
-      class — it matches exactly the label `companion-overlay` and NO `installed-*` label; the installed
-      tier's reach is the ordered 8-entry named companion-host set (Spec #3502 re-cut). **FAIL if:** the
-      installed tier gains a command or a permission outside the ordered named set, a `core:*` outside
-      the 3-entry `core:event` allowlist, or a `webviews`/`remote` entry; `INSTALLED_APP_CSP` changes;
-      `default.json`'s grant set changes; or ANY capability — the overlay one included — matches an
-      `installed-*` label.
+- [ ] **R-21 (RE-CUT by Spec #3502; RE-CUT by Spec #3563).** The **installed tier**'s ACL surface is
+      the ordered 8-entry named companion-host capability set (`installed-app-commands.json` —
+      `windows: ["installed-*"]`, no `webviews`, no `remote`, `core:event:allow-listen`,
+      `core:event:allow-unlisten`, `core:event:allow-emit`, `allow-companion-binding-get`,
+      `allow-companion-binding-teleport`, `allow-installed-apps-list`, `allow-llm-chat-with-status`,
+      `allow-installed-app-invoke`; every `core:*` entry inside the 3-entry `core:event` allowlist) — no
+      new command beyond that set; `INSTALLED_APP_CSP` (`scheme.rs:79`) is byte-identical;
+      `default.json`'s grant set is unchanged. **The clause's subject is the INSTALLED tier: a
+      capability that targets a NON-installed label is not an installed-tier widening.** Spec #3563
+      retired the #3383 third window class — there are exactly two window classes now, the built-in
+      class (`main`/`terminal`/`doom`/`app-*`) and the installed tier — and the capability directory
+      holds exactly four auto-loaded files; the installed tier's reach is the ordered 8-entry named
+      companion-host set (Spec #3502 re-cut). **FAIL if:** the installed tier gains a command or a
+      permission outside the ordered named set, a `core:*` outside the 3-entry `core:event` allowlist,
+      or a `webviews`/`remote` entry; `INSTALLED_APP_CSP` changes; `default.json`'s grant set changes;
+      a capability file beyond the four appears; or ANY capability matches an `installed-*` label
+      other than `installed-app-commands.json`.
 - [ ] **R-22.** The read path carries **NO per-app enablement branch** (`censusPerAppBranches` stays
       empty, `conformance.ts:246-250`) and the declared `EXEMPT_SURFACES` set is unchanged — the
       cross-webview gather adds no `if (appId === …)` branch.

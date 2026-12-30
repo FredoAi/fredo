@@ -273,7 +273,7 @@ owned nowhere):
     (3) That capability's `windows` array is **exactly** `["installed-*"]`.
     (4) **Every other** capability file matches no installed label (and none reaches one through `webviews`). Quote the per-file matcher result beside that file's `windows` array.
     (5) Each file MUST declare its reach explicitly: an absent or empty `windows` **and** no `webviews` is a **FAIL of this row** (a capability whose reach cannot be read off its own declaration cannot be shown to exclude the installed class) — quote the whole file in that case.
-    (6) Every *other* capability's `windows` array is exactly `["main","terminal","doom","app-*"]` or a strict subset of those four (or the overlay class's single `["companion-overlay"]` label, Spec #3383) — quote them.
+    (6) Every *other* capability's `windows` array is exactly `["main","terminal","doom","app-*"]` or a strict subset of those four — quote them. (Spec #3563 retired the #3383 `companion-overlay` window class and its capability file, so no capability carries a third-class label; the capability directory holds exactly four files.)
   - **NON-VACUITY CONTROLS (mandatory, same round — BOTH required):**
     (a) the matcher applied to `app-terminal` MATCHES `app-*` (the built-in class is reachable, so the matcher is not matching nothing);
     (b) the matcher applied to `installed-app-terminal` matches `installed-*` **and does NOT match `app-*`** — the tier-separation control: an installed-tier matcher that also swallowed built-in labels, or a built-in matcher that also swallowed installed labels, would blur the two tiers while every count above still read correctly.

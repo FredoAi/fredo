@@ -6922,8 +6922,10 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `UnknownWindow`, `main` → `HomeDestination` (independent of window facts), `!exists` →
   `WindowClosed`/`UnknownWindow`, minimized → `WindowMinimized`, empty resolved app id →
   `TargetNotAddressable`, else `Bound`; `TargetNotAddressable` still reachable/pinned via a live
-  non-destination label (e.g. `companion-overlay` while the overlay exists) — never via `main`;
-  `is_known_window_label`/`app_id_for_label` keep `companion-overlay` out (byte-unchanged pins).
+  non-destination label — a known non-destination label such as `app-` (Spec #3563 retired the
+  `companion-overlay` window the prior fixture used; same `TargetNotAddressable` arm) — never via
+  `main`; the two absence pins are RETAINED byte-identical: `is_known_window_label`/`app_id_for_label`
+  keep `companion-overlay` out, and the teleport-destination vocabulary keeps it non-destination.
   **Mutation leg (round-2 re-cut — Developer-executed, Tester reads the receipt):** the Tester cannot mutate
   product source (`opencode.json` tester `edit` deny on `*`), so the mutation accepting `main` on a mirror
   belongs to the Developer in the owning ST's verification and is recorded in `dev-verify-<ST>.md` (posted
@@ -6977,8 +6979,9 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `_REGION_BADGE_TESTID`, `_REGION_CLEAR_TESTID`, `REGION_SCOPE_ATTR`, `REGION_RECT_ATTR`,
   `regionRectHookValue`) and for the raw retired testid strings; record files examined, exclusions,
   count, completion, and a planted-occurrence control. **Expected:** zero export hits in product AND
-  code tests; raw retired testid strings only in `overlaySurfaceReport.ts`'s three absence-probe
-  selectors (allowlist = those + the durable QA suites + the plan); planted occurrence = 1. **FAIL
+  code tests; raw retired testid strings only in the durable QA suites and the plan (Spec #3563
+  deleted `overlaySurfaceReport.ts` with the overlay class, so its absence-probe selectors are gone
+  and no product source may carry the raw strings); planted occurrence = 1. **FAIL
   if:** any retired export/raw testid survives outside the allowlist, or the scan did not complete.
 - [ ] **F-373 (Q-9) [live] AC2 — the composer's copy is clean in every sub-state (unbound, bound, partial).**
   Read the composer's visible text, accessible names and bound/unbound/partial binding states in dark
@@ -7133,49 +7136,28 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   80×80; ST-2's `fredoAvatarSizes` pins green (`AVATAR_SEAT.overlay.aspect === FREDO_AVATAR_ASPECT_SQUARE`,
   `AVATAR_SM = {80,80}`). **FAIL if:** the away ratio is 0.8 (pre-change 80×100) or differs from home;
   a vision read alone without the DOM/report measurement is not the receipt; the home seat moved.
-- [ ] **F-380 (Q-16) [structural] AC4 — the stacked overlay box/seat contract and the 80×80 avatar holds across TS + Rust.**
-  Read `replySurfaceLayout.ts` (`COMPOSER_SIDES` includes `below` first, `COMPOSER_FACING_OFFSET`,
-  `overlayContentBox` stacked formula, `overlayAvatarSeat` reply-aware), `overlaySurfaceReport.ts`
-  (stacked box + required `avatarSeatX`/`avatarSeatY`), `companion_overlay.rs` (`SurfaceReport`,
-  `companion_overlay_ready` required seat fields, `window_origin` uses the reported seat in
-  `apply_surface_report` + `retrack_once`, `OVERLAY_FLOOR_SIZE (96,96)`, `OVERLAY_CEILING_SIZE
-  (576,440)`, `OVERLAY_AVATAR_HEIGHT 80`); run the ST-2 pins (`replySurfaceLayout.composer.test.ts`,
-  `replySurfaceLayout.overlayBox.test.ts`, `fredoAvatarSizes.test.ts`, `CompanionComposer.overlayBox.test.tsx`,
-  `FredoCompanion.overlayReport.test.tsx`, and `cargo-isolated.ps1 … '--lib,companion_overlay'`).
-  **Expected:** the composer rank allows/prefers `below` (the old "NEVER returns below" row is rewritten);
-  `overlayContentBox` follows the declared stacked formula (resting 96×96; composer-only 416×174 at
-  resting 64; reply-only 256×238; ceiling 576×440 — record the measured box and any declared ±8
-  padding variance per companion-overlay F-3); `overlayAvatarSeat` is reply-aware (no reply → `(8,8)`;
-  reply 240×120 → y = 150); the host receives REQUIRED seat fields and derives the origin from the
-  REPORTED seat on both the resize and retrack paths; floor/ceiling/avatar constants equal the
-  re-derived values; all pins green with non-zero counts. **FAIL if:** the placement still cannot
-  return `below`, the host derives a bottom-left seat, the seat field is optional/absent, a constant is
-  the old 96×116 / 576×314 / 100, or a pin asserts the old side-union box.
-- [ ] **F-381 (Q-17) [live] AC4 — the overlay's avatar stays put when its box grows (stacked seat live).**
-  Tree condition: served `spec/3465` build at the tested tip. **Recipe (Q-17 round-2 re-cut — the exact
-  committed generator + install steps, owner QA/ST-5):** build the fixture with
-  `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs` (or the committed
-  wrapper `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`; writes
-  archives under `.opencode/tmp/3147/fixtures/behaviour`) → read the `qa3147-lazy-trace` `id` and archive
-  path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` →
-  `invoke('installed_app_install', { archivePath })` from `main` → the product's own per-webview
-  `refreshInstalledApps()` (Settings → `Third-party apps` pane, confirm
-  `[data-testid="installed-apps-entry"][data-app-id="<id>"]`, or the launcher installed section —
-  the former `Fredo Setup` nav item is retired by #3468) →
-  `invoke('installed_app_open', { appId })` → bind via the command surface
-  `invoke('companion_binding_teleport', { targetLabel:'installed-<id>', appId:'<id>', anchorX, anchorY })`
-  — exactly `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and the `## The fixture`
-  block of `companion-overlay/functional.md:95-115`. The per-webview refresh step is mandatory (the installed
-  registry is module-scoped per webview).
-  On the installed-target path: teleport to `installed-<id>` at an anchor; open the composer; display a
-  reply if reachable; read the `fredo::companion_overlay` READY/RESIZED lines (`width=`/`height=`,
-  `avatar=`), the overlay origin (`hosting_screen_rect{hostingId:'companion-overlay'}`), the target rect
-  and a native Capture; repeat after a target move. **Expected:** avatar's screen top-left (origin +
-  `avatar=` × scale) equals target origin + anchor × scale (±2 px) at arrival and is unchanged on its
-  screen point when the box grows; the reported box equals the stacked formula within the declared
-  variance (record numbers); the Capture shows the bubble ABOVE and the composer BELOW the avatar.
-  **FAIL if:** the avatar jumps when the composer/reply opens, the box is the old side-union shape, or
-  the Capture shows the composer above/beside the avatar.
+- [ ] **F-380 (Q-16) [structural] RETIRED by Spec #3563 — the stacked overlay box/seat contract belonged to the retired `companion-overlay` window class; the surviving away-seat half holds.**
+  The class's `overlayContentBox` / `overlayAvatarSeat` exports, `overlaySurfaceReport.ts`,
+  `companion_overlay.rs`, `companion_overlay_ready` and the pins `replySurfaceLayout.overlayBox.test.ts`
+  / `FredoCompanion.overlayReport.test.tsx` are DELETED with the class (see
+  `.opencode/tests/companion-overlay-retirement/` Q-1/Q-5/Q-14). The surviving half of this row's
+  subject is the away-seat layout of an ordinary window: read `replySurfaceLayout.ts` —
+  `COMPOSER_SIDES` still lists `below` first, `COMPOSER_FACING_OFFSET` is unchanged, and the away-seat
+  constants (`avatarClearanceFor('overlay')`, `AVATAR_CLEARANCE.overlay`,
+  `REPLY_AVATAR_PLACEMENT_OFFSET`) are byte-unchanged; run the surviving pins
+  (`replySurfaceLayout.composer.test.ts`, `fredoAvatarSizes.test.ts`,
+  `CompanionComposer.overlayBox.test.tsx`). **Expected:** the composer rank still allows/prefers
+  `below`, the away-seat constants and `AVATAR_SM = {80,80}` are unchanged, and every surviving pin is
+  green with non-zero counts. **FAIL if:** a deleted overlay helper/pin is still expected, or an
+  away-seat constant or the `below` placement rank moved.
+- [ ] **F-381 (Q-17) [live] RETIRED by Spec #3563 — the overlay window no longer exists, so its avatar/box live row has no subject.**
+  The installed-target arrival (`installed-<id>`) mounts the companion in the `installed-<id>` HOST
+  window (the #3502 world) — see `.opencode/tests/installed-apps-host/` F-6/F-8 and
+  `.opencode/tests/companion-overlay-retirement/` Q-3. The fixture recipe this row carried lives in
+  `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and the
+  `installed-apps-host/functional.md` fixture steps. **FAIL if:** a row still requires a
+  `companion-overlay` window to be created for an installed target, or the retired
+  `fredo::companion_overlay` READY/RESIZED report lines are expected.
 - [ ] **F-382 (Q-18) [live] AC4 — `below` is emitted across the supported sizes; no idle thrash.**
   Tree condition: served `spec/3465` build at the tested tip. With the away composer open in the hosting
   app window (`app-wireframe`, Fredo teleported there), record its current rect (`window-control.ps1 -Action
@@ -7299,8 +7281,9 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   old text inside a re-cut row, a control/defect sentence naming the pre-change world, or an unrelated
   meaning; NO hit asserts a retired subject as LIVE; the re-cuts in this suite (F-6/F-9/F-10/F-164…F-176
   key clauses/F-323…F-339 + new F-365…F-396), companion-teleport-binding (F-1/F-3/F-4/F-5/F-6/F-8/F-9/
-  F-12/F-14/F-16/F-17/F-18…F-21/F-24 + F-28…F-36 + R/S/E re-cuts) and companion-overlay (box/seat/80×80,
-  F-7, F-33, R-5/R-6 + extension) are rewritten in place (G-555), re-executed at the tested tip (G-550).
+  F-12/F-14/F-16/F-17/F-18…F-21/F-24 + F-28…F-36 + R/S/E re-cuts) are rewritten in place (G-555),
+  re-executed at the tested tip (G-550); `.opencode/tests/companion-overlay/` is RETIRED in place by
+  Spec #3563 (its `RETIRED.md`; the replacement suite is `.opencode/tests/companion-overlay-retirement/`).
   **FAIL if:** a suite still asserts a retired subject as live, a re-cut is an appended note beside the
   falsified sentence, or the search did not complete.
 - [ ] **F-392 (Q-28a / `COPY-TELEPORT-APPS-ONLY`) [structural] Docs copy: apps-only teleport + home refusal + return paths.**

@@ -365,12 +365,14 @@
 
 ## AC6 — no new backend capability, exemption unchanged
 
-- [ ] **F-31 (REQ-W20) [structural] — the named artifacts are BYTE-UNCHANGED.**
+- [ ] **F-31 (REQ-W20) [structural] — the named artifacts are BYTE-UNCHANGED (RE-CUT by Spec #3563 — the retired overlay class's capability file is no longer one of them).**
   `git worktree add .opencode/tmp/3295-base origin/main`; `Get-FileHash -Algorithm SHA256` per
   artifact in the base worktree vs the served tree for `permissions/app/default.toml`,
   `capabilities/app-commands.json`, `capabilities/installed-app-commands.json`,
-  `capabilities/overlay-commands.json`, `src/runtime/command_manifest.rs`, `src/lib.rs` (all under
-  `apps/tauri/src-tauri/`); then `git diff origin/main HEAD -- <the same six paths>` is empty.
+  `src/runtime/command_manifest.rs`, `src/lib.rs` (all under `apps/tauri/src-tauri/`); then
+  `git diff origin/main HEAD -- <the same five paths>` is empty. (Spec #3563 retired the #3383
+  `companion-overlay` window class, so `capabilities/overlay-commands.json` no longer exists and is
+  not a byte-unchanged artifact.)
   CONTROL: `git diff origin/main HEAD --stat` is non-empty and lists the slice's **SEVEN** UI paths
   (`shared/order/orderReply.ts` joined the six), and the same hash procedure over
   `OrderConfirmation.tsx` shows DIFFERENT digests. Then `git worktree remove .opencode/tmp/3295-base`.
@@ -861,8 +863,9 @@
   8-entry named companion-host re-cut (quote the per-path diffstat and attribute each hunk; the
   pre-widening "byte-unchanged" for that file is superseded, never deleted) and every other path is
   byte-equal to its baseline (`permissions/app/default.toml`, `capabilities/app-commands.json`,
-  `capabilities/overlay-commands.json`, `src/runtime/command_manifest.rs`, `src/lib.rs`, `Cargo.toml`
-  — all under `apps/tauri/src-tauri/`); the installed tier reaches `installed-*` from exactly ONE file
+  `src/runtime/command_manifest.rs`, `src/lib.rs`, `Cargo.toml`
+  — all under `apps/tauri/src-tauri/`; `capabilities/overlay-commands.json` is gone with the #3383
+  window class, retired by Spec #3563); the installed tier reaches `installed-*` from exactly ONE file
   (`installed-app-commands.json`, identifier `installed-app-commands`, windows `['installed-*']`, no
   `webviews`, no `remote`) whose permissions are EXACTLY the ordered 8-entry named companion-host set
   (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,

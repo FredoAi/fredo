@@ -385,17 +385,19 @@
   - FAIL IF: a same-set reorder or a sixth id passes, the refusal set changes, or a reddening control
     stays green.
 
-- [ ] **F-33 (R-4.1) [structural] (RE-CUT by Spec #3502)** — the local backend adds no command, no
-  capability, no permission; `installed-app-commands.json` carries the ordered 8-entry named
-  companion-host set and gains nothing for the local backend.
+- [ ] **F-33 (R-4.1) [structural] (RE-CUT by Spec #3502; RE-CUT by Spec #3563)** — the local backend
+  adds no command, no capability, no permission; `installed-app-commands.json` carries the ordered
+  8-entry named companion-host set and gains nothing for the local backend.
   Steps: `cargo test`; read and quote `capabilities/installed-app-commands.json`; list `capabilities/`.
   - EXPECTED: the file is the Spec #3502 re-cut ordered 8-entry named companion-host set
     (`core:event:allow-listen`, `core:event:allow-unlisten`, `core:event:allow-emit`,
     `allow-companion-binding-get`, `allow-companion-binding-teleport`, `allow-installed-apps-list`,
     `allow-llm-chat-with-status`, `allow-installed-app-invoke`; `windows: ["installed-*"]`, no
     `webviews`, no `remote`; every `core:*` entry inside the 3-entry `core:event` allowlist; bytes
-    equal `INSTALLED_CAPABILITY_FILE_LITERAL`) and the guard asserts it; `capabilities/` holds the same
-    five files; `COMMAND_MANIFEST` carries no `local_backend` / `installed_app_backend_*` entry;
+    equal `INSTALLED_CAPABILITY_FILE_LITERAL`) and the guard asserts it; `capabilities/` holds
+    exactly FOUR files (`app-commands.json`, `default.json`, `installed-app-commands.json`,
+    `mcp-bridge-dev.json` — Spec #3563 retired the #3383 `overlay-commands.json` third-class file with
+    its window class); `COMMAND_MANIFEST` carries no `local_backend` / `installed_app_backend_*` entry;
     `permissions/app/default.toml` carries no `allow-installed-app-backend*` grant; guard tests
     `the_local_backend_adds_no_command_no_capability_no_permission` and
     `exactly_one_capability_reaches_the_installed_tier` green with their reddening controls.
@@ -747,7 +749,7 @@
 - **F-30 PASS.** Revoke consent while open and running (port 53427, pid 29520): `PROCESSES=0 LISTENERS=0`; the live window reloaded (mount `mxw5q9ko-8m6pfs` → `mxw5qiz0-lqyyef`) into `state=consent_required` with the consent note; a later open without a grant → `consent_required`, `PROCESSES=0`; fresh grant + close + open → `state=running port=53738` (new port, pid 23660).
 - **F-31 PASS.** Settings → Third-party apps → `installed-apps-consent-revoke[data-app-id="qa3504-backend"][data-capability="high-risk.local-backend"]` activated with the app running: the same DOM slot flips to `installed-apps-consent-grant` (visible `Allow`, aria-label `Allow QA3504 Backend to run its own local backend program on your computer`), chip `Not allowed`, `data-consent-state="not-allowed"`, status line `data-status-source="capability"` reading the capability `blockedNote` verbatim (`Fredo does not start this application's local backend until you allow the local backend for this application.`); host-side stop followed (`PROCESSES=0 LISTENERS=0`) and the live window reloaded (new mount `mxw624uf-tb36oy`) into `consent_required`. Bounding box: y 1703 and height 32 unchanged, right edge 1049 unchanged, width 61.16 → 52.58 (label `Revoke`→`Allow`); no row/pane reflow observed. Focus-after-swap was not separately re-read (disclosed).
 - **F-32 PASS (structural).** `CapabilityId::ALL` = ordered five `[data.tables, high-risk.database-query, high-risk.database-reset, high-risk.process-spawn, high-risk.local-backend]` (`authority.rs:106-111`); `is_high_risk(HighRiskLocalBackend)` true; `CapabilityRefusalCode::ALL` six (`authority.rs:205`, `len == 6` assertion); `InstalledAppRefusalCode` 22; guard `the_capability_id_set_is_the_five_and_the_host_only_set_is_one` green with sixth-id / second-host-only reddening controls.
-- **F-33 PASS (structural).** `capabilities/installed-app-commands.json` quoted verbatim (one permission `allow-installed-app-invoke`, `windows: ["installed-*"]`, no `core:*`, no `webviews`); `capabilities/` holds the same five files; `COMMAND_MANIFEST` has 0 hits for `local_backend` / `installed_app_backend`; `permissions/app/default.toml` carries only `allow-installed-app-invoke` (0 hits for `installed-app-backend` / `local_backend`); guard `the_local_backend_adds_no_command_no_capability_no_permission` + `exactly_one_capability_reaches_the_installed_tier` green with their reddening controls.
+- **F-33 PASS (structural).** `capabilities/installed-app-commands.json` quoted verbatim (one permission `allow-installed-app-invoke`, `windows: ["installed-*"]`, no `core:*`, no `webviews`); HISTORICAL #3504 reading — SUPERSEDED by Spec #3563: the "`capabilities/` holds the same five files" count named here was the #3504 world; the #3383 `overlay-commands.json` file and its window class are RETIRED, so `capabilities/` holds FOUR files today (read F-33's EXPECTED above); `COMMAND_MANIFEST` has 0 hits for `local_backend` / `installed_app_backend`; `permissions/app/default.toml` carries only `allow-installed-app-invoke` (0 hits for `installed-app-backend` / `local_backend`); guard `the_local_backend_adds_no_command_no_capability_no_permission` + `exactly_one_capability_reaches_the_installed_tier` green with their reddening controls.
 - **F-34 PASS (structural).** `HOST_ONLY_CAPABILITIES: [CapabilityId; 1] = [CapabilityId::HighRiskLocalBackend]` (`dispatch.rs:112`); every `CapabilityId::ALL` arm dispatched or host-only; `DISPATCH_TABLE` the unchanged 8-row ordered set (`dispatch.rs:91-100`); banned-action list unchanged; a synthetic second host-only arm reddens (guard control (b)).
 - **F-35 PASS (structural).** `cargo test --lib --locked` (through `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'`; the `cargo nextest --version` check is sandbox-denied and the `-Verb test` runner substitution is disclosed): the five named guard tests + `exactly_one_capability_reaches_the_installed_tier` + `every_other_capability_matches_no_installed_label` all green; each carries the reddening controls of API Contracts §8 (quoted from `capability_guard.rs:1627-1989`). Result line quoted in the verdict.
 - **F-36 PASS (structural).** `audit_folder_source_boundary` (`capability_guard.rs:1191`), `audit_installed_window_build` (`:1235`) and `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening` (`:713`) unchanged and green.

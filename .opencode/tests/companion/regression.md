@@ -2128,9 +2128,10 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 > (the Tester re-runs the seams and reads the receipts — F-369/F-376); the order-in-flight drive for the
 > ticker row is `llm-skill-call {skill:'order', …}` THEN `llm-done {}` in the active host window with
 > the composer open (F-371); the Q-17 installed-overlay recipe is the committed generator + install
-> steps (`## The fixture` in `companion-overlay/functional.md`); Q-25 withdraws the live no-reload
-> accent re-tint as a named pre-existing cross-window limitation (F-389). R-126's ticker/Undo clause
-> uses that corrected drive; no regression invariant is weakened.
+> steps (`## The fixture` in `companion-teleport-binding/functional.md:357-408` — the former
+> `companion-overlay/functional.md` fixture block is RETIRED with the suite, Spec #3563); Q-25
+> withdraws the live no-reload accent re-tint as a named pre-existing cross-window limitation
+> (F-389). R-126's ticker/Undo clause uses that corrected drive; no regression invariant is weakened.
 
 - [ ] **R-125 — the home/launcher companion and home avatar are UNCHANGED (non-goal).**
   With the companion ON at the home seat in `main`: measure `.fredo-companion-avatar` /
@@ -2171,8 +2172,10 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   (apps-only teleport, clean composer, stacked layout, 80×80 1:1, 800 ms). **FAIL if:** a new colour
   literal/token/capability/command/dependency appears or a doc still states a retired fact.
 - [ ] **R-129 — neighbouring suites run (do not duplicate).**
-  Run `.opencode/tests/companion-overlay/` (box/seat/80×80 re-cut rows; body transparency preserved),
-  `.opencode/tests/companion-teleport-binding/` (F-1…F-36 incl. the new home-refusal/return rows),
+  Run `.opencode/tests/companion-overlay-retirement/` (the retirement of the #3383
+  `companion-overlay` window class — Spec #3563 RETIRED the former `.opencode/tests/companion-overlay/`
+  suite in place, its shared fixtures `overlay-evidence.ps1` / `window-control.ps1` stay at their
+  paths), `.opencode/tests/companion-teleport-binding/` (F-1…F-36 incl. the new home-refusal/return rows),
   `.opencode/tests/avatar-motion/`, `.opencode/tests/fredo-avatar/` (overlay 80×80 1:1 rows),
   `.opencode/tests/region-order/` (toggle rows re-cut to absence; store/component rows controls),
   `.opencode/tests/navigation-retirement/` (F-177/F-176 chip clause re-cut), `.opencode/tests/app-intelligibility/`,

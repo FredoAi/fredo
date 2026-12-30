@@ -123,8 +123,10 @@
   F-28/F-31). **FAIL if:** an auto-return / host-close / presence path moves, or home return starts
   requiring a home-addressed teleport.
 - [ ] **R-22.** Neighbouring suites run (do not duplicate): `.opencode/tests/companion/` (F-1…F-10,
-  the new #3465 rows, and the re-cut F-323…F-339), `.opencode/tests/companion-overlay/` (the
-  re-cut box/seat/80×80 rows and R-5/R-6), `.opencode/tests/app-intelligibility/` (read/ground
+  the new #3465 rows, and the re-cut F-323…F-339), `.opencode/tests/companion-overlay-retirement/`
+  (the retirement of the #3383 `companion-overlay` window class — Spec #3563 RETIRED the former
+  `.opencode/tests/companion-overlay/` suite in place; see its `RETIRED.md`; its shared fixtures
+  `overlay-evidence.ps1` / `window-control.ps1` stay at their paths), `.opencode/tests/app-intelligibility/` (read/ground
   path), `.opencode/tests/installable-apps/`, `.opencode/tests/region-order/` (toggle rows
   re-cut to absence while the region store/component rows stay controls). **FAIL if:** any of
   them regresses.

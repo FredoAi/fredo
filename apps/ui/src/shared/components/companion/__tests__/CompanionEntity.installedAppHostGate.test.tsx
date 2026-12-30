@@ -4,7 +4,7 @@
  *
  * The `installed-<id>` window's named companion-host capability set grants neither
  * STT nor order-action commands, so the companion offers neither affordance
- * there — the SAME shipped treatment the overlay window has:
+ * there:
  *
  *   - the away composer gets `voiceUsable` false: no hold-to-speak promise (no
  *     `fredo-companion-composer-hint-sr` description, the input placeholder is
@@ -13,17 +13,17 @@
  *     no `fredo-order-confirmation` dialog.
  *
  * Every built-in window (`main`, `app-foo`, `terminal`, `doom`) keeps both gates
- * UNCHANGED (voice per the persisted setting, the confirmation rendered), and the
- * overlay label keeps its shipped treatment. The built-in/overlay rows are the
- * non-vacuity controls: the setting IS enabled and the request IS published, so a
- * gate that was applied to everything would redden them.
+ * UNCHANGED (voice per the persisted setting, the confirmation rendered). The
+ * built-in rows are the non-vacuity controls: the setting IS enabled and the
+ * request IS published, so a gate that was applied to everything would redden
+ * them.
  *
  * Spec #3564 ST-6 (round 2) — the ORDER CONFIRMATION gate is narrowed for the
  * installed-target run: the installed act leg rides the relay + beacon +
  * `allow-installed-app-invoke` (all in the named 8-entry set), so a pending run
  * whose target's declaration origin is `installed` renders the dialog in the
  * installed host window — while a built-in-target run stays suppressed (the #3502
- * fail-closed gate) and the overlay stays suppressed always. The same round pins
+ * fail-closed gate). The same round pins
  * the placement mint: the installed host window's own identity (`installed-<id>`)
  * resolves as the composer target, so `readPlacement()` names the installed app;
  * `main`'s mint is unchanged.
@@ -368,30 +368,9 @@ describe.each(BUILT_IN_LABELS)(
   },
 );
 
-describe('the overlay label keeps its shipped fail-closed treatment', () => {
-  it('companion-overlay: no hold-to-speak promise and no order confirmation', async () => {
-    const { container, queryAllByTestId } = await mountOverlay('companion-overlay');
-
-    await openComposer(queryAllByTestId);
-
-    expect(voiceProbe.value).toBe(true);
-    expect(container.querySelector(`[data-testid="${COMPANION_COMPOSER_HINT_SR_TESTID}"]`)).toBeNull();
-    expect(composerInput(container).getAttribute('placeholder')).toBe(
-      COMPANION_COMPOSER_PLACEHOLDER,
-    );
-
-    requestConfirmation();
-    await act(async () => {});
-
-    expect(document.querySelector(`[data-testid="${ORDER_CONFIRMATION_TESTID}"]`)).toBeNull();
-    expect(consoleError).not.toHaveBeenCalled();
-  });
-});
-
 /* ------------------------------------------------------------------------- */
 /* Spec #3564 ST-6 — an INSTALLED-target pending run renders the confirmation */
-/* in the installed host window; the built-in-target gate and the overlay     */
-/* suppression stay                                                           */
+/* in the installed host window; the built-in-target gate stays               */
 /* ------------------------------------------------------------------------- */
 
 describe('Spec #3564 ST-6 — the installed host window renders OrderConfirmation for an installed-target run', () => {
@@ -421,21 +400,6 @@ describe('Spec #3564 ST-6 — the installed host window renders OrderConfirmatio
 
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(confirmSpy).toHaveBeenCalledWith(invocation, 'QA3564 Relay');
-    expect(consoleError).not.toHaveBeenCalled();
-  });
-
-  it('paired control — the SAME installed-target request in the overlay still renders no dialog', async () => {
-    recordInstalledApp(installedRelayEntry());
-    const { queryAllByTestId } = await mountOverlay('companion-overlay');
-
-    await openComposer(queryAllByTestId);
-
-    const confirmSpy = vi.spyOn(orderSkillDispatchModule, 'confirmOrderExecution');
-    requestInstalledConfirmation();
-    await act(async () => {});
-
-    expect(document.querySelector(`[data-testid="${ORDER_CONFIRMATION_TESTID}"]`)).toBeNull();
-    expect(confirmSpy).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
 

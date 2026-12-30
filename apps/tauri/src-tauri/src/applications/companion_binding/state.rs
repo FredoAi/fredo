@@ -53,12 +53,10 @@ pub struct CompanionBinding {
     /// teleport naming it is refused as
     /// [`TeleportRefusalReason::HomeDestination`], so it can never be recorded.
     ///
-    /// `companion-overlay` is deliberately NOT in this vocabulary: it is the
-    /// companion overlay's THIRD window class (Spec #3383), a rendering surface
-    /// the host draws over an `installed-<id>` target — never an application and
-    /// never a teleport destination. [`is_known_window_label`] and
-    /// [`app_id_for_label`] answer `false`/`None` for it BY CONSTRUCTION, which is
-    /// what stops it being read as an application id.
+    /// Any label outside this vocabulary names no window kind the host mints:
+    /// [`is_known_window_label`] and [`app_id_for_label`] answer `false`/`None`
+    /// for it BY CONSTRUCTION, which is what stops it being read as an
+    /// application id, and [`is_teleport_destination_label`] refuses it.
     pub hosting_id: String,
 }
 
@@ -268,10 +266,9 @@ impl CompanionBindingState {
 /// catch-all: a real kind with no live window is closed, an unreal label is
 /// unknown.
 ///
-/// `companion-overlay` (Spec #3383's third window class) is deliberately OUTSIDE
-/// this vocabulary — it is the companion's own rendering surface, not an
-/// application, and never a teleport destination (R-2.6 pins both functions
-/// byte-unchanged).
+/// Any label outside the vocabulary names no window the host mints, is never
+/// read as an application id, and is never a teleport destination (R-2.6 pins
+/// both functions byte-unchanged).
 pub fn is_known_window_label(label: &str) -> bool {
     matches!(label, "main" | "terminal" | "doom")
         || label.starts_with("app-")
@@ -287,8 +284,7 @@ pub fn is_known_window_label(label: &str) -> bool {
 /// True iff `label` is a built-in single-application window (`terminal`, `doom`)
 /// or a non-empty `app-<appId>` / `installed-<id>` label. HOME (`main`) is NOT a
 /// destination — it is refused as [`TeleportRefusalReason::HomeDestination`] — and
-/// neither is the companion overlay's own rendering surface
-/// (`companion-overlay`), the empty string, or any other label.
+/// neither is the empty string nor any other label outside the vocabulary.
 pub fn is_teleport_destination_label(label: &str) -> bool {
     matches!(label, "terminal" | "doom")
         || (label.starts_with("app-") && label.len() > "app-".len())
@@ -345,7 +341,7 @@ pub struct TeleportWindowFacts {
 ///      two distinct faults, never one catch-all;
 ///   4. a minimized window cannot host the companion (`windowMinimized`);
 ///   5. a live, restored window whose application cannot be named — a live
-///      non-destination window (e.g. the overlay) with an empty resolution — is
+///      non-destination window with an empty resolution — is
 ///      `targetNotAddressable`, never a silent guess.
 ///
 /// A single-app destination derives its application from its OWN label (the label is
@@ -559,15 +555,16 @@ mod tests {
     fn a_live_non_destination_window_with_no_named_app_is_target_not_addressable_never_a_guess() {
         // The control for "silently re-binds to the focused window": a live,
         // restored window whose application cannot be named is a TYPED refusal,
-        // never a guess. Reached via a label the host knows but that is NOT a
-        // destination (`companion-overlay`), so the `!exists` arm does not
-        // pre-empt the empty-appId arm.
+        // never a guess. Reached via `app-` — a label the host knows
+        // (`is_known_window_label("app-") == true`) but that names no application
+        // (`app_id_for_label("app-") == None`) and is NOT a destination — so the
+        // `!exists` arm does not pre-empt the empty-appId arm.
         assert_eq!(
-            decide_teleport("companion-overlay", "", LIVE),
+            decide_teleport("app-", "", LIVE),
             Err(TeleportRefusalReason::TargetNotAddressable)
         );
         assert_eq!(
-            decide_teleport("companion-overlay", "   ", LIVE),
+            decide_teleport("app-", "   ", LIVE),
             Err(TeleportRefusalReason::TargetNotAddressable)
         );
         // Home with an empty app id is STILL the home refusal (its own reason).

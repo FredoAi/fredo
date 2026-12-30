@@ -1,8 +1,8 @@
 # companion-overlay-retirement — Functional
 
 Durable functional suite for the **retirement of the superseded #3383 `companion-overlay` window
-class** (Issue #3563). Rows map 1:1 to the QA Plan in `.opencode/tmp/3563/triage.md`
-`## QA Expert` (`Q-1` … `Q-15` + the three copy-contract rows + the three a11y rows), keyed to the
+class** (Issue #3563). Rows map 1:1 to the QA Plan in the posted `## Triage Plan` comment on #3563
+(`## QA Expert`: `Q-1` … `Q-16` + the three copy-contract rows + the three a11y rows), keyed to the
 issue's own acceptance criteria AC1..AC4.
 
 > **Verification policy: `static` — every row.** Every AC of this slice is a prove-a-negative /
@@ -84,11 +84,14 @@ issue's own acceptance criteria AC1..AC4.
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb clippy -ExtraArgs '--,--,-D,warnings'"`.
   - **Expected:** `overlayContentBox`, `overlayAvatarSeat`, `OverlayContentParts` and
     `OverlayPartSize` are gone with their only callers (`overlaySurfaceReport.ts` and the
-    overlay-window branches of `CompanionEntity.tsx`); the away-seat constants
-    (`avatarClearanceFor('overlay')`, `AVATAR_CLEARANCE.overlay`, `REPLY_AVATAR_PLACEMENT_OFFSET`)
-    stay; clippy exits 0 with zero warnings (a dead helper would be a `dead_code` warning).
-  - **FAIL if:** a class helper survives with no production caller, or a retained away-seat constant
-    was deleted, or clippy emits any warning.
+    overlay-window branches of `CompanionEntity.tsx`); the dead `data-reply-box` stamp
+    (`SpeechBubble.tsx:628`, read only by `overlaySurfaceReport.ts`) is gone, while the away-seat
+    constants (`avatarClearanceFor('overlay')`, `AVATAR_CLEARANCE.overlay`,
+    `REPLY_AVATAR_PLACEMENT_OFFSET`) and the shipped `data-composer-box` stamp stay; clippy exits 0
+    with zero warnings (a dead helper would be a `dead_code` warning).
+  - **FAIL if:** a class helper or the dead `data-reply-box` stamp survives with no production
+    caller, or a retained away-seat constant or `data-composer-box` was deleted, or clippy emits any
+    warning.
 
 ## AC2 — no granted command or permission is left without a production caller
 
@@ -97,8 +100,8 @@ issue's own acceptance criteria AC1..AC4.
   `apps/tauri/src-tauri/src/runtime/command_manifest.rs`,
   `apps/tauri/src-tauri/permissions/app/default.toml`,
   `apps/tauri/src-tauri/gen/schemas/acl-manifests.json`, `gen/schemas/windows-schema.json`,
-  `gen/schemas/desktop-schema.json`, `gen/schemas/capabilities.json`; run the command_manifest
-  filter through the wrapper.
+  `gen/schemas/desktop-schema.json`, `gen/schemas/capabilities.json`; run
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,command_manifest'"`.
   - **Expected:** `companion_overlay_ready` appears in NONE of `lib.rs` and `command_manifest.rs`;
     `permissions/app/default.toml` carries no `allow-companion-overlay-ready`; the generated schemas
     contain no `allow-companion-overlay-ready` / `deny-companion-overlay-ready` and
@@ -111,28 +114,41 @@ issue's own acceptance criteria AC1..AC4.
   - **Edge:** the exemption's removal must not weaken the surviving rule — the non-vacuity control
     (removing `allow-subscribe-events` still reddens) stays green.
 
-- [ ] **Q-5 — `capability_guard` drops G-O1..G-O8 and the overlay controls and keeps every
-  shipped-surface assertion with its reddening control.** Run
+- [ ] **Q-5 — `capability_guard` drops only the overlay class's own assertions (G-O1..G-O5, the
+  overlay branch of G-O6, C1..C7, the overlay-class test) and keeps G-O7, G-O8 and every surviving
+  reddening control.** Run
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,capability_guard'"`.
   - **Expected:** exit 0; the run contains NONE of
-    `the_overlay_class_is_exactly_the_committed_third_class` and `control_c1..c8`; it contains ALL of
+    `the_overlay_class_is_exactly_the_committed_third_class` and `control_c1`..`control_c7`; it
+    contains ALL of
     `the_matcher_is_not_vacuous_in_either_direction`,
     `exactly_one_capability_reaches_the_installed_tier`,
     `every_other_capability_matches_no_installed_label`,
     `the_built_in_capability_still_targets_the_whole_built_in_class`,
     `the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening`,
+    `control_c8_an_out_of_class_window_pattern_reddens_g_o6` (RETAINED, re-cut to the built-in-only
+    allowlist), `control_c9_the_installed_tier_widenings_still_redden_g_o8` (RETAINED — G-O8 is the
+    installed-tier assertion, a shipped surface),
     `the_addon_arm_resolves_through_the_addon_root_alone_and_reads_no_record`,
     `a_folder_sourced_apps_window_is_built_at_the_host_route_like_any_installed_one`,
     `the_local_backend_adds_no_command_no_capability_no_permission`,
     `the_local_backend_spawn_is_direct_and_path_free`, `the_csp_is_the_baseline_plus_one_exact_port`,
     `the_host_csp_frames_only_the_fredoapp_origin`,
     `the_capability_id_set_is_the_five_and_the_host_only_set_is_one`,
-    `the_manifest_pin_is_recorded_and_verified`; quote the executed test count.
-  - **FAIL if:** an overlay pin survives, or a shipped-surface assertion or its control was deleted
-    without a replacement, or the run is red.
-  - **Edge:** `SHIPPED_CAPABILITY_FILES` is re-cut 5 → 4 and the `OVERLAY_*` constants, the
+    `the_manifest_pin_is_recorded_and_verified`, PLUS the new replacement absence assertion and its
+    reddening control (ST-2: the shipped capability file set is exactly four files and no capability's
+    `windows`/`webviews` names `companion-overlay` or `overlay-commands`); quote the executed test
+    count.
+  - **FAIL if:** G-O1..G-O5, the overlay branch of G-O6, C1..C7 or
+    `the_overlay_class_is_exactly_the_committed_third_class` survives, OR G-O7 or G-O8 or its control
+    C9 was deleted, OR C8 was deleted instead of re-cut to the built-in-only allowlist, OR the
+    replacement absence assertion or its reddening control is missing, OR the run is red.
+  - **Edge:** `SHIPPED_CAPABILITY_FILES` is re-cut 5 → 4; the `OVERLAY_*` constants
+    (`OVERLAY_WINDOW_PATTERN`, `OVERLAY_PROBE`, `OVERLAY_CAPABILITY_FILE`,
+    `OVERLAY_CAPABILITY_IDENTIFIER`, `OVERLAY_CAPABILITY_PERMISSIONS`), the
     `use crate::infrastructure::companion_overlay::OVERLAY_WINDOW_LABEL` import and the module doc
-    block go with the class.
+    block go with the class; G-O7 (built-in class: `app-commands.json` windows + `["default"]`) and
+    G-O8 (installed tier: ordered 8-entry set + 3-entry `core:event` allowlist) STAY.
 
 - [ ] **Q-6 — The shipped capability permission lists, entry by entry, with each entry's production
   caller (G-593).** Read `capabilities/installed-app-commands.json`, `capabilities/app-commands.json`,
@@ -157,40 +173,60 @@ issue's own acceptance criteria AC1..AC4.
     wrong assertion, or a control was deleted with the overlay class although it protects a shipped
     surface.
 
-- [ ] **Q-13 — The host binding path carries no `companion_overlay` reference and its surviving
-  vocabulary assertions keep a non-vacuous subject.** Read
+- [ ] **Q-13 — The host binding path carries no `companion_overlay` reference; `state.rs` production
+  code carries zero retired tokens and its two absence rows survive byte-identical.** Read
   `apps/tauri/src-tauri/src/applications/companion_binding/commands.rs` and
   `companion_binding/state.rs`; run
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_binding'"`.
   - **Expected:** `commands.rs` neither imports nor calls `companion_overlay` (the `close_overlay`
-    call in `raise_loss` is gone); the C11 test
-    `the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination` is removed with
-    the class; `the_teleport_destination_vocabulary_is_the_set_of_application_windows` survives
-    WITHOUT the retired label in its non-destination list and still answers true for
-    `terminal` / `doom` / `app-wireframe` / `installed-<id>`; the TargetNotAddressable assertion is
-    preserved with a replacement non-destination label; the filter exits 0 with the executed count
-    quoted.
-  - **FAIL if:** `companion_overlay::` still appears in `commands.rs`, or the C11 test survives, or a
-    surviving vocabulary assertion was deleted instead of re-cut, or the run is red.
+    call in `raise_loss` is gone); `state.rs` production code carries ZERO retired tokens (the doc
+    comments `:56-61`, `:271-274`, `:290-291`, `:348` are re-cut; the three vocabulary functions'
+    code is byte-unchanged); the TWO absence rows are RETAINED BYTE-IDENTICAL —
+    `the_teleport_destination_vocabulary_is_the_set_of_application_windows` (`:494-524`, the retired
+    label in its non-destination list `:511`) and C11
+    `the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination` (`:631-655`);
+    the live-fixture test
+    `a_live_non_destination_window_with_no_named_app_is_target_not_addressable_never_a_guess`
+    (`:559-582`) is RE-CUT to the known non-destination label `"app-"` (both fixture calls and the
+    comment; same `TargetNotAddressable` arm); the filter exits 0 with the executed count quoted.
+  - **FAIL if:** `companion_overlay::` still appears in `commands.rs`; or a retired token survives in
+    `state.rs` production code; or either absence row (the vocabulary list `:511` / C11 `:631-655`)
+    was removed or edited; or the TargetNotAddressable test was deleted instead of re-cut to `"app-"`;
+    or the run is red.
+  - **Edge:** the replacement label must reach the SAME `TargetNotAddressable` arm (`"app-"` or
+    `"installed-"`: `is_known_window_label` true, `app_id_for_label` None); the two retained absence
+    rows are the test-only `companion-overlay` tokens Q-8 dispositions.
 
 ## AC3 — docs and tests match the removed surface
 
-- [ ] **Q-8 — Absence search over production code (zero hits).** Write the token file (Harness
-  above), then run per root through the wrapper:
-  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/guard-universe.ps1 -Root <root> -Tokens .opencode/tmp/3563/tokens.txt"`
-  over the five roots `apps/tauri/src-tauri/src`, `apps/ui/src`,
-  `apps/tauri/src-tauri/capabilities`, `apps/tauri/src-tauri/permissions/app`,
-  `apps/tauri/src-tauri/gen/schemas`; run `-SelfTest` once.
-  - **Expected:** `-SelfTest` prints `RESULT: CLEAN (3 controls)` and exits 0; each of the five
-    runs prints `HITS: 0` and `EXITCODE=0` with its `SCANNED:` and `EXCLUDED:` counts quoted; the
-    covered vocabulary is the ten tokens in the Harness block.
-  - **FAIL if:** any root prints `HITS: 1` or more, or a root is missing, or the run exits 2/3.
-  - **Edge:** the generic word `overlay` is NOT a token — `zone-overlay`, the launcher overlay, the
-    away overlay (`surface === 'overlay'`), `overlay.scrim` / `--overlay-bg`,
+- [ ] **Q-8 — Absence search: the three clean roots read `HITS: 0`, and the two mixed roots carry
+  only the named retained test-only hits.** Write the token file (Harness above), run
+  `guard-universe.ps1 -SelfTest` once, then run per root through the wrapper:
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/guard-universe.ps1 -Root <root> -Tokens .opencode/tmp/3563/tokens.txt"`.
+  - **(a) the three CLEAN roots** `apps/tauri/src-tauri/capabilities`,
+    `apps/tauri/src-tauri/permissions/app`, `apps/tauri/src-tauri/gen/schemas`: `HITS: 0` and
+    `EXITCODE=0` each (quote `SCANNED:` and `EXCLUDED:`).
+  - **(b) the two MIXED roots** `apps/tauri/src-tauri/src` and `apps/ui/src`: the same run with
+    `-AllowHits` prints `HITS: 2` for `apps/tauri/src-tauri/src` and `HITS: 2` for `apps/ui/src` (one
+    hit per FILE) and `EXITCODE=0`; PLUS a discriminating listing through
+    `run-exitcode.ps1 -Command "Select-String -Path (Get-ChildItem -Path <root> -Recurse -File).FullName -Pattern 'companion-overlay','companion_overlay','COMPANION_OVERLAY','overlay-commands','companion_overlay_ready','overlaySurfaceReport','CompanionOverlayHost','view=overlay','allow-companion-overlay-ready','isCompanionOverlayWindow'"` that names every matching `file:line` and shows the hit FILE SET is exactly
+    `{applications/companion_binding/state.rs, runtime/capability_guard.rs}` for the Rust root and
+    `{shared/window-system/__tests__/windowIdentity.test.ts, shared/order/__tests__/terminalOrderSurface.test.ts}`
+    for the UI root, with ZERO hits in production code.
+  - **Expected:** `-SelfTest` prints `RESULT: CLEAN (3 controls)` and exits 0; every clean root reads
+    `HITS: 0`; every mixed root reads `HITS: 2` and its listing names only the two retained
+    test-only files; the covered vocabulary is the ten tokens in the Harness block.
+  - **FAIL if:** any clean root prints `HITS: 1` or more; or a mixed root prints `HITS: 3` or more
+    (an extra hit FILE); or the listing names a file outside the four retained test-only files (a
+    production-code hit is a real AC3 defect and is never allowed); or a run exits 2 or 3.
+  - **Edge:** `guard-universe.ps1 -AllowHits` is a SWITCH (reporting mode, not a set) and counts one
+    hit per FILE and prints no filenames — that is why the `Select-String` listing carries the
+    `file:line` evidence. The generic word `overlay` is NOT a token — `zone-overlay`, the launcher
+    overlay, the away overlay (`surface === 'overlay'`), `overlay.scrim` / `--overlay-bg`,
     `REGION_SELECTION_OVERLAY_TESTID`, `regionUnsupported` / `regionUnsupportedReply` are shipped
-    surfaces and must stay. The roots exclude `.opencode/tests/**` and the gitignored build output
-    `permissions/autogenerated/`; `guard-universe.ps1` excludes `.git`, `node_modules`, `target`,
-    `dist`, `.next`.
+    surfaces and must stay. The roots exclude `.opencode/tests/**`, the gitignored build output
+    `permissions/autogenerated/` (pruned by `build.rs`) and `examples/`; `guard-universe.ps1`
+    excludes `.git`, `node_modules`, `target`, `dist`, `.next`.
 
 - [ ] **Q-9 — The durable suites are re-cut and their harness pins hold.** Read the re-cut rows in
   each suite named in the QA section's re-cut table; run
@@ -247,28 +283,61 @@ issue's own acceptance criteria AC1..AC4.
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui exec vitest run src/shared/window-system/__tests__/windowIdentity.test.ts"`.
   - **Expected:** exit 0; `readHostingWebviewId()` / `labelFromSearch` resolve `main`, `terminal`,
     `doom`, `app-<appId>`, `installed-<id>` exactly as before; `isTeleportDestinationLabel` is true
-    for `terminal` / `doom` / `app-<id>` / `installed-<id>` and false for `main` and `''`; no case
-    names `companion-overlay`, `?view=overlay` or `isCompanionOverlayWindow`.
+    for `terminal` / `doom` / `app-<id>` / `installed-<id>` and false for `main`, `''` and
+    `'companion-overlay'`; the `?view=overlay` label-resolution case, the `isCompanionOverlayWindow()`
+    cases and the `COMPANION_OVERLAY_WINDOW_LABEL` import are removed, while the `'companion-overlay'`
+    member of the `isTeleportDestinationLabel` refusal list is RETAINED (a G-469 absence control).
   - **FAIL if:** any shipped label resolves differently, or a shipped pin was deleted, or an
-    overlay-label case survives.
+    overlay-window case survives, or the retained `'companion-overlay'` refusal element was dropped.
 
-- [ ] **Q-12 — Whole-crate test target and the UI suite.** Run
-  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test"`
-  and
+- [ ] **Q-12 — Whole-crate test target, the example target and the UI suite.** Run the gate's own
+  Rust invocation —
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb nextest -ExtraArgs '--profile,live'"`
+  (`cargo nextest run --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --profile live`,
+  `.github/workflows/validate.yml:505`; the wrapper owns `--locked`/`--manifest-path`/`--target-dir`
+  and REFUSES a caller-supplied `--locked` in `-ExtraArgs`) —
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb build -ExtraArgs '--examples'"`,
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui build"` and
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui exec vitest run"`.
-  - **Expected:** both exit 0; quote the executed test counts; the Rust run's test list contains no
-    overlay test name; the UI run's failing set is empty.
-  - **FAIL if:** any test fails, or the build does not compile (a deleted module still referenced),
-    or an overlay test name is still collected.
+  - **Expected:** all four exit 0; quote the nextest summary line (tests run / passed / failed /
+    skipped) and the UI executed test counts; the Rust run's test list contains no overlay test name;
+    the UI failing set is empty.
+  - **FAIL if:** a test in a module the slice touched fails, or the crate/examples do not compile (a
+    deleted module still referenced), or an overlay test name is still collected.
+  - **Attribution (G-687):** a pre-existing red in a module the slice did NOT touch (its diff vs the
+    base `cb9f044c` empty) is disclosed with its base-tree reproduction and is NOT attributed to the
+    slice — e.g. the pre-existing `applications::llm_server::engine` one-process singleton failure
+    (`BackendAlreadyInitialized`, G-282) under `-Verb test`, which is why this row's runner is
+    `-Verb nextest`, not `-Verb test`.
 
 - [ ] **Q-15 — Product-test re-cut set green.** Run the re-cut suites named in the QA section's
   re-cut table (product-test rows) through the wrapper.
-  - **Expected:** every re-cut product test exits 0; the deleted suites
-    (`FredoCompanion.overlayReport.test.tsx`, `replySurfaceLayout.overlayBox.test.ts`,
-    `CompanionComposer.overlayBox.test.tsx`) are gone; the whole-file digest baselines in
-    `terminalOrderSurface.test.ts` for `capabilities/overlay-commands.json` (removed),
-    `command_manifest.rs` and `lib.rs` (re-measured) match.
-  - **FAIL if:** a deleted suite survives, or a digest baseline is stale, or a re-cut suite reddens.
+  - **Expected:** every re-cut product test exits 0; the two deleted suites
+    (`FredoCompanion.overlayReport.test.tsx`, `replySurfaceLayout.overlayBox.test.ts`) are gone, and
+    `CompanionComposer.overlayBox.test.tsx` is KEPT (comment re-cut only); the whole-file digest
+    baselines in `terminalOrderSurface.test.ts` for `capabilities/overlay-commands.json` (entry
+    removed), `command_manifest.rs` and `lib.rs` (re-measured) match; the retained absence rows
+    survive — `terminalOrderSurface.test.ts:1301` (`allow-companion-overlay-ready` absent from the
+    installed tier) and `windowIdentity.test.ts:330` (`companion-overlay` in the
+    `isTeleportDestinationLabel` refusal list).
+  - **FAIL if:** a deleted suite survives, a retained absence row was removed, a digest baseline is
+    stale, or a re-cut suite reddens.
+
+- [ ] **Q-16 — The committed inspector, harness and dev-environment skill match the retired
+  surface.** Run
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/inspect-webview-config.ps1"`
+  and
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -File .opencode/scripts/test-scripts.ps1"`;
+  read `.opencode/skills/dev-environment/SKILL.md`.
+  - **Expected:** the inspector exits 0 and reports the capability set as exactly four files
+    (`CHECK capabilities.expected-files ... PASS`) while PASSing its installed-tier, shell, CSP and
+    bridge checks, with no `overlay-commands.json` in its `-ExpectedCapabilities` default or its doc
+    block; `test-scripts.ps1` exits 0 with the shared-fixture pins (`overlay-evidence.ps1` `-SelfTest`
+    and its closed-action-set / ABI pins; `window-control.ps1`) green and no comment naming the
+    retired class as a shipped thing; the skill names no `companion-overlay` window class, no
+    `overlay-commands` capability file and no `companion_overlay_ready` command.
+  - **FAIL if:** the inspector still expects five files or reports `overlay-commands.json` missing;
+    or a harness pin reddens; or the skill still documents the retired class.
 
 - [ ] **A11Y-FOCUS — focus visibility on the shipped controls the identity-gate edits touch.**
   The judged controls are the launcher `launcher-installed-app-send-over` lever and the companion
