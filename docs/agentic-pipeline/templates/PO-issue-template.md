@@ -138,7 +138,7 @@ Reference the shared **Definition of Done** (tested, reviewed, demo-able, no reg
 - Intake kind (for the dialogue): `user story` — end-user value
 - `business story` — process/stakeholder value
 - `technical story` / `task` — must still state the product "why now", but is not forced into story syntax
-- `spike` — investigation, time-boxed
+- `spike` — investigation, time-boxed; activate the spike run profile at creation with `create-issue --profile spike --spike-type <ux|technical|code>`
 - `bug` — see bug variant
 - `NFR` — non-functional
 

@@ -103,6 +103,14 @@ $ErrorActionPreference = 'Stop'
 #                          re-cut and the playbook edit are ONE commit, so the stamp names that
 #                          immediate predecessor, never itself)
 #   software-architect.md  39298 -> 39522  (+224; measured 39522 - the G-675 pointer sentence; TARGET unchanged)
+# Re-cut pair (#3541 ST-4, the successor of the stamp above): the spike-profile sections added to
+# ui-ux-expert.md and product-owner.md (ST-4) moved both RATCHET rows past their recorded values, so
+# both are re-cut here to their re-measured sizes in the SAME landing as the playbook edits. The
+# three TARGET rows the same round edited (orchestrator.md, software-architect.md, qa-expert.md)
+# were TRIMS inside their ceilings - their ceilings are unchanged.
+#   $MeasuredAt            8a2edb24 -> 3f205da0  (the carrying commit's immediate predecessor)
+#   ui-ux-expert.md        24149 -> 24706  (+557; measured 24706 - spike record authoring)
+#   product-owner.md       17702 -> 18485  (+783; measured 18485 - spike creation + follow-up contract)
 # THE STAMP MOVED IN THE SAME COMMIT AS THE PLAYBOOK EDIT (G-675: the check reads the table and the
 # tree together). ONE rule governs the `$MeasuredAt` stamp (Spec #3613): the stamp names the last
 # commit whose measured files were byte-identical to the table that PRECEDED the landing (the
@@ -120,19 +128,19 @@ $ErrorActionPreference = 'Stop'
 # Re-cut: change the rows the landing moved plus the MeasuredAt stamp, in a diff that names each
 # delta. The trim commit is the stamp and the re-cut is its successor (the ONE rule above).
 # ---------------------------------------------------------------------------
-$MeasuredAt = '8a2edb24cf5438f70fa047f61b9b9fc82aa4ee63'
+$MeasuredAt = '3f205da0fce1ab22c9ef290f176e7a305a07fe2f'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000; Kind = 'target' },
   @{ Name = 'curator.md';            Bytes = 24102; Kind = 'ratchet' },
   @{ Name = 'developer.md';          Bytes = 30000; Kind = 'target' },
   @{ Name = 'machinist.md';          Bytes = 36387; Kind = 'ratchet' },
   @{ Name = 'orchestrator.md';       Bytes = 40000; Kind = 'target' },
-  @{ Name = 'product-owner.md';      Bytes = 17702; Kind = 'ratchet' },
+  @{ Name = 'product-owner.md';      Bytes = 18485; Kind = 'ratchet' },
   @{ Name = 'qa-expert.md';          Bytes = 40000; Kind = 'target' },
   @{ Name = 'software-architect.md'; Bytes = 40000; Kind = 'target' },
   @{ Name = 'tester.md';             Bytes = 40000; Kind = 'target' },
   @{ Name = 'toolsmith.md';          Bytes = 16562; Kind = 'ratchet' },
-  @{ Name = 'ui-ux-expert.md';       Bytes = 24149; Kind = 'ratchet' }
+  @{ Name = 'ui-ux-expert.md';       Bytes = 24706; Kind = 'ratchet' }
 )
 $Excluded = @('references.md')   # the curated STORE: grows each curation pass
 

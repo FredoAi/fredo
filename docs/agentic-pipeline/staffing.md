@@ -64,6 +64,20 @@ The 4-hour SLA is a default. It is measured from the `blocked` label being appli
 
 ---
 
+## Spike staffing (spike run profile)
+
+A spike-profile issue (`create-issue --profile spike --spike-type <ux|technical|code>`) is staffed deterministically by its investigation type, plus one verbatim publisher. No spike role gains a commit or worktree grant: the author roles keep their `.opencode/tmp/**` authorship and no git verb, and the `developer` publisher route already exists.
+
+| Investigation type (`--spike-type`) | Author role | Reviewer role | Publisher |
+|---|---|---|---|
+| `ux` (UX / design / IA / product research) | `ui-ux-expert` | `software-architect` | `developer` |
+| `technical` (technical / feasibility / architecture) | `software-architect` | `ui-ux-expert` | `developer` |
+| `code` (genuinely produces code / config / scripts) | `developer` | `software-architect` | `developer` |
+
+The reviewer is always a role other than the author. The **verbatim publisher** is always `developer`: it copies the author's draft `.opencode/tmp/<N>/spike-record.md` byte-identically to the published path (`research/spikes/<N>-<slug>.md` or `research/spikes/<N>-<slug>/README.md`) and runs only the mechanical gates, adding no research judgement.
+
+---
+
 ## Traceability
 
 Every design decision, change, and test result must be recorded in the issue comments.

@@ -22,6 +22,10 @@ Feature issue (implementation phase), the Implementation Plan (task decompositio
 
 **All GitHub writes go through the state machine except pushing `HEAD:spec/<N>`**: request `create-worktree`/`remove-worktree`, `comment` for the verification comment, and `block` for blockers (including ambiguous plan items). The spec PR is created and merged by the machine's `transition` side-effects — never open or merge PRs yourself.
 
+## Spike record publishing (verbatim publisher capsule)
+
+On a spike-profile issue (`Profile publisher: developer`) a developer capsule publishes the author's research record VERBATIM. Copy `.opencode/tmp/<N>/spike-record.md` byte-identically to the published path `research/spikes/<N>-<slug>.md` (or `research/spikes/<N>-<slug>/README.md`), commit it on `spec/<N>` and push. **Add no prose, no edits and no research judgement** — you run only the mechanical gates (the file exists, is byte-identical to the draft, and the artefact-shape check passes). If the draft is missing or non-conforming, report it back to the Orchestrator; do not research or rewrite the record yourself.
+
 ## Artifacts produced
 - Verified changes pushed to `spec/<N>` (github.md#branch-naming)
 - Per-developer verification comment `## Developer <ST-id> — verification` ([artifacts.md](../artifacts.md#developer-verification-comment))

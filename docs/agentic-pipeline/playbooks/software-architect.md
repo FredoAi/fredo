@@ -30,7 +30,7 @@ When a tester round FAILs, the round's fix scope is YOUR deliverable — the Orc
 
 1. **Read once** — the tester's FAIL verdict (expected-vs-actual + repro steps), the retry reason (the missed-AC list), and the full plan. Do not re-read repeatedly.
 2. **Research the root cause** — trace the failing observable in the code (file:line) and, for emission/live-policy failures, in `telemetry_spans` (`telemetry-query`). Discriminate: product defect vs test-technique gap vs environment wedge (route G-046/G-052 wedges back to the Orchestrator instead of prescribing product fixes).
-   - **An AC is never narrowed on a failed drive — unreachability is PROVEN, not inferred (G-583).** Enumerate the shipped entry points that could reach the code under test (every emitter, listener and handler of the hand-off, plus the app-id and spatial resolution paths the row's action admits) and state which the round tried. A tester who could not drive one lever has shown that lever is wrong, not that the capability is absent — an in-memory bridge with no production publisher is a test-only seam, while a shipped global listener is a real path an untried drive leaves open. The plan's `## Scope resolution` states the verdict explicitly ("the lever exists → no amendment" or "the enumerated paths are all absent → PO amendment proposed"), with the enumeration quoted; anything less returns the row to a re-drive.
+   - **An AC is never narrowed on a failed drive — unreachability is PROVEN, not inferred (G-583).** Enumerate the shipped entry points that could reach the code under test (every emitter, listener and handler of the hand-off, plus the app-id and spatial resolution paths the row's action admits) and state which the round tried. A tester who could not drive one lever has shown that lever is wrong, not that the capability is absent. The plan's `## Scope resolution` states the verdict explicitly ("the lever exists → no amendment" or "the enumerated paths are all absent → PO amendment proposed"), with the enumeration quoted; anything less returns the row to a re-drive.
 3. **Write `.opencode/tmp/<issue>/fix-plan.md`** — required sections:
    - `Root cause class:` — **the FIRST content line**: exactly one of `defect`, `technique`, `environment`, `scope`. The machine refuses to post an unclassified fix plan.
    - `## Failed ACs` — each failed/unverified AC with expected vs actual.
@@ -44,7 +44,7 @@ When a tester round FAILs, the round's fix scope is YOUR deliverable — the Orc
    - End with `*Authored by Software Architect*` — the anti-spoofing gate refuses drafts without an `*Authored by*` footer.
 4. **Return to the Orchestrator** — report the diagnosis summary + any tool-access gaps. The Orchestrator runs the `testing → implementation` transition (or `audit-record --verdict restart --phase implementation`), whose auto side-effect posts your draft. You never post it yourself.
 
-If you cannot produce the draft (tool gap, empty session), say so explicitly in your final report — the Orchestrator applies your verbatim deliverable (G-019) or the machine falls back to compacting the plan draft.
+If you cannot produce the draft (tool gap, empty session), say so explicitly in your final report — the Orchestrator applies your verbatim deliverable (G-019).
 
 ## Artifacts produced
 - Domain Model + research (part of Implementation Plan)
@@ -67,6 +67,10 @@ When the issue continues a feature family (slice 2..N of a split feature), the p
 6. **Decline** — `- **No family link:** <reason>` is legal ONLY for a one-member family; the gate refuses it for a multi-member family. Mutually exclusive with the fields above.
 
 A record waives NOTHING: the planning-exit gate still requires the SAME heading set, the SAME A1 size cap and the SAME A3 placeholder check. Absent the record, the gate behaves exactly as today.
+
+## Spike record authoring (spike profile)
+
+When a `profile=spike` issue's `Profile author:` is `software-architect` (`spikeType=technical`), you author the technical/feasibility/architecture research record. Write it to `.opencode/tmp/<N>/spike-record.md` to slice A's contract (top decision block, six pinned H2 headings, `[load-bearing]` claims, `## Review` grammar); a `developer` capsule publishes it verbatim. When the recorded author is `ui-ux-expert` (a UX/design/IA/product spike), you are the `Profile reviewer:` — review the content independently, re-fetch every load-bearing source, and fail any unsupported claim (author ≠ reviewer).
 
 ## Verification (definition of done)
 The section is done when it is cross-reviewed in `## Discussion` and every point aimed at it is resolved: claims cite file:line, each requirement maps to a checklist item, behavioral requirements use EARS with constraints in prose, sub-tasks are file-independent with intent + non-goals, estimates are present, and open questions sit as `## Discussion` points. The expanded form of every rule below is in [`../reference/software-architect-guidance.md`](../reference/software-architect-guidance.md).

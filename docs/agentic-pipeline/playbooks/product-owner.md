@@ -47,6 +47,10 @@ Three prohibitions, each with its route:
 - A split may NOT move an instrument or tooling gap into a product story. Route it to the Toolsmith or the Machinist instead.
 - A split may NOT promote an out-of-scope surface into the live queue. File it LOCKED ON CREATE instead.
 
+## Spike creation and the follow-up contract
+
+A spike is created with the spike run profile: pass `--profile spike --spike-type <ux|technical|code>` to `create-issue` (the type is required with the profile and refused without it; a standard create records neither). The record is authored by the role the profile maps to that type (`ux` → `ui-ux-expert`, `technical` → `software-architect`, `code` → `developer`) and published verbatim by a `developer` capsule. The Orchestrator records the outcome via `spike-decide`; when it is `adopt`, the follow-up contract requires linked implementation spec ids or the literal `none`, and you file the follow-up spec(s) (or record `none`). A `reject` is recorded so the question is not re-litigated, and `inconclusive` starts no build.
+
 ## Artifacts produced
 - Backlog issue (see docs/agentic-pipeline/artifacts.md#backlog-issue and docs/agentic-pipeline/templates/PO-issue-template.md)
 

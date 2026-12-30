@@ -247,6 +247,39 @@ Failing work goes back through Implementation (Phase 3) and, once pushed again, 
 
 ---
 
+## Run profiles
+
+A run profile selects how an issue is staffed, gated and decided **without** changing the phase model, the event log or the audit gate — one state machine, one traceable record. The **`standard`** profile is the default (an issue records no profile attribute and its context block is unchanged). The **`spike`** profile is a research investigation on that same state machine.
+
+**Activation key.** A spike is created with `create-issue --profile spike --spike-type <ux|technical|code>`: the machine validates the flags before any tracker write and records `profile=spike` and `spikeType=<type>` as attributes on the `create-issue` event. A standard create records neither attribute (its event is unchanged), `--spike-type` is refused without `--profile spike`, and `--profile` outside {`standard`, `spike`} is refused naming the allowed set. The profile resolves from that recorded `create-issue` attribute — never from a label.
+
+**Staffing table (author by investigation type, reviewer by author, publisher).**
+
+| Investigation type (`--spike-type`) | Author role | Reviewer role | Publisher |
+|---|---|---|---|
+| `ux` — UX / design / IA / product research | `ui-ux-expert` | `software-architect` | `developer` |
+| `technical` — technical / feasibility / architecture | `software-architect` | `ui-ux-expert` | `developer` |
+| `code` — genuinely produces code / config / scripts | `developer` | `software-architect` | `developer` |
+
+The reviewer is always a role other than the author (author ≠ reviewer). The author writes the record at `.opencode/tmp/<N>/spike-record.md`; the publisher is always `developer`, which copies that draft VERBATIM to the published path and runs only the mechanical gates — adding no research judgement. No spike role gains a commit or worktree grant: the author roles keep their `.opencode/tmp/**` authorship and no git verb.
+
+**The four gates.** A spike run carries `pre-registration` (planning exit: the plan carries a `### Spike Pre-registration` block with Question, Options, Falsification criteria and Time-box), `artefact-shape` (the record satisfies slice A's pinned headings + top decision block), `independent-content-review` (a role other than the author re-fetches the load-bearing sources and fails any claim the sources do not support), and `decision-record` (a recorded outcome with a rationale, a revisit trigger and a time-box reading).
+
+**Outcome vocabulary and the no-human-gate rule.** The spike's terminal outcome is exactly one of `adopt`, `reject` or `inconclusive`, recorded by the Orchestrator's `spike-decide` with a rationale, a revisit trigger and a time-box reading. There is **no blocking human acknowledgment step** — a decision is recorded, not awaited. A well-argued `reject` is SUCCESS, not FAIL; a recorded `reject` or `inconclusive` starts no build (forward transitions are refused), and `inconclusive` ends the run. An `adopt` outcome carries its linked implementation spec ids or the explicit literal `none` (the follow-up contract), and a time-box-stopped spike records its reading rather than silently extending.
+
+**Mapping to slice A's artefact `Outcome:` token (PO decision, option A).** Slice A's record carries its own closed `Outcome:` vocabulary (`adopted | rejected | inconclusive | no-change`); the spike gate binds ONE mapping and never coerces:
+
+| artefact `Outcome:` (slice A) | spike run outcome |
+|---|---|
+| `adopted` | `adopt` |
+| `rejected` | `reject` |
+| `inconclusive` | `inconclusive` |
+| `no-change` | **REFUSED** by the spike gate, naming the PO route |
+
+An artefact outcome that disagrees with the recorded run outcome is a refusal, never a coercion. `no-change` is refused (never silently translated): the author re-records the artefact as `Outcome: rejected` with run outcome `reject`, or asks the Product Owner — the ONLY route to a fourth run outcome — to amend the vocabulary. A "no change needed" finding is therefore recorded as run outcome `reject` with artefact `Outcome: rejected`.
+
+---
+
 ## Escalation
 
 | Situation | Trigger | Action |

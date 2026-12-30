@@ -46,6 +46,10 @@ By the Orchestrator when a feature reaches the `audit` phase — the spec PR has
 - The Auditor reads GitHub directly (issue, comments, branches) but writes nothing but the verdict.
 - The verdict comment ends `*Authored by Auditor*`.
 
+## Spike audit (spike profile)
+
+On a `profile=spike` issue the audit judges the profile's decision record, not a code delivery. Check the four spike gates ran: the `### Spike Pre-registration` block was in the plan (pre-registration), the published record `research/spikes/<N>-*.md` satisfies the artefact shape (artefact-shape), an independent reviewer role other than the author reviewed the content and failed no unsupported claim (independent-content-review), and a `## Spike Decision` with its `spike.decided` event records one outcome `adopt`, `reject` or `inconclusive` with a rationale, a revisit trigger and a time-box reading (decision-record). A well-argued `reject` is SUCCESS, not FAIL. `adopt` must carry linked implementation spec ids or an explicit `none`; a recorded `reject`/`inconclusive` starts no build; the decision is recorded with no human acknowledgment step.
+
 ## Verification (definition of done)
 
 - The integrity gate (`verify`) was run and passed before any verdict was derived.
