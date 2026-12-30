@@ -12,9 +12,12 @@
 //! ST-4) reached only by the host's own lifecycle hooks (`installed_app_open`,
 //! `installed_app_close`, `installed_app_disable`, `installed_app_remove`,
 //! `installed_app_consent_revoke`, the installed window's `Destroyed` hook, the
-//! `fredoapp` scheme handler and `RunEvent::Exit`). The installed tier's
-//! command surface stays exactly `installed_app_invoke` through
-//! `capabilities/installed-app-commands.json` (byte-identical).
+//! `fredoapp` scheme handler and `RunEvent::Exit`). The `installed-<id>` window
+//! holds the ordered eight-entry named companion-host permission set
+//! (`capabilities/installed-app-commands.json`, shared with the framed
+//! `fredoapp` document; `installed_app_invoke` is one entry of it), everything
+//! outside the named set stays ACL-refused, and this manager adds no command,
+//! no permission and no capability to that set.
 //!
 //! # What a launch is (R-2.1)
 //!

@@ -69,12 +69,17 @@
  *
  * # Why a JS carrier exists at all (disclosed, not hidden)
  *
- * A separate `fredoapp`-origin document is a plain WebView2 document with no
- * bundler, so it cannot import Fredo's TypeScript seam. The host `eval`s this
- * host-authored reporter instead — the ONE child→host result channel that exists
- * for a `default-src 'none'` document with no `core:*` grant.
+ * The framed third-party document at the `fredoapp` origin is a plain WebView2
+ * document with no bundler, so it cannot load Fredo's TypeScript seam. The host
+ * `eval`s this host-authored reporter into the `installed-<id>` host-bundle
+ * document instead, and since Spec #3564 the host relay
+ * (`window.__FREDO_HOST_RELAY__`) posts it to the framed document — the ONE
+ * frame→host result channel that exists for a `default-src 'none'` document,
+ * which shares the window's named companion-host permission set (including the
+ * three `core:event` grants) while everything outside that set stays
+ * ACL-refused.
  *
- * No framework, no bundled Tauri API, no network fetch primitive and no XHR: the
+ * No framework, no bundled Tauri API, no network primitive and no XHR: the
  * only transports are the shared projector and the same-origin image load.
  * Best-effort by construction: a failure here is a missing snapshot the host
  * surfaces as a typed timeout, never a crash.

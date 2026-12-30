@@ -24,8 +24,11 @@
 //! package cannot declare itself development (or released) and no fixture
 //! generator can emit one. The command is granted to the **built-in** window class
 //! exactly as `installed_app_install` already is
-//! (`permissions/app/default.toml`), so an `installed-<id>` document cannot reach
-//! it — its one capability grants only `allow-installed-app-invoke`. And the mode
+//! (`permissions/app/default.toml`), so an `installed-<id>` window cannot reach
+//! it — the window holds the ordered eight-entry named companion-host permission
+//! set (`capabilities/installed-app-commands.json`, shared with the framed
+//! `fredoapp` document), and this command is not in that named set, so it stays
+//! ACL-refused. And the mode
 //! never enters the authority path: `read_authority_grants` reads only the
 //! canonical manifest and the consent file, so a development build has exactly the
 //! reach of the same archive installed normally.

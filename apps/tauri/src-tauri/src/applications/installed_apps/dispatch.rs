@@ -1,11 +1,14 @@
-//! Spec #3146 — the installed tier's dispatcher: ONE command, one table, one
-//! identity source.
+//! Spec #3146 — the installed tier's dispatcher: one dispatch handler, one
+//! table, one identity source.
 //!
-//! [`installed_app_invoke`] is the ONLY command an `installed-<id>` window can
-//! reach (`capabilities/installed-app-commands.json` grants exactly
-//! `allow-installed-app-invoke`, and `runtime::capability_guard` pins that this
-//! is the one capability matching the installed label family). Every other
-//! registered command stays ACL-refused to that window.
+//! The `installed-<id>` window is a Fredo-bundle host route framing the
+//! third-party document at its `fredoapp` URL, and it holds the ordered
+//! eight-entry named companion-host permission set
+//! (`capabilities/installed-app-commands.json`, the one capability matching the
+//! installed label family, pinned by `runtime::capability_guard`), which the
+//! framed document shares. Every command outside that named set stays
+//! ACL-refused; [`installed_app_invoke`] is one entry of the set and the one
+//! dispatch handler for the declared action surface.
 //!
 //! # How a call is decided (per call — nothing is cached)
 //!
@@ -575,7 +578,8 @@ fn installed_app_ids(root: &Path) -> Vec<String> {
     ids
 }
 
-/// The installed tier's ONE command.
+/// One entry of the installed window's named companion-host permission set —
+/// the dispatch handler for the declared action surface.
 ///
 /// The caller's identity is the IPC webview's own window label — `webview` is a
 /// [`tauri::Webview`] command argument (`CommandArg for Webview`), never a field

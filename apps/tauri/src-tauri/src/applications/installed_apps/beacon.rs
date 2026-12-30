@@ -2,13 +2,18 @@
 //!
 //! # The problem this module solves
 //!
-//! An installed application renders in a **separate `fredoapp://` webview** the
-//! host does not own and the main webview cannot read. The companion still needs
-//! that app's component snapshot on every turn, and the ONE host→child script
-//! channel is `Webview::eval` (fire-and-forget — `theme_push.rs`), which has **no
-//! return path**. A host-owned reply *command* is forbidden: the installed tier's
-//! ACL surface is pinned to exactly one command (`allow-installed-app-invoke`,
-//! `runtime/capability_guard.rs`).
+//! An installed application renders as the **framed third-party `fredoapp`
+//! document** inside the `installed-<id>` window (a Fredo-bundle host route
+//! framing that document at its `fredoapp` URL), which the main webview cannot
+//! read. The companion still needs that app's component snapshot on every turn,
+//! and the ONE host→frame script channel is `Webview::eval` (fire-and-forget —
+//! `theme_push.rs`), landed in the host-bundle document, which has **no return
+//! path**. A host-owned reply *command* is not added to the ordered eight-entry
+//! named companion-host permission set the window holds
+//! (`capabilities/installed-app-commands.json`, which the framed document
+//! shares; everything outside that named set stays ACL-refused —
+//! `runtime/capability_guard.rs`). Since Spec #3564 the eval lands in the host
+//! bundle document and relays to the frame (`window.__FREDO_HOST_RELAY__`).
 //!
 //! The missing **child→host result channel is not a command** — it is the host's
 //! **own `fredoapp` scheme handler**. The host `eval`s a reporter statement (built
@@ -58,9 +63,12 @@
 //!
 //! # ONE payload kind: the agent snapshot (Spec #3345 ST-4; #3350 ST-6)
 //!
-//! The uplink carries exactly ONE body: an installed document's **agent snapshot**
-//! (`{ appId, components: [{ref, component, label, value, actions}] }`), the
-//! reach half of the #3289 contract for a webview that runs no Fredo bundle.
+//! The uplink carries exactly ONE body: the framed third-party `fredoapp`
+//! document's **agent snapshot** (`{ appId, components: [{ref, component,
+//! label, value, actions}] }`), the reach half of the #3289 contract for the
+//! framed document, which is third-party code and carries none of Fredo's
+//! bundle — the `installed-<id>` window that frames it loads Fredo's own bundle
+//! at the host route.
 //!
 //! * [`ingest`] classifies a decoded body as an agent snapshot — the ONLY kind.
 //!   Any other shape (including the retired `{ nodes, truncated }` outline body)

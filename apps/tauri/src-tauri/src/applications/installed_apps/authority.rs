@@ -6,13 +6,19 @@
 //!
 //! Tauri's IPC authority gate is turned on by `build.rs` registering an
 //! application manifest, so **no command reaches a window unless a capability
-//! grants it** (`runtime::command_manifest`). The installed tier therefore gets
-//! exactly ONE command (`dispatch::installed_app_invoke`) through exactly one
-//! capability (`capabilities/installed-app-commands.json`,
-//! `windows: ["installed-*"]`, `permissions: ["allow-installed-app-invoke"]`,
-//! no `core:*` — pinned by `runtime::capability_guard`). Everything else — which
-//! action, which data — is decided *inside* that one handler, from the IPC
-//! webview's own window label.
+//! grants it** (`runtime::command_manifest`). The `installed-<id>` window is a
+//! Fredo-bundle host route framing the third-party document at its `fredoapp`
+//! URL, and it holds the ordered eight-entry named companion-host permission set
+//! (`capabilities/installed-app-commands.json`, `windows: ["installed-*"]`:
+//! `core:event:allow-listen`, `core:event:allow-unlisten`,
+//! `core:event:allow-emit`, `allow-companion-binding-get`,
+//! `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+//! `allow-llm-chat-with-status`, `allow-installed-app-invoke` — pinned by
+//! `runtime::capability_guard`), which the framed document shares; everything
+//! outside that named set stays ACL-refused. The dispatch handler
+//! (`dispatch::installed_app_invoke`) is one entry of the set, and everything
+//! else — which action, which data — is decided *inside* that handler, from the
+//! IPC webview's own window label.
 //!
 //! # Why the window label is the identity
 //!
