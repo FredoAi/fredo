@@ -54,6 +54,7 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
         "land-machine-pr" => land_machine_pr::run(a)?,
         "sync-spec-branch" => sync_spec_branch::run(a)?,
         "align-root" => align_root::run(a)?,
+        "spike-decide" => spike_decide::run(a)?,
         other => anyhow::bail!("unknown action: {}", other),
     }
     Ok(())

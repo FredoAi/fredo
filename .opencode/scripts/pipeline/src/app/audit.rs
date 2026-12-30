@@ -162,6 +162,19 @@ pub(crate) fn audit_record_flow(a: &ActionArgs) -> anyhow::Result<()> {
         for n in &vnotes {
             println!("NOTE: {}", n);
         }
+        // Spike run profile (#3541 R-4 / AC4): a success verdict on a spike-profile
+        // issue ALSO requires the spike gate — the same artefact contract as the
+        // testing exit (the record shape, the independent content review, the outcome
+        // agreement). A standard-profile success verdict is unchanged.
+        if recorded_profile(issue).0 == "spike" {
+            let (gate_ok, gate_reason) = spike_gate(issue);
+            if !gate_ok {
+                let msg = format!("cannot record success: {}", gate_reason);
+                append_event(issue, "audit-record", &a.actor, "audit", "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+        }
     }
     // `phase` is derived from --phase for the Audit Verdict comment / event
     // message — it is the RECORDED restart target (the phase the post-audit
