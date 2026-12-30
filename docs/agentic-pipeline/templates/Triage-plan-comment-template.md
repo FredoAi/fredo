@@ -13,12 +13,15 @@
 
 **How a plan is actually produced (unchanged):**
 
-- The **Orchestrator** drafts `.opencode/tmp/<issue>/triage-plan.md` after the triage cluster
-  converges, filling the sections the template declares.
+- At the `planning → implementation` transition the **machine** assembles
+  `.opencode/tmp/<issue>/triage-plan.md` from the A2A working file
+  (`.opencode/tmp/<issue>/triage.md`), replacing the template's `##` sections with the authored
+  ones; `update-plan` remains available for an edge/repair edit.
 - The `planning → implementation` transition posts that draft as `## Triage Plan` on the feature
   issue and consumes the draft (it is never re-posted).
-- The posted comment is the durable record: the size readers and the planning-exit census read
-  **it**, not this directory.
+- The posted comment is the durable record for the **size reader**, which reads **it**; the
+  planning-exit census and the planning-exit guard read the A2A working file
+  `.opencode/tmp/<issue>/triage.md`, not this directory.
 
 The section content, the Triage Census rule, the cap check and the calibration duty ("record BOTH
 totals, each under its own marker, never one restated in the other's place") are documented once, in

@@ -1,6 +1,6 @@
 # Tests Runs Comment Template
 
-> Drafted by the **Tester** as `.opencode/tmp/<issue>/tests-runs.md`, auto-posted by the testing → audit transition (or via `post-comments`). The verification gate reads `## Tests Runs` for the verdict + `telemetry_spans` evidence. This is the only verdict path — the `--prefix Evidence` alias was removed.
+> Drafted by the **Tester** as `.opencode/tmp/<issue>/tests-runs.md`, auto-posted by any transition leaving `testing` — `testing → audit` on PASS, `testing → implementation` on a rework re-entry — or via `post-comments`. The verification gate reads `## Tests Runs` for the verdict + `telemetry_spans` evidence. This is the only verdict path — the `--prefix Evidence` alias was removed.
 
 <!-- V1 — the verdict `Verdict:` line MUST be present ("Verdict: **PASS**" / "Verdict: **FAIL**"). -->
 <!-- The machine prepends and round-stamps the `## Tests Runs` heading, and the verdict reader

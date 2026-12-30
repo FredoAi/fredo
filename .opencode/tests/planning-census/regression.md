@@ -75,6 +75,24 @@
       prints the template (non-empty). **FAILS IF:** one of the three is edited (scope creep into
       docs that never declared the order) or the control reads empty (a failed instrument).
 
+- [ ] **R-9 (spec #3544 — the template header stays `gen_ai`-free, the scaffold trigger stays
+      mechanical, and the contract bullets stay true).** Read
+      `docs/agentic-pipeline/templates/triage-plan-template.md` at the served tip: the header (line 1
+      through the line before the first `---`, lines 1-10) carries ZERO `gen_ai` tokens and zero
+      restatement literals; the trigger blockquote in the `## Software Architect` scaffold (lines
+      15-22) names a scope-testable token (`apps/opencode-plugin/` or `gen_ai.`) and the home in
+      UNBACKTICKED prose (docs/ENGINEERING_RULES.md) and restates no rule; the four
+      `Machine-parsing contract` bullets (lines 6-9) each match a surface that exists; the
+      `planning → implementation` transition is named (no `triage` phase). **Reading:** functional.md
+      F-20 (header + scaffold + whole-template restatement = zero), F-22 (block shape + per-bullet
+      surface check) and F-23 (the home still states the rule at `docs/ENGINEERING_RULES.md:49`);
+      F-24's diff set keeps the two corrected sibling templates in place. **FAILS IF:** a `gen_ai`
+      token or a restatement returns to the header (it is copied verbatim into every assembled plan
+      by `seed_triage_plan_body`), the trigger stops naming a scope-testable token (the conditional
+      can no longer fire either way), the home is spelled as a backticked docs path inside
+      `## Software Architect` (`check-ui-surface-declared.ps1:119` populates `$docPaths` and `:140`
+      reddens a plan that edits no product doc), or a contract bullet drifts from its cited surface.
+
 ## Overlapping suites to run alongside
 
 - `.opencode/tests/a11y-row-discipline/` — the census's a11y child and the 3-section fixtures R-3
