@@ -36,7 +36,7 @@ Research is **input**, never the deliverable — you research to answer a questi
 
 ## 3. Cite what you rely on
 
-When your work depends on an external doc, spec, or reference, **name it** in your output (URL or `references.md` entry). An uncited dependency is an unverifiable one — the human cannot audit where a rule came from. This applies to research, plans, test expectations, and guardrail reasoning.
+When your work depends on an external doc, spec, or reference, **name it** in your output (URL or `references.md` entry) — naming the source is the starting point, not the whole citation bar. The bar every load-bearing claim must meet is owned by the [source-trust standard](source-trust-standard.md) (`docs/agentic-pipeline/source-trust-standard.md`): it fixes the source classes, the evidence-ledger entry a load-bearing claim owes, and what a reviewer refuses. This applies to research, plans, test expectations, and guardrail reasoning.
 
 ---
 
