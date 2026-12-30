@@ -377,6 +377,12 @@ The long form of the receipt rules the playbook states in one line each.
   leg must also prove the toolchain REBUILT it: require the compile marker in the build output, fail
   on an up-to-date/no-op marker, and take one immediate second build of the same restored tree
   reading up-to-date as the control that proves the marker discriminates.
+- **A harness run killed mid-flight leaves the mutation pin's subject mutated (routed, Machinist).**
+  The validation harness's own mutation controls restore their subject only on completion, so a run
+  cut short by a shell timeout or a hard kill leaves the mutated file in the tree and the NEXT run
+  reads the collateral reds as a regression. After any interrupted harness run, check the tree for
+  an uncommitted change to the mutation control's subject and restore it before reading a count;
+  a contaminated re-run is withdrawn, never quoted as a reading about the slice.
 - **An instrument that fails to LOAD is a harness finding, not a failed pin (G-574).** A file that
   does not parse executes nothing, so the pin count it produces is not a reading about any row.
 - **A differential across source arms isolates each arm's BUILD ARTIFACT (G-581).** A repository that

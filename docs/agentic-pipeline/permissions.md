@@ -395,8 +395,8 @@ consumers + `check-source-trust.ps1`):
 - `launch-artifact-probe.ps1` — launches a live artifact probe; the launcher boundary.
 - `new-synthetic-pe.ps1` — writes a synthetic PE DLL for the payload gates' negative legs; a write, for a release scenario.
 
-Four `.psm1` modules live beside these scripts (`fredo-cdp`, `gate-artifact-negative`,
-`detach-process`, `pg-credential`) — they are *dependencies* of granted scripts (e.g.
+Five `.psm1` modules live beside these scripts (`fredo-cdp`, `gate-artifact-negative`,
+`detach-process`, `pg-credential`, `pe-imports`) — they are *dependencies* of granted scripts (e.g.
 `run-exitcode.ps1` imports `detach-process.psm1`), not invocation surfaces, so they are neither
 granted nor listed as exclusions; and `telemetry-query.ps1` sits under
 `.opencode/skills/telemetry-query/`, outside the `*.ps1` population — but it is **not ungranted**: it is
