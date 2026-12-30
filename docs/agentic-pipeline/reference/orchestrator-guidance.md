@@ -666,6 +666,13 @@ workstreams by the attention you can hold: a start that cannot reach its exit le
 throughput, and a dropped report — not a contended lock — is the failure mode the second overlap
 actually produced.
 
+**The concurrency operating point (operator directive, 2026-11-27).** The pipeline runs **one planning lane and one implementation lane** — there is no third lane.
+A **three-lane trial** was tried and retired: the recorded failure mode for extra workstreams is **dropped reports**, not corrupted resource state, and two lanes is the chosen operating point.
+At most **3 concurrent orchestrators** run at once, and the limit is **attention** rather than capacity: extra streams add inventory, not throughput, and a workstream whose report nobody reads is a lost report.
+This operating point operates **within the root lease rule above (G-506)** and does not alter it.
+**Increasing parallelism or WIP is a deferred operator decision** — the constraint is the operator's **human gate, not capacity** — so this document records the operating point and does not raise it.
+The point was recorded by an **operator directive dated 2026-11-27** at the operating point, so a later reader can **re-decide** it rather than read it as timeless.
+
 **Two reassuring non-contensions, recorded so they are not mistaken for hazards.** The wake compile
 every planner and developer must run uses its own cache, not the repo build tree. And a triage's entry
 leg is a single untracked-file write, so it is overlap-safe from its first action.
