@@ -225,6 +225,21 @@ excluded and hit counts plus the exit: an abandoned scan and a complete zero-hit
 nothing, so "not measured" must never become "not present". A suppression row reads the trace the
 suppression leaves; "nothing happened" is satisfied equally by a hang and by a silent refusal.
 
+**Whole-artifact byte guards (G-621, G-512).** A row over files the slice edits names the
+committed guard that freezes those files WHOLE, not only a guard that spells the changed value:
+a whole-file digest table, a whole-output baseline or a frozen snapshot moves when the bytes
+move. Read the plan's landing set against the guard tree and give every such guard its own row —
+the pin's file, which entries move, which must stay byte-identical, and the suite that owns the
+pin as the receipt on the PR head. A prose-only sweep reddens the same tables, and its covering
+suite is the one that owns the pin (a UI contract test's digest table belongs to the UI test
+leg, not the crate suites). The plan's "no pin covers these files" sentence is accepted only as
+the output of an executed enumeration over the landing paths. Worked case (#3565 round 1):
+twenty-one edited prose files included four frozen by a six-entry whole-file digest table in a
+UI contract test; the QA plan carried no row for it, the UI leg failed alone, and round 2 re-cut
+the four moved entries using the table's own digest normalisation and passed. A re-cut row names
+that normalisation (line-ending folding, hash over UTF-8) and reads the measured value from the
+same instrument rather than transcribing a digest.
+
 **Against the requirement, not only the sub-task (G-374).** Cross-check each row's expected
 observable against the REQUIREMENT it maps to as well as the sub-task that satisfies it: a row that
 adds a claim the requirement does not carry — an accepted degradation recorded as a no-op while the

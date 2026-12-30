@@ -144,7 +144,9 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   snapshot vocabulary, and run the covering suite — the leg owned by the other package is exactly
   the one a touched-pin selection omits (#3465 ST-1/ST-2). Re-cut the frozen digest deliberately in
   the same commit (quote old and new, state the product-neutrality argument); never weaken or
-  delete the guard.
+  delete the guard. A comment- or prose-only edit moves the bytes too, so sweep the landing set
+  first and re-cut a moved entry with the guard's own normalisation (its own digest helper, never a
+  hand-computed hex).
 - **G-666 (a doc-driven generated artifact is a required co-change).** When you edit the source
   document of a checked-in generator (for example the notices document that feeds the credits
   generator), run the generator in the same commit and commit its output — never hand-edit the
@@ -172,7 +174,9 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   wrapper's inner `-Command` text is tested by the same chain rules, so spell it WITHOUT the call
   operator: a bare `powershell -NoProfile -File .opencode/scripts/<gate>.ps1` runs, while `& '<path>'`
   is refused whole by the `*&*` rule however it is quoted. A brief's copy-paste block carries the
-  operator-free form (measured this round on every gate brief; #3612).
+  operator-free form (measured this round on every gate brief; #3612). `cargo-isolated.ps1` takes
+  the same bare `-File` grant and appends `--locked` itself, refusing it in `-ExtraArgs` — pass
+  only the extras that follow the `--` separator (its header shows the clippy and test spellings).
 - **G-677 (a wave-boundary red that belongs to the sequencing).** A wave whose tip holds definitions
   no production code reaches cannot be green: the tree emits a build diagnostic, and the validation
   harness folds build diagnostics into the stream it parses, so the whole run reddens and the reported
