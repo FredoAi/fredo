@@ -34,8 +34,9 @@ most verdicts:
 Expanded re-derivation, when a row is not obvious:
 
 - **Locate the claim.** Write the AC's observable as a sentence with a verb the evidence can
-  satisfy ("the installed tier resolves exactly one command"), not as a noun phrase ("command
-  surface"). A claim phrased as a noun can be satisfied by a mention.
+  satisfy ("the installed tier window reaches only its ordered named companion-host permission
+  set"), not as a noun phrase ("command surface"). A claim phrased as a noun can be satisfied by
+  a mention.
 - **Name the class.** Structural (a census, a source scan, a conformance test), behavioural
   (a drive that would fail if the capability were absent), or narrowed (a judgement no
   instrument in this pipeline can produce). Credit each only at its class.
