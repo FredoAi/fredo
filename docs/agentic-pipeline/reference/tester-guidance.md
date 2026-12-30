@@ -19,6 +19,14 @@ driven.
 - **`live`** is reserved for a runtime behaviour a user can observe. Its evidence carries a real
   `telemetry_spans` query/result or a live webview receipt; a static-only PASS is a false PASS and
   the gate rejects it.
+- **A research record is checked mechanically before you verify it.** A row over a spike record or
+  another research artefact is judged against the source-trust standard
+  (`docs/agentic-pipeline/source-trust-standard.md`); the linter is the offline reading of its
+  citation and shape half, and it names each defect it finds:
+  `powershell -NoProfile -File .opencode/scripts/check-source-trust.ps1 -File <record.md>` (the
+  bare `-File` spelling runs the same check). The flags, report lines, exit codes and closed
+  violation-code set are the `source-trust-lint` skill
+  (`.opencode/skills/source-trust-lint/SKILL.md`).
 - **A `static` row this PR's own diff cannot discriminate** is recorded with the plan's literal
   disclosure `logic-verified, no discriminating run`: quote the post-change logic that carries the
   property, state why the leg is unproducible by the change, and neither upgrade it to a bare PASS

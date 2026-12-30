@@ -19,6 +19,15 @@ After any multi-file edit, `git status` from inside the worktree is the check: a
 with non-empty root diff means every edit landed in the wrong tree, and re-applying them is cheaper
 than discovering it at push time.
 
+**Publishing a spike record.** On a spike-profile issue you are the publisher, so the linter run is
+the one mechanical gate you own before the draft leaves your worktree:
+`powershell -NoProfile -File .opencode/scripts/check-source-trust.ps1 -File <record.md>` (the bare
+`-File` spelling runs the same check). When it reports violations, send the draft back to the
+Orchestrator rather than editing it — a publisher adds no research judgement. The linter enforces
+the source-trust standard (`docs/agentic-pipeline/source-trust-standard.md`); read the
+`source-trust-lint` skill (`.opencode/skills/source-trust-lint/SKILL.md`) for its flags, report
+format, exit codes and violation codes.
+
 ## Verification (definition of done)
 
 A receipt table worth copying into your verification comment:

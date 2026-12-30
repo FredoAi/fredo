@@ -217,3 +217,26 @@ both readings in its two labelled examples — `## Labelled example — refused`
 The review outcome is recorded in the record's `## Review` section: the reviewer
 role, the review date, and the per-source re-fetch result (pass or fail per
 `C-<n>`).
+
+## Mechanical check
+
+`.opencode/scripts/check-source-trust.ps1` is the mechanical check of this
+standard: it reads one record and reports every violation by code, file and
+line. Run it with either invocation spelling:
+
+- `powershell -File .opencode/scripts/check-source-trust.ps1 -File <record.md>`
+- `powershell -NoProfile -File .opencode/scripts/check-source-trust.ps1 -File <record.md>`
+
+The skill `source-trust-lint` (`.opencode/skills/source-trust-lint/SKILL.md`)
+carries the linter's contract — the flags, the report format, the exit codes and
+the closed set of violation codes. The codes are single-sourced there and are
+not restated in this standard. The script's `-SelfTest` drives the two fixtures:
+the worked example `docs/agentic-pipeline/source-trust-worked-example.md` is the
+conforming fixture (zero violations), and
+`research/spikes/3469-settings-design-direction.md` is the seeded-defect
+demonstration (a non-zero report that names each violation).
+
+The check is offline and bounded by default: it opens no socket and skips link
+resolution. Link resolution is opt-in through `-ResolveLinks`, and bounded by
+`-MaxLinks` (default `20`) and `-TimeoutSecs` (default `5`); a link it cannot
+verify is reported as a gap and the run fails closed.
