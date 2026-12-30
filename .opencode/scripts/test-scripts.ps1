@@ -23916,6 +23916,1021 @@ Test-Script "family-inheritance P7 family-pass (two members, ONE G-id, ONE comme
   }
 }
 
+# ==============================================================================
+# Spike run profile (#3541) - the `spike-profile` harness pin family.
+#
+# PIN COUNT (declared, QA-28): 17 pins (P1..P17). Fork-tip harness Total 547 +
+# 17 = 564. Every pin's subject line carries the `spike-profile` prefix (QA-28
+# quotes them by that prefix), and every pin carries its own two-world legs: a
+# positive leg that must be ADMITTED and a real negative leg that must redden
+# (G-576/G-520) - a pin that cannot fail is not evidence.
+#
+# The family proves the spike RUN PROFILE the machine ships on the same state
+# machine (ST-1/ST-2): the `create-issue --profile/--spike-type` activation key
+# and its refusal ladder (minting nothing), the six spike-only context lines and
+# raw keys against the standard-profile control, staffing by investigation type,
+# the planning-exit pre-registration arm, the spike gate (artefact shape,
+# independent content review, outcome agreement, the `no-change` PO-route
+# refusal) at all three wired points, the `spike-decide` decision action (happy
+# path, refusal-ladder order, follow-up contract, time-box reading), the
+# non-adopt forward-transition block, the done-close decision requirement, and
+# the expert permission arrays (no git verb, no new allow rule).
+#
+# FIXTURES: each pin seeds its own mock issues in the harness store and sweeps
+# them in its own `finally`; a planted artefact under `research/spikes/` is
+# removed (or restored) in the same `finally`, so `git status --short` shows no
+# leftover fixture artefact after the run (QA-28).
+# ==============================================================================
+
+# Append ONE event line to a fixture issue's record log (the machine's own
+# `recorded_profile` / `recorded_spike_decision` readers read these lines).
+function Add-SpikeEvent {
+  param(
+    [int]$IssueNum,
+    [string]$EventName,
+    [string]$Phase = "backlog",
+    [string]$Outcome = "success",
+    [string]$Actor = "orchestrator",
+    [hashtable]$Attributes = @{}
+  )
+  $eid = "spike-$IssueNum-" + [Guid]::NewGuid().ToString("N")
+  $line = New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId $eid -EventName $EventName -IssueId "$IssueNum" -Phase $Phase -Outcome $Outcome -Actor $Actor -Attributes $Attributes -Message $EventName
+  [System.IO.File]::AppendAllText((Mock-IssueLog $IssueNum), ($line + "`n"), [System.Text.UTF8Encoding]::new($false))
+}
+
+# Seed a SPIKE-PROFILE fixture: a mock issue at $Phase whose record log carries a
+# `create-issue` event with the attributes `profile=spike` and `spikeType=<type>`
+# (the machine resolves the profile from that event, never from a label).
+function Add-SpikeFixture {
+  param(
+    [string]$SpikeType = "ux",
+    [string]$Phase = "backlog",
+    [string]$Title = "temp: spike fixture"
+  )
+  $url = Mock-IssueCreate $Title "spike-profile fixture body" "" $Phase
+  $m = [regex]::Match("$url", "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse the spike fixture issue from: $url" }
+  $n = [int]$m.Groups[1].Value
+  Add-SpikeEvent -IssueNum $n -EventName "create-issue" -Phase $Phase -Actor "product-owner" -Attributes @{ profile = "spike"; spikeType = $SpikeType }
+  return $n
+}
+
+# Seed a STANDARD-PROFILE fixture (no `profile` attribute on any create event) -
+# the paired control every spike-context / spike-gate pin measures against.
+function Add-SpikeStandardFixture {
+  param([string]$Phase = "backlog", [string]$Title = "temp: spike standard fixture")
+  $url = Mock-IssueCreate $Title "standard-profile fixture body" "" $Phase
+  $m = [regex]::Match("$url", "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse the standard fixture issue from: $url" }
+  return [int]$m.Groups[1].Value
+}
+
+# Create a spike-profile issue through the REAL `create-issue --profile spike
+# --spike-type <t>` (the activation key the QA rows name), returning its number.
+function New-SpikeIssueViaCreate {
+  param([string]$SpikeType = "ux", [string]$Title = "temp: spike create fixture")
+  $draft = Join-Path $env:TEMP ("fredo-spike-create-" + [Guid]::NewGuid().ToString("N") + ".md")
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  try {
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", $Title, "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "spike", "--spike-type", $SpikeType)
+    if (-not $r.Out.Contains("CREATED:")) { throw "the spike create-issue failed: $($r.Out)" }
+    $m = [regex]::Match($r.Out, "issues/(\d+)")
+    if (-not $m.Success) { throw "could not parse the created spike issue: $($r.Out)" }
+    return [int]$m.Groups[1].Value
+  } finally {
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# Parse ONE issue's event log into the objects whose event_name is $EventName.
+function Get-SpikeEvents {
+  param([int]$IssueNum, [string]$EventName)
+  $out = @()
+  $log = Mock-IssueLog $IssueNum
+  if (-not (Test-Path -LiteralPath $log)) { return $out }
+  foreach ($l in [System.IO.File]::ReadAllLines($log)) {
+    $t = $l.Trim()
+    if (-not $t.StartsWith("{")) { continue }
+    $e = $null
+    try { $e = $t | ConvertFrom-Json } catch { continue }
+    if ($e -and $e.event_name -eq $EventName) { $out += $e }
+  }
+  return $out
+}
+
+# Plant a spike artefact under `research/spikes/` (the repo-root path the spike
+# gate reads). Returns the path so the caller sweeps it in its `finally`.
+function Set-SpikeArtefact {
+  param([int]$IssueNum, [string]$Content, [string]$Slug = "fixture")
+  $dir = "research/spikes"
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $path = Join-Path $dir "$IssueNum-$Slug.md"
+  [System.IO.File]::WriteAllText($path, $Content, [System.Text.UTF8Encoding]::new($false))
+  return $path
+}
+
+# A CONFORMING spike record (slice A's shape): the four-line top decision block
+# after the H1, the six pinned H2 headings in order, an `Outcome:` token, an
+# independent reviewer role, one `[load-bearing]` claim supported in the ledger
+# `supports` cell and passed in `## Review`, one context-only claim (no ledger
+# row needed), and a non-empty `## Decision`. Each parameter is the single-defect
+# mutation lever the gate negatives drive.
+function New-SpikeRecord {
+  param(
+    [string]$OutcomeToken = "adopted",
+    [string]$ReviewRole = "software-architect",
+    [string]$ReviewRows = "- C-1: pass",
+    [string]$SupportsCell = "C-1",
+    [string]$FindingsLines = "- **C-1** evidence [load-bearing] the fixture claim is supported`n- **C-2** context the context-only claim needs no ledger row",
+    [string]$DecisionBody = "Adopt the fixture; revisit on 2027-06-30."
+  )
+  $lines = @(
+    "# Spike fixture record",
+    "",
+    "- **Question:** does the fixture hold?",
+    "- **Outcome:** $OutcomeToken",
+    "- **Date:** 2026-12-30",
+    "- **Evidence ledger:** see the ledger table",
+    "",
+    "## Question",
+    "",
+    "Does the fixture hold?",
+    "",
+    "## Method",
+    "",
+    "Read the fixture.",
+    "",
+    "## Evidence ledger",
+    "",
+    "| claim | source | accessed | excerpt | supports |",
+    "|-------|--------|----------|---------|----------|",
+    "| C-1 | source-a | 2026-12-30 | excerpt a | $SupportsCell |",
+    "",
+    "## Findings",
+    "",
+    $FindingsLines,
+    "",
+    "## Decision",
+    "",
+    $DecisionBody,
+    "",
+    "## Review",
+    "",
+    "Reviewed independently by $ReviewRole.",
+    "",
+    $ReviewRows,
+    ""
+  )
+  return ($lines -join "`n")
+}
+
+# A converged A2A plan file for a spike-planning fixture, with an OPTIONAL
+# `### Spike Pre-registration` block (inside `## Software Architect`). Every
+# required heading is present, effort 3 SP (<= the A1 cap 15), no A3 placeholder.
+function New-SpikePlan {
+  param([int]$IssueNum, [string]$PreregBlock = "")
+  $lines = @(
+    "# Implementation Plan #$IssueNum - spike-profile fixture",
+    "",
+    "## Software Architect",
+    "",
+    "### Domain Model (file:line)",
+    "scratch",
+    "",
+    "### Requirements",
+    "scratch",
+    "",
+    "### Sub-issue Decomposition + Effort Estimates",
+    "",
+    "- [ ] Sub-task 1: fixture widget"
+  )
+  if (-not [string]::IsNullOrEmpty($PreregBlock)) {
+    $lines += @("", "### Spike Pre-registration", $PreregBlock)
+  }
+  $lines += @(
+    "",
+    "## UI/UX Expert",
+    "",
+    "### Design Assets (or N/A)",
+    "N/A",
+    "",
+    "## QA Expert",
+    "",
+    "### QA Plan",
+    "",
+    "| REQ | Test case | Expected | Edge cases |",
+    "|-----|-----------|----------|------------|",
+    "| R-1 | widget | pass | none |",
+    "",
+    "## Summary",
+    "goal",
+    "",
+    "## Staffing Plan",
+    "- **Effort:** 3 story points",
+    "",
+    "## Deployment Notes",
+    "none",
+    "",
+    "## Risks & Mitigations",
+    "none",
+    "",
+    "## Discussion",
+    "",
+    "## Convergence: agreed",
+    ""
+  )
+  return ($lines -join "`n")
+}
+
+function Set-SpikePlan {
+  param([int]$IssueNum, [string]$PreregBlock = "")
+  $dir = ".opencode/tmp/$IssueNum"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllText("$dir/triage.md", (New-SpikePlan $IssueNum $PreregBlock), [System.Text.UTF8Encoding]::new($false))
+  return $dir
+}
+
+# Drive `spike-decide` as the orchestrator (the action's actor gate).
+function Invoke-SpikeDecide {
+  param([int]$IssueNum, [string[]]$ExtraArgs)
+  $all = @("--issue", "$IssueNum", "--agent", "orchestrator", "--action", "spike-decide") + $ExtraArgs
+  return Invoke-MachineUtf8 $all
+}
+
+function Get-SpikeAdoptArgs {
+  return @("--outcome", "adopt", "--rationale", "fixture rationale", "--revisit-trigger", "revisit on 2027-06-30", "--time-box-reading", "0.5h of 2h box", "--follow-up", "none")
+}
+
+Test-Script "spike-profile P1 create-issue --profile/--spike-type: accept + refusal ladder (mint nothing)" {
+  $draft = Join-Path $env:TEMP ("fredo-spike-p1-" + [Guid]::NewGuid().ToString("N") + ".md")
+  [System.IO.File]::WriteAllText($draft, (Get-MockIntakeBody), [System.Text.UTF8Encoding]::new($false))
+  $nums = @()
+  try {
+    $before = Get-MockAllocator
+    # (a) --profile outside the allowed pair, naming the allowed set.
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike bad profile", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "research", "--spike-type", "ux")
+    if (-not $r.Out.Contains("invalid --profile: research (allowed: standard, spike)")) { throw "P1(a): expected the invalid --profile refusal naming the allowed set, got: $($r.Out)" }
+    if ($r.Out.Contains("CREATED:")) { throw "P1(a): a refused create minted an issue: $($r.Out)" }
+    # (b) --profile spike without --spike-type, naming the allowed types.
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike no type", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "spike")
+    if (-not $r.Out.Contains("create-issue --profile spike requires --spike-type (allowed: code, technical, ux)")) { throw "P1(b): expected the missing --spike-type refusal naming the allowed types, got: $($r.Out)" }
+    if ($r.Out.Contains("CREATED:")) { throw "P1(b): a refused create minted an issue: $($r.Out)" }
+    # (c) --spike-type without --profile spike (the profile defaults to standard).
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike type only", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--spike-type", "ux")
+    if (-not $r.Out.Contains("create-issue --spike-type is only valid with a non-standard profile (--spike-type ux supplied with --profile standard)")) { throw "P1(c): expected the --spike-type-without-profile refusal, got: $($r.Out)" }
+    if ($r.Out.Contains("CREATED:")) { throw "P1(c): a refused create minted an issue: $($r.Out)" }
+    # (c2) an explicit --profile standard + --spike-type is refused the same way.
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike standard type", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "standard", "--spike-type", "ux")
+    if (-not $r.Out.Contains("supplied with --profile standard")) { throw "P1(c2): expected the explicit-standard refusal, got: $($r.Out)" }
+    # (d) --spike-type outside the allowed set.
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike bad type", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "spike", "--spike-type", "design")
+    if (-not $r.Out.Contains("invalid --spike-type: design (allowed: code, technical, ux)")) { throw "P1(d): expected the invalid --spike-type refusal naming the allowed set, got: $($r.Out)" }
+    if ($r.Out.Contains("CREATED:")) { throw "P1(d): a refused create minted an issue: $($r.Out)" }
+    # (e) ORDER: the profile is validated BEFORE the issue type.
+    $r = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike order", "--body-file", $draft, "--issue-type", "Epic", "--area", "pipeline", "--profile", "research", "--spike-type", "ux")
+    if (-not $r.Out.Contains("invalid --profile: research")) { throw "P1(e): the profile must be validated before the issue type, got: $($r.Out)" }
+    if ($r.Out.Contains("invalid --issue-type")) { throw "P1(e): the issue-type refusal must not pre-empt the profile refusal, got: $($r.Out)" }
+    $after = Get-MockAllocator
+    if ($before -ne $after) { throw "P1: a refused create advanced the mock allocator ($before -> $after)" }
+
+    # POSITIVE: a spike create mints and records profile=spike + spikeType=ux.
+    $ok = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike positive", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline", "--profile", "spike", "--spike-type", "ux")
+    if (-not $ok.Out.Contains("CREATED:")) { throw "P1: the spike create must mint, got: $($ok.Out)" }
+    $m = [regex]::Match($ok.Out, "issues/(\d+)")
+    if (-not $m.Success) { throw "P1: could not parse the created spike issue: $($ok.Out)" }
+    $spikeNum = [int]$m.Groups[1].Value
+    $nums += $spikeNum
+    $ce = @(Get-SpikeEvents -IssueNum $spikeNum -EventName "create-issue")
+    if ($ce.Count -ne 1) { throw "P1: expected ONE create-issue event on #$spikeNum, got $($ce.Count)" }
+    if ($ce[0].attributes.profile -ne "spike") { throw "P1: the create-issue event must record profile=spike, got: $($ce[0].attributes | ConvertTo-Json -Compress)" }
+    if ($ce[0].attributes.spikeType -ne "ux") { throw "P1: the create-issue event must record spikeType=ux, got: $($ce[0].attributes | ConvertTo-Json -Compress)" }
+
+    # CONTROL: a standard create records NEITHER attribute (its event stays unchanged).
+    $std = Invoke-MachineUtf8 @("--agent", "product-owner", "--action", "create-issue", "--title", "temp: spike standard control", "--body-file", $draft, "--issue-type", "Feature", "--area", "pipeline")
+    if (-not $std.Out.Contains("CREATED:")) { throw "P1: the standard create must mint, got: $($std.Out)" }
+    $ms = [regex]::Match($std.Out, "issues/(\d+)")
+    if (-not $ms.Success) { throw "P1: could not parse the created standard issue: $($std.Out)" }
+    $stdNum = [int]$ms.Groups[1].Value
+    $nums += $stdNum
+    $sce = @(Get-SpikeEvents -IssueNum $stdNum -EventName "create-issue")
+    if ($sce.Count -ne 1) { throw "P1: expected ONE create-issue event on #$stdNum, got $($sce.Count)" }
+    $attrNames = @($sce[0].attributes.PSObject.Properties.Name)
+    if ($attrNames -contains "profile") { throw "P1: a standard create must record NO profile attribute, got: $($attrNames -join ',')" }
+    if ($attrNames -contains "spikeType") { throw "P1: a standard create must record NO spikeType attribute, got: $($attrNames -join ',')" }
+    return "P1: four refusals + order named (allocator unmoved); spike create records profile=spike + spikeType=ux; standard create records neither"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P2 context: six Profile lines after Phase owner + raw keys; standard fixture has none" {
+  $nums = @()
+  try {
+    $sn = New-SpikeIssueViaCreate -SpikeType "ux" -Title "temp: spike context fixture"
+    $nums += $sn
+    $tn = Add-SpikeStandardFixture -Title "temp: spike context standard control"
+    $nums += $tn
+
+    # --- human block: six lines immediately after `Phase owner:`, in order ---
+    $h = Invoke-MachineUtf8 @("--issue", "$sn", "--agent", "tester")
+    if ($h.Out.Contains("ERROR:")) { throw "P2: the context read failed on #$sn : $($h.Out)" }
+    $lines = @($h.Out -split "`r?`n")
+    $ownerIdx = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i].TrimStart().StartsWith("Phase owner:")) { $ownerIdx = $i; break }
+    }
+    if ($ownerIdx -lt 0) { throw "P2: no Phase owner line in the spike context block: $($h.Out)" }
+    $expect = @(
+      @{ Label = "Profile:"; Value = "spike" },
+      @{ Label = "Profile author:"; Value = "ui-ux-expert" },
+      @{ Label = "Profile reviewer:"; Value = "software-architect" },
+      @{ Label = "Profile publisher:"; Value = "developer" },
+      @{ Label = "Profile gates:"; Value = "pre-registration, artefact-shape, independent-content-review, decision-record" },
+      @{ Label = "Profile outcomes:"; Value = "adopt, reject, inconclusive" }
+    )
+    for ($k = 0; $k -lt $expect.Count; $k++) {
+      $idx = $ownerIdx + 1 + $k
+      if ($idx -ge $lines.Count) { throw "P2: the spike context block ended before Profile line $($k + 1)" }
+      $got = [regex]::Replace($lines[$idx].Trim(), "\s+", " ")
+      $want = [regex]::Replace(($expect[$k].Label + " " + $expect[$k].Value), "\s+", " ")
+      if ($got -ne $want) { throw "P2: context line $($k + 1) after Phase owner must be '$want', got '$($lines[$idx])'" }
+    }
+    $after = $lines[$ownerIdx + 7].Trim()
+    if (-not $after.StartsWith("Triggering event:")) { throw "P2: the six Profile lines must sit immediately after Phase owner (the next line is '$after')" }
+
+    # --- raw JSON: the six keys on the spike fixture ---
+    $raw = Invoke-MachineUtf8 @("--issue", "$sn", "--agent", "tester", "--raw")
+    $j = $raw.Out | ConvertFrom-Json
+    if ($j.profile -ne "spike") { throw "P2: raw profile must be spike, got: $($j.profile)" }
+    if ($j.profile_author -ne "ui-ux-expert") { throw "P2: raw profile_author must be ui-ux-expert, got: $($j.profile_author)" }
+    if ($j.profile_reviewer -ne "software-architect") { throw "P2: raw profile_reviewer must be software-architect, got: $($j.profile_reviewer)" }
+    if ($j.profile_publisher -ne "developer") { throw "P2: raw profile_publisher must be developer, got: $($j.profile_publisher)" }
+    if ((@($j.profile_gates) -join ", ") -ne "pre-registration, artefact-shape, independent-content-review, decision-record") { throw "P2: raw profile_gates must be the four gate names in order, got: $(@($j.profile_gates) -join ', ')" }
+    if ((@($j.profile_outcomes) -join ", ") -ne "adopt, reject, inconclusive") { throw "P2: raw profile_outcomes must be the three outcomes in order, got: $(@($j.profile_outcomes) -join ', ')" }
+
+    # --- CONTROL: the standard-profile fixture prints NONE of them ---
+    $hs = Invoke-MachineUtf8 @("--issue", "$tn", "--agent", "tester")
+    foreach ($l in @($hs.Out -split "`r?`n")) {
+      if ($l.TrimStart().StartsWith("Profile")) { throw "P2: the standard fixture must print NO Profile line, got: $l" }
+    }
+    $raws = Invoke-MachineUtf8 @("--issue", "$tn", "--agent", "tester", "--raw")
+    $js = $raws.Out | ConvertFrom-Json
+    $stdKeys = @($js.PSObject.Properties.Name)
+    foreach ($k in @("profile", "profile_author", "profile_reviewer", "profile_publisher", "profile_gates", "profile_outcomes")) {
+      if ($stdKeys -contains $k) { throw "P2: the standard fixture must carry NO '$k' raw key, keys: $($stdKeys -join ',')" }
+    }
+    return "P2: spike fixture prints the six Profile lines in order right after Phase owner + the six raw keys; the standard fixture prints none of them"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P3 staffing by spikeType: author/reviewer/publisher mapping (ux/technical/code)" {
+  $nums = @()
+  try {
+    $cases = @(
+      @{ Type = "ux"; Author = "ui-ux-expert"; Reviewer = "software-architect" },
+      @{ Type = "technical"; Author = "software-architect"; Reviewer = "ui-ux-expert" },
+      @{ Type = "code"; Author = "developer"; Reviewer = "software-architect" }
+    )
+    foreach ($c in $cases) {
+      $n = New-SpikeIssueViaCreate -SpikeType $c.Type -Title ("temp: spike mapping " + $c.Type)
+      $nums += $n
+      $ctx = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "tester")
+      $author = ([regex]::Match($ctx.Out, "(?m)^Profile author:\s+(\S+)")).Groups[1].Value
+      $reviewer = ([regex]::Match($ctx.Out, "(?m)^Profile reviewer:\s+(\S+)")).Groups[1].Value
+      $publisher = ([regex]::Match($ctx.Out, "(?m)^Profile publisher:\s+(\S+)")).Groups[1].Value
+      if ($author -ne $c.Author) { throw "P3: spikeType $($c.Type) must map to author $($c.Author), got '$author'" }
+      if ($reviewer -ne $c.Reviewer) { throw "P3: spikeType $($c.Type) must map to reviewer $($c.Reviewer), got '$reviewer'" }
+      if ($publisher -ne "developer") { throw "P3: spikeType $($c.Type) must map to publisher developer, got '$publisher'" }
+    }
+    # CONTROL: the standard fixture prints no author line at all.
+    $tn = Add-SpikeStandardFixture -Title "temp: spike mapping standard control"
+    $nums += $tn
+    $std = Invoke-MachineUtf8 @("--issue", "$tn", "--agent", "tester")
+    if ($std.Out -match "(?m)^Profile author:") { throw "P3: the standard fixture must print no Profile author line: $($std.Out)" }
+    return "P3: ux -> ui-ux-expert/software-architect; technical -> software-architect/ui-ux-expert; code -> developer/software-architect; publisher developer on every spike; the standard fixture prints no author line"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P4 planning exit: Spike Pre-registration arm (missing block/label refused, present admitted, non-spike untouched)" {
+  $nums = @()
+  $dirs = @()
+  try {
+    # (a) a spike plan WITHOUT the block is refused naming the block.
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "planning"
+    $nums += $n
+    $dirs += (Set-SpikePlan $n "")
+    $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if (-not $r.Out.Contains('must carry a `### Spike Pre-registration` block')) { throw "P4(a): expected the missing-block refusal naming the block, got: $($r.Out)" }
+    if ($r.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(a): a spike plan without the block must NOT assemble, got: $($r.Out)" }
+
+    # (b) the block present but ONE label missing is refused naming the label.
+    $dirs += (Set-SpikePlan $n "- **Question:** q`n- **Options:** a, b`n- **Time-box:** 2h")
+    $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if (-not $r.Out.Contains("missing label(s): - **Falsification criteria:**")) { throw "P4(b): expected the missing-label refusal naming Falsification criteria, got: $($r.Out)" }
+    if ($r.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(b): a block missing a label must NOT assemble, got: $($r.Out)" }
+
+    # (c) the block with all four labels is ADMITTED.
+    $dirs += (Set-SpikePlan $n "- **Question:** q`n- **Options:** a, b`n- **Falsification criteria:** c`n- **Time-box:** 2h")
+    $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P4(c): the pre-registration block with its four labels must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(c): expected the plan assembly line, got: $($r.Out)" }
+
+    # (d) CONTROL: a NON-spike plan carrying no block is untouched.
+    $std = Add-SpikeStandardFixture -Phase "planning" -Title "temp: spike prereg standard control"
+    $nums += $std
+    $dirs += (Set-SpikePlan $std "")
+    $rs = Invoke-MachineUtf8 @("--issue", "$std", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($rs.Out.Contains("BLOCKED:")) { throw "P4(d): a non-spike plan must pass the planning exit untouched, got: $($rs.Out)" }
+    if (-not $rs.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P4(d): expected the plan assembly line on the standard control, got: $($rs.Out)" }
+    return "P4: missing block + missing label refused naming them; block with four labels ADMITTED; a non-spike plan with no block passes untouched"
+  } finally {
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) {
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$n") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P5 spike gate POSITIVE: conforming artefact admitted at the testing exit, audit-record success and spike-decide adopt" {
+  $nums = @()
+  $arts = @()
+  $dirs = @()
+  try {
+    # --- (1) spike-decide --outcome adopt on a conforming artefact ---
+    $n1 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n1
+    $arts += (Set-SpikeArtefact -IssueNum $n1 -Content (New-SpikeRecord))
+    $d = Invoke-SpikeDecide $n1 (Get-SpikeAdoptArgs)
+    if ($d.Out.Contains("BLOCKED:")) { throw "P5(1): a conforming artefact must be ADMITTED at spike-decide adopt, got: $($d.Out)" }
+    if (-not $d.Out.Contains("SPIKE DECIDED: #$n1 outcome=adopt")) { throw "P5(1): expected the SPIKE DECIDED line, got: $($d.Out)" }
+
+    # --- (2) the testing exit (transition --to-phase audit) ---
+    $n2 = Add-SpikeFixture -SpikeType "ux" -Phase "testing"
+    $nums += $n2
+    $arts += (Set-SpikeArtefact -IssueNum $n2 -Content (New-SpikeRecord))
+    $d2 = ".opencode/tmp/$n2"
+    New-Item -ItemType Directory -Path $d2 -Force | Out-Null
+    $dirs += $d2
+    [System.IO.File]::WriteAllText("$d2/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    $pc = Invoke-MachineUtf8 @("--issue", "$n2", "--agent", "tester", "--action", "post-comments")
+    if ($pc.Out.Contains("BLOCKED:")) { throw "P5(2): seeding the Tests Runs comment failed: $($pc.Out)" }
+    $null = Invoke-MachineUtf8 @("--action", "mock-gh", "--ghargs", "pr create --base main --head spec/$n2 --title t --body b")
+    $t = Invoke-MachineUtf8 @("--issue", "$n2", "--agent", "orchestrator", "--action", "transition", "--to-phase", "audit")
+    if ($t.Out.Contains("BLOCKED:")) { throw "P5(2): a conforming artefact must be ADMITTED at the testing exit, got: $($t.Out)" }
+    if (-not $t.Out.Contains("TRANSITIONED")) { throw "P5(2): expected TRANSITIONED at the testing exit, got: $($t.Out)" }
+
+    # --- (3) audit-record --verdict success (a technical fixture: review names ui-ux-expert) ---
+    $n3 = Add-SpikeFixture -SpikeType "technical" -Phase "audit"
+    $nums += $n3
+    $arts += (Set-SpikeArtefact -IssueNum $n3 -Content (New-SpikeRecord -ReviewRole "ui-ux-expert"))
+    $d3 = ".opencode/tmp/$n3"
+    New-Item -ItemType Directory -Path $d3 -Force | Out-Null
+    $dirs += $d3
+    [System.IO.File]::WriteAllText("$d3/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    $pc3 = Invoke-MachineUtf8 @("--issue", "$n3", "--agent", "tester", "--action", "post-comments")
+    if ($pc3.Out.Contains("BLOCKED:")) { throw "P5(3): seeding the Tests Runs comment failed: $($pc3.Out)" }
+    $a = Invoke-MachineUtf8 @("--issue", "$n3", "--agent", "auditor", "--action", "audit-record", "--verdict", "success")
+    if ($a.Out.Contains("BLOCKED:")) { throw "P5(3): a conforming artefact must be ADMITTED at audit-record success, got: $($a.Out)" }
+    if (-not $a.Out.Contains("AUDIT PASS -> POST-AUDIT")) { throw "P5(3): expected the audit pass line, got: $($a.Out)" }
+    return "P5: a conforming artefact is ADMITTED at all three wired points (testing exit TRANSITIONED, audit-record success AUDIT PASS, spike-decide adopt SPIKE DECIDED)"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P6 spike gate: reviewer = author role refused, no role refused; the mapped reviewer admitted" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    # (a) the review names the recorded author role (ui-ux-expert) -> refused naming it.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRole "ui-ux-expert"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('names the recorded author role `ui-ux-expert`')) { throw "P6(a): expected the reviewer=author refusal naming ui-ux-expert, got: $($r.Out)" }
+    if (@(Mock-IssueComments $n).Count -ne 0) { throw "P6(a): a refused decision must post NO comment" }
+    if (@(Get-SpikeEvents -IssueNum $n -EventName "spike.decided").Count -ne 0) { throw "P6(a): a refused decision must append NO spike.decided event" }
+    # (b) the review names NO role from the known role set -> refused naming the set.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRole "the maintainer"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains("names no reviewer role from the known role set")) { throw "P6(b): expected the no-role refusal, got: $($r.Out)" }
+    # (c) POSITIVE (round trip): the mapped reviewer software-architect is ADMITTED.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRole "software-architect"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if ($r.Out.Contains("BLOCKED:")) { throw "P6(c): the mapped reviewer must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P6(c): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    return "P6: author-role review refused naming ui-ux-expert; no-role review refused naming the role set; the mapped reviewer software-architect is ADMITTED"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P7 spike gate: a Review fail row refused naming the claim id" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    # (a) a fail row -> refused naming the claim id.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRows "- C-1: fail - the source does not support the claim"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('carries a `- C-1: fail` row')) { throw "P7(a): expected the fail-row refusal naming C-1, got: $($r.Out)" }
+    if (@(Get-SpikeEvents -IssueNum $n -EventName "spike.decided").Count -ne 0) { throw "P7(a): a refused decision must append NO spike.decided event" }
+    # (b) a fail row WINS even beside a pass row for the same id.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRows "- C-1: pass`n- C-1: fail - contradiction"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('carries a `- C-1: fail` row')) { throw "P7(b): a fail row must win beside a pass row for the same id, got: $($r.Out)" }
+    # (c) POSITIVE (round trip): the pass-only record is ADMITTED.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRows "- C-1: pass"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if ($r.Out.Contains("BLOCKED:")) { throw "P7(c): the pass-only record must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P7(c): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    return "P7: a Review fail row refused naming C-1 (a fail row wins beside a pass row); the pass-only record is ADMITTED"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P8 spike gate: load-bearing claim without ledger support / pass row refused; context-only needs no row" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    # (a) a [load-bearing] claim absent from every ledger `supports` cell -> refused naming C-1.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -SupportsCell "none"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('the `[load-bearing]` claim `C-1` in `## Findings` appears in no `supports` cell')) { throw "P8(a): expected the unsupported-claim refusal naming C-1, got: $($r.Out)" }
+    # (b) supported in the ledger but NO pass row in `## Review` -> refused naming C-1.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRows ""))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('has no `- C-1: pass` row in `## Review`')) { throw "P8(b): expected the missing-pass-row refusal naming C-1, got: $($r.Out)" }
+    # (c) a ledger `supports` cell naming a claim that is NOT [load-bearing] -> refused naming it.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -SupportsCell "C-9"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('the `## Evidence ledger` `supports` cell names `C-9`, which is not a `[load-bearing]` claim')) { throw "P8(c): expected the non-load-bearing supports refusal naming C-9, got: $($r.Out)" }
+    # (d) POSITIVE (the context-only control): C-2 is context-only (no [load-bearing] tag) and
+    # carries NO ledger row - the conforming record is ADMITTED.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if ($r.Out.Contains("BLOCKED:")) { throw "P8(d): a context-only claim must need NO ledger row (the conforming record is ADMITTED), got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P8(d): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    return "P8: orphan load-bearing claim refused naming C-1; missing pass row refused naming C-1; non-load-bearing supports cell refused naming C-9; the context-only claim needs no ledger row"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P9 spike gate: heading missing/reordered, top-block line missing, empty Decision refused" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    $base = New-SpikeRecord
+
+    # (a) a missing pinned H2 heading -> refused naming it.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content ($base.Replace("## Method", "## Methodx")))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('the pinned H2 heading `## Method` is missing')) { throw "P9(a): expected the missing-heading refusal naming ## Method, got: $($r.Out)" }
+    if (@(Get-SpikeEvents -IssueNum $n -EventName "spike.decided").Count -ne 0) { throw "P9(a): a refused decision must append NO spike.decided event" }
+
+    # (b) two pinned headings out of order -> refused naming the out-of-order heading.
+    $swapped = $base.Replace("## Method", "## Method-TMP").Replace("## Evidence ledger", "## Method").Replace("## Method-TMP", "## Evidence ledger")
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content $swapped)
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('the pinned H2 heading `## Evidence ledger` is out of order')) { throw "P9(b): expected the out-of-order refusal naming ## Evidence ledger, got: $($r.Out)" }
+
+    # (c) a missing top-decision-block line -> refused naming the line.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content ($base.Replace("- **Date:** 2026-12-30`n", "")))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('- **Date:**') -or -not $r.Out.Contains("is missing or out of order")) { throw "P9(c): expected the top-block refusal naming - **Date:**, got: $($r.Out)" }
+
+    # (d) an empty `## Decision` -> refused.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content ($base.Replace("Adopt the fixture; revisit on 2027-06-30.", "")))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('the `## Decision` section is empty')) { throw "P9(d): expected the empty-Decision refusal, got: $($r.Out)" }
+
+    # (e) POSITIVE (round trip): the unmutated record is ADMITTED.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content $base)
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if ($r.Out.Contains("BLOCKED:")) { throw "P9(e): the conforming record must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P9(e): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    return "P9: missing heading, reordered headings, missing top-block line and empty Decision each refused naming the offender; the conforming record is ADMITTED"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P10 spike gate: zero candidates and two candidates refused naming pattern/candidates" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+
+    # (a) ZERO candidates -> refused naming the expected pattern.
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains("no artefact found for #$n")) { throw "P10(a): expected the zero-candidate refusal naming #$n, got: $($r.Out)" }
+    if (-not $r.Out.Contains("expected exactly one")) { throw "P10(a): the refusal must name the expected artefact pattern, got: $($r.Out)" }
+
+    # (b) TWO candidates -> refused naming both candidates.
+    $p1 = Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord) -Slug "fixture"
+    $p2 = Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord) -Slug "second"
+    $arts += $p1
+    $arts += $p2
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains("2 candidate artefacts found for #$n")) { throw "P10(b): expected the two-candidate refusal naming 2 candidates, got: $($r.Out)" }
+    if (-not $r.Out.Contains("$n-fixture.md") -or -not $r.Out.Contains("$n-second.md")) { throw "P10(b): the refusal must name BOTH candidates, got: $($r.Out)" }
+    Remove-Item -LiteralPath $p1 -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $p2 -Force -ErrorAction SilentlyContinue
+
+    # (c) POSITIVE: the DIRECTORY README form is a candidate and is ADMITTED; an artefact
+    # for a DIFFERENT issue number is not a candidate; `research/spikes/README.md` is never one.
+    $other = Set-SpikeArtefact -IssueNum ($n + 50000) -Content (New-SpikeRecord) -Slug "other"
+    $arts += $other
+    $dirPath = Join-Path "research/spikes" "$n-dir"
+    New-Item -ItemType Directory -Path $dirPath -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dirPath "README.md"), (New-SpikeRecord), [System.Text.UTF8Encoding]::new($false))
+    $arts += $dirPath
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if ($r.Out.Contains("BLOCKED:")) { throw "P10(c): the directory README form must be ADMITTED with a foreign-issue artefact present, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P10(c): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    return "P10: zero candidates refused naming the pattern; two candidates refused naming both; the directory README form admitted beside a foreign-issue artefact and the top-level README.md"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P11 spike gate: Outcome no-change refused naming the PO route; outcome disagreement refused naming both tokens" {
+  $nums = @()
+  $arts = @()
+  try {
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+
+    # (a) `Outcome: no-change` is REFUSED naming the PO route and never translated.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -OutcomeToken "no-change"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('carries `Outcome: no-change`, which is refused')) { throw "P11(a): expected the no-change refusal, got: $($r.Out)" }
+    if (-not $r.Out.Contains("the Product Owner is the only route to a fourth run outcome")) { throw "P11(a): the no-change refusal must NAME the PO route, got: $($r.Out)" }
+    if (-not $r.Out.Contains('Re-record the artefact as `Outcome: rejected`')) { throw "P11(a): the refusal must offer the re-record as rejected, got: $($r.Out)" }
+    if (@(Mock-IssueComments $n).Count -ne 0) { throw "P11(a): a refused no-change artefact must write NOTHING" }
+    if (@(Get-SpikeEvents -IssueNum $n -EventName "spike.decided").Count -ne 0) { throw "P11(a): a refused no-change artefact must append NO spike.decided event" }
+
+    # (b) artefact outcome disagreeing with the run outcome -> refused naming both tokens.
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -OutcomeToken "rejected"))
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('`Outcome: rejected`') -or -not $r.Out.Contains('maps to run outcome `reject`')) { throw "P11(b): the disagreement refusal must name the artefact token and its mapping, got: $($r.Out)" }
+    if (-not $r.Out.Contains('the recorded spike decision outcome is `adopt`')) { throw "P11(b): the disagreement refusal must name the run outcome token, got: $($r.Out)" }
+
+    # (c) POSITIVE (agreement): `Outcome: rejected` with --outcome reject is ADMITTED.
+    $r = Invoke-SpikeDecide $n @("--outcome", "reject", "--rationale", "fixture reject", "--revisit-trigger", "revisit on 2027-06-30", "--time-box-reading", "0.5h of 2h box")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P11(c): an agreeing rejected artefact must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=reject")) { throw "P11(c): expected the SPIKE DECIDED line for reject, got: $($r.Out)" }
+    return "P11: no-change refused naming the PO route (nothing written); disagreement refused naming both tokens; an agreeing rejected artefact with reject is ADMITTED"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P12 spike-decide happy path: Spike Decision comment + spike.decided attrs, no human step; refusal ladder order" {
+  $nums = @()
+  $arts = @()
+  try {
+    # --- HAPPY PATH: one invocation records the comment + ONE event, no human step ---
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord))
+    $args = @("--outcome", "adopt", "--rationale", "the fixture rationale", "--revisit-trigger", "revisit when the fixture changes", "--time-box-reading", "1.5h of 4h box", "--follow-up", "none")
+    $r = Invoke-SpikeDecide $n $args
+    if ($r.Out.Contains("BLOCKED:")) { throw "P12: the happy path must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=adopt")) { throw "P12: expected the SPIKE DECIDED line, got: $($r.Out)" }
+    $cmts = @(Mock-IssueComments $n)
+    if ($cmts.Count -ne 1) { throw "P12: expected exactly ONE comment (the Spike Decision), got $($cmts.Count)" }
+    $cmt = $cmts[0]
+    foreach ($needle in @("## Spike Decision", "- **Outcome:** adopt", "- **Rationale:** the fixture rationale", "- **Revisit trigger:** revisit when the fixture changes", "- **Time-box reading:** 1.5h of 4h box", "- **Follow-up:** none", "*Authored by Orchestrator*")) {
+      if (-not $cmt.Contains($needle)) { throw "P12: the Spike Decision comment is missing '$needle', got: $cmt" }
+    }
+    $ev = @(Get-SpikeEvents -IssueNum $n -EventName "spike.decided")
+    if ($ev.Count -ne 1) { throw "P12: expected exactly ONE spike.decided event, got $($ev.Count)" }
+    if ($ev[0].outcome -ne "success") { throw "P12: the spike.decided event outcome token must be success, got: $($ev[0].outcome)" }
+    if ($ev[0].attributes.outcome -ne "adopt") { throw "P12: spike.decided attribute outcome must be adopt, got: $($ev[0].attributes.outcome)" }
+    if ($ev[0].attributes.revisitTrigger -ne "revisit when the fixture changes") { throw "P12: spike.decided attribute revisitTrigger is missing/wrong: $($ev[0].attributes.revisitTrigger)" }
+    if ($ev[0].attributes.followUp -ne "none") { throw "P12: spike.decided attribute followUp must be none, got: $($ev[0].attributes.followUp)" }
+    if ($ev[0].attributes.timeBoxReading -ne "1.5h of 4h box") { throw "P12: spike.decided attribute timeBoxReading is missing/wrong: $($ev[0].attributes.timeBoxReading)" }
+
+    # --- REFUSAL LADDER ORDER: profile -> outcome -> blanks -> duplicate -> follow-up -> gate ---
+    # (a) a STANDARD issue with an INVALID outcome names the PROFILE refusal (profile before outcome).
+    $std = Add-SpikeStandardFixture -Title "temp: spike ladder standard"
+    $nums += $std
+    $r = Invoke-SpikeDecide $std @("--outcome", "no-change", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('is not a spike-profile issue (recorded profile: `standard`)')) { throw "P12(a): expected the profile refusal first, got: $($r.Out)" }
+    if ($r.Out.Contains("invalid --outcome")) { throw "P12(a): the outcome refusal must not pre-empt the profile refusal, got: $($r.Out)" }
+
+    # (b) outcome absent and outcome invalid (on the spike fixture), each naming the allowed set.
+    $r = Invoke-SpikeDecide $n @("--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains("spike-decide requires --outcome (allowed: adopt, reject, inconclusive)")) { throw "P12(b): expected the missing --outcome refusal naming the allowed set, got: $($r.Out)" }
+    $r = Invoke-SpikeDecide $n @("--outcome", "no-change", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('invalid --outcome `no-change` (allowed: adopt, reject, inconclusive)')) { throw "P12(b): expected the invalid --outcome refusal naming the allowed set, got: $($r.Out)" }
+
+    # (c) blanks: an invalid outcome with a BLANK rationale names the OUTCOME refusal (outcome before blanks).
+    $r = Invoke-SpikeDecide $n @("--outcome", "bogus", "--rationale", "   ", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('invalid --outcome `bogus`')) { throw "P12(c): the outcome refusal must precede the blanks, got: $($r.Out)" }
+    # blanks each refused naming the flag (adopt, valid follow-up, conforming artefact present).
+    $r = Invoke-SpikeDecide $n @("--outcome", "adopt", "--rationale", "   ", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "none")
+    if (-not $r.Out.Contains("requires a non-blank --rationale")) { throw "P12(c): expected the blank --rationale refusal, got: $($r.Out)" }
+    $r = Invoke-SpikeDecide $n @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "   ", "--time-box-reading", "z", "--follow-up", "none")
+    if (-not $r.Out.Contains("requires a non-blank --revisit-trigger")) { throw "P12(c): expected the blank --revisit-trigger refusal, got: $($r.Out)" }
+    $r = Invoke-SpikeDecide $n @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "   ", "--follow-up", "none")
+    if (-not $r.Out.Contains("requires a non-blank --time-box-reading")) { throw "P12(c): expected the blank --time-box-reading refusal, got: $($r.Out)" }
+
+    # (d) duplicate: a SECOND decision on the fixture that already carries one is refused.
+    $r = Invoke-SpikeDecide $n (Get-SpikeAdoptArgs)
+    if (-not $r.Out.Contains('already carries a recorded `spike.decided` event')) { throw "P12(d): expected the duplicate-decision refusal, got: $($r.Out)" }
+    if (@(Mock-IssueComments $n).Count -ne 1) { throw "P12(d): a duplicate refusal must post NO comment" }
+    if (@(Get-SpikeEvents -IssueNum $n -EventName "spike.decided").Count -ne 1) { throw "P12(d): a duplicate refusal must append NO spike.decided event" }
+    # duplicate AFTER blanks: the duplicate fixture with a blank rationale names the rationale first.
+    $r = Invoke-SpikeDecide $n @("--outcome", "adopt", "--rationale", "   ", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "none")
+    if (-not $r.Out.Contains("requires a non-blank --rationale")) { throw "P12(d): the blank refusal must precede the duplicate check, got: $($r.Out)" }
+
+    # (e) follow-up: adopt WITHOUT --follow-up refused (on a fresh spike fixture with a conforming artefact).
+    $m = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $m
+    $arts += (Set-SpikeArtefact -IssueNum $m -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $m @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('requires --follow-up: the literal `none` or a comma-separated list of existing issue ids')) { throw "P12(e): expected the missing --follow-up refusal, got: $($r.Out)" }
+    # duplicate BEFORE follow-up: the duplicate fixture with adopt and no --follow-up names the duplicate.
+    $r = Invoke-SpikeDecide $n @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('already carries a recorded `spike.decided` event')) { throw "P12(e): the duplicate check must precede the follow-up check, got: $($r.Out)" }
+    # follow-up BEFORE gate: the fresh fixture with no --follow-up AND no artefact names the follow-up.
+    $g = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $g
+    $r = Invoke-SpikeDecide $g @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('requires --follow-up: the literal `none` or a comma-separated list of existing issue ids')) { throw "P12(e): the follow-up refusal must precede the gate, got: $($r.Out)" }
+    if ($r.Out.Contains("spike gate:")) { throw "P12(e): the gate refusal must not pre-empt the follow-up refusal, got: $($r.Out)" }
+    return "P12: happy path posts ONE Spike Decision comment + ONE spike.decided event (attrs outcome/revisitTrigger/followUp/timeBoxReading) in one call; ladder order profile -> outcome -> blanks -> duplicate -> follow-up -> gate proved"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P13 spike-decide follow-up contract: none/existing ids admitted; absent/dangling/non-adopt-ids refused" {
+  $nums = @()
+  $arts = @()
+  try {
+    $f1 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog" -Title "temp: spike follow-up fixture one"
+    $nums += $f1
+    $f2 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog" -Title "temp: spike follow-up fixture two"
+    $nums += $f2
+
+    # (a) --outcome adopt --follow-up none -> admitted; the record carries the literal `none`.
+    $n1 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n1
+    $arts += (Set-SpikeArtefact -IssueNum $n1 -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $n1 @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "none")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P13(a): --follow-up none must be ADMITTED, got: $($r.Out)" }
+    $c1 = (@(Mock-IssueComments $n1) -join "`n")
+    if (-not $c1.Contains("- **Follow-up:** none")) { throw "P13(a): the record must carry the literal `none`, got: $c1" }
+    $e1 = @(Get-SpikeEvents -IssueNum $n1 -EventName "spike.decided")
+    if ($e1.Count -ne 1 -or $e1[0].attributes.followUp -ne "none") { throw "P13(a): the spike.decided event must record followUp=none" }
+
+    # (b) --outcome adopt --follow-up <existing ids> -> admitted; ids keep their order.
+    $n2 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n2
+    $arts += (Set-SpikeArtefact -IssueNum $n2 -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $n2 @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "#$f2,#$f1")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P13(b): existing follow-up ids must be ADMITTED, got: $($r.Out)" }
+    $c2 = (@(Mock-IssueComments $n2) -join "`n")
+    if (-not $c2.Contains("- **Follow-up:** #$f2, #$f1")) { throw "P13(b): the record must carry the ids in order, got: $c2" }
+    $e2 = @(Get-SpikeEvents -IssueNum $n2 -EventName "spike.decided")
+    if ($e2.Count -ne 1 -or $e2[0].attributes.followUp -ne "#$f2, #$f1") { throw "P13(b): the event must record followUp=#$f2, #$f1, got: $($e2[0].attributes.followUp)" }
+
+    # (c) adopt with --follow-up ABSENT -> refused.
+    $n3 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n3
+    $arts += (Set-SpikeArtefact -IssueNum $n3 -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $n3 @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z")
+    if (-not $r.Out.Contains('requires --follow-up: the literal `none` or a comma-separated list of existing issue ids')) { throw "P13(c): an adopt without --follow-up must be REFUSED, got: $($r.Out)" }
+
+    # (d) a DANGLING follow-up id -> refused BEFORE any record is written.
+    $r = Invoke-SpikeDecide $n3 @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "#$f1,#999999")
+    if (-not $r.Out.Contains("issue #999999 does not exist or is unreadable")) { throw "P13(d): a dangling follow-up id must be REFUSED naming it, got: $($r.Out)" }
+    if (@(Mock-IssueComments $n3).Count -ne 0) { throw "P13(d): a dangling id must write NOTHING (no comment)" }
+    if (@(Get-SpikeEvents -IssueNum $n3 -EventName "spike.decided").Count -ne 0) { throw "P13(d): a dangling id must write NOTHING (no spike.decided event)" }
+
+    # (e) a non-adopt outcome naming issue ids -> refused (reject and inconclusive).
+    $n4 = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n4
+    $arts += (Set-SpikeArtefact -IssueNum $n4 -Content (New-SpikeRecord -OutcomeToken "rejected"))
+    $r = Invoke-SpikeDecide $n4 @("--outcome", "reject", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "#$f1")
+    if (-not $r.Out.Contains("may not name follow-up issue ids")) { throw "P13(e): a reject naming issue ids must be REFUSED, got: $($r.Out)" }
+    $r = Invoke-SpikeDecide $n4 @("--outcome", "inconclusive", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "z", "--follow-up", "#$f1")
+    if (-not $r.Out.Contains("may not name follow-up issue ids")) { throw "P13(e): an inconclusive naming issue ids must be REFUSED, got: $($r.Out)" }
+    if (@(Get-SpikeEvents -IssueNum $n4 -EventName "spike.decided").Count -ne 0) { throw "P13(e): a refused non-adopt follow-up must write NOTHING" }
+    return "P13: adopt none admitted (literal none); adopt existing ids admitted in order; absent / dangling (named, nothing written) / non-adopt ids refused"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P14 spike-decide inconclusive: time-box reading is the gate and is always required/recorded" {
+  $nums = @()
+  $arts = @()
+  try {
+    # (a) inconclusive with a non-empty reading is ADMITTED even over a NON-CONFORMING artefact.
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $n
+    $arts += (Set-SpikeArtefact -IssueNum $n -Content (New-SpikeRecord -ReviewRole "ui-ux-expert" -OutcomeToken "no-change"))
+    $r = Invoke-SpikeDecide $n @("--outcome", "inconclusive", "--rationale", "time box hit", "--revisit-trigger", "revisit when budget returns", "--time-box-reading", "4h of 4h box")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P14(a): inconclusive with a non-empty reading must be ADMITTED (the artefact is not its gate), got: $($r.Out)" }
+    if (-not $r.Out.Contains("SPIKE DECIDED: #$n outcome=inconclusive")) { throw "P14(a): expected the SPIKE DECIDED line, got: $($r.Out)" }
+    $cmt = (@(Mock-IssueComments $n) -join "`n")
+    if (-not $cmt.Contains("- **Time-box reading:** 4h of 4h box")) { throw "P14(a): the reading must be recorded on the comment, got: $cmt" }
+    $ev = @(Get-SpikeEvents -IssueNum $n -EventName "spike.decided")
+    if ($ev.Count -ne 1 -or $ev[0].attributes.timeBoxReading -ne "4h of 4h box") { throw "P14(a): the reading must be recorded on the spike.decided event (timeBoxReading)" }
+    if ($ev[0].attributes.outcome -ne "inconclusive") { throw "P14(a): the event outcome attribute must be inconclusive" }
+
+    # (b) a blank / whitespace-only reading is refused for EVERY outcome (adopt, reject, inconclusive).
+    $m = Add-SpikeFixture -SpikeType "ux" -Phase "backlog"
+    $nums += $m
+    $arts += (Set-SpikeArtefact -IssueNum $m -Content (New-SpikeRecord))
+    $r = Invoke-SpikeDecide $m @("--outcome", "inconclusive", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "   ")
+    if (-not $r.Out.Contains("requires a non-blank --time-box-reading")) { throw "P14(b): a whitespace-only reading must be refused for inconclusive, got: $($r.Out)" }
+    $r = Invoke-SpikeDecide $m @("--outcome", "adopt", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "   ", "--follow-up", "none")
+    if (-not $r.Out.Contains("requires a non-blank --time-box-reading")) { throw "P14(b): a whitespace-only reading must be refused for adopt, got: $($r.Out)" }
+    $arts += (Set-SpikeArtefact -IssueNum $m -Content (New-SpikeRecord -OutcomeToken "rejected"))
+    $r = Invoke-SpikeDecide $m @("--outcome", "reject", "--rationale", "x", "--revisit-trigger", "y", "--time-box-reading", "   ")
+    if (-not $r.Out.Contains("requires a non-blank --time-box-reading")) { throw "P14(b): a whitespace-only reading must be refused for reject, got: $($r.Out)" }
+    if (@(Mock-IssueComments $m).Count -ne 0) { throw "P14(b): every blank-reading refusal must write NOTHING" }
+    if (@(Get-SpikeEvents -IssueNum $m -EventName "spike.decided").Count -ne 0) { throw "P14(b): every blank-reading refusal must append NO spike.decided event" }
+    return "P14: inconclusive admitted on a non-empty reading over a non-conforming artefact (reading on comment + event); a blank reading refused for all three outcomes"
+  } finally {
+    foreach ($p in $arts) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P15 non-adopt outcome blocks every forward transition (implementation/testing/audit/post-audit) naming the outcome" {
+  $nums = @()
+  $dirs = @()
+  try {
+    # Reject fixtures in each source phase; every forward target is refused naming `reject`.
+    $targets = @(
+      @{ Phase = "planning"; To = "implementation" },
+      @{ Phase = "implementation"; To = "testing" },
+      @{ Phase = "testing"; To = "audit" },
+      @{ Phase = "audit"; To = "post-audit" }
+    )
+    foreach ($t in $targets) {
+      $n = Add-SpikeFixture -SpikeType "ux" -Phase $t.Phase
+      $nums += $n
+      Add-SpikeEvent -IssueNum $n -EventName "spike.decided" -Phase $t.Phase -Actor "orchestrator" -Attributes @{ outcome = "reject"; timeBoxReading = "0.5h"; revisitTrigger = "later"; followUp = "none" }
+      $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "transition", "--to-phase", $t.To)
+      if (-not $r.Out.Contains('the recorded spike decision outcome is `reject`')) { throw "P15: reject must block the transition into $($t.To) naming the outcome, got: $($r.Out)" }
+      if (-not $r.Out.Contains("no transition into $($t.To)")) { throw "P15: the refusal must name the blocked target $($t.To), got: $($r.Out)" }
+      if ($r.Out.Contains("TRANSITIONED")) { throw "P15: a reject outcome must not transition into $($t.To), got: $($r.Out)" }
+    }
+
+    # Inconclusive blocks too, naming `inconclusive`.
+    $i = Add-SpikeFixture -SpikeType "ux" -Phase "testing"
+    $nums += $i
+    Add-SpikeEvent -IssueNum $i -EventName "spike.decided" -Phase "testing" -Actor "orchestrator" -Attributes @{ outcome = "inconclusive"; timeBoxReading = "4h of 4h box"; revisitTrigger = "later"; followUp = "none" }
+    $r = Invoke-MachineUtf8 @("--issue", "$i", "--agent", "orchestrator", "--action", "transition", "--to-phase", "audit")
+    if (-not $r.Out.Contains('the recorded spike decision outcome is `inconclusive`')) { throw "P15: inconclusive must block the transition into audit naming the outcome, got: $($r.Out)" }
+
+    # CONTROL (a): an ADOPT fixture is admitted through the planning exit.
+    $a = Add-SpikeFixture -SpikeType "ux" -Phase "planning"
+    $nums += $a
+    Add-SpikeEvent -IssueNum $a -EventName "spike.decided" -Phase "planning" -Actor "orchestrator" -Attributes @{ outcome = "adopt"; timeBoxReading = "1h"; revisitTrigger = "later"; followUp = "none" }
+    $dirs += (Set-SpikePlan $a "- **Question:** q`n- **Options:** a, b`n- **Falsification criteria:** c`n- **Time-box:** 2h")
+    $r = Invoke-MachineUtf8 @("--issue", "$a", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P15: an ADOPT fixture must be ADMITTED through the planning exit, got: $($r.Out)" }
+    if (-not $r.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P15: expected the plan assembly line on the adopt control, got: $($r.Out)" }
+
+    # CONTROL (b): a spike issue BEFORE any decision is admitted through the planning exit.
+    $u = Add-SpikeFixture -SpikeType "ux" -Phase "planning"
+    $nums += $u
+    $dirs += (Set-SpikePlan $u "- **Question:** q`n- **Options:** a, b`n- **Falsification criteria:** c`n- **Time-box:** 2h")
+    $r = Invoke-MachineUtf8 @("--issue", "$u", "--agent", "orchestrator", "--action", "transition", "--to-phase", "implementation")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P15: a spike issue before any decision must be ADMITTED, got: $($r.Out)" }
+    if (-not $r.Out.Contains("TRIAGE PLAN DRAFTED:")) { throw "P15: expected the plan assembly line on the no-decision control, got: $($r.Out)" }
+    return "P15: reject refused into implementation/testing/audit/post-audit naming the outcome + target; inconclusive refused naming it; adopt and no-decision controls ADMITTED"
+  } finally {
+    foreach ($d in $dirs) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $nums) {
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "commits\spec\$n") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P16 close-issue --to-phase done requires a recorded decision; canceled needs none" {
+  $nums = @()
+  try {
+    # (a) a spike in cleanup with NO recorded decision -> done close REFUSED naming the missing decision.
+    $n = Add-SpikeFixture -SpikeType "ux" -Phase "cleanup"
+    $nums += $n
+    $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "close-issue", "--to-phase", "done")
+    if (-not $r.Out.Contains("cannot close spike-profile issue #$n as done: no ``spike.decided`` decision is recorded")) { throw "P16(a): expected the done-close decision refusal naming #$n, got: $($r.Out)" }
+    if ($r.Out.Contains("CLEANUP -> DONE")) { throw "P16(a): a spike must not close done with no recorded decision, got: $($r.Out)" }
+
+    # (b) the SAME fixture WITH a recorded decision satisfies the requirement (the close reaches
+    # the next gate: the cleanup exit guard's success audit verdict).
+    Add-SpikeEvent -IssueNum $n -EventName "spike.decided" -Phase "cleanup" -Actor "orchestrator" -Attributes @{ outcome = "adopt"; timeBoxReading = "1h"; revisitTrigger = "later"; followUp = "none" }
+    $r = Invoke-MachineUtf8 @("--issue", "$n", "--agent", "orchestrator", "--action", "close-issue", "--to-phase", "done")
+    if ($r.Out.Contains('no `spike.decided` decision is recorded')) { throw "P16(b): with a recorded decision the done requirement must be satisfied, got: $($r.Out)" }
+    if (-not $r.Out.Contains("no success audit verdict found")) { throw "P16(b): expected the close to reach the next gate (the cleanup exit guard), got: $($r.Out)" }
+
+    # (c) canceled needs NO decision (the early-stop exit).
+    $c = Add-SpikeFixture -SpikeType "ux" -Phase "cleanup"
+    $nums += $c
+    $r = Invoke-MachineUtf8 @("--issue", "$c", "--agent", "orchestrator", "--action", "close-issue", "--to-phase", "canceled")
+    if ($r.Out.Contains("BLOCKED:")) { throw "P16(c): canceled must need NO recorded decision, got: $($r.Out)" }
+    if (-not $r.Out.Contains("CLOSED: #$c as canceled")) { throw "P16(c): expected the canceled close line, got: $($r.Out)" }
+
+    # (d) CONTROL: a standard-profile issue's done-close path is unchanged (no spike decision check).
+    $s = Add-SpikeStandardFixture -Phase "cleanup" -Title "temp: spike close standard control"
+    $nums += $s
+    $r = Invoke-MachineUtf8 @("--issue", "$s", "--agent", "orchestrator", "--action", "close-issue", "--to-phase", "done")
+    if ($r.Out.Contains("spike.decided")) { throw "P16(d): a standard-profile issue must not hit the spike decision check, got: $($r.Out)" }
+    if (-not $r.Out.Contains("no success audit verdict found")) { throw "P16(d): expected the standard close to reach the cleanup exit guard, got: $($r.Out)" }
+    return "P16: done close refused without a decision naming it; with a decision the requirement is satisfied (next gate reached); canceled needs none; the standard close is unchanged"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "spike-profile P17 expert permission arrays: no git verb, allow-rule counts equal the recorded literals" {
+  $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $expected = @{ "software-architect" = 21; "ui-ux-expert" = 22 }
+  foreach ($role in @("software-architect", "ui-ux-expert")) {
+    $agentObj = $cfg.agents.PSObject.Properties[$role].Value
+    if ($null -eq $agentObj) { throw "P17: opencode.json carries no '$role' agent object" }
+    $rules = @($agentObj.permissions)
+    $allows = @($rules | Where-Object { $_.effect -eq "allow" })
+    if ($allows.Count -ne $expected[$role]) { throw "P17: $role must carry exactly $($expected[$role]) allow rules (no new grant), got $($allows.Count)" }
+    foreach ($rule in $allows) {
+      $res = ([string]$rule.resource).Trim()
+      if ($rule.action -eq "shell" -and ($res -match '^git(\s|$|\*)' -or $res -match '(\s)git(\s|$)')) {
+        throw "P17: $role must hold NO git verb allow rule, found: $($rule.action) $res"
+      }
+    }
+    $edits = @($allows | Where-Object { $_.action -eq "edit" } | ForEach-Object { [string]$_.resource })
+    if ($edits -notcontains ".opencode/tmp/**") { throw "P17: $role must keep edit .opencode/tmp/** (authoring stays in tmp)" }
+    if ($edits.Count -ne 2) { throw "P17: $role must keep exactly 2 edit allow rules (.opencode/tmp/** + references.md), got: $($edits -join ', ')" }
+    if ($edits -notcontains "docs/agentic-pipeline/playbooks/references.md") { throw "P17: $role must keep its references.md edit allow rule, got: $($edits -join ', ')" }
+  }
+  # CONTROL: the same git-verb scan FINDS a git rule where one is granted (developer holds
+  # `git push origin HEAD:spec/*`), so the absence above is a measured reading, not an empty scan.
+  $devObj = $cfg.agents.PSObject.Properties["developer"].Value
+  $devAllows = @($devObj.permissions | Where-Object { $_.effect -eq "allow" })
+  $devGit = @($devAllows | Where-Object { $_.action -eq "shell" -and ([string]$_.resource).Trim() -match '^git\s' })
+  if ($devGit.Count -lt 1) { throw "P17: the git-verb scan found nothing on developer (which holds git push origin HEAD:spec/*) - the instrument is vacuous" }
+  return "P17: software-architect 21 / ui-ux-expert 22 allow rules (no new grant), edit = .opencode/tmp/** + references.md, no git verb; control: developer's git push rule is found by the same scan"
+}
+
+# === End spike run profile (#3541) pin family ===
+
 # --- Root/trunk currency + the closing channels (#3611) -----------------------
 #
 # AC-1's currency guard refuses, fail-closed and by name, when the repo root's HEAD
