@@ -301,12 +301,20 @@ export interface InstalledSnapshotReply {
  * Read an installed application's agent snapshot through the host (Spec #3345
  * ST-4).
  *
- * An installed application renders in a SEPARATE `fredoapp`-origin webview that
- * runs no Fredo bundle and holds no `core:*` grant, so its snapshot cannot be
- * read from this webview's registry (`readAppSnapshot` returns `null` for it).
- * The host `eval`s a host-authored seam into that window, which delivers the
- * snapshot back over the host's OWN `/__fredo/beacon` ingress; this seam emits
- * the request event and returns the correlated reply.
+ * An installed application opens in its `installed-<id>` host window, which
+ * loads Fredo's own bundle at the host route and frames the third-party
+ * `fredoapp` document in a full-viewport cross-origin iframe; the window holds
+ * the ordered eight-entry named companion-host permission set (the three
+ * `core:event` entries plus `allow-companion-binding-get`,
+ * `allow-companion-binding-teleport`, `allow-installed-apps-list`,
+ * `allow-llm-chat-with-status` and `allow-installed-app-invoke`), shared with
+ * the framed document, and everything outside that named set stays ACL-refused.
+ * Its snapshot therefore cannot be read from this webview's registry
+ * (`readAppSnapshot` returns `null` for it). The host `eval`s a host-authored
+ * seam into the host bundle document; since Spec #3564 the host document's
+ * relay (`window.__FREDO_HOST_RELAY__`) forwards it to the framed `fredoapp`
+ * document, and the snapshot returns over the host's OWN `/__fredo/beacon`
+ * ingress; this seam emits the request event and returns the correlated reply.
  *
  * Spec #3350 ST-5 — the FIRST production caller is the whole-app turn's installed
  * structured leg (`shared/app-intelligibility/screenContext.ts`): an installed

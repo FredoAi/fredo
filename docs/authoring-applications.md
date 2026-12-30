@@ -288,7 +288,9 @@ rules that matter to you as an author:
   folder app can never shadow or override an app Fredo ships with.
 - **A folder app is third-party on exactly the same terms as a package.** It is served only from its
   own folder inside the addon folder, it must declare what it needs and is refused the rest until the
-  user allows it, its window reaches exactly one command, and opening it presents the same
+  user allows it, its `installed-<id>` window is a Fredo-bundle host route framing its `fredoapp`
+  document with the ordered eight-entry named companion-host permission set that the framed document
+  shares (everything outside that named set stays ACL-refused), and opening it presents the same
   third-party insecurity warning and recorded acknowledgement a package does. **Reading from a folder
   grants it no more reach than an installed package.**
 
@@ -391,7 +393,9 @@ A third-party app may declare the **order actions** its own UI exposes, so the u
 Fredo's companion to carry something out in the app the user is in. The declaration is
 `capabilities.orderActions`, legal from `manifestVersion: 2`; at `manifestVersion: 3` each row may also
 name the host action it relays to. Declaring an action grants nothing by itself — a capability-bearing
-step still passes the tier's one capability and the user's per-application consent on every call.
+step still passes the dispatch handler inside the ordered eight-entry named companion-host capability
+set the installed window and its framed document share, and the user's per-application consent, on
+every call.
 
 ```json
 {

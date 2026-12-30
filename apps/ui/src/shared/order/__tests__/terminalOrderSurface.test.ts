@@ -1036,6 +1036,19 @@ const REPO_ROOT = resolve(__dirname, '../../../../../..');
  */
 const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: string }> = [
   {
+    // Re-cut 2026-12-29 (Spec #3565 — comment/prose sweep to the post-#3502
+    // boundary): `3b0e29eb...83bfa` -> `82d7cc40...a5757`. #3565 rewrote only
+    // the stale pre-widening isolation PROSE COMMENTS in this file (the
+    // installed-tier boundary now states the ordered eight-entry named
+    // companion-host permission set the framed document shares); the diff holds
+    // NO permission identifier, grant or command change. This pin is a
+    // WHOLE-FILE freeze, so it reddened on that comment-only edit alone; the two
+    // unmoved entries (`capabilities/installed-app-commands.json` and
+    // `Cargo.toml`) still match their literals byte-identically in the same
+    // run. Digest re-measured in the #3565 dev-r2 worktree with this file's OWN
+    // normalisation (CRLF->LF, SHA-256 over UTF-8, BOM preserved) — the test's
+    // own `digestOf()`.
+    //
     // Re-cut 2026-12-18 (Spec #3503 ST-1, landed at `2d024dc` — the addon
     // folder's three commands): `cb072cbd...80d90` -> `3b0e29eb...83bfa`.
     // #3503 ST-1 added THREE permission ADDITIONS to this app-manifest default
@@ -1057,11 +1070,22 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4 file is in
     // this artifact's change set.
     path: 'apps/tauri/src-tauri/permissions/app/default.toml',
-    sha256: '3b0e29ebb57f0fd7fad1859f4bf1716c9390361bc2c6da7879b50fac15883bfa',
+    sha256: '82d7cc406e7d53e506140ad1b031aede40eceab934b61a65e7657c8eceaa5757',
   },
   {
+    // Re-cut 2026-12-29 (Spec #3565 — comment/prose sweep to the post-#3502
+    // boundary): `282bdfb3...b6604e` -> `aee51dfc...97d19`. #3565 rewrote only
+    // this file's `description` PROSE (the stale pre-widening isolation claim is
+    // now the post-#3502 boundary); `platforms`, `windows` and `permissions` are
+    // byte-unchanged — no command, grant or capability change. This pin is a
+    // WHOLE-FILE freeze, so it reddened on that description-only edit alone; the
+    // two unmoved entries (`capabilities/installed-app-commands.json` and
+    // `Cargo.toml`) still match their literals byte-identically in the same
+    // run. Digest re-measured in the #3565 dev-r2 worktree with this file's OWN
+    // normalisation (CRLF->LF, SHA-256 over UTF-8, BOM preserved) — the test's
+    // own `digestOf()`.
     path: 'apps/tauri/src-tauri/capabilities/app-commands.json',
-    sha256: '282bdfb324e20fa7977d339d86265f554437e15202f62e363e2bf2b270b6604e',
+    sha256: 'aee51dfc93351b36f17649c8c07c433c085df6cfbc1258976655cc825be97d19',
   },
   {
     // Re-cut 2026-12-20 (Spec #3502 ST-3, the host CSP `frame-src` + capability
@@ -1084,6 +1108,19 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'f30afa40f4d494e551879ee1304d36e829bc0e2dc945046d0486abf0e7b3ddb8',
   },
   {
+    // Re-cut 2026-12-29 (Spec #3565 — comment/prose sweep to the post-#3502
+    // boundary): `e874db05...ad32b` -> `58b3634f...426e3`. #3565 rewrote only
+    // the stale pre-widening isolation PROSE COMMENTS in this file (the
+    // installed-tier boundary now states the ordered eight-entry named
+    // companion-host permission set the framed document shares); the diff holds
+    // NO command registration, manifest entry, grant or capability change. This
+    // pin is a WHOLE-FILE freeze, so it reddened on that comment-only edit
+    // alone; the two unmoved entries
+    // (`capabilities/installed-app-commands.json` and `Cargo.toml`) still match
+    // their literals byte-identically in the same run. Digest re-measured in the
+    // #3565 dev-r2 worktree with this file's OWN normalisation (CRLF->LF,
+    // SHA-256 over UTF-8, BOM preserved) — the test's own `digestOf()`.
+    //
     // Re-cut 2026-12-29 (Spec #3563 ST-1/ST-2 — the superseded #3383
     // companion-overlay window class is retired): `8a566637...8c3f1` ->
     // `e874db05...ad32b`. ST-1 removed the `companion_overlay_ready` manifest
@@ -1109,9 +1146,22 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // `2d024dc` (ST-1) as its only landing after #3532, and no #3503 ST-3/ST-4
     // file is in this artifact's change set.
     path: 'apps/tauri/src-tauri/src/runtime/command_manifest.rs',
-    sha256: 'e874db052be4283a17cdca0a602213066aecc22084ca11cc0676a80ab17ad32b',
+    sha256: '58b3634f410c1115e4edd358f8044768be4546f5b1a22bd3ceb36869878426e3',
   },
   {
+    // Re-cut 2026-12-29 (Spec #3565 — comment/prose sweep to the post-#3502
+    // boundary): `c4fa7ba2...fb27c` -> `bebca4b1...1e113`. #3565 rewrote only
+    // the stale pre-widening isolation PROSE COMMENTS in this file (the
+    // installed-tier boundary now states the ordered eight-entry named
+    // companion-host permission set the framed document shares); the diff holds
+    // NO `generate_handler![]` entry, `#[tauri::command]`, capability or
+    // permission change. This pin is a WHOLE-FILE freeze, so it reddened on that
+    // comment-only edit alone; the two unmoved entries
+    // (`capabilities/installed-app-commands.json` and `Cargo.toml`) still match
+    // their literals byte-identically in the same run. Digest re-measured in the
+    // #3565 dev-r2 worktree with this file's OWN normalisation (CRLF->LF,
+    // SHA-256 over UTF-8, BOM preserved) — the test's own `digestOf()`.
+    //
     // Re-cut 2026-12-29 (Spec #3563 ST-1 — the superseded #3383 companion-overlay
     // window class is retired): `55ed127b...1ce9c` -> `c4fa7ba2...fb27c`. ST-1
     // deleted the `companion_overlay_ready` command registration (and its
@@ -1217,7 +1267,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: 'c4fa7ba20f8ff10c817163f5083fd1b0dd222e1cb189683ecac9c34dbadfb27c',
+    sha256: 'bebca4b1c9c70795288e80d75da45c3264c3eb932ca5607467bf0bbc7a31e113',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what

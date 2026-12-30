@@ -37,8 +37,12 @@
  * own app host, a third-party entry through the shipped acknowledgement flow
  * (`openInstalledApp` + `ThirdPartyWarningDialog`). The two BACKEND window
  * classes are deliberately NOT unified (unifying them would move the capability
- * boundary — an in-build app renders Fredo's bundle with the built-in surface, a
- * third-party app is pinned to exactly one command).
+ * boundary — an in-build app renders Fredo's own bundle with the built-in
+ * command surface, while a third-party app opens in its `installed-<id>` host
+ * window, which loads the same Fredo bundle at the host route and frames the
+ * third-party `fredoapp` document cross-origin; that window holds the ordered
+ * eight-entry named companion-host permission set the framed document shares,
+ * and everything outside that named set stays ACL-refused).
  *
  * The in-build arm takes an OPTIONAL host from the caller: the launcher supplies
  * its shipped presentation-aware opener, so a user's `same-window` preference is

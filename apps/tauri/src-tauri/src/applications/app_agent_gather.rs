@@ -5,7 +5,9 @@
 //! An application's agent snapshot is registered per BUNDLE (`readAppSnapshot`,
 //! `apps/ui/src/shared/app-agent/index.ts`): the `main` webview and every
 //! `app-<appId>` window each run Fredo's own entry and hold their OWN module-scoped
-//! app map, and an `installed-<id>` document runs no Fredo bundle at all. The
+//! app map; the `installed-<id>` window loads Fredo's own bundle at the host
+//! route and frames the third-party `fredoapp` document, which carries its own
+//! third-party code and none of Fredo's bundle. The
 //! companion therefore cannot read "the app wherever it renders" from any single
 //! webview. Only the HOST sees every webview, so only the host can enumerate the
 //! set of hostings an application is EXPECTED to be readable in — which is what
@@ -79,8 +81,10 @@ pub enum HostingKind {
     /// A bundle webview (`main` / `app-<appId>` / `terminal` / `doom`) that runs
     /// Fredo's own entry — read over the event channel.
     Bundle,
-    /// An `installed-<id>` document that runs no Fredo bundle — read through ST-4's
-    /// beacon seam.
+    /// The `installed-<id>` hosting window's framed third-party `fredoapp`
+    /// document (the window itself loads Fredo's own bundle; the framed document
+    /// carries none) — read through ST-4's beacon seam via the #3564 host→frame
+    /// relay.
     Installed,
 }
 

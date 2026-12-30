@@ -10,9 +10,11 @@
 //!
 //! All three are **webview-facing** and belong to the BUILT-IN window class only:
 //! they are registered in `lib.rs`, listed in `runtime/command_manifest.rs`, and
-//! granted in `permissions/app/default.toml` — and in NO other capability file
-//! (`capabilities/installed-app-commands.json` stays byte-identical, so an
-//! `installed-<id>` window reaches none of them).
+//! granted in `permissions/app/default.toml` — and none of them is in the
+//! `installed-<id>` window's ordered eight-entry named companion-host permission
+//! set (`capabilities/installed-app-commands.json`, shared with the framed
+//! `fredoapp` document), so an installed window cannot reach any of the three:
+//! everything outside the named set stays ACL-refused.
 //!
 //! # `set` and `clear` close the windows a change invalidates
 //!

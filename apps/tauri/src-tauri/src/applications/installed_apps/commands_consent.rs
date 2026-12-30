@@ -8,15 +8,17 @@
 //! # Built-in tier only
 //!
 //! These are the commands the settings pane calls, and the settings pane is a
-//! built-in window. The installed tier's authority surface is exactly ONE command
-//! (`dispatch::installed_app_invoke`, granted by
-//! `capabilities/installed-app-commands.json` with `windows: ["installed-*"]`), so
-//! an installed document CANNOT reach either command: there is no permission that
-//! would let it, and `runtime::capability_guard` pins that the installed
-//! capability's permission set is exactly `["allow-installed-app-invoke"]`. The
+//! built-in window. The `installed-<id>` window holds the ordered eight-entry
+//! named companion-host permission set
+//! (`capabilities/installed-app-commands.json` with `windows: ["installed-*"]`,
+//! shared with the framed `fredoapp` document), and neither consent command is
+//! in that named set, so both stay ACL-refused to an installed window: there is
+//! no permission that would let it, and `runtime::capability_guard` pins the
+//! ordered set (which does name `allow-installed-app-invoke`). The
 //! ACL refusal therefore happens before this module's code runs — a host-side
 //! consent granted by untrusted code is unreachable by construction, not by a
-//! check in here.
+//! check in here. Opening a third-party app is behind the #3463 insecurity
+//! warning and recorded acknowledgement.
 //!
 //! # Returned status is the authority
 //!
@@ -563,7 +565,9 @@ mod tests {
             );
         }
 
-        // ... and the INSTALLED tier still reaches nothing but the dispatcher.
+        // ... and neither consent command is in the installed window's named
+        // companion-host capability set (capabilities/installed-app-commands.json,
+        // which the framed fredoapp document shares and which names the dispatcher).
         let installed =
             include_str!("../../../capabilities/installed-app-commands.json");
         assert!(!installed.contains("installed-app-consent"));

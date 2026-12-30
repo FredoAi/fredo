@@ -221,8 +221,9 @@ pub fn normalize_app_id(requested: &str) -> InstalledAppResult<String> {
 /// because an OS title bar elides the tail (see
 /// [`store::DEVELOPMENT_TITLE_PREFIX`]). A released install's title is the bare
 /// `displayName`, byte-identical to before. The title is the ONE carrier an
-/// application itself cannot touch: the child holds no `core:*` grant, so its
-/// markup cannot unset its own chrome.
+/// application itself cannot touch: the `installed-<id>` window's named
+/// companion-host permission set carries no `core:window:*` grant, so the
+/// framed third-party document's markup cannot unset its own chrome.
 pub fn resolve_open_target(data_dir: &Path, id: &str) -> InstalledAppResult<OpenTarget> {
     let resolved = addon_source::resolve_published_app(data_dir, id)?;
     match resolved.source {

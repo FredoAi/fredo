@@ -30,10 +30,13 @@
 //! # Built-in tier only
 //!
 //! These three are registered for the built-in window class
-//! (`capabilities/app-commands.json`); the installed tier's ONE capability grants
-//! only `allow-installed-app-invoke`, so an `installed-<id>` document can never
-//! manage itself. An unknown id reuses the frozen `id_not_installed`; no new
-//! refusal code is added (the 22-code vocabulary is frozen).
+//! (`capabilities/app-commands.json`); the `installed-<id>` window holds the
+//! ordered eight-entry named companion-host permission set
+//! (`capabilities/installed-app-commands.json`, shared with the framed
+//! `fredoapp` document), and none of these three commands is in that named set,
+//! so they stay ACL-refused to an installed window — it can never manage itself.
+//! An unknown id reuses the frozen `id_not_installed`; no new refusal code is
+//! added (the 22-code vocabulary is frozen).
 //!
 //! # Nothing at startup
 //!
