@@ -2,24 +2,24 @@
 
 > Backlog: #<backlog> — filled from the agreed triage drafts.
 >
-> **Source of truth for `gen_ai.*` emission:** the OpenTelemetry GenAI semantic
-> conventions — https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai/
-> (`gen-ai-spans.md`, `gen-ai-agent-spans.md`, `gen-ai-events.md`,
-> `gen-ai-exceptions.md`, `gen-ai-metrics.md`). Every `gen_ai.*` attribute in
-> this plan MUST match a registry key under its CURRENT name; renamed legacy keys
-> (e.g. `gen_ai.system` → `gen_ai.provider.name`) MUST be used under the spec
-> name. Any deviation requires a PO-amended acceptance criterion — never a silent
-> triage substitution.
->
 > Machine-parsing contract (keep these headings stable — the pipeline depends on them):
-> - The `- [ ]` lines under `### Sub-issue Decomposition` are the implementation checklist (developers work them on the spec branch — no sub-issues are generated).
-> - The `### QA Plan` table feeds the tester's `## Tests Runs` verification.
+> - The `- [ ]` capsule lines under `### Sub-issue Decomposition` (in `## Software Architect`) are the implementation checklist — developers work them on the spec branch, no sub-issues are generated; the planning-exit co-change gate reads each capsule's `**Files owned:**` list, and `check-plan-drivability.ps1` requires that subsection in the `## Software Architect` order.
+> - The markdown table in `## QA Expert` (the `### QA Plan` table) is the tester's verification plan: `check-plan-drivability.ps1` requires at least one data row with a non-empty evidence cell there, and the `## Tests Runs` verdict body is gated by its own literal `Verdict:` line.
 > - `update-plan` replaces one whole `##` section per call (idempotent — other sections are untouched).
-> - `tests-commit` parses `**Feature tests:**` from the `## QA Expert` section to auto-persist suites at the `triage → implementation` transition.
+> - The `planning → implementation` transition (first entry only) parses `**Feature tests:**` from the `## QA Expert` section and auto-persists the named suites to `main`; `tests-commit` itself takes `--feature <name>` and parses no marker.
 
 ---
 
 ## Software Architect
+
+> **`gen_ai.*` rule trigger (mechanical):** IF this plan's landing set — the `**Landing set:**` row or
+> any capsule's `**Files owned:**` list — names a path under `apps/opencode-plugin/`, OR the change
+> adds, renames or emits any `gen_ai.*` attribute, THEN keep this one-line pointer at the top of this
+> section (the home UNBACKTICKED so the UI-surface census reads no doc edit): the binding `gen_ai.*`
+> rule is at its home, docs/ENGINEERING_RULES.md (injected into every session) — this plan follows it.
+> ELSE delete this blockquote and carry no `gen_ai.*` text. Never restate the rule.
+>
+> **`gen_ai.*` emission:** the binding rule is at its home, docs/ENGINEERING_RULES.md (injected into every session); this plan follows it.
 
 > **Planning-exit checks:** dispatcher-run. The read-only planning-exit checks (`check-plan-drivability.ps1`,
 > which composes `check-ui-surface-declared.ps1`, `check-a11y-rows-declared.ps1` and
