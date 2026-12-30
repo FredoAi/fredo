@@ -432,6 +432,17 @@ index and worktree from the target (`git restore --source=origin/spec/<N> --stag
 force and never discard a path whose normalized diff is not empty — the machine fix is M-3471-A in
 the `#3471` batch note.
 
+**A permission grant has TWO copies, and the served one is a human's dirty path (G-693, G-001).** A
+fresh subagent session reads the config of the tree the root serves, never the spec-branch commit, so
+a grant slice writes its rule set to both the branch copy that lands and the root working-tree file —
+then takes ONE fresh-session receipt, because a pin over the committed config cannot see a grant that
+never reached the session. Diff the root file against a pre-edit backup on every field that is not a
+permission, and keep the operator's uncommitted provider delta out of every landing set. When the
+branch also modifies that file the root copy equals neither HEAD nor the spec target and `align-root`
+(or the maintenance gate) refuses it: copy the file aside byte-exact, put the target revision's bytes
+over it AND stage those same bytes (the predicate looks at worktree and index alike, so swapping the
+file alone still refuses), run the call, then put the backup back and check its hash.
+
 **Sync before the tester, and re-serve after the sync (G-239, G-160, G-032, G-421, G-436, G-464).** A
 rule or doc fix merged to `main` after the branch forked is invisible to every agent in the spec: the
 served tree supplies the playbook, the common rules and the sandbox itself. The obligation is keyed to
