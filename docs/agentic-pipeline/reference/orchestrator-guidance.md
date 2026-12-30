@@ -63,6 +63,15 @@ success and a real one are byte-identical. One cheap command per claim, used bef
 disk; "wrote `<file>`" → read the file. A `completed` background result can arrive before the session
 it describes has finished, so completion is a fact about the artifact, never about the notification.
 
+**Settle a dispatch with the stream it was recorded under (M-DISPATCH-STREAM-HINT).** The dispatch
+record is keyed `(role, stream)`: a `dispatch` written with `--stream <label>` writes
+`dispatch-<role>.<label>.json`, and a later `dispatch-session` that omits `--stream` looks for the
+`default` stream record and refuses with "no recorded dispatch" — naming a remedy that also omits
+`--stream` (#3544: three settles failed this way in one second). Pass the SAME `--stream <label>` to
+`dispatch-session` and `dispatch-superseded` that the pre-write `dispatch` carried; when a settle
+refuses, read the recorded `dispatch-<role>.*.json` files before concluding the dispatch was never
+recorded.
+
 **Name the marker the judging gate keys on (G-562).** A brief can get the substance right and still
 make a compliant artifact impossible: an `N/A` block written out in prose that omits the marker line
 the planning-exit census reads is refused by the census. Read the gate (or run the census) and carry

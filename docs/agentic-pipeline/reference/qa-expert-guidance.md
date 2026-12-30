@@ -612,7 +612,15 @@ sentence the plan requires in the same text: if the plan requires a sentence abo
 the row tests the negation (no positive claim it is available, no instruction to run it, no offer of
 it) and exempts the removal statement explicitly. A row quoting a shipped constant quotes its actual
 wording. A plan that both prescribes a sentence and bans a token inside it is one defect to resolve
-on the draft, saying which side wins.
+on the draft, saying which side wins. **A token-SHAPE predicate names the class it means (G-694):**
+a row that bounds a file's token shape (a count of angle-bracket tokens, "no new placeholder", "only
+these forms") quantifies over the SUBSTITUTION placeholders the assembler substitutes and exempts a
+backticked CLI-usage metavariable, which is intended prose in a command example and not a
+placeholder (#3544: the plan's own mandated wording carried `--feature <name>` and the row counted
+`<name>` as a new placeholder). A mandated wording carrying an angle-bracket CLI-usage string is
+read against every shape predicate over the same file; where they disagree, the property governs
+and the conflict is resolved on the draft (re-cut the row's parenthetical or reword the string) and
+landed in the same round (G-554).
 
 **Runtime facts and probes (G-460, G-457, G-545, G-566).** You cannot execute a probe here, so a
 recipe depending on how a tool behaves cites a recorded probe from a named owner or binds the row
