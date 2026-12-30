@@ -1356,16 +1356,22 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // untouched. It is the SHIPPED install pipeline with the marker file
             // written into the staging directory, so a development build is
             // published already marked. Granted to the built-in window class only
-            // (`permissions/app/default.toml`); an `installed-<id>` document's one
-            // capability grants only `allow-installed-app-invoke`, so an installed
-            // application cannot load another one. Nothing here runs at startup.
+            // (`permissions/app/default.toml`): `allow-installed-app-install-development`
+            // is not in the `installed-<id>` window's ordered named companion-host
+            // permission set (`capabilities/installed-app-commands.json`), so it
+            // stays ACL-refused there and an installed application cannot load
+            // another one. Nothing here runs at startup.
             applications::installed_apps::commands_development::installed_app_install_development,
             // Spec #3147 ST-4 — the installed-application window lifecycle
             // (`commands_window`): `installed_app_open` builds (or focuses) the
-            // singleton `installed-<id>` window at the `fredoapp` document URL
-            // once its install record has been re-verified, and
-            // `installed_app_close` destroys it. No window exists until the user
-            // opens one, so this registration is inert at startup (R-5.1/R-5.5).
+            // singleton `installed-<id>` window at the host route — Fredo's own
+            // bundle at `index.html?view=installed-app&id=<id>`, framing the
+            // third-party app's `fredoapp` document (Spec #3502) — once its
+            // install record has been re-verified, behind the #3463
+            // warning/acknowledgement gate (`acknowledgement_required` for an
+            // unacknowledged app), and `installed_app_close` destroys it. No
+            // window exists until the user opens one, so this registration is
+            // inert at startup (R-5.1/R-5.5).
             applications::installed_apps::commands_window::installed_app_open,
             applications::installed_apps::commands_window::installed_app_close,
             // Spec #3244 ST-3 — the host window-geometry read for the companion's
@@ -1381,21 +1387,25 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // without reloading (R-1.5). No database, no file, and nothing at
             // startup — the host's theme effect is the only caller.
             applications::installed_apps::theme_push::installed_apps_push_theme,
-            // Spec #3146 — the installed tier's ONE command
+            // Spec #3146 — the installed tier's dispatch command
             // (`applications::installed_apps::dispatch`): `installed_app_invoke`
-            // is the ONLY command an `installed-<id>` window can reach
-            // (`capabilities/installed-app-commands.json` grants exactly
-            // `allow-installed-app-invoke`). It derives the caller from the IPC
-            // webview's own window label — never from the payload — then decides
-            // declared capability, consent and data ownership on EVERY call.
+            // is one entry of the ordered eight-entry named companion-host
+            // permission set the `installed-<id>` window and its framed third-party
+            // `fredoapp` document share (`capabilities/installed-app-commands.json`,
+            // re-cut by Spec #3502), and every command outside that named set stays
+            // ACL-refused. It derives the caller from the IPC webview's own window
+            // label — never from the payload — then decides declared capability,
+            // consent and data ownership on EVERY call.
             applications::installed_apps::dispatch::installed_app_invoke,
             // Spec #3146 — the per-application consent commands
             // (`applications::installed_apps::commands_consent`): the settings
-            // pane's Allow/Revoke controls. Built-in tier only — the installed
-            // capability grants exactly one command, so an installed document
-            // cannot consent for itself (the ACL refuses before this code runs).
-            // Both return the application's full capability status, which is the
-            // authority the surface renders instead of an optimistic guess.
+            // pane's Allow/Revoke controls. Built-in window class only — neither
+            // consent grant is in the `installed-<id>` window's ordered named
+            // companion-host permission set, so an installed window (and the
+            // framed document sharing its named set) cannot consent for itself
+            // (the ACL refuses before this code runs). Both return the
+            // application's full capability status, which is the authority the
+            // surface renders instead of an optimistic guess.
             applications::installed_apps::commands_consent::installed_app_consent_grant,
             applications::installed_apps::commands_consent::installed_app_consent_revoke,
             // Spec #3144 — the installed-application MANAGEMENT commands
@@ -1403,10 +1413,11 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // application off/on (recording the host-owned lifecycle state and
             // closing its window when turning it off) and remove it (closing its
             // window, removing its install directory, dropping its grants and
-            // lifecycle record — KEEPING its stored data). Built-in tier only: the
-            // `installed-<id>` capability grants exactly `allow-installed-app-invoke`,
-            // so an installed document can never manage itself. Nothing here runs
-            // at startup.
+            // lifecycle record — KEEPING its stored data). Built-in window class
+            // only: none of these three grants is in the `installed-<id>` window's
+            // ordered named companion-host permission set
+            // (`capabilities/installed-app-commands.json`), so an installed window
+            // can never manage itself. Nothing here runs at startup.
             applications::installed_apps::commands_manage::installed_app_disable,
             applications::installed_apps::commands_manage::installed_app_enable,
             applications::installed_apps::commands_manage::installed_app_remove,
@@ -1414,17 +1425,19 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // (`applications::installed_apps::commands_security`): returns a
             // validated, sanitized advisory report (pass / not_pass /
             // could_not_complete) or `{"kind":"cancelled"}`, installs nothing and
-            // blocks nothing. Built-in tier only: the installed tier's one
-            // capability grants exactly `allow-installed-app-invoke`. Nothing here
-            // runs at startup.
+            // blocks nothing. Built-in window class only:
+            // `allow-installed-app-security-check` is not in the `installed-<id>`
+            // window's ordered named companion-host permission set, so it stays
+            // ACL-refused there. Nothing here runs at startup.
             applications::installed_apps::commands_security::installed_app_security_check,
             // Spec #3503 — the addon folder (`applications::installed_apps::commands_addon_folder`):
             // the user points Fredo at a folder whose direct subfolders become
             // third-party apps, and the three webview-facing commands read, set
-            // and clear it. Built-in tier only: the installed tier's one
-            // capability grants exactly `allow-installed-app-invoke`, so an
-            // `installed-<id>` document cannot read or change the folder. Nothing
-            // here runs at startup — the folder is read when a command asks.
+            // and clear it. Built-in window class only: none of the three is in
+            // the `installed-<id>` window's ordered named companion-host permission
+            // set, so an installed window cannot read or change the folder.
+            // Nothing here runs at startup — the folder is read when a command
+            // asks.
             applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_get,
             applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_set,
             applications::installed_apps::commands_addon_folder::installed_apps_addon_folder_clear,

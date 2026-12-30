@@ -33,7 +33,7 @@
 //! | [`theme_push`] | exactly `installed_apps_push_theme`: validate, write the mirror, and `Webview::eval` the theme into every live `installed-*` window |
 //! | [`beacon`] | the outline uplink (Spec #3244 ST-7): the `__fredo/beacon` ingress (size-bounded, nonce-gated, typed failure, a `telemetry_spans` receipt), the bounded single-use nonce store, the eval statement carrying the shared projector, and the host↔frontend correlation seam — **no new command, no new capability** (human-approved Option A, 2026-11-26) |
 //! | [`authority`] | the installed tier's authority surface (Spec #3146): caller tier + identity from the window label, the closed capability vocabulary and the six-code refusal shape |
-//! | [`dispatch`] | exactly `installed_app_invoke` (Spec #3146): the ONE command an installed window can reach, the ordered action→capability table, and the per-call gate |
+//! | [`dispatch`] | `installed_app_invoke` (Spec #3146, re-cut by Spec #3502): one entry of the installed window's ordered eight-entry named companion-host permission set (shared with the framed third-party `fredoapp` document), the ordered action→capability table, and the per-call gate |
 //! | [`scope`] | the pure data-scope chokepoint (Spec #3146): ownership + declaration + canonical-name unambiguity |
 //!
 //! # Why the refusal codes live here
