@@ -11,6 +11,10 @@ decision and the reasoning behind it, which is the part that still has to hold u
 "why did we ever consider this?". Where a spike cites a path that no longer exists, it says so
 explicitly rather than leaving a dead link.
 
+Every spike record follows the [source-trust standard](../../docs/agentic-pipeline/source-trust-standard.md):
+its load-bearing claims carry a per-claim evidence ledger in the record, so a reviewer can
+re-fetch each source.
+
 | Spike | Question | Outcome |
 |-------|----------|---------|
 | [#2948 — embedded PostgreSQL evaluation](2948-embedded-postgres-spike.md) | Is `postgresql-embedded` a viable replacement for the embedded SQLite behind `fredo.db`? | **NO-GO.** A measured harness, a 9-question set, and the NO-GO ADR. Its numbers are *design inputs*, not a veto |

@@ -74,6 +74,7 @@ flowchart TD
 | [agent-definition-guide.md](agent-definition-guide.md) | Anatomy for writing agent `.md` files: identity, structure, length limits, DeepSeek-specific guidance, iteration/eval |
 | [agent-skill-guide.md](agent-skill-guide.md) | Anatomy for writing `SKILL.md` files: description-as-router, progressive disclosure, length limits, degrees of freedom, iteration/eval |
 | [common-rules.md](common-rules.md) | The cross-cutting rules every agent in the pipeline follows: research discipline, how to use the shared references, citing sources, and behaviour that cuts across phases |
+| [source-trust-standard.md](source-trust-standard.md) | The source-trust standard (`docs/agentic-pipeline/source-trust-standard.md`) for research artefacts: source classes, the per-claim evidence ledger, the artefact shape, refusal and corroboration, and the reviewer obligation. Worked example: [source-trust-worked-example.md](source-trust-worked-example.md) |
 | [permissions.md](permissions.md) | Each agent's deny-by-default sandbox — which commands and edit paths actually work, and the loop-mitigation rules. **Read before acting** |
 | [templates/PO-issue-template.md](templates/PO-issue-template.md) | Backlog issue template for the Product Owner: title (Connextra), problem/why, scope, success metrics, 3–5 bullet acceptance criteria (Gherkin only where warranted), INVEST self-check, bug variant |
 
@@ -101,6 +102,7 @@ Per-agent dispatch briefs — the role's mandate, its phases, its tools, and the
 | Template | Used for |
 |----------|----------|
 | [triage-plan-template.md](templates/triage-plan-template.md) | The Implementation Plan assembled at the `triage → implementation` transition |
+| [research-record-template.md](templates/research-record-template.md) | Fillable research-record template (`docs/agentic-pipeline/templates/research-record-template.md`) — the top decision block, the six pinned record headings and the evidence-ledger table, per the [source-trust standard](source-trust-standard.md) |
 | [Dispatch-brief-template.md](templates/Dispatch-brief-template.md) | The content shape of `.opencode/tmp/<issue>/<role>-brief.md` — the claim-and-re-derive rule, the verification a brief owes, substitution/disclosure, and the required return |
 | [Triage-plan-comment-template.md](templates/Triage-plan-comment-template.md) | The `## Triage Plan` comment |
 | [Status-comment-template.md](templates/Status-comment-template.md) | The agent-facing `Status` comment (blockers/escalations only) |
