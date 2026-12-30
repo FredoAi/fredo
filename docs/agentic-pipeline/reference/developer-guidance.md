@@ -118,7 +118,10 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `dev-verify-<ST-id>.md` draft through `comment` at all — write the draft and let the
   `implementation → testing` flush publish it — or, when the comment must go out before the
   transition, write the body to a file name the flush does not claim (not `dev-verify-*.md`) so no
-  live flush draft exists.
+  live flush draft exists. **When you DO post that draft through `comment`, the call still passes
+  `--prefix Status`**: the `## Developer … — verification` heading only selects the posted header,
+  and the prefix gate is unchanged (#3541: two of three developers hit `ERROR: comment requires
+  --prefix` on a `dev-verify` body and each retried with the prefix).
 - **G-578 (the build wrapper's default target dir is the shared absolute dir).** `cargo-isolated.ps1`'s
   default now resolves the shared `apps/tauri/src-tauri/target` dir — the warm target of the
   Vulkan-only `llama-cpp-sys-4` engine build (no CUDA/nvcc path) — through cargo's own config
