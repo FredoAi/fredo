@@ -911,6 +911,10 @@ present is wrong until the reverse is proven. A surface removal is swept by the 
 covers the test modules that assert the surface exists, which is usually an ordinary assertion in a
 module the removal never touches.
 
+**Count claims (G-691).** When a retirement reduces a COUNT (capability files, identifiers, labels, commands, windows), a durable row that records the old number names no retired subject, so a token-keyed derivation is blind to it. Search the old count spelling as its own predicate — the number word and the digit beside the noun it counts — over every durable suite, and re-cut the EXPECTED cell, the carried-forward reading, the intro prose and the historical-receipt cell on the spec branch before the verdict (G-554's deadline). A re-cut table set-equal to the files the plan listed still misses these rows because they never appeared in the token search's result.
+
+**Mixed-root absence rows (G-692).** When a retirement retains absence controls byte-identical (G-444/G-469) or adds replacement reddening controls, the retired tokens deliberately live inside test-only code, so an absence-token scan over a mixed production+test source root cannot read zero. Write the row two-part: clean roots that carry no test code read zero hits; each mixed source root runs with the allow-hits switch, expects its measured hit count, and carries a discriminating listing whose hit-FILE set equals the named retained test-only files (zero production-code hits). Name the retained hit-file set in the plan so the tester grades an equality against a named set, never a bare count.
+
 **Search-results and residuals (G-564).** An unrun "the only residual is here" or "zero hits" is an
 unverified claim, not a criterion. The row's own text — its command string, its prose, the suite you
 seed in the same pass — is a member of the searched universe, and a line-based search cannot match a
