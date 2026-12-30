@@ -245,6 +245,149 @@ the scratch path — never edit a committed fixture in place.
 
 ---
 
+## Spec #3544 — the template header and its machine-parsing contract (F-20..F-25)
+
+> **Read-base for F-20..F-25: spec tip `e163501f` (`spec/3544`), base `7ddfff94` (main).** The
+> `#3404` read-base (`9510b7f`) above governs F-1..F-19 only; these six rows are the durable form of
+> the #3544 plan's QA Plan (`AC1`, `AC2`, `AC3`, `AC4`, `NFR`). The edited template at the tip
+> carries: header = lines 1-10 (title 1, blank 2, `> Backlog:` 3, `>` 4, the `Machine-parsing
+> contract` heading 5, the four bullets 6-9, blank 10; first `---` at 11); `## Software Architect` at
+> 13; the trigger blockquote at 15-22 (trigger 15-20, `>` 21, the ONE-LINE pointer 22);
+> `### Triage Census` at 32. `gen_ai` occurs in the template ONLY at lines 15, 17, 18, 20 and 22 —
+> none in the header, none after line 22.
+
+- [ ] **F-20 (AC1 / R-1 — the header carries zero `gen_ai` text; the trigger lives in the scaffold):**
+      Read `docs/agentic-pipeline/templates/triage-plan-template.md`. (a) Header = line 1 through the
+      line before the first `---` (lines 1-10): search for the token `gen_ai` and for the restatement
+      literals (`semantic-conventions-genai`, `gen-ai-spans.md`, `gen-ai-agent-spans.md`,
+      `gen-ai-events.md`, `gen-ai-exceptions.md`, `gen-ai-metrics.md`, `gen_ai.provider.name`,
+      `Any deviation requires a PO-amended acceptance criterion`, `source of truth for`). (b) The
+      `## Software Architect` scaffold (lines 15-22, after the heading at 13 and before
+      `### Triage Census` at 32): read the trigger blockquote and the conditional pointer line.
+      (c) Apply the same restatement literals over the WHOLE template (lines 1-464).
+      **Expected:** (a) ZERO `gen_ai` tokens and ZERO restatement literals in the header; (b) the
+      trigger names a scope-testable token (`apps/opencode-plugin/` at line 16, and the `gen_ai.*`
+      key prefix) AND the home in UNBACKTICKED prose (line 19: docs/ENGINEERING_RULES.md as plain
+      text — no backticks around the path); the pointer line (22) names the same home unbackticked
+      and restates no rule. A backticked docs-path home in a `## Software Architect` section would
+      populate `$docPaths` in `check-ui-surface-declared.ps1:117-119` (blockquotes are NOT stripped:
+      `Strip-Examples` at `:25-28` removes only fenced blocks and HTML comments; `Get-Backticked` at
+      `:29-34`) and redden the `:140` Copy-contract refusal on a plan that edits no product doc;
+      (c) ZERO restatement literals over the whole template.
+      **World it differs from:** at base `7ddfff94` the header lines 5-12 carry the whole restatement
+      and `gen_ai` tokens sit at 5, 8 and 10 (both halves red); a trigger or pointer left in the
+      header puts `gen_ai` text in EVERY assembled plan (the header is copied verbatim by
+      `seed_triage_plan_body`); a prose-only trigger naming no scope-testable token cannot decide
+      either direction. **Owner:** ST-1 (the template capsule).
+
+- [ ] **F-21 (AC1 / R-1 — the conditional fires in both directions: a PAIR, neither copy alone):**
+      Build two scratch plan copies under `.opencode/tmp/3544/` from the edited template, differing
+      ONLY in the scope token. (a) copy T — the landing set names an `apps/opencode-plugin/` path:
+      author the `## Software Architect` section per the trigger (keep the one-line pointer at the
+      top of the section; delete the scaffold blockquote). (b) copy N — the landing set is this
+      slice's (three `docs/agentic-pipeline/templates/*.md` paths plus
+      `.opencode/tests/planning-census/functional.md` and `.opencode/tests/planning-census/regression.md`;
+      no plugin path, no `gen_ai.` token): delete the scaffold blockquote and omit the pointer.
+      Search copy T for the restatement literals and a `gen_ai` token; search copy N for the token
+      `gen_ai` anywhere (header plus every section).
+      **Expected:** copy T carries the ONE-LINE pointer in `## Software Architect` naming the home in
+      UNBACKTICKED prose (docs/ENGINEERING_RULES.md) and the restatement literals read zero; copy N
+      carries ZERO `gen_ai` text anywhere in the assembled body — the header is `gen_ai`-free by
+      construction and the scaffold is replaced from the A2A at assembly (`assemble_impl_plan`;
+      `replace_section`, `doc.rs:117-161`).
+      **World it differs from:** both copies read the same (the conditional never fires — a prose
+      reminder with no mechanical predicate; or copy N still carries `gen_ai` text because a
+      paragraph or trigger sat in the header, which `assemble_impl_plan` copies verbatim into EVERY
+      plan); or copy T carries no pointer (the rule is no longer bound for a telemetry scope); or
+      copy T restates the rule. **Owner:** ST-1.
+
+- [ ] **F-22 (AC2 / R-2 — the contract block keeps its heading and shape; each bullet names a live machine surface):**
+      Read the header block (lines 1-10): the `Machine-parsing contract` heading (line 5) and its
+      `> - ` bullets (lines 6-9). For each bullet open the surface it names and confirm the claim
+      matches what that surface does: (1) line 6 — `check-recorded-metric-cochange.ps1` `Get-Capsules`
+      (`:170-197`) reads `- [ ]` capsule lines carrying `**Files owned:**` (alias `**Files:**`) over
+      the whole `## Software Architect` section (`:306`), `check-plan-drivability.ps1` requires the
+      `subissuedecomposition` subsection in `$orderKeys` (`:282`), and no sub-issues are generated
+      (the harness pin `triage->implementation auto-assembles plan + work + tests` throws on
+      `SUB-ISSUE CREATED`, `test-scripts.ps1:12421`); (2) line 7 — `check-plan-drivability.ps1`
+      `Test-QaSection` (`:66-88`) reads the `## QA Expert` section's table rows (at least one data
+      row, non-empty trailing cell), the `## Tests Runs` verdict body is gated by its literal
+      `Verdict:` line (`verdict.rs:326`), and NO shipped script matches a `### QA Plan` heading
+      literal; (3) line 8 — `update-plan` replaces ONE `##` section per call, idempotent
+      (`verb_flows.rs:134-160` → `doc.rs:117-161` `replace_section`; orchestrator-gated,
+      `commands/help.rs:64`), and this bullet is BYTE-IDENTICAL to base line 17 (this round's
+      control); (4) line 9 — the `planning → implementation` transition (first entry only) parses the
+      feature-tests marker token from the `## QA Expert` section and persists the named suites
+      (`transitions.rs:1188-1219`; `doc.rs:166-218`), and the shipped phase is `planning`
+      (`.opencode/pipeline.json`; there is NO `triage` phase).
+      **Expected:** the heading literal `Machine-parsing contract` is present, the block is ONE
+      blockquote of `> - ` bullets, the four bullets are still four, and every bullet states only
+      what its cited surface does; the retired phase pair `triage → implementation` appears NOWHERE
+      in the template; the parse-sensitive headings survive verbatim: `## Software Architect` (13),
+      `### QA Plan` (301), `## Staffing Plan` (436), `### Sub-issue Decomposition + Effort Estimates`
+      (157).
+      **World it differs from:** at base `7ddfff94` line 18 names `triage → implementation` and the
+      B1/B2 wording misstates its surfaces (base lines 15-16) — those read red; a bullet reworded to
+      a claim its surface contradicts, a renamed heading, or a bullet demoted to prose reads red.
+      **Owner:** ST-1.
+
+- [ ] **F-23 (AC3 / R-3 — the home still states the rule; the plan-side text is a pointer, not a restatement):**
+      Read `docs/ENGINEERING_RULES.md` line 49 and `opencode.json` lines 3-4; then read the template
+      header (lines 1-10), the scaffold trigger (15-20) and the pointer line (22).
+      **Expected:** line 49 carries the rule in full — `OTel GenAI semantic conventions are the source
+      of truth`, the `semantic-conventions-genai` URL and the five registry filenames, the
+      current-name MUST (`gen_ai.system` → `gen_ai.provider.name`), and the PO-amended acceptance
+      criterion clause; `opencode.json` lines 3-4 still list `docs/ENGINEERING_RULES.md` under
+      `instructions`; the header carries ZERO `gen_ai` tokens; the pointer line (22) names the home in
+      UNBACKTICKED prose and restates NO rule; the whole template reads zero on the restatement
+      literals.
+      **World it differs from:** the home bullet edited, shortened or weakened (a dropped MUST, URL
+      or rename clause) reads red; the `instructions` entry dropped reads red (the rule stops
+      reaching every session); the plan-side header or pointer restating the rule reads red (the AC1
+      restatement predicate positive); a backticked docs home path inside `## Software Architect`
+      reads red (`check-ui-surface-declared.ps1:119` `$docPaths` → `:140`).
+      **Owner:** ST-1 (template); no edit to the home (control).
+
+- [ ] **F-24 (AC4 / R-4 — the template is still copied verbatim; the assembler and the pins are unaffected):**
+      (a) Read `app/transitions.rs::seed_triage_plan_body` (`:923-938`),
+      `app/transitions.rs::assemble_impl_plan` (`:81-144`) and
+      `commands/triage_init.rs::ensure_triage_a2a` (`:26-53`): the template is read raw and only its
+      placeholder tokens (`{{title}}`, `<title>`, `{{backlog}}`, `<backlog>`, `{{issue}}`, `<issue>`,
+      and the issue token patched at assembly) are substituted; the seven `##` sections are replaced
+      from the A2A; the header block arrives in the assembled plan unchanged. (b) `HARNESS`: read the
+      PASS line of the pin `triage->implementation auto-assembles plan + work + tests` (it drives the
+      real transition over the SHIPPED template in the mock world) and the PASS line of
+      `split-policy pin: playbook clauses (31) present in the served playbooks` (its clause
+      `TPL-ONE-ISSUE-REMEDY` pins the template literal `the remedy is one issue with sub-tasks`,
+      template line 73). (c) `CENSUS-SELFTEST`: read `CONTROL 4 (shipped-template) PASS` and the
+      final `RESULT: CLEAN (13 controls)`; `CENSUS(-Issue 3544)` prints
+      `RESULT: DRIVABLE (no undrivable QA rows)`.
+      **Expected:** (a) the edited header (lines 1-10) carries none of the substituted placeholder
+      tokens (its only angle-bracket tokens are `<issue>`/`<title>` in line 1 and `<backlog>` in
+      line 3) and introduces no new angle-bracket placeholder; the four parse-sensitive headings are
+      present; (b) both pins PASS, `Failed:` absent or 0, and the harness `Total:` does not fall
+      below the base floor; (c) CONTROL 4 reads `state=clean`, `RESULT: CLEAN (13 controls)`,
+      `EXITCODE=0`, and the census on `-Issue 3544` reads `EXITCODE=0`.
+      **World it differs from:** a header placeholder the assembler does not substitute (it would
+      survive verbatim into every posted plan) reads red; the assembly pin failing or the harness
+      total dropping reads red; CONTROL 4 reading `state=refused`/`state=error` reads red (the
+      template arm runs ALWAYS, before the composed children); the census refusing the plan (exit 1
+      or 2) reads red. **Owner:** ST-1 (template); no machine change.
+
+- [ ] **F-25 (NFR — the header gets cheaper in context cost, both dimensions):**
+      Measure the template's WHOLE header — line 1 through the line immediately before the first
+      `---` line — in BOTH the pinned base
+      (`git show 7ddfff94:docs/agentic-pipeline/templates/triage-plan-template.md`: lines 1-19,
+      19 lines — title 1, blank 2, the 16-line blockquote 3-18, blank 19) and the edited file at the
+      spec tip (lines 1-10, 10 lines; the first `---` at 11). Count lines AND characters.
+      **Expected:** the tip count is STRICTLY LESS than the base count in BOTH dimensions (lines
+      19 → 10; characters strictly fewer — the 8-line `gen_ai` paragraph and its separator are gone).
+      **World it differs from:** a header that is merely different, not shorter, reads red; a tip
+      window of 19 lines or more (e.g. the paragraph deleted but a trigger blockquote added to the
+      header to replace it) reads red. **Owner:** ST-1.
+
+---
+
 ## Evidence rules (apply to every case)
 
 - Name the reading, the command that produced it, and its count/exit; a bare "green" is not evidence.
