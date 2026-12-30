@@ -310,6 +310,45 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     let title = a.title.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --title"))?;
     let cfg = load_config()?;
 
+    // ── 0. `--profile` / `--spike-type` (run profile; #3541) ───────────────────────
+    // The activation key is a create-time ATTRIBUTE on the `create-issue` event —
+    // never an issue type and never a label. Every refusal runs BEFORE any tracker
+    // write, so an invalid profile / spike-type mints nothing. A STANDARD create
+    // (the default, or an explicit `--profile standard`) records NEITHER attribute,
+    // so its event stays byte-unchanged. The allowed sets render FROM config.
+    let profile_allowed = std::iter::once(DEFAULT_PROFILE.to_string())
+        .chain(cfg.profiles.keys().cloned())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let profile = a.profile.as_deref().unwrap_or(DEFAULT_PROFILE);
+    let profile_cfg = if profile == DEFAULT_PROFILE {
+        None
+    } else {
+        match cfg.profiles.get(profile) {
+            Some(p) => Some(p),
+            None => anyhow::bail!("invalid --profile: {} (allowed: {})", profile, profile_allowed),
+        }
+    };
+    let spike_type: Option<&str> = match profile_cfg {
+        Some(p) => {
+            let types_allowed = p.author_by_type.keys().cloned().collect::<Vec<_>>().join(", ");
+            let st = a.spike_type.as_deref().ok_or_else(|| anyhow::anyhow!(
+                "create-issue --profile {} requires --spike-type (allowed: {})", profile, types_allowed))?;
+            if !p.author_by_type.contains_key(st) {
+                anyhow::bail!("invalid --spike-type: {} (allowed: {})", st, types_allowed);
+            }
+            Some(st)
+        }
+        None => {
+            if let Some(st) = a.spike_type.as_deref() {
+                anyhow::bail!(
+                    "create-issue --spike-type is only valid with a non-standard profile (--spike-type {} supplied with --profile {})",
+                    st, profile);
+            }
+            None
+        }
+    };
+
     // ── 1. `--issue-type`: presence + validity (native Issue Types; legacy retired) ─
     let raw_type = a.issue_type.as_deref().ok_or_else(|| {
         anyhow::anyhow!("create-issue requires --issue-type (allowed: Feature, Bug, Task)")
@@ -462,6 +501,14 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
             }
             if let Some(r) = &revision_label {
                 attrs.push(("revisionLabel", r.as_str()));
+            }
+            // Run profile (#3541): recorded ONLY for a non-standard profile, so a
+            // standard create's event carries neither `profile` nor `spikeType`.
+            if profile != DEFAULT_PROFILE {
+                attrs.push(("profile", profile));
+            }
+            if let Some(st) = spike_type {
+                attrs.push(("spikeType", st));
             }
             append_event_attrs(n, "create-issue", &a.actor, &start_phase, "success", &format!("created {} {}", native, out), &attrs)?;
             append_event(n, "phase.started", &a.actor, &start_phase, "success", &format!("started {}", start_phase))?;

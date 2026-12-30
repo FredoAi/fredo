@@ -66,6 +66,8 @@ flowchart LR
 | Developer Verification Comment | Developer (one per developer) | Orchestrator | Markdown comment (`## Developer <ST-id> — verification`) | Feature issue #N |
 | Test Report | Tester | Orchestrator, Product Owner | Markdown + evidence | Feature issue #N |
 | Verdict Comment | Tester | Auditor, Orchestrator, Developer pool | Markdown comment (`## Tests Runs`) | Feature issue #N |
+| Spike research record (spike profile) | Spike author role (drafts `.opencode/tmp/<N>/spike-record.md`); `developer` publishes it verbatim | Spike reviewer role, Auditor, Triage cluster | Markdown — slice A's top decision block + six pinned H2 headings | `research/spikes/<N>-<slug>.md` or `research/spikes/<N>-<slug>/README.md` |
+| Spike Decision (`## Spike Decision` comment, spike profile) | Orchestrator (`spike-decide`) | Pipeline readers | Machine-posted comment (Outcome, Rationale, Revisit trigger, Time-box reading, Follow-up) | Feature issue #N |
 
 ---
 
@@ -217,3 +219,34 @@ On a rework re-entry the full plan is never re-posted. The fix scope is a design
 
 *Authored by Developer*
 ```
+
+### Spike Decision (spike profile)
+
+> One per spike-profile issue, posted by the Orchestrator's `spike-decide` action (machine-owned `## Spike Decision` header + `*Authored by orchestrator*` footer). The outcome vocabulary is closed: `adopt`, `reject`, `inconclusive`.
+
+```markdown
+## Spike Decision
+
+- **Outcome:** adopt
+- **Rationale:** <text>
+- **Revisit trigger:** <condition or date>
+- **Time-box reading:** <elapsed / box / spend>
+- **Follow-up:** #3600, #3601        (or: none)
+
+*Authored by orchestrator*
+```
+
+### Spike Pre-registration (planning, spike profile)
+
+> A `### Spike Pre-registration` block in the plan (the A2A file), required at the planning exit for a spike-profile issue — the `pre-registration` gate. Its four labels are the gate's literals.
+
+```markdown
+### Spike Pre-registration
+
+- **Question:** <the question the spike answers>
+- **Options:** <the options under consideration>
+- **Falsification criteria:** <what would falsify each option>
+- **Time-box:** <the hard time-box>
+```
+
+The published spike research record lives at `research/spikes/<N>-<slug>.md` or `research/spikes/<N>-<slug>/README.md` (the research-record path — a record, not code; authored in `.opencode/tmp/<N>/spike-record.md` and published verbatim by the `developer` capsule).

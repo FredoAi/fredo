@@ -258,6 +258,457 @@ pub(crate) fn family_inheritance_verdict(
 }
 
 
+// ── ST-2 (#3541): the spike gate and the pre-registration arm ────────────────
+
+/// The four labels the `### Spike Pre-registration` block (spike-profile plans)
+/// must carry.
+pub(crate) const SPIKE_PREREGISTRATION_LABELS: [&str; 4] = [
+    "- **Question:**",
+    "- **Options:**",
+    "- **Falsification criteria:**",
+    "- **Time-box:**",
+];
+
+/// The slice-A artefact `Outcome:` tokens the spike gate ADMITS, with the run
+/// outcome each maps to. `no-change` is slice A's fourth token and is deliberately
+/// NOT here: the gate refuses it naming the PO route (the Product Owner is the only
+/// route to a fourth run outcome) and never silently translates it.
+const SPIKE_ARTEFACT_OUTCOME_MAP: &[(&str, &str)] = &[
+    ("adopted", "adopt"),
+    ("rejected", "reject"),
+    ("inconclusive", "inconclusive"),
+];
+
+/// The four-line top decision block markers, in order (source-trust-standard.md).
+const SPIKE_TOP_BLOCK_MARKERS: [&str; 4] = [
+    "- **Question:**",
+    "- **Outcome:**",
+    "- **Date:**",
+    "- **Evidence ledger:**",
+];
+
+/// The six pinned H2 headings, exact spelling, in order.
+const SPIKE_PINNED_HEADINGS: [&str; 6] = [
+    "## Question",
+    "## Method",
+    "## Evidence ledger",
+    "## Findings",
+    "## Decision",
+    "## Review",
+];
+
+
+/// The text under the `### Spike Pre-registration` heading of the A2A plan file —
+/// every line until the next `#`/`##`/`###` heading (fence-aware) — or `None` when
+/// the block is absent.
+fn spike_preregistration_section(a2a: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut capture = false;
+    let mut fence: Option<Fence> = None;
+    for line in a2a.lines() {
+        if fence_step(line, &mut fence) {
+            if capture {
+                out.push_str(line);
+                out.push('\n');
+            }
+            continue;
+        }
+        let t = line.trim_start();
+        if t.starts_with("# ") || t.starts_with("## ") || t.starts_with("### ") {
+            if capture { break; }
+            if t.trim_end() == "### Spike Pre-registration" { capture = true; }
+            continue;
+        }
+        if capture { out.push_str(line); out.push('\n'); }
+    }
+    if capture { Some(out) } else { None }
+}
+
+
+/// The spike pre-registration verdict (planning exit, spike-profile issues ONLY):
+/// the A2A plan file must carry `### Spike Pre-registration` with the four labels.
+/// Returns `None` to admit, `Some(reason)` to refuse naming the missing block/label.
+/// A pure predicate so its arms are unit-testable.
+pub(crate) fn spike_preregistration_verdict(a2a: &str) -> Option<String> {
+    let Some(block) = spike_preregistration_section(a2a) else {
+        return Some(format!(
+            "a spike-profile plan must carry a `### Spike Pre-registration` block in the A2A plan file (with the labels {}); the block is absent",
+            SPIKE_PREREGISTRATION_LABELS.join(", ")
+        ));
+    };
+    let missing: Vec<&str> = SPIKE_PREREGISTRATION_LABELS
+        .iter()
+        .copied()
+        .filter(|label| !block.contains(label))
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!(
+            "the `### Spike Pre-registration` block is missing label(s): {}",
+            missing.join(", ")
+        ));
+    }
+    None
+}
+
+
+/// True when `s` is a claim id of the grammar `C-<n>` (uppercase `C`, hyphen, digits).
+fn spike_is_claim_id(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("C-") else { return false };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
+
+/// Every claim id (`C-<n>`) appearing as a token in `text`, in order. A token is
+/// bounded so `C-1` does not match inside `C-10` or `XC-1`.
+fn spike_claim_ids_in(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut ids: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'C' && bytes[i + 1] == b'-' && (bytes[i + 2] as char).is_ascii_digit() {
+            let before_ok = i == 0 || {
+                let c = bytes[i - 1] as char;
+                !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            if before_ok {
+                let mut j = i + 2;
+                while j < bytes.len() && (bytes[j] as char).is_ascii_digit() { j += 1; }
+                let after_ok = j >= bytes.len() || {
+                    let c = bytes[j] as char;
+                    !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                };
+                if after_ok {
+                    ids.push(text[i..j].to_string());
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    ids
+}
+
+
+/// True when `text` contains `role` as a whole token (bounded by a non-alphanumeric,
+/// non-hyphen, non-underscore character on both sides — role names contain hyphens).
+fn spike_contains_role_token(text: &str, role: &str) -> bool {
+    if role.is_empty() { return false; }
+    let hay = text.as_bytes();
+    let needle = role.as_bytes();
+    let mut i = 0usize;
+    while i + needle.len() <= hay.len() {
+        if &hay[i..i + needle.len()] == needle {
+            let before_ok = i == 0 || {
+                let c = hay[i - 1] as char;
+                !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            let end = i + needle.len();
+            let after_ok = end >= hay.len() || {
+                let c = hay[end] as char;
+                !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            if before_ok && after_ok { return true; }
+        }
+        i += 1;
+    }
+    false
+}
+
+
+/// Parse one `## Findings` claim bullet: `- **C-<n>** [<class>] [load-bearing] ...`.
+/// Returns `(claim id, carries [load-bearing])`.
+fn spike_parse_finding_claim(line: &str) -> Option<(String, bool)> {
+    let t = line.trim();
+    let t = t.strip_prefix("- ")?.trim_start();
+    let t = t.strip_prefix("**")?;
+    let end = t.find("**")?;
+    let id = &t[..end];
+    if !spike_is_claim_id(id) { return None; }
+    let rest = &t[end + 2..];
+    Some((id.to_string(), rest.contains("[load-bearing]")))
+}
+
+
+/// Parse one `## Review` result row: `- C-<n>: pass` / `- C-<n>: fail — <why>`
+/// (optional bold around the id). Returns `(claim id, "pass"|"fail")`.
+fn spike_parse_review_result(line: &str) -> Option<(String, String)> {
+    let t = line.trim();
+    let t = t.strip_prefix("- ")?.trim_start();
+    let t = t.strip_prefix("**").unwrap_or(t);
+    if !t.starts_with("C-") { return None; }
+    let bytes = t.as_bytes();
+    let mut end = 2usize;
+    while end < bytes.len() && (bytes[end] as char).is_ascii_digit() { end += 1; }
+    if end == 2 { return None; }
+    let id = t[..end].to_string();
+    let rest = &t[end..];
+    let rest = rest.strip_prefix("**").unwrap_or(rest).trim_start();
+    let rest = rest.strip_prefix(':')?;
+    let result_raw = rest.trim().trim_matches('`').trim();
+    let tok = result_raw.split_whitespace().next().unwrap_or("")
+        .trim_end_matches(['.', ',', ';', ':', ')'])
+        .to_ascii_lowercase();
+    if tok == "pass" || tok == "fail" {
+        Some((id, tok))
+    } else {
+        None
+    }
+}
+
+
+/// The `supports` cells of the `## Evidence ledger` markdown table: the column whose
+/// header cell is `supports` (the five columns are `claim`, `source`, `accessed`,
+/// `excerpt`, `supports`). A table with no `supports` header yields an empty list
+/// (every load-bearing claim then reads as unsupported).
+fn spike_ledger_supports_cells(ledger: &str) -> Vec<String> {
+    let mut supports_idx: Option<usize> = None;
+    let mut cells: Vec<String> = Vec::new();
+    for line in ledger.lines() {
+        let t = line.trim();
+        if !t.starts_with('|') { continue; }
+        let parts: Vec<&str> = t.trim_matches('|').split('|').map(|c| c.trim()).collect();
+        let Some(i) = supports_idx else {
+            if let Some(idx) = parts.iter().position(|c| c.eq_ignore_ascii_case("supports")) {
+                supports_idx = Some(idx);
+            }
+            continue;
+        };
+        if parts.len() <= i { continue; }
+        let cell = parts[i];
+        if cell.is_empty() || cell.chars().all(|c| c == '-' || c == ':' || c.is_whitespace()) { continue; }
+        cells.push(cell.to_string());
+    }
+    cells
+}
+
+
+/// The spike gate for an issue, resolving the recorded run outcome from the event
+/// log. An `inconclusive` decision's gate is the recorded non-empty time-box
+/// reading, not the artefact (a time-box-stopped run ends without passing the
+/// artefact gate).
+pub(crate) fn spike_gate(issue: u32) -> (bool, String) {
+    let decision = recorded_spike_decision(issue);
+    if let Some(d) = &decision {
+        if d.outcome == "inconclusive" {
+            if d.time_box_reading.trim().is_empty() {
+                return (false,
+                    "spike gate: the recorded outcome is `inconclusive` but the recorded time-box reading is blank — an inconclusive spike's gate is the non-empty time-box reading".to_string());
+            }
+            return (true, String::new());
+        }
+    }
+    spike_gate_with_outcome(issue, decision.as_ref().map(|d| d.outcome.as_str()))
+}
+
+
+/// The spike gate (#3541 R-4 / AC4): the artefact contract, read from the record
+/// only (no URL fetch, no citation lint — slice C owns that). `run_outcome` is the
+/// run outcome the artefact's `Outcome:` token must AGREE with (the recorded
+/// `spike.decided` outcome, or the candidate outcome at `spike-decide`); `None`
+/// validates the artefact's own vocabulary with no agreement check.
+pub(crate) fn spike_gate_with_outcome(issue: u32, run_outcome: Option<&str>) -> (bool, String) {
+    // ── 1. resolve the artefact: exactly one candidate under research/spikes/ ──
+    let root = match project_root() {
+        Ok(r) => r,
+        Err(e) => return (false, format!("spike gate: could not resolve the repo root to find the artefact for #{}: {}", issue, e)),
+    };
+    let dir = root.join("research").join("spikes");
+    let prefix = format!("{}-", issue);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with(&prefix) { continue; }
+            let path = entry.path();
+            if path.is_dir() {
+                let readme = path.join("README.md");
+                if readme.is_file() { candidates.push(readme); }
+            } else if name.ends_with(".md") && name != "README.md" {
+                candidates.push(path);
+            }
+        }
+    }
+    candidates.sort();
+    let rel_of = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+    if candidates.is_empty() {
+        return (false, format!(
+            "spike gate: no artefact found for #{} — expected exactly one `research/spikes/{}-*.md` (excluding README.md) or `research/spikes/{}-*/README.md`",
+            issue, issue, issue));
+    }
+    if candidates.len() > 1 {
+        let names: Vec<String> = candidates.iter().map(|p| rel_of(p)).collect();
+        return (false, format!(
+            "spike gate: {} candidate artefacts found for #{} — expected exactly one `research/spikes/{}-*.md` or `research/spikes/{}-*/README.md`; candidates: {}",
+            candidates.len(), issue, issue, issue, names.join(", ")));
+    }
+    let artefact = &candidates[0];
+    let rel = rel_of(artefact);
+    let content = match std::fs::read_to_string(artefact) {
+        Ok(c) => c,
+        Err(e) => return (false, format!("spike gate: cannot read the artefact {}: {}", rel, e)),
+    };
+
+    // ── 2. the four-line top decision block immediately after the H1 ──────────
+    let lines: Vec<&str> = content.lines().collect();
+    let Some(h1_idx) = lines.iter().position(|l| l.trim_start().starts_with("# ")) else {
+        return (false, format!(
+            "spike gate: {} has no H1 heading (`# ...`) — the four-line top decision block must be the first content after the H1", rel));
+    };
+    let mut cursor = h1_idx + 1;
+    let mut block_values: Vec<String> = Vec::new();
+    for marker in SPIKE_TOP_BLOCK_MARKERS {
+        while cursor < lines.len() && lines[cursor].trim().is_empty() { cursor += 1; }
+        let Some(line) = lines.get(cursor) else {
+            return (false, format!(
+                "spike gate: {} — the top decision block is missing the line `{}` (the first content after the H1 must be Question, Outcome, Date, Evidence ledger in order)",
+                rel, marker));
+        };
+        let t = line.trim();
+        if !t.starts_with(marker) {
+            return (false, format!(
+                "spike gate: {} — the top decision block's expected line `{}` is missing or out of order (found `{}`); the four lines must be Question, Outcome, Date, Evidence ledger in order immediately after the H1",
+                rel, marker, t));
+        }
+        block_values.push(t[marker.len()..].trim().to_string());
+        cursor += 1;
+    }
+    let outcome_value = block_values.get(1).cloned().unwrap_or_default();
+    let outcome_raw = outcome_value.trim().trim_matches('`').trim_matches('*')
+        .split_whitespace().next().unwrap_or("")
+        .trim_end_matches(['.', ',', ';', ')', ':'])
+        .to_string();
+    let outcome_token = outcome_raw.to_ascii_lowercase();
+
+    // ── 3. the outcome token, the mapping, and the `no-change` refusal ────────
+    let mapped_run_outcome: &str = match SPIKE_ARTEFACT_OUTCOME_MAP.iter().find(|(art, _)| *art == outcome_token) {
+        Some((_, mapped)) => mapped,
+        None if outcome_token == "no-change" => {
+            return (false, format!(
+                "spike gate: {} carries `Outcome: no-change`, which is refused — the spike run outcome vocabulary is closed at `adopt` | `reject` | `inconclusive`, and the Product Owner is the only route to a fourth run outcome. Re-record the artefact as `Outcome: rejected` with run outcome `reject`, or ask the Product Owner to amend the vocabulary",
+                rel));
+        }
+        None => {
+            let shown = if outcome_raw.is_empty() { "<absent>" } else { outcome_raw.as_str() };
+            return (false, format!(
+                "spike gate: {} carries `Outcome: {}` — the artefact outcome must be one of adopted | rejected | inconclusive (slice A's `no-change` is refused: the Product Owner is the only route to a fourth run outcome)",
+                rel, shown));
+        }
+    };
+    if let Some(recorded) = run_outcome {
+        if mapped_run_outcome != recorded {
+            return (false, format!(
+                "spike gate: {} carries `Outcome: {}` (maps to run outcome `{}`) but the recorded spike decision outcome is `{}` — the artefact outcome and the recorded run outcome must agree (adopted<->adopt, rejected<->reject, inconclusive<->inconclusive); disagreement is refused, never coerced",
+                rel, if outcome_raw.is_empty() { "<absent>" } else { outcome_raw.as_str() }, mapped_run_outcome, recorded));
+        }
+    }
+
+    // ── 4. the six pinned H2 headings, exact spelling, in order ───────────────
+    let mut h2_headings: Vec<String> = Vec::new();
+    {
+        let mut fence: Option<Fence> = None;
+        for line in content.lines() {
+            if fence_step(line, &mut fence) { continue; }
+            let t = line.trim();
+            if t.starts_with("## ") { h2_headings.push(t.to_string()); }
+        }
+    }
+    let mut last_pos: Option<usize> = None;
+    for heading in SPIKE_PINNED_HEADINGS {
+        let from = last_pos.map(|p| p + 1).unwrap_or(0);
+        match h2_headings.iter().skip(from).position(|h| h == heading) {
+            Some(rel_idx) => last_pos = Some(from + rel_idx),
+            None => {
+                let state = if h2_headings.iter().any(|h| h == heading) { "out of order" } else { "missing" };
+                return (false, format!(
+                    "spike gate: {} — the pinned H2 heading `{}` is {} (the six headings must appear exactly as Question, Method, Evidence ledger, Findings, Decision, Review in that order; found: {})",
+                    rel, heading, state,
+                    if h2_headings.is_empty() { "none".to_string() } else { h2_headings.join(", ") }));
+            }
+        }
+    }
+
+    // ── 5. `## Review` names a reviewer role ≠ the recorded author role ───────
+    let cfg = match load_config() {
+        Ok(c) => c,
+        Err(e) => return (false, format!("spike gate: could not load pipeline.json to resolve the profile: {}", e)),
+    };
+    let spike_cfg = cfg.profiles.get("spike");
+    let (_profile, spike_type) = recorded_profile(issue);
+    let author_role: Option<String> = spike_type
+        .as_deref()
+        .and_then(|t| spike_cfg.and_then(|p| p.author_by_type.get(t).cloned()));
+    let review_section = section(&content, "## Review");
+    let mut known_roles: Vec<String> = cfg.agents.keys().cloned().collect();
+    known_roles.sort();
+    if let Some(author) = author_role.as_deref() {
+        if spike_contains_role_token(&review_section, author) {
+            return (false, format!(
+                "spike gate: {} — the `## Review` section names the recorded author role `{}`; the reviewer must be a role other than the author (author != reviewer)",
+                rel, author));
+        }
+    }
+    if !known_roles.iter().any(|r| spike_contains_role_token(&review_section, r)) {
+        return (false, format!(
+            "spike gate: {} — the `## Review` section names no reviewer role from the known role set ({})",
+            rel, known_roles.join(", ")));
+    }
+
+    // ── 6. load-bearing claims <-> ledger `supports` <-> review pass rows ─────
+    let findings = section(&content, "## Findings");
+    let ledger = section(&content, "## Evidence ledger");
+    let mut review_pass: Vec<String> = Vec::new();
+    let mut review_fail: Vec<String> = Vec::new();
+    for line in review_section.lines() {
+        if let Some((id, result)) = spike_parse_review_result(line) {
+            if result == "fail" { review_fail.push(id); } else { review_pass.push(id); }
+        }
+    }
+    if let Some(id) = review_fail.first() {
+        return (false, format!(
+            "spike gate: {} — the `## Review` section carries a `- {}: fail` row; a failed claim refuses the gate (a fail row wins even beside a pass row for the same id)",
+            rel, id));
+    }
+    let mut load_bearing: Vec<String> = Vec::new();
+    for line in findings.lines() {
+        if let Some((id, is_load_bearing)) = spike_parse_finding_claim(line) {
+            if is_load_bearing { load_bearing.push(id); }
+        }
+    }
+    let supports_cells = spike_ledger_supports_cells(&ledger);
+    for cell in &supports_cells {
+        for id in spike_claim_ids_in(cell) {
+            if !load_bearing.iter().any(|lb| lb == &id) {
+                return (false, format!(
+                    "spike gate: {} — the `## Evidence ledger` `supports` cell names `{}`, which is not a `[load-bearing]` claim in `## Findings` (a ledger row supports a load-bearing claim; a context-only claim needs no ledger row)",
+                    rel, id));
+            }
+        }
+    }
+    for id in &load_bearing {
+        if !supports_cells.iter().any(|cell| spike_claim_ids_in(cell).iter().any(|c| c == id)) {
+            return (false, format!(
+                "spike gate: {} — the `[load-bearing]` claim `{}` in `## Findings` appears in no `supports` cell of the `## Evidence ledger` table",
+                rel, id));
+        }
+        if !review_pass.iter().any(|p| p == id) {
+            return (false, format!(
+                "spike gate: {} — the `[load-bearing]` claim `{}` has no `- {}: pass` row in `## Review`",
+                rel, id, id));
+        }
+    }
+
+    // ── 7. `## Decision` is non-empty ─────────────────────────────────────────
+    if section(&content, "## Decision").trim().is_empty() {
+        return (false, format!(
+            "spike gate: {} — the `## Decision` section is empty (it must carry the outcome, rationale, revisit trigger and follow-up)",
+            rel));
+    }
+
+    (true, String::new())
+}
+
+
 pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
     let issue_data = get_issue(issue).ok().flatten();
     match phase {
@@ -357,6 +808,15 @@ pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
                     }
                 }
             }
+            // ST-2 (#3541): the spike pre-registration arm — ADDITIVE and evaluated
+            // ONLY for a spike-profile issue (same shape as the Family Inheritance
+            // arm). A spike's plan must carry `### Spike Pre-registration` with its
+            // four labels; a non-spike plan is untouched (no block, no check).
+            if recorded_profile(issue).0 == "spike" {
+                if let Some(reason) = spike_preregistration_verdict(&a2a) {
+                    return (false, reason);
+                }
+            }
             // A2 size budget: a very large single plan comment is hard to read and
             // was lost once on a post failure (#3036). Warn (do not block) so the
             // Orchestrator can split sections into separate comments.
@@ -393,7 +853,19 @@ pub(crate) fn exit_guard_passes(phase: Phase, issue: u32) -> (bool, String) {
             // audit. The verification (policy + live evidence, fail-closed) is
             // enforced in the transition for the testing→audit leg.
             let (has_evidence, _, _, _, _, reason) = verification_status(issue);
-            (has_evidence, if has_evidence { String::new() } else { reason })
+            if !has_evidence {
+                return (false, reason);
+            }
+            // ST-2 (#3541 R-4 / AC4): a spike-profile issue leaving testing also
+            // requires the spike gate (artefact shape, independent content review,
+            // outcome agreement). A standard-profile testing exit is unchanged.
+            if recorded_profile(issue).0 == "spike" {
+                let (gate_ok, gate_reason) = spike_gate(issue);
+                if !gate_ok {
+                    return (false, gate_reason);
+                }
+            }
+            (true, String::new())
         }
         Phase::Audit => {
             let comments = get_issue_comments(issue);

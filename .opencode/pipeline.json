@@ -66,6 +66,16 @@
     "task":    { "native": "Task",    "start_phase": "backlog" }
   },
 
+  "profiles": {
+    "spike": {
+      "author_by_type": { "ux": "ui-ux-expert", "technical": "software-architect", "code": "developer" },
+      "reviewer_by_author": { "ui-ux-expert": "software-architect", "software-architect": "ui-ux-expert", "developer": "software-architect" },
+      "publisher": "developer",
+      "gates": ["pre-registration", "artefact-shape", "independent-content-review", "decision-record"],
+      "outcomes": ["adopt", "reject", "inconclusive"]
+    }
+  },
+
   "labels": {
     "areas": ["pipeline", "telemetry", "companion", "database", "terminal",
               "settings", "desktop-shell", "apps", "build", "tscircuit"],

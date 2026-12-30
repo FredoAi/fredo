@@ -970,6 +970,23 @@ pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
         println!("BLOCKED: {}", msg);
         return Ok(());
     }
+    // Spike outcome semantics (#3541 R-3 / AC3): a recorded `reject` or
+    // `inconclusive` outcome ENDS the run — no build starts. Every transition into
+    // implementation, testing, audit or post-audit is refused naming the recorded
+    // outcome. The block sits with the legality checks, BEFORE the exit guard.
+    if matches!(to, Phase::Implementation | Phase::Testing | Phase::Audit | Phase::PostAudit) {
+        if let Some(decision) = recorded_spike_decision(issue) {
+            if decision.outcome == "reject" || decision.outcome == "inconclusive" {
+                let msg = format!(
+                    "the recorded spike decision outcome is `{}` — a `{}` spike ends the run and starts no build (no transition into {})",
+                    decision.outcome, decision.outcome, to.as_str()
+                );
+                append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+        }
+    }
     // A backward rescope (`implementation → planning`) is the pipeline's
     // sanctioned scope-redesign loop-back ("if an AC is blocked by
     // infrastructure or architectural constraints, loop back to Phase 2

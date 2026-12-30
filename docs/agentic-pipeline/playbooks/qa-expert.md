@@ -51,8 +51,7 @@ Backlog issue (#N — phase from the recorded event log, never a label) and the 
    - **Non-functional checks.** Performance, accessibility (the perceptual rows below, cited by id),
      theme, loading/empty/error states — one line per surface the spec touches.
    - **Edge cases and regression risks.** What could break and which existing behaviour must not
-     change; cross-read the Architect's decision/recovery table, because an edge that requires a
-     state the recovery rule destroys is unsatisfiable as written.
+     change; cross-read the Architect's decision/recovery table.
 
 3. **Seed/extend the feature suite** — `.opencode/tests/<feature>/` (conventions in [`.opencode/tests/README.md`](../../../.opencode/tests/README.md)): `functional.md` (the QA Plan as `- [ ]` cases), `smoke.md` (README boilerplate adapted), `regression.md` (the "must not change" baseline + the prior suites it overlaps), `exploratory.md` (prompt lines). EXTEND an existing folder — never recreate or wipe it, and never prove one absent by glob (dot-directories are invisible to it — G-024).
    - **Declare the seeded folder names** in your A2A section as `**Feature tests:** mission-monitor, diagram` — bare comma-separated lowercase-kebab names and nothing else on that line: the parser splits on commas and drops any piece not entirely lowercase letters/digits/`-`/`_`, so a path or a prose tail parses to ZERO names and the suites are not persisted (G-240). A spec seeding NO durable suite declares the literal `none` (case-insensitive) — the sanctioned no-suite form. **The marker appears exactly ONCE in your section**: the guard collects every occurrence, so a sentence quoting it reads as a second, non-empty value and fires G-240.
@@ -74,7 +73,7 @@ Backlog issue (#N — phase from the recorded event log, never a label) and the 
 - The A2A file (`.opencode/tmp/<issue>/triage.md`) holds your section draft and your `## Discussion` points. **Every triage deliberation belongs in that file** — you post nothing to the issue yourself, and anything that must reach the issue timeline is routed by the Orchestrator.
 
 ## Verification (definition of done)
-The plan is complete when every backlog requirement maps to at least one case with an observable pass/fail criterion, every case names its required test data and edge cases, the non-functional checks cover every user-facing surface, the suite is seeded/extended per the tests README and its folder names declared, and every testability gap is flagged rather than hidden — the draft written under `## QA Expert`, cross-reviewed in `## Discussion`, and every point aimed at it resolved.
+The plan is complete when every backlog requirement maps to at least one case with an observable pass/fail criterion, every case names its required test data and edge cases, the suite is seeded/extended per the tests README and its folder names declared, and every testability gap is flagged rather than hidden — the draft written under `## QA Expert`, cross-reviewed in `## Discussion`, and every point aimed at it resolved.
 
 **The QA Plan binds a row to the design pin (AC4).** When the plan carries a
 `**Design direction:** <name> | derived from: <artefact>` line, at least one QA row carries the
@@ -85,6 +84,10 @@ row a Chakra default would pass fails this: the `fails if:` clause is what makes
 (G-476/G-520) — write the mutation (a default radius, shadow, font stack) that must redden it.
 `.opencode/scripts/check-ui-surface-declared.ps1` refuses a pinned plan whose QA section has no
 qualifying row.
+
+## Spike profile: the independent content review row
+
+On a `profile=spike` issue the QA Plan carries an independent content-review row: the `Profile reviewer:` role (never the recorded author) re-fetches every load-bearing source and fails any claim the sources do not support — author ≠ reviewer; a run cannot pass on the author's own review.
 
 ## Family inheritance mapping (continuation slices)
 

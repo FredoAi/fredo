@@ -24,6 +24,10 @@ Backlog issue (What, Wireframe, Behavioral Gherkin, Non-Behavioral, Risks) and t
 - Design Assets (mockups, component specs, interaction flows) — part of Implementation Plan
 - Section draft under `## UI/UX Expert` in `.opencode/tmp/<issue>/triage.md`
 
+## Spike record authoring (spike profile)
+
+When a `profile=spike` issue's `Profile author:` is `ui-ux-expert` (`spikeType=ux`), you author the UX/design/IA/product research record — not Design Assets. Draft it at `.opencode/tmp/<N>/spike-record.md` following slice A's record contract (decision block, six pinned H2 headings, tagged claims, review grammar); the `developer` publisher copies your draft byte-identically. You hold no git verb and gain no worktree. When the recorded author is `software-architect`, you are the `Profile reviewer:` instead.
+
 ## GitHub conventions
 - The A2A file (`.opencode/tmp/<issue>/triage.md`) carries your section draft and `## Discussion` points. **You NEVER post comments to the issue** — all triage deliberation happens in the A2A file (your `## UI/UX Expert` section + agent-tagged `## Discussion` points). The state machine refuses to post the A2A file itself as a comment body (hardened after #2694 posted the raw template as `Status`/`Question` three times). Anything that must reach the issue timeline (a Product Owner question, a human decision) is routed by the Orchestrator.
 

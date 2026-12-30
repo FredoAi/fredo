@@ -297,6 +297,29 @@ pub(crate) struct ActionArgs {
     /// a second one (`commands/kpi.rs` keeps ONE spelling) — so supplied to any
     /// other verb it is REFUSED BY NAME (`family_pass_argv`).
     pub(crate) family_pass: Option<String>,
+    /// `create-issue --profile <standard|spike>` (#3541): the run-profile activation
+    /// key. Optional, default `standard`; a `spike` create records attribute
+    /// `profile=spike` on the `create-issue` event, a standard create records nothing.
+    pub(crate) profile: Option<String>,
+    /// `create-issue --spike-type <ux|technical|code>` (#3541): the investigation
+    /// type; REQUIRED iff `--profile spike`, refused otherwise, recorded as attribute
+    /// `spikeType` on the same `create-issue` event.
+    pub(crate) spike_type: Option<String>,
+    /// `spike-decide --outcome adopt|reject|inconclusive` (#3541): the closed spike
+    /// run-outcome vocabulary (from `pipeline.json` `profiles.spike.outcomes`).
+    pub(crate) outcome: Option<String>,
+    /// `spike-decide --rationale <text>` (#3541): the decision rationale.
+    pub(crate) rationale: Option<String>,
+    /// `spike-decide --revisit-trigger <condition or date>` (#3541): the condition or
+    /// date that reopens the question.
+    pub(crate) revisit_trigger: Option<String>,
+    /// `spike-decide --time-box-reading <elapsed / box / spend>` (#3541): the recorded
+    /// time-box reading (always required; the gate for an `inconclusive` outcome).
+    pub(crate) time_box_reading: Option<String>,
+    /// `spike-decide --follow-up <#id>[,<#id>...]|none` (#3541): REQUIRED for `adopt`
+    /// (the literal `none` or existing issue ids); refused for `reject`/`inconclusive`
+    /// when it names issue ids.
+    pub(crate) follow_up: Option<String>,
 }
 
 
@@ -364,6 +387,13 @@ pub(crate) fn parse_args() -> ActionArgs {
         k: val("--k"),
         token_export: val("--token-export"),
         family_pass: val("--family-pass"),
+        profile: val("--profile"),
+        spike_type: val("--spike-type"),
+        outcome: val("--outcome"),
+        rationale: val("--rationale"),
+        revisit_trigger: val("--revisit-trigger"),
+        time_box_reading: val("--time-box-reading"),
+        follow_up: val("--follow-up"),
     }
 }
 

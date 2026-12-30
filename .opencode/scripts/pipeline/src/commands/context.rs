@@ -59,6 +59,11 @@ pub(crate) fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Resul
     let validation = if ok { "passed".to_string() } else { format!("BLOCKED: {}", reason) };
     let goals = phase_exit_guard(phase);
     let owner = phase_owner(phase);
+    // Run profile (#3541): a spike-profile issue prints the six `Profile*` lines
+    // immediately after `Phase owner:` (and the six `profile*` raw keys); the
+    // standard profile prints NONE of them, so its context block stays byte-identical.
+    let (profile, spike_type) = recorded_profile(issue);
+    let spike_view = if profile == "spike" { spike_profile_view(spike_type.as_deref()) } else { None };
     let prev = previous_phase(phase);
     // Retry state: derived from the event log (failed audit verdicts). Agents on a
     // retry round are completing missed ACs, not re-doing the whole feature — they
@@ -156,12 +161,28 @@ pub(crate) fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Resul
         if let Some(o) = &orch {
             block["orchestration"] = o.clone();
         }
+        if let Some(v) = &spike_view {
+            block["profile"] = serde_json::json!("spike");
+            block["profile_author"] = serde_json::json!(v.author);
+            block["profile_reviewer"] = serde_json::json!(v.reviewer);
+            block["profile_publisher"] = serde_json::json!(v.publisher);
+            block["profile_gates"] = serde_json::json!(v.gates);
+            block["profile_outcomes"] = serde_json::json!(v.outcomes);
+        }
         println!("{}", serde_json::to_string_pretty(&block)?);
     } else {
         println!("=== PIPELINE STATE ===");
         println!("{:<16} {}", "Phase:", phase.as_str());
         println!("{:<16} #{}", "Feature:", issue);
         println!("{:<16} {}", "Phase owner:", owner);
+        if let Some(v) = &spike_view {
+            println!("{:<16} spike", "Profile:");
+            println!("{:<16} {}", "Profile author:", v.author);
+            println!("{:<16} {}", "Profile reviewer:", v.reviewer);
+            println!("{:<16} {}", "Profile publisher:", v.publisher);
+            println!("{:<16} {}", "Profile gates:", v.gates.join(", "));
+            println!("{:<16} {}", "Profile outcomes:", v.outcomes.join(", "));
+        }
         println!("{:<16} {}", "Triggering event:", format!("dispatched to {} for phase {}", actor, phase.as_str()));
         println!("{:<16} {}", "Previous phase:", if prev == phase { "start" } else { prev.as_str() });
         println!("{:<16} {}", "Attempt:", if on_retry { format!("round {} (RETRY — completing missed ACs)", attempt) } else { "round 1".into() });
@@ -244,6 +265,38 @@ pub(crate) fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Resul
     let outcome = if ok { "success" } else { "blocked" };
     append_event_attrs(issue, "state_machine.call", actor, phase.as_str(), outcome, "", &[("validation", outcome)])?;
     Ok(())
+}
+
+
+/// The spike profile's resolved view for the context block (values from
+/// `.opencode/pipeline.json` → `profiles.spike`, never a second copy in code).
+struct SpikeProfileView {
+    author: String,
+    reviewer: String,
+    publisher: String,
+    gates: Vec<String>,
+    outcomes: Vec<String>,
+}
+
+
+/// Resolve the spike profile's context view from config for a recorded `spikeType`:
+/// author by investigation type, the reviewer mapped from the author role, the
+/// verbatim publisher, the gate names and the outcome vocabulary.
+fn spike_profile_view(spike_type: Option<&str>) -> Option<SpikeProfileView> {
+    let cfg = load_config().ok()?;
+    let p = cfg.profiles.get("spike")?;
+    let author = spike_type
+        .and_then(|t| p.author_by_type.get(t).cloned())
+        .unwrap_or_else(|| "unknown".to_string());
+    let reviewer = p.reviewer_by_author.get(&author).cloned()
+        .unwrap_or_else(|| "unknown".to_string());
+    Some(SpikeProfileView {
+        author,
+        reviewer,
+        publisher: p.publisher.clone(),
+        gates: p.gates.clone(),
+        outcomes: p.outcomes.clone(),
+    })
 }
 
 

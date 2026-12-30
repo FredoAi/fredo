@@ -89,6 +89,9 @@ pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "land-machine-pr", gate: ActionGate::Roles(&["orchestrator", "machinist"]) },
     ActionSpec { name: "sync-spec-branch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "align-root", gate: ActionGate::Roles(&["orchestrator"]) },
+    // Spike run profile (#3541): the decision action — the orchestrator records the
+    // spike's terminal outcome (`adopt` | `reject` | `inconclusive`).
+    ActionSpec { name: "spike-decide", gate: ActionGate::Roles(&["orchestrator"]) },
 ];
 
 

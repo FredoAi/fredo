@@ -42,6 +42,7 @@ pub(crate) mod kpi;
 pub(crate) mod improvement;
 pub(crate) mod verify;
 pub(crate) mod trunk_bypass;
+pub(crate) mod spike_decide;
 
 use crate::prelude::*;
 

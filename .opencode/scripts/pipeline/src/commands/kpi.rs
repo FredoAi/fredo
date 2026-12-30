@@ -54,7 +54,7 @@ pub(crate) const FAILURE_TOKENS: &[&str] = &["blocked", "failed"];
 /// against `ACTION_SPECS`, so a new action without a row reddens and a reorder
 /// reddens (a set comparison would let a silent re-key pass).
 ///
-/// **Recount: 12 `Alias` + 1 `AliasToken` + 12 `None` + 17 `Same` = 42.**
+/// **Recount: 13 `Alias` + 1 `AliasToken` + 12 `None` + 17 `Same` = 43.**
 ///
 /// `None` rows (12): `context` records only `state_machine.call`, which AC1
 /// excludes from both sides; `prune` / `metrics` / `build-identity` / `health` /
@@ -110,6 +110,7 @@ pub(crate) const OUTCOME_EVENT_MAP: &[(&str, OutcomeEvent)] = &[
     ("land-machine-pr", OutcomeEvent::Same),
     ("sync-spec-branch", OutcomeEvent::Alias("spec-branch.synced")),
     ("align-root", OutcomeEvent::Alias("root.aligned")),
+    ("spike-decide", OutcomeEvent::Alias("spike.decided")),
 ];
 
 
@@ -896,8 +897,8 @@ mod tests {
         let none = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::None)).count();
         let same = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::Same)).count();
         assert_eq!(
-            (alias, alias_token, none, same), (12, 1, 12, 17),
-            "recount of the map must be 12 Alias + 1 AliasToken + 12 None + 17 Same"
+            (alias, alias_token, none, same), (13, 1, 12, 17),
+            "recount of the map must be 13 Alias + 1 AliasToken + 12 None + 17 Same"
         );
         assert_eq!(alias + alias_token + none + same, OUTCOME_EVENT_MAP.len());
         // The failure vocabulary is DECLARED, so widening it is a visible edit.

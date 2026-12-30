@@ -1452,6 +1452,19 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
                 println!("BLOCKED: {}", msg);
                 return Ok(());
             }
+            // Spike run profile (#3541 R-5 / AC5): a spike-profile issue cannot close
+            // `done` without a RECORDED `spike.decided` decision — a spike's terminal
+            // outcome must be on the record. `canceled` is the early-stop exit and
+            // needs no decision (it never reaches this branch).
+            if recorded_profile(issue).0 == "spike" && recorded_spike_decision(issue).is_none() {
+                let msg = format!(
+                    "cannot close spike-profile issue #{} as done: no `spike.decided` decision is recorded — record the outcome with `spike-decide` (or close as `canceled` for the early-stop exit)",
+                    issue
+                );
+                append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
             let (ok, reason) = exit_guard_passes(Phase::Cleanup, issue);
             if !ok {
                 append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &reason)?;
@@ -1554,6 +1567,176 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     // Log the event under the issue's actual phase (canceled is an outcome,
     // not a phase — it would pollute the per-phase aggregates otherwise).
     append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("closed as {}", to_str), &[("closed_as", to_str)])?;
+    Ok(())
+}
+
+
+// ── Spike run profile — the `spike-decide` decision action (#3541 ST-1) ──────
+
+/// Refuse one `spike-decide` call: name the violation, append the `blocked`
+/// `spike-decide` event and write nothing else (no comment, no `spike.decided`).
+fn spike_decide_refuse(issue: u32, actor: &str, phase: &str, msg: &str) -> anyhow::Result<()> {
+    append_event(issue, "spike-decide", actor, phase, "blocked", msg)?;
+    println!("BLOCKED: {}", msg);
+    Ok(())
+}
+
+
+/// A follow-up issue id resolves to a real issue. `issue_exists` is the machine's
+/// existence read; the empty-title guard is the offline simulator's shape for an
+/// UNKNOWN issue number (the mock resolves an unknown number to a default issue with
+/// an empty title, where real `gh` errors) — a real GitHub issue always has a title.
+fn follow_up_issue_exists(id: u32) -> bool {
+    if id == 0 || !issue_exists(id) {
+        return false;
+    }
+    matches!(get_issue(id), Ok(Some(i)) if !i.title.trim().is_empty())
+}
+
+
+/// `spike-decide` — record a spike's terminal outcome (`adopt` | `reject` |
+/// `inconclusive`). The refusal ladder runs in the fixed order the plan binds —
+/// profile -> outcome -> blanks -> duplicate -> follow-up -> gate — so an earlier
+/// predicate never shadows a specific refusal code; each refusal names the
+/// violation, appends the `blocked` `spike-decide` event and writes nothing.
+/// On success it posts the machine-owned `## Spike Decision` comment and appends
+/// ONE `spike.decided` event (attrs `outcome`, `revisitTrigger`, `followUp`,
+/// `timeBoxReading`) with NO human acknowledgment step.
+pub(crate) fn spike_decide_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?;
+    let phase_str = phase.as_str();
+
+    // ── 1. the issue's recorded profile must be `spike` ──────────────────────
+    let (profile, _spike_type) = recorded_profile(issue);
+    if profile != "spike" {
+        let msg = format!(
+            "spike-decide refused: issue #{} is not a spike-profile issue (recorded profile: `{}`) — only a spike-profile issue records a spike decision",
+            issue, profile
+        );
+        return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+    }
+
+    // ── 2. `--outcome` present and in the closed vocabulary (from config) ─────
+    let cfg = load_config()?;
+    let Some(spike_cfg) = cfg.profiles.get("spike") else {
+        anyhow::bail!("pipeline.json carries no `profiles.spike` object — the spike profile cannot be resolved");
+    };
+    let allowed_outcomes = spike_cfg.outcomes.join(", ");
+    let outcome = match a.outcome.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(o) if spike_cfg.outcomes.iter().any(|x| x == o) => o.to_string(),
+        Some(o) => {
+            let msg = format!(
+                "spike-decide refused: invalid --outcome `{}` (allowed: {})", o, allowed_outcomes
+            );
+            return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+        }
+        None => {
+            let msg = format!("spike-decide requires --outcome (allowed: {})", allowed_outcomes);
+            return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+        }
+    };
+
+    // ── 3. blanks: rationale, revisit trigger, time-box reading ───────────────
+    let rationale = a.rationale.as_deref().map(str::trim).unwrap_or("");
+    if rationale.is_empty() {
+        let msg = "spike-decide requires a non-blank --rationale (the decision's recorded rationale)".to_string();
+        return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+    }
+    let revisit_trigger = a.revisit_trigger.as_deref().map(str::trim).unwrap_or("");
+    if revisit_trigger.is_empty() {
+        let msg = "spike-decide requires a non-blank --revisit-trigger (the condition or date that reopens the question)".to_string();
+        return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+    }
+    let time_box_reading = a.time_box_reading.as_deref().map(str::trim).unwrap_or("");
+    if time_box_reading.is_empty() {
+        let msg = "spike-decide requires a non-blank --time-box-reading (the elapsed / box / spend reading; never a silent extension)".to_string();
+        return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+    }
+
+    // ── 4. the decision is terminal: no second `spike.decided` ────────────────
+    if recorded_spike_decision(issue).is_some() {
+        let msg = format!(
+            "spike-decide refused: issue #{} already carries a recorded `spike.decided` event — the decision is terminal",
+            issue
+        );
+        return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+    }
+
+    // ── 5. the follow-up contract ─────────────────────────────────────────────
+    let follow_up_arg = a.follow_up.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let follow_up_value: String = if outcome == "adopt" {
+        let Some(raw) = follow_up_arg else {
+            let msg = "spike-decide --outcome adopt requires --follow-up: the literal `none` or a comma-separated list of existing issue ids".to_string();
+            return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+        };
+        if raw == "none" {
+            "none".to_string()
+        } else {
+            let mut ids: Vec<u32> = Vec::new();
+            for part in raw.split(',') {
+                let tok = part.trim().trim_start_matches('#').trim();
+                let Ok(id) = tok.parse::<u32>() else {
+                    let msg = format!(
+                        "spike-decide --follow-up: `{}` is neither the literal `none` nor a comma-separated list of issue ids",
+                        part.trim()
+                    );
+                    return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+                };
+                ids.push(id);
+            }
+            // Validate existence BEFORE the record is written (no dangling id).
+            for id in &ids {
+                if !follow_up_issue_exists(*id) {
+                    let msg = format!(
+                        "spike-decide --follow-up: issue #{} does not exist or is unreadable — a dangling follow-up id is never recorded",
+                        id
+                    );
+                    return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+                }
+            }
+            ids.iter().map(|id| format!("#{}", id)).collect::<Vec<_>>().join(", ")
+        }
+    } else {
+        if let Some(raw) = follow_up_arg {
+            if raw != "none" {
+                let msg = format!(
+                    "spike-decide --outcome {} may not name follow-up issue ids (got `{}`) — only an `adopt` outcome carries linked implementation spec ids; pass `none` or omit --follow-up",
+                    outcome, raw
+                );
+                return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+            }
+        }
+        "none".to_string()
+    };
+
+    // ── 6. the spike gate: `adopt`/`reject` require the artefact contract; ────
+    // `inconclusive` keeps the non-blank time-box reading (checked at step 3) as
+    // its gate, not the artefact.
+    if outcome == "adopt" || outcome == "reject" {
+        let (gate_ok, gate_reason) = spike_gate_with_outcome(issue, Some(outcome.as_str()));
+        if !gate_ok {
+            let msg = format!("spike-decide --outcome {} refused: {}", outcome, gate_reason);
+            return spike_decide_refuse(issue, &a.actor, phase_str, &msg);
+        }
+    }
+
+    // ── Record: ONE `## Spike Decision` comment + ONE `spike.decided` event ───
+    let body = format!(
+        "## Spike Decision\n\n- **Outcome:** {}\n- **Rationale:** {}\n- **Revisit trigger:** {}\n- **Time-box reading:** {}\n- **Follow-up:** {}\n",
+        outcome, rationale, revisit_trigger, time_box_reading, follow_up_value
+    );
+    let body = ensure_author_footer(&body, &a.actor);
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("spike-decision-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, &body)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+    clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    append_event_attrs(issue, "spike.decided", &a.actor, phase_str, "success",
+        &format!("spike decision recorded: {}", outcome),
+        &[("outcome", outcome.as_str()), ("revisitTrigger", revisit_trigger), ("followUp", follow_up_value.as_str()), ("timeBoxReading", time_box_reading)])?;
+    println!("SPIKE DECIDED: #{} outcome={} (comment posted, spike.decided recorded)", issue, outcome);
     Ok(())
 }
 
