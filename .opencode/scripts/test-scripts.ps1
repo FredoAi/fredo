@@ -24902,7 +24902,7 @@ Test-Script "spike-profile P16 close-issue --to-phase done requires a recorded d
 
 Test-Script "spike-profile P17 expert permission arrays: no git verb, allow-rule counts equal the recorded literals" {
   $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
-  $expected = @{ "software-architect" = 21; "ui-ux-expert" = 22 }
+  $expected = @{ "software-architect" = 25; "ui-ux-expert" = 26 }
   foreach ($role in @("software-architect", "ui-ux-expert")) {
     $agentObj = $cfg.agents.PSObject.Properties[$role].Value
     if ($null -eq $agentObj) { throw "P17: opencode.json carries no '$role' agent object" }
@@ -24926,7 +24926,7 @@ Test-Script "spike-profile P17 expert permission arrays: no git verb, allow-rule
   $devAllows = @($devObj.permissions | Where-Object { $_.effect -eq "allow" })
   $devGit = @($devAllows | Where-Object { $_.action -eq "shell" -and ([string]$_.resource).Trim() -match '^git\s' })
   if ($devGit.Count -lt 1) { throw "P17: the git-verb scan found nothing on developer (which holds git push origin HEAD:spec/*) - the instrument is vacuous" }
-  return "P17: software-architect 21 / ui-ux-expert 22 allow rules (no new grant), edit = .opencode/tmp/** + references.md, no git verb; control: developer's git push rule is found by the same scan"
+  return "P17: software-architect 25 / ui-ux-expert 26 allow rules (no new grant), edit = .opencode/tmp/** + references.md, no git verb; control: developer's git push rule is found by the same scan"
 }
 
 # === End spike run profile (#3541) pin family ===
@@ -26307,6 +26307,182 @@ Test-Script "durable-suite re-measure leg: -DurableSuites mode is wired BEFORE t
   if ($src -notmatch '\[switch\]\$DurableSuites') { throw "the [switch]DurableSuites parameter is missing" }
   if ($src -notmatch 'Invoke-DurableSuiteRemeasure -Root \$repoRoot') { throw "no default Test-Script calls Invoke-DurableSuiteRemeasure on the served tree" }
   return "durable-suite leg: function + -DurableSuites mode precede the run lock (lines $($fnLine + 1), $($modeLine + 1) < $($lockLine + 1)); a default Test-Script calls the same function"
+}
+
+# --- Source-trust lint + its grants (#3542) -----------------------------------
+#
+# The citation linter `.opencode/scripts/check-source-trust.ps1` (ST-2) and the
+# permission rules that make it reachable (ST-1) ship with these four pins. The
+# three script pins read the linter's OWN printed report (never a re-implementation
+# of its predicates), so a change to the linter that moves a code, a count or the
+# terminator reddens here. The grant pin visits EVERY (action/script, spelling,
+# agent) cell and asserts the enumerated minimal holder sets in BOTH directions: a
+# skill entry alone is not a grant (#3243), and a pin that visited only the allow
+# cells would be satisfied by a widened grant.
+Write-Host ""
+Write-Host "Source-trust lint (#3542):" -ForegroundColor Cyan
+
+Test-Script "source-trust-lint: -SelfTest passes" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-source-trust.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = (@($out) | ForEach-Object { [string]$_ }) -join "`n"
+  if ($code -ne 0) { throw "check-source-trust.ps1 -SelfTest exited $code (expected 0):`n$text" }
+  if ($text -notmatch '(?m)^RESULT: CLEAN \(28 controls\)\s*$') { throw "expected the terminator 'RESULT: CLEAN (28 controls)', got:`n$text" }
+  $failLines = @([regex]::Matches($text, '(?m)^CONTROL \d+ FAIL '))
+  if ($failLines.Count -gt 0) { throw "$($failLines.Count) self-test control(s) read FAIL:`n$text" }
+  $passLines = @([regex]::Matches($text, '(?m)^CONTROL \d+ PASS '))
+  if ($passLines.Count -ne 28) { throw "expected 28 'CONTROL <n> PASS' lines, got $($passLines.Count):`n$text" }
+  # The named controls the QA plan reads by name: the two fixtures, the access-gap
+  # pair, and the argument contract driven across a process boundary.
+  foreach ($needle in @(
+    'CONTROL 1 PASS worked example is the conforming fixture',
+    'CONTROL 2 PASS #3469 record is the seeded-defect demonstration',
+    'CONTROL 18 PASS access-gap accepted arm',
+    'CONTROL 19 PASS ACCESS-GAP-NOT-UNVERIFIED arm',
+    'CONTROL 26 PASS unbound argument exits 2',
+    'CONTROL 27 PASS missing -File exits 2',
+    'CONTROL 28 PASS ambiguous -File exits 2'
+  )) {
+    if ($text -notmatch ('(?m)^' + [regex]::Escape($needle))) { throw "the self-test output is missing the control line '$needle':`n$text" }
+  }
+  $global:LASTEXITCODE = 0
+  return "check-source-trust.ps1 -SelfTest exit 0; 28 of 28 controls PASS; terminator 'RESULT: CLEAN (28 controls)'"
+}
+
+Test-Script "source-trust-lint: the worked example is the conforming fixture" {
+  $record = "docs/agentic-pipeline/source-trust-worked-example.md"
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-source-trust.ps1" -File $record 2>&1
+  $code = $LASTEXITCODE
+  $text = (@($out) | ForEach-Object { [string]$_ }) -join "`n"
+  if ($code -ne 0) { throw "the linter on the worked example exited $code (expected 0):`n$text" }
+  if ($text -notmatch '(?m)^FILE=docs/agentic-pipeline/source-trust-worked-example\.md\s*$') { throw "missing the FILE= line:`n$text" }
+  if ($text -notmatch '(?m)^LINK-CHECK: skipped \(offline default; pass -ResolveLinks to attempt http\(s\) resolution\)\s*$') { throw "missing the offline 'LINK-CHECK: skipped ...' line:`n$text" }
+  if ($text -notmatch '(?m)^RESULT: CONFORMING \(violations=0\)\s*$') { throw "expected 'RESULT: CONFORMING (violations=0)', got:`n$text" }
+  $violLines = @([regex]::Matches($text, '(?m)^VIOLATION '))
+  if ($violLines.Count -gt 0) { throw "the conforming fixture printed $($violLines.Count) VIOLATION line(s):`n$text" }
+  $global:LASTEXITCODE = 0
+  return "worked example: FILE= line + LINK-CHECK: skipped + zero VIOLATION lines + RESULT: CONFORMING (violations=0), exit 0"
+}
+
+Test-Script "source-trust-lint: #3469 is the seeded-defect demonstration" {
+  $record = "research/spikes/3469-settings-design-direction.md"
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-source-trust.ps1" -File $record 2>&1
+  $code = $LASTEXITCODE
+  $text = (@($out) | ForEach-Object { [string]$_ }) -join "`n"
+  if ($code -ne 1) { throw "the linter on #3469 exited $code (expected 1):`n$text" }
+  if ($text -notmatch '(?m)^RESULT: VIOLATIONS \(n=42\)\s*$') { throw "expected 'RESULT: VIOLATIONS (n=42)', got:`n$text" }
+  $vlines = @(@($out) | ForEach-Object { [string]$_ } | Where-Object { $_ -like 'VIOLATION *' })
+  if ($vlines.Count -ne 42) { throw "expected 42 VIOLATION lines (n=42), got $($vlines.Count):`n$text" }
+  # Every line names its code, file and line AND a detail - never a bare count.
+  $shape = '^VIOLATION [A-Z0-9-]+ ' + [regex]::Escape($record) + ':\d+ :: .+$'
+  foreach ($vl in $vlines) {
+    if ($vl -notmatch $shape) { throw "a violation line does not carry '<CODE> <path>:<line> :: <detail>': $vl" }
+  }
+  # The per-code tally, asserted as exact literals (an extra or missing code reddens).
+  $tally = @{}
+  foreach ($vl in $vlines) {
+    $codeTok = ($vl -split ' ')[1]
+    if (-not $tally.ContainsKey($codeTok)) { $tally[$codeTok] = 0 }
+    $tally[$codeTok]++
+  }
+  $expectedTally = @{
+    'SHAPE-TOP-BLOCK' = 4
+    'SHAPE-OUTCOME' = 1
+    'SHAPE-HEADING' = 6
+    'SHAPE-LEDGER-COLUMNS' = 1
+    'CITATION-BARE-URL' = 30
+  }
+  foreach ($k in $expectedTally.Keys) {
+    $got = 0
+    if ($tally.ContainsKey($k)) { $got = $tally[$k] }
+    if ($got -ne $expectedTally[$k]) { throw "expected $($expectedTally[$k]) x $k on #3469, got $($got):`n$text" }
+  }
+  foreach ($k in @($tally.Keys)) {
+    if (-not $expectedTally.ContainsKey($k)) { throw "unexpected violation code '$k' on #3469 ($($tally[$k]) line(s)):`n$text" }
+  }
+  # The 30 bare-URL tokens sit on 29 lines (:87-121) - line :94 carries two.
+  $urlLines = @($vlines | Where-Object { $_ -like 'VIOLATION CITATION-BARE-URL *' } | ForEach-Object { if ($_ -match ':(\d+) :: ') { [int]$Matches[1] } } | Sort-Object -Unique)
+  if ($urlLines.Count -ne 29) { throw "expected 29 distinct CITATION-BARE-URL lines (:87-121), got $($urlLines.Count)" }
+  if ($urlLines[0] -ne 87 -or $urlLines[$urlLines.Count - 1] -ne 121) { throw "the bare-URL lines must run :87-121, got :$($urlLines[0])..:$($urlLines[$urlLines.Count - 1])" }
+  $at94 = @($vlines | Where-Object { $_ -like 'VIOLATION CITATION-BARE-URL *:94 :: *' })
+  if ($at94.Count -ne 2) { throw "line :94 carries two URL tokens - expected 2 CITATION-BARE-URL lines there, got $($at94.Count)" }
+  $global:LASTEXITCODE = 0
+  return "#3469: exit 1, RESULT: VIOLATIONS (n=42) - 4 SHAPE-TOP-BLOCK + 1 SHAPE-OUTCOME + 6 SHAPE-HEADING + 1 SHAPE-LEDGER-COLUMNS + 30 CITATION-BARE-URL over 29 lines (:87-121, :94 twice); every line carries <path>:<line> :: <detail>"
+}
+
+Test-Script "source-trust-lint and websearch grants reach their documented holders and no others" {
+  $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $allAgents = @($cfg.agents.PSObject.Properties.Name)
+  if ($allAgents.Count -ne 11) { throw "expected the 11-agent population in opencode.json, got $($allAgents.Count): $($allAgents -join ', ')" }
+  $websearchHolders = @("software-architect", "ui-ux-expert", "developer")
+  $consumers = @("ui-ux-expert", "software-architect", "developer", "tester", "toolsmith")
+
+  # THE POPULATION: every (action/script, spelling, agent) cell, built ONCE and driven
+  # in both worlds so the two legs can never measure different populations (G-524).
+  $cells = @()
+  foreach ($agent in $allAgents) {
+    $webWant = if ($websearchHolders -contains $agent) { "allow" } else { "deny" }
+    $conWant = if ($consumers -contains $agent) { "allow" } else { "deny" }
+    $cells += @{ Agent = $agent; Action = "websearch"; Resource = "how should a settings app group its sections"; Want = $webWant }
+    $cells += @{ Agent = $agent; Action = "skill"; Resource = "source-trust-lint"; Want = $conWant }
+    foreach ($spelling in @("powershell -File", "powershell -NoProfile -File")) {
+      $cells += @{ Agent = $agent; Action = "shell"; Resource = ($spelling + " .opencode/scripts/check-source-trust.ps1 -File docs/agentic-pipeline/source-trust-worked-example.md"); Want = $conWant }
+      $cells += @{ Agent = $agent; Action = "shell"; Resource = ($spelling + " .opencode/scripts/check-source-trust.ps1 -SelfTest"); Want = $conWant }
+    }
+  }
+  $expectedCells = $allAgents.Count * 6
+  if ($cells.Count -ne $expectedCells) { throw "built $($cells.Count) cells, expected $expectedCells; the enumeration is not the population it claims" }
+  $allowCells = @($cells | Where-Object { $_.Want -eq "allow" })
+  if ($allowCells.Count -ne 28) { throw "expected 28 allow cells (3 websearch + 5 skill + 5 consumers x 2 spellings x 2 forms), built $($allowCells.Count)" }
+
+  # WORLD A - the live config resolves every cell to its documented effect. The
+  # evaluator is Get-PermissionEffect (V2 last-match-wins), so a rule appended BEFORE
+  # the opening catch-all deny is shadowed and reads deny here.
+  $failures = @()
+  foreach ($c in $cells) {
+    $eff = Get-PermissionEffect $c.Agent $c.Action $c.Resource
+    if ($eff -ne $c.Want) { $failures += "$($c.Agent): $($c.Action) '$($c.Resource)' is '$eff', expected '$($c.Want)'" }
+  }
+  if ($failures.Count -gt 0) { throw "source-trust-lint / websearch grant gaps ($($failures.Count) of $($cells.Count) cells): $($failures -join '; ')" }
+
+  # WORLD B - the FAILABLE leg: copy the live config to a %TEMP% scratch, drop the 18
+  # grant rules (3 websearch + 5 skill + 5 consumers x 2 spellings = 18) and re-evaluate
+  # the SAME cells. Every cell must fall to deny. The world-A leg is the control that
+  # stops world B being satisfied by a dead evaluator: if the evaluator stopped
+  # resolving `allow`, the 28 allow cells would already have reddened above.
+  $scratchDir = Join-Path $env:TEMP ("fredo-source-trust-grant-scratch-" + [guid]::NewGuid().ToString("N"))
+  try {
+    New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+    $scratchConfig = Join-Path $scratchDir "opencode.json"
+    $scratch = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $dropped = 0
+    foreach ($role in $allAgents) {
+      $agentObj = $scratch.agents.PSObject.Properties[$role].Value
+      $kept = @()
+      foreach ($rule in @($agentObj.permissions)) {
+        $act = [string]$rule.action
+        $res = [string]$rule.resource
+        $isGrant = ($act -eq "websearch") -or
+          ($act -eq "skill" -and $res -eq "source-trust-lint") -or
+          ($act -eq "shell" -and ($res -eq "powershell -File .opencode/scripts/check-source-trust.ps1*" -or $res -eq "powershell -NoProfile -File .opencode/scripts/check-source-trust.ps1*"))
+        if ($isGrant) { $dropped++ } else { $kept += $rule }
+      }
+      $agentObj.permissions = @($kept)
+    }
+    if ($dropped -ne 18) { throw "expected to drop the 18 grant rules from the scratch config, dropped $dropped" }
+    [System.IO.File]::WriteAllText($scratchConfig, ($scratch | ConvertTo-Json -Depth 100), (New-Object System.Text.UTF8Encoding($false)))
+    $still = @()
+    foreach ($c in $cells) {
+      $eff = Get-PermissionEffect $c.Agent $c.Action $c.Resource $scratchConfig
+      if ($eff -ne "deny") { $still += "$($c.Agent): $($c.Action) '$($c.Resource)' is still '$eff'" }
+    }
+    if ($still.Count -gt 0) { throw "the failable leg: with the 18 grant rules removed, every cell must read deny; $($still.Count) did not: $($still -join '; ')" }
+  } finally {
+    Remove-Item -LiteralPath $scratchDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  $global:LASTEXITCODE = 0
+  return "$($cells.Count) cells green (28 allow / 38 deny): websearch holders software-architect + ui-ux-expert + developer; source-trust-lint skill + both check-source-trust.ps1 shell spellings on ui-ux-expert + software-architect + developer + tester + toolsmith; the other 6 agents deny; control: all $($cells.Count) cells fall to deny with the 18 grant rules removed"
 }
 
 # --- Summary ---
