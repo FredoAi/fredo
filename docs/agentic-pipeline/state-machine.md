@@ -593,7 +593,7 @@ the V1 `doom_loop` recovery layer (see `permissions.md` "Loop mitigation"):
 | Agent | Reads | Uses for |
 |-------|-------|----------|
 | Product Owner | `backlog` phase + backlog Goals | Knowing the definition of done for intake (confirmed requirements, ACs, priority) |
-| Orchestrator | Current phase + which work items are `blocked` + staffing Goals | Orchestration, staffing, escalation decisions, dispatch, teardown. **Never researches code or telemetry** (Software Architect's scope) |
+| Orchestrator | Current phase + which work items are `blocked` + staffing Goals | Orchestration, staffing, escalation decisions, dispatch, teardown. **Never researches code or telemetry** (Software Architect's scope) The concurrency policy that operates within the root lease — the lane operating point, the orchestrator cap and the attention rationale — is stated at `reference/orchestrator-guidance.md` §11. |
 | Auditor | The `audit` phase + the full issue record (the audit bundle) | Judging completion from the record; choosing the restart phase + root cause. **Never researches code or telemetry** |
 | Curator | The `improvement` signal + the failure record | Distilling durable lessons; Class → Lever routing |
 | Toolsmith | A tooling-gap report | Building the committed skill/script |
